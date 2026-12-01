@@ -22,6 +22,7 @@ import support.diag_codes.{DiagCode(..)}
 import frontend.resolved_check.{
   RefFault,
   clauseGlobalFaults,
+  clauseOneIn,
   clauseRefFaults,
   localGlobalFaults,
   localRefFaults,
@@ -117,7 +118,8 @@ import types.tc_mono.{
   unquantifiedAuthIds
 }
 import support.util.{
-  anyList, dedup, dedupBy, filterList, isNonEmptyL, listLen, orElseOpt, reverseL
+  anyList, contains, dedup, dedupBy, filterList, isNonEmptyL, listLen,
+  orElseOpt, reverseL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
@@ -1904,40 +1906,43 @@ scopeMembers : ModuleCtx ->
   OrdMap (List (List Pat, Expr)) ->
   List (String, Mono) ->
   List ScopedMember
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scopeMembers _mctx _ _ [] = []
-scopeMembers mctx parent grouped ((name, mono) :: rest) =
-  let sid =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (BindingOwner name)
-  -- This is the evaluator's topGroupValue distinction: a singleton nullary
-  -- clause is a thunk, including a thunk whose result happens to be a function.
-  let clauses = clausesOf name grouped
-  let arity = match clauses
-    (pats, _) :: _ => listLen pats
-    [] => 0
-  let owned = newBindingSummary arity (freshVar mctx) (freshEffectSummary mctx)
-  let force = match clauses
-    [([], _)] => Some owned.bsForce
-    _ => None
-  ScopedMember {
-      smName = name,
-      smMono = mono,
-      smOwned = owned,
-      smDeclaredRoots = Ref Tip,
-      smDeclaredAuths = Ref Tip,
-      smSigned = Ref False,
-      smRecursive = Ref None,
-      smForce = force,
-      smForceBound = Ref None,
-      smScope = sid,
-    }
-    :: scopeMembers mctx parent grouped rest
+scopeMembers mctx parent grouped members0 = go members0
+  where
+    go [] = []
+    go ((name, mono) :: rest) =
+      let sid =
+        Scopes.freshScope
+          (currentScopeStore mctx.mcGraph ())
+          (Some parent)
+          mctx.mcCells.currentLevel.value
+          (Scopes.scopeFrame
+            (currentScopeStore mctx.mcGraph ())
+            parent).sfModuleId
+          (BindingOwner name)
+      -- This is the evaluator's topGroupValue distinction: a singleton nullary
+      -- clause is a thunk, including a thunk whose result happens to be a function.
+      let clauses = clausesOf name grouped
+      let arity = match clauses
+        (pats, _) :: _ => listLen pats
+        [] => 0
+      let owned =
+        newBindingSummary arity (freshVar mctx) (freshEffectSummary mctx)
+      let force = match clauses
+        [([], _)] => Some owned.bsForce
+        _ => None
+      ScopedMember {
+          smName = name,
+          smMono = mono,
+          smOwned = owned,
+          smDeclaredRoots = Ref Tip,
+          smDeclaredAuths = Ref Tip,
+          smSigned = Ref False,
+          smRecursive = Ref None,
+          smForce = force,
+          smForceBound = Ref None,
+          smScope = sid,
+        }
+        :: go rest
 
 alignScopedSchemes : List ScopedMember ->
   List (String, Scheme) ->
@@ -2655,16 +2660,16 @@ overlayHits : String ->
   (Option Decl, Option Decl, Option Decl) ->
   List OverlayHit ->
   (Option Decl, Option Decl, Option Decl)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-overlayHits _ _ _ _ acc [] = acc
-overlayHits mid n ctors cur acc (h :: rest) =
-  let acc2 =
-    if overlayHitVisible cur h then overlayScanOne mid n acc h.ohDecl else acc
-  if overlayDecided ctors acc2 then
-    acc2
-  else
-    overlayHits mid n ctors cur acc2 rest
+overlayHits mid n ctors cur acc0 hits0 = go acc0 hits0
+  where
+    go acc [] = acc
+    go acc (h :: rest) =
+      let acc2 =
+        if overlayHitVisible cur h then
+          overlayScanOne mid n acc h.ohDecl
+        else
+          acc
+      if overlayDecided ctors acc2 then acc2 else go acc2 rest
 
 -- `declEnvRowVisible`'s choice of projection, for one decl of the row: the whole row
 -- to the row's own module and its test sibling, the public projection to a later
@@ -2685,14 +2690,14 @@ overlayScanOne : String ->
   (Option Decl, Option Decl, Option Decl) ->
   Decl ->
   (Option Decl, Option Decl, Option Decl)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-overlayScanOne mid n acc (DAttrib _ d) = overlayScanOne mid n acc d
-overlayScanOne mid n acc (d@(DData { dataName = tn, dataOrigin = o })) =
-  overlayNote mid n tn o d acc
-overlayScanOne mid n acc (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) =
-  overlayNote mid n tn o d acc
-overlayScanOne _ _ acc _ = acc
+overlayScanOne mid n acc decl0 = go decl0
+  where
+    go (DAttrib _ d) = go d
+    go (d@(DData { dataName = tn, dataOrigin = o })) =
+      overlayNote mid n tn o d acc
+    go (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) =
+      overlayNote mid n tn o d acc
+    go _ = acc
 
 -- Name tests first, identity second.  `tn == n` / `declCtorNamed` compare fields
 -- already in hand; `declOwnedBy` mints an identity on both sides, so it runs only for
@@ -3190,20 +3195,14 @@ attributeSchemeOblsGo : String ->
   OrdMap Unit ->
   List ((String, Int), List VecObl) ->
   List ((String, String), List VecObl)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-attributeSchemeOblsGo _ _ _ [] = []
-attributeSchemeOblsGo mid progNames seen (e :: rest)
-  | not (omHasKey (fst (fst e)) progNames) =
-    attributeSchemeOblsGo mid progNames seen rest
-  | omHasKey (fst (fst e)) seen = attributeSchemeOblsGo mid progNames seen rest
-  | otherwise =
-    ((mid, fst (fst e)), snd e)
-      :: attributeSchemeOblsGo
-        mid
-        progNames
-        (omInsert (fst (fst e)) () seen)
-        rest
+attributeSchemeOblsGo mid progNames seen0 entries0 = go seen0 entries0
+  where
+    go _ [] = []
+    go seen (e :: rest)
+      | not (omHasKey (fst (fst e)) progNames) = go seen rest
+      | omHasKey (fst (fst e)) seen = go seen rest
+      | otherwise =
+        ((mid, fst (fst e)), snd e) :: go (omInsert (fst (fst e)) () seen) rest
 
 -- The method analog of `attributeModuleEntries`: attribute each method whose INTERFACE is declared in [prog]
 -- (carrying a methodPredicateSlotsRef entry) to [mid].  Keyed by the interface's module —
@@ -3354,9 +3353,12 @@ declaredAt mctx = match mctx.mcGraph.markSetsRef.value
   Some ms => ms.msDeclared
   None => _ => True
 
+-- Clause 1 is checked for a module resolve accepted only: `graphRejected` lists
+-- the modules it rejected, whose trees keep the `EVar` the error names.
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
 reportRefFaults mctx faults =
+  let mid = mctx.mcCells.currentModuleRef.value
   each
     (f =>
       pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
-    faults
+    (clauseOneIn mid (not (contains mid mctx.mcGraph.graphRejected)) faults)

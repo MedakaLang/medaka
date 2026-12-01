@@ -1,5 +1,5 @@
 # META
-source_lines=446
+source_lines=470
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -12,7 +12,8 @@ stages=DESUGAR,MARK
 -- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
--- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
 -- siblings import it and no production module does.
 -- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
 -- one through it; the fixtures that run a source through the mark pass and `infer`
@@ -34,13 +35,17 @@ import frontend.ast.{
   EvId(..),
   Expr(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey,
   Ty(..),
   TyConOrigin(..),
+  mkIdent,
   noBinderId,
 }
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{tcCode, tcMsg}
@@ -448,6 +453,25 @@ oblOver iface args = UObligation {
   uoScope = ScopeId 0,
   oblProj = OpProjected,
 }
+
+-- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
+-- `Local`, one the declarations bind at top level is that top-level binder, and any other name
+-- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
+-- occurrence is marked in a fixture only when it is stamped.
+export
+stamped : List Decl -> List Decl
+stamped = stampedUnder libValue "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith reference top) decls
+
+libValue : String -> Option NameRef
+libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
@@ -457,7 +481,8 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "mkIdent" false) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
@@ -577,6 +602,12 @@ oblOver iface args = UObligation {
 (DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
+(DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "stamped" () (EApp (EApp (EVar "stampedUnder") (EVar "libValue")) (ELit (LString "m"))))
+(DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
@@ -586,7 +617,8 @@ oblOver iface args = UObligation {
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "buildOracle" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "mkIdent" false) (mem "noBinderId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "tcMsg" false))))
@@ -706,3 +738,9 @@ oblOver iface args = UObligation {
 (DFunDef false "envsOfModules" ((PVar "m") (PVar "modules")) (EBlock (DoLet false false (PVar "dms") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "declEnvModule") (EFieldAccess (EVar "m") "mcGraph")) (EBinOp "+" (EVar "moduleOrdinal") (EApp (EVar "fst") (EVar "p")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "p")))) (EApp (EVar "snd") (EApp (EVar "snd") (EVar "p")))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "modules")))) (EVar "modules")))) (DoExpr (ETuple (EApp (EVar "classEnvFinish") (EApp (EApp (EApp (EApp (EVar "buildClassEnvGo") (EFieldAccess (EVar "m") "mcGraph")) (EListLit)) (EVar "dms")) (EVar "emptyClassEnv"))) (EApp (EVar "implAccFinish") (EApp (EApp (EVar "buildImplEnvGo") (EVar "dms")) (EFieldAccess (EVar "emptyDeclEnvAcc") "daImpls")))))))
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
+(DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "stamped" () (EApp (EApp (EVar "stampedUnder") (EVar "libValue")) (ELit (LString "m"))))
+(DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))

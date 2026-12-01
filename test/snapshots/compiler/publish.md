@@ -1,5 +1,5 @@
 # META
-source_lines=750
+source_lines=785
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -27,8 +27,8 @@ import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map(..)}
-import list.{nub, reverse, mapAccumL, last}
-import support.ordmap.{OrdMap, omLookup}
+import list.{nub, reverse, mapAccumL, last, lookup}
+import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -320,6 +320,41 @@ public export data CheckedProgram = CheckedProgram {
   cpWeak : List LiveCell,
   cpManifests : List CapabilityManifest,
 }
+
+-- Types of evaluated entries available to a later drive. An entry is recorded
+-- under the module that the checker published it for.
+export data CompletedMains = CompletedMains (OrdMap (String, PubScheme))
+
+export
+emptyCompletedMains : CompletedMains
+emptyCompletedMains = CompletedMains omEmpty
+
+export
+completedMain : String -> CompletedMains -> Option (String, PubScheme)
+completedMain owner (CompletedMains values) = omLookup owner values
+
+export
+saveMainType : String ->
+  String ->
+  CheckedProgram ->
+  CompletedMains ->
+  Result String (PubScheme, CompletedMains)
+saveMainType owner name checked (CompletedMains values) = do
+  let published = do
+    row <- lookup owner checked.cpSchemes
+    lookup "main" row
+  scheme <- match published
+    Some result => Ok result
+    None => Err "missing checked expression type"
+  let (Forall qs es auths residual _ ty) = scheme.psScheme
+  let stored =
+    { scheme | psScheme = Forall qs es auths residual (EffRow [] None) ty }
+  if not (isEmpty (liveCells "it" stored)) then
+    Err "add a type annotation before saving this expression"
+  else if not (isEmpty stored.psContext) then
+    Err "add a concrete type for this expression's constraints"
+  else
+    Ok (stored, CompletedMains (omInsert owner (name, stored) values))
 
 public export data EntryOutcome = EntryOutcome {
   eoMainIsUnit : Bool,
@@ -764,8 +799,8 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DUse false (UseGroup ("types" "evidence_coverage") ((mem "EvidenceFault" false) (mem "evidenceFaults" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
-(DUse false (UseGroup ("list") ((mem "nub" false) (mem "reverse" false) (mem "mapAccumL" false) (mem "last" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("list") ((mem "nub" false) (mem "reverse" false) (mem "mapAccumL" false) (mem "last" false) (mem "lookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omEmpty" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" false) (mem "ManifestDefect" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false))))
@@ -808,6 +843,13 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig true "partialAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyCon "EntryTables") (TyCon "PartialAnalysis")))))
 (DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")))))
 (DData Public "CheckedProgram" () ((variant "CheckedProgram" (ConNamed (field "cpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "cpCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "cpEvidence" (TyCon "EvTable")) (field "cpDispositions" (TyCon "DispositionTable")) (field "cpBinders" (TyCon "BinderTypeTable")) (field "cpEntryOutcome" (TyCon "EntryOutcome")) (field "cpTrees" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "cpWeak" (TyApp (TyCon "List") (TyCon "LiveCell"))) (field "cpManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))) ())
+(DData Abstract "CompletedMains" () ((variant "CompletedMains" (ConPos (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) ())
+(DTypeSig true "emptyCompletedMains" (TyCon "CompletedMains"))
+(DFunDef false "emptyCompletedMains" () (EApp (EVar "CompletedMains") (EVar "omEmpty")))
+(DTypeSig true "completedMain" (TyFun (TyCon "String") (TyFun (TyCon "CompletedMains") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
+(DFunDef false "completedMain" ((PVar "owner") (PCon "CompletedMains" (PVar "values"))) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "values")))
+(DTypeSig true "saveMainType" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyFun (TyCon "CompletedMains") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PubScheme") (TyCon "CompletedMains"))))))))
+(DFunDef false "saveMainType" ((PVar "owner") (PVar "name") (PVar "checked") (PCon "CompletedMains" (PVar "values"))) (ELet false (PVar "published") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "owner")) (EFieldAccess (EVar "checked") "cpSchemes"))) (ELam ((PVar "row")) (EApp (EApp (EVar "lookup") (ELit (LString "main"))) (EVar "row")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "published") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "missing checked expression type")))))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "ty")) (EFieldAccess (EVar "scheme") "psScheme") (ELet false (PVar "stored") (ERecordUpdate (EVar "scheme") ((fa "psScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (EVar "ty"))))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "liveCells") (ELit (LString "it"))) (EVar "stored")))) (EApp (EVar "Err") (ELit (LString "add a type annotation before saving this expression"))) (EIf (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "stored") "psContext"))) (EApp (EVar "Err") (ELit (LString "add a concrete type for this expression's constraints"))) (EApp (EVar "Ok") (ETuple (EVar "stored") (EApp (EVar "CompletedMains") (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ETuple (EVar "name") (EVar "stored"))) (EVar "values")))))))))))))
 (DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId")))))) ())
 (DTypeSig true "noEntryOutcome" (TyCon "EntryOutcome"))
 (DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")))))
@@ -913,8 +955,8 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DUse false (UseGroup ("types" "evidence_coverage") ((mem "EvidenceFault" false) (mem "evidenceFaults" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
-(DUse false (UseGroup ("list") ((mem "nub" false) (mem "reverse" false) (mem "mapAccumL" false) (mem "last" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("list") ((mem "nub" false) (mem "reverse" false) (mem "mapAccumL" false) (mem "last" false) (mem "lookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omEmpty" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" false) (mem "ManifestDefect" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false))))
@@ -957,6 +999,13 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig true "partialAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyCon "EntryTables") (TyCon "PartialAnalysis")))))
 (DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")))))
 (DData Public "CheckedProgram" () ((variant "CheckedProgram" (ConNamed (field "cpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "cpCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "cpEvidence" (TyCon "EvTable")) (field "cpDispositions" (TyCon "DispositionTable")) (field "cpBinders" (TyCon "BinderTypeTable")) (field "cpEntryOutcome" (TyCon "EntryOutcome")) (field "cpTrees" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "cpWeak" (TyApp (TyCon "List") (TyCon "LiveCell"))) (field "cpManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))) ())
+(DData Abstract "CompletedMains" () ((variant "CompletedMains" (ConPos (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) ())
+(DTypeSig true "emptyCompletedMains" (TyCon "CompletedMains"))
+(DFunDef false "emptyCompletedMains" () (EApp (EVar "CompletedMains") (EVar "omEmpty")))
+(DTypeSig true "completedMain" (TyFun (TyCon "String") (TyFun (TyCon "CompletedMains") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "PubScheme"))))))
+(DFunDef false "completedMain" ((PVar "owner") (PCon "CompletedMains" (PVar "values"))) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "values")))
+(DTypeSig true "saveMainType" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyFun (TyCon "CompletedMains") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "PubScheme") (TyCon "CompletedMains"))))))))
+(DFunDef false "saveMainType" ((PVar "owner") (PVar "name") (PVar "checked") (PCon "CompletedMains" (PVar "values"))) (ELet false (PVar "published") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "owner")) (EFieldAccess (EVar "checked") "cpSchemes"))) (ELam ((PVar "row")) (EApp (EApp (EVar "lookup") (ELit (LString "main"))) (EVar "row")))) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "published") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "Ok") (EVar "result"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "missing checked expression type")))))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" (PVar "qs") (PVar "es") (PVar "auths") (PVar "residual") PWild (PVar "ty")) (EFieldAccess (EVar "scheme") "psScheme") (ELet false (PVar "stored") (ERecordUpdate (EVar "scheme") ((fa "psScheme" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EVar "qs")) (EVar "es")) (EVar "auths")) (EVar "residual")) (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (EVar "ty"))))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "liveCells") (ELit (LString "it"))) (EVar "stored")))) (EApp (EVar "Err") (ELit (LString "add a type annotation before saving this expression"))) (EIf (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "stored") "psContext"))) (EApp (EVar "Err") (ELit (LString "add a concrete type for this expression's constraints"))) (EApp (EVar "Ok") (ETuple (EVar "stored") (EApp (EVar "CompletedMains") (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (ETuple (EVar "name") (EVar "stored"))) (EVar "values")))))))))))))
 (DData Public "EntryOutcome" () ((variant "EntryOutcome" (ConNamed (field "eoMainIsUnit" (TyCon "Bool")) (field "eoMainIsFloat" (TyCon "Bool")) (field "eoMainIsAsync" (TyCon "Bool")) (field "eoMainAsyncPayloadIsUnit" (TyCon "Bool")) (field "eoAutoPrint" (TyApp (TyCon "Option") (TyCon "EvId")))))) ())
 (DTypeSig true "noEntryOutcome" (TyCon "EntryOutcome"))
 (DFunDef false "noEntryOutcome" () (ERecordCreate "EntryOutcome" ((fa "eoMainIsUnit" (EVar "False")) (fa "eoMainIsFloat" (EVar "False")) (fa "eoMainIsAsync" (EVar "False")) (fa "eoMainAsyncPayloadIsUnit" (EVar "False")) (fa "eoAutoPrint" (EVar "None")))))

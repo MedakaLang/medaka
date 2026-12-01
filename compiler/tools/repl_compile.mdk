@@ -1,0 +1,62 @@
+import tools.vm_run.{VmCompileInput(..)}
+import frontend.resolve.{resolvedRuntime}
+import list.{lookup}
+import tools.repl_session.{
+  ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps
+}
+import types.capability_manifest.{
+  EntryKey(..), InvocationProtocol(..), ManifestSelector(..),
+  ManifestRequirement(..)
+}
+import types.program_facts.{factsOfElabSources}
+import types.publish.{CheckedProgram, PubScheme, TcReport}
+import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult}
+import types.typecheck.{
+  elaborateModulesChainReport, checkedFfiExternTypeNamesModules
+}
+
+-- Earlier units supply the names under which this input was checked. Only
+-- the current unit contributes code to the new VM object.
+public export data TypedInput = TypedInput {
+  code : VmCompileInput,
+  checked : CheckedProgram,
+  published : List (String, PubScheme),
+  served : Int,
+}
+
+export
+checkInput : DriveInputs -> ReplInput -> Result TcReport TypedInput
+checkInput settings input =
+  let owner = inputOwner input
+  let graph = inputProgram input
+  let key = EntryKey owner "main"
+  let configured = { settings |
+    diManifestRequests = [ExactEntry key HostInvocation],
+  }
+  let (elab, report, outputs) =
+    elaborateModulesChainReport configured False "repl" (inputSteps input) graph
+  match report.trChecked
+    None => Err report
+    Some proof =>
+      let current = optionOr [] (lookup owner (elab : ElabResult).erModules)
+      Ok TypedInput {
+        code = VmCompileInput {
+          inputOwner = owner,
+          inputRequirement = CheckedEntry key HostInvocation,
+          inputRuntime = resolvedRuntime graph,
+          inputCore = elab.erCore,
+          inputModules = inputCodeUnits input current,
+          inputFacts =
+            factsOfElabSources
+              checkedFfiExternTypeNamesModules
+              outputs
+              elab
+              proof.cpEvidence,
+        },
+        checked = proof,
+        published =
+          filter
+            ((name, _) => name /= "main")
+            (optionOr [] (lookup owner proof.cpSchemes)),
+        served = (outputs : DriveOutputs).doServedModules,
+      }

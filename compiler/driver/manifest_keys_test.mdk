@@ -1,0 +1,467 @@
+-- Sibling test for `compiler/driver/manifest_keys.mdk` ([P-TEST-SIBLING]):
+-- each key reader over the lines of a manifest text, and the two judges.
+
+import test.{Expectation(..), expectEach, expectEqual}
+import driver.manifest_keys.{
+  Declared(..),
+  KeyFault(..),
+  allowsInternalOf,
+  faultAt,
+  foreignLibrariesOf,
+  lintInternalOf,
+  packageKeyFaults,
+  packageNameOf,
+  rootKeyFaults,
+  siteRootOf,
+  targetOf,
+}
+import support.manifest.{readManifestText}
+import types.target_profile.{profileName, selectProfile}
+
+notABoolean : String -> String
+notABoolean key =
+  "`\{key}` is not a boolean; write `true` or `false`, such as `\{key} = true`"
+
+-- One row: what the boolean reader [reader] reads from [text].
+boolRow : (String -> Result KeyFault Bool) ->
+  String ->
+  String ->
+  Result KeyFault Bool ->
+  (String, Expectation)
+boolRow reader name text expected = (name, expectEqual expected (reader text))
+
+allowRow : String -> String -> Result KeyFault Bool -> (String, Expectation)
+allowRow name text expected =
+  boolRow (t => allowsInternalOf (readManifestText t)) name text expected
+
+lintRow : String -> String -> Result KeyFault Bool -> (String, Expectation)
+lintRow name text expected =
+  boolRow (t => lintInternalOf (readManifestText t)) name text expected
+
+-- `allow-internal` that is not a boolean, at line [n].
+allowFault : Int -> Result KeyFault Bool
+allowFault n = Err (faultAt n (notABoolean "allow-internal"))
+
+test "allow-internal is granted by the boolean true, declined by false, and any other value is a fault" = expectEach
+  [
+    allowRow "plain" "allow-internal = true" (Ok True),
+    allowRow "a comment after it" "allow-internal = true # c" (Ok True),
+    allowRow "a trailing form feed" "allow-internal = true\u{0c}" (Ok True),
+    allowRow "a trailing vertical tab" "allow-internal = true\u{0b}" (Ok True),
+    allowRow
+      "a spaced and commented header"
+      "[ package ] # c\nallow-internal = true"
+      (Ok True),
+    allowRow
+      "a byte order mark before the header"
+      "﻿[package]\nallow-internal = true"
+      (Ok True),
+    allowRow
+      "a byte order mark before the key"
+      "﻿allow-internal = true"
+      (Ok True),
+    allowRow "absent" "[package]\nname = \"x\"" (Ok False),
+    allowRow "a string" "allow-internal = \"true\"" (allowFault 1),
+    allowRow "an integer" "[package]\nallow-internal = 1" (allowFault 2),
+    allowRow "false" "allow-internal = false" (Ok False),
+    allowRow
+      "a line the reader refuses is the graph's fault, no value"
+      "allow-internal = True"
+      (Ok False),
+    allowRow "a quoted key is the key" "\"allow-internal\" = true" (Ok True),
+    allowRow
+      "a literal-quoted key is the key"
+      "'allow-internal' = true"
+      (Ok True),
+    allowRow
+      "the first occurrence decides: false first"
+      "allow-internal = false\nallow-internal = true"
+      (Ok False),
+    allowRow
+      "the first occurrence decides: a string first"
+      """
+      allow-internal = "yes"
+      [package]
+      allow-internal = true"""
+      (allowFault 1),
+    allowRow
+      "a dependency named allow-internal is no opt-in"
+      "[dependencies]\nallow-internal = \"../x\""
+      (Ok False),
+    allowRow
+      "a library named allow-internal is no opt-in and no fault"
+      "[foreign-libraries]\nallow-internal = \"x\""
+      (Ok False),
+    allowRow
+      "a key after a multi-line string is not read"
+      "[package]\ndescription = \"\"\"\nallow-internal = true\n\"\"\""
+      (Ok False),
+    allowRow
+      "the first occurrence decides: a refused line first"
+      "allow-internal = True\nallow-internal = true"
+      (Ok False),
+  ]
+
+test "lint internal is read in [lint] only, as a boolean" = expectEach [
+  lintRow "plain" "[lint]\ninternal = true" (Ok True),
+  lintRow
+    "a spaced and commented header"
+    "[ lint ] # c\ninternal = true"
+    (Ok True),
+  lintRow "a trailing form feed" "[lint]\ninternal = true\u{0c}" (Ok True),
+  lintRow
+    "a comment after a form feed"
+    "[lint]\ninternal = true\u{0c}# c"
+    (Ok True),
+  lintRow
+    "a form feed before the equals sign"
+    "[lint]\ninternal\u{0c}= true"
+    (Ok True),
+  lintRow
+    "a byte order mark before the header"
+    "﻿[lint]\ninternal = true"
+    (Ok True),
+  lintRow "a quoted key is the key" "[lint]\n\"internal\" = true" (Ok True),
+  lintRow
+    "a quoted header is the section"
+    "[\"lint\"]\ninternal = true"
+    (Ok True),
+  lintRow "another section" "[package]\ninternal = true" (Ok False),
+  lintRow
+    "another section's integer is not read"
+    "[package]\ninternal = 5"
+    (Ok False),
+  lintRow "no section" "internal = true" (Ok False),
+  lintRow
+    "a string"
+    "[lint]\ninternal = \"true\""
+    (Err (faultAt 2 (notABoolean "internal"))),
+  lintRow
+    "an integer"
+    "[package]\nname = \"x\"\n[lint]\ninternal = 5"
+    (Err (faultAt 4 (notABoolean "internal"))),
+  lintRow "a line the reader refuses" "[lint]\ninternal = yes" (Ok False),
+  lintRow
+    "the first occurrence decides"
+    """
+    [lint]
+    internal = false
+    internal = true"""
+    (Ok False),
+  lintRow
+    "a key after a multi-line string is not read"
+    "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
+    (Ok False),
+  lintRow
+    "the first occurrence decides: a refused quoted line first"
+    "[lint]\n\"internal\" = True\ninternal = true"
+    (Ok False),
+  lintRow
+    "the first occurrence decides: a refused line first"
+    """
+    [lint]
+    internal = True
+    internal = true"""
+    (Ok False),
+]
+
+siteRootIn : String -> Result KeyFault (Option String)
+siteRootIn text = siteRootOf (readManifestText text)
+
+-- `site-root` that is not a string, at line [n].
+notString : Int -> Result KeyFault (Option String)
+notString n =
+  Err
+    (faultAt
+      n
+      "`site-root` is not a string; write a directory, such as `site-root = \"..\"`")
+
+test "site-root takes a string, and the first occurrence decides" = expectEach [
+  (
+    "before any header",
+    expectEqual (Ok (Some "src")) (siteRootIn "site-root = \"src\""),
+  ),
+  (
+    "a trailing form feed",
+    expectEqual (Ok (Some "src")) (siteRootIn "site-root = \"src\"\u{0c}"),
+  ),
+  (
+    "a spaced header and a comment",
+    expectEqual
+      (Ok (Some "src"))
+      (siteRootIn "[ package ] # c\nsite-root = \"src\" # c"),
+  ),
+  (
+    "a byte order mark",
+    expectEqual (Ok (Some "src")) (siteRootIn "﻿[package]\nsite-root = \"src\""),
+  ),
+  (
+    "an escape is decoded",
+    expectEqual (Ok (Some "a\"b")) (siteRootIn "site-root = \"a\\\"b\""),
+  ),
+  ("absent", expectEqual (Ok None) (siteRootIn "[package]\nname = \"x\"")),
+  (
+    "an integer is a fault",
+    expectEqual (notString 1) (siteRootIn "site-root = 5"),
+  ),
+  (
+    "a boolean is a fault at its line",
+    expectEqual
+      (notString 3)
+      (siteRootIn "[package]\nname = \"x\"\nsite-root = true"),
+  ),
+  (
+    "an unquoted word is a line the reader refuses, no value",
+    expectEqual (Ok None) (siteRootIn "site-root = src"),
+  ),
+  (
+    "the first occurrence decides: a string first",
+    expectEqual (Ok (Some "a")) (siteRootIn "site-root = \"a\"\nsite-root = 5"),
+  ),
+  (
+    "the first occurrence decides: an integer first",
+    expectEqual (notString 1) (siteRootIn "site-root = 5\nsite-root = \"a\""),
+  ),
+  (
+    "a dependency named site-root is none",
+    expectEqual (Ok None) (siteRootIn "[dependencies]\nsite-root = \"../x\""),
+  ),
+  (
+    "a library named site-root is none",
+    expectEqual
+      (Ok None)
+      (siteRootIn "[foreign-libraries]\nsite-root = \"vendor\""),
+  ),
+  (
+    "a library named site-root holding an integer is none",
+    expectEqual (Ok None) (siteRootIn "[foreign-libraries]\nsite-root = 5"),
+  ),
+  (
+    "an integer under [package] is a fault",
+    expectEqual (notString 2) (siteRootIn "[package]\nsite-root = 5"),
+  ),
+  (
+    "an escaped NUL is a fault",
+    expectEqual
+      (Err
+        (faultAt
+          1
+          "`site-root` holds a control character (U+0000), which a path cannot hold; write the path without the escape"))
+      (siteRootIn "site-root = \"..\\u0000/x\""),
+  ),
+  (
+    "an escaped newline is a fault",
+    expectEqual
+      (Err
+        (faultAt
+          1
+          "`site-root` holds a control character (U+000A), which a path cannot hold; write the path without the escape"))
+      (siteRootIn "site-root = \"..\\n./medaka.toml:1: fake\""),
+  ),
+]
+
+packageNameIn : String -> Result KeyFault (Option String)
+packageNameIn text = packageNameOf (readManifestText text)
+
+notAName : Int -> Result KeyFault (Option String)
+notAName n =
+  Err
+    (faultAt
+      n
+      "`name` is not a string; write the package's name, such as `name = \"app\"`")
+
+test "the package name is the first name of [package], a string" = expectEach [
+  (
+    "a string",
+    expectEqual (Ok (Some "app")) (packageNameIn "[package]\nname = \"app\""),
+  ),
+  (
+    "absent",
+    expectEqual (Ok None) (packageNameIn "[package]\nversion = \"1\""),
+  ),
+  (
+    "another section's name is not read",
+    expectEqual (Ok None) (packageNameIn "[lint]\nname = 5"),
+  ),
+  (
+    "an integer is a fault",
+    expectEqual (notAName 2) (packageNameIn "[package]\nname = 5"),
+  ),
+  (
+    "the first occurrence decides: an integer first",
+    expectEqual
+      (notAName 2)
+      (packageNameIn "[package]\nname = 5\nname = \"app\""),
+  ),
+  (
+    "the first occurrence decides: a refused line first",
+    expectEqual
+      (Ok None)
+      (packageNameIn "[package]\nname = app\nname = \"app\""),
+  ),
+]
+
+-- The profile `[target]` of [text] selects, by name.
+targetIn : String -> Result KeyFault (Option String)
+targetIn text = map (map profileName) (targetOf (readManifestText text))
+
+test "[target] names a profile the table knows" = expectEach [
+  ("absent", expectEqual (Ok None) (targetIn "[package]\nname = \"x\"")),
+  (
+    "a known profile",
+    expectEqual
+      (Ok (Some "wasmgc/node"))
+      (targetIn "[target]\nprofile = \"wasmgc/node\""),
+  ),
+  (
+    "a profile that is not a string",
+    expectEqual
+      (Err
+        (faultAt
+          3
+          "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"))
+      (targetIn "[package]\n[target]\nprofile = 5"),
+  ),
+  (
+    "a control character",
+    expectEqual
+      (Err
+        (faultAt
+          2
+          "`profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape"))
+      (targetIn "[target]\nprofile = \"a\\nb\""),
+  ),
+  (
+    "an unknown profile is a fault at its line",
+    expectEqual
+      (mapErr
+        (faultAt 2)
+        (map (map profileName) (selectProfile None (Some "nope"))))
+      (targetIn "[target]\nprofile = \"nope\""),
+  ),
+]
+
+librariesIn : String -> Result KeyFault (List Declared)
+librariesIn text = foreignLibrariesOf (readManifestText text)
+
+test "the [foreign-libraries] lines are read, or the first that cannot be is a fault at its line" = expectEach
+  [
+    (
+      "two strings",
+      expectEqual
+        (Ok [
+          Declared { dcName = "m", dcValue = "", dcLine = 2 },
+          Declared { dcName = "v", dcValue = "lib", dcLine = 3 },
+        ])
+        (librariesIn "[foreign-libraries]\nm = \"\"\nv = \"lib\""),
+    ),
+    ("absent", expectEqual (Ok []) (librariesIn "[package]\nname = \"x\"")),
+    (
+      "an integer is a fault",
+      expectEqual
+        (Err
+          (faultAt
+            3
+            "`v` is not a string; write a search directory, such as `v = \"vendor/lib\"`, or `\"\"` for none"))
+        (librariesIn "[foreign-libraries]\nm = \"\"\nv = 5\nw = true"),
+    ),
+    (
+      "a control character in a value",
+      expectEqual
+        (Err
+          (faultAt
+            2
+            "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape"))
+        (librariesIn "[foreign-libraries]\nm = \"v\\u0000\""),
+    ),
+  ]
+
+-- The lines of [faults].
+linesOf : List KeyFault -> List (Option Int)
+linesOf faults = map (f => f.kfLine) faults
+
+test "the judges report every faulty key in line order, the root's keys in the root only" = expectEach
+  [
+    (
+      "the entry project's manifest: every key it reads",
+      expectEqual
+        [Some 2, Some 3, Some 5, Some 6, Some 8, Some 10]
+        (linesOf
+          (rootKeyFaults
+            (readManifestText
+              """
+              [package]
+              name = 5
+              site-root = 5
+              [foreign-libraries]
+              a = 5
+              b = 5
+              [target]
+              profile = 5
+              [lint]
+              internal = 5"""))),
+    ),
+    (
+      "a dependency's manifest: its name and its libraries only",
+      expectEqual
+        [Some 2, Some 5, Some 6]
+        (linesOf
+          (packageKeyFaults
+            (readManifestText
+              """
+              [package]
+              name = 5
+              site-root = 5
+              [foreign-libraries]
+              a = 5
+              b = 5
+              [lint]
+              internal = 5"""))),
+    ),
+    (
+      "a library named site-root is judged as a library only: one fault",
+      expectEqual
+        [
+          faultAt
+            2
+            "`site-root` is not a string; write a search directory, such as `site-root = \"vendor/lib\"`, or `\"\"` for none",
+        ]
+        (rootKeyFaults (readManifestText "[foreign-libraries]\nsite-root = 5")),
+    ),
+    (
+      "a library named allow-internal is a valid library line",
+      expectEqual
+        []
+        (rootKeyFaults
+          (readManifestText "[foreign-libraries]\nallow-internal = \"x\"")),
+    ),
+    (
+      "allow-internal is the entry project's",
+      expectEqual
+        ([Some 1], [])
+        (
+          linesOf
+            (rootKeyFaults (readManifestText "allow-internal = \"true\"")),
+          linesOf
+            (packageKeyFaults (readManifestText "allow-internal = \"true\"")),
+        ),
+    ),
+    (
+      "a manifest that states every key well has no fault",
+      expectEqual
+        []
+        (rootKeyFaults
+          (readManifestText
+            """
+            [package]
+            name = "app"
+            site-root = ".."
+            allow-internal = true
+            [foreign-libraries]
+            m = ""
+            [target]
+            profile = "wasmgc/node"
+            [lint]
+            internal = false""")),
+    ),
+  ]

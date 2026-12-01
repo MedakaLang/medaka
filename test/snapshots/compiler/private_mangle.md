@@ -1711,19 +1711,19 @@ renameScoped rm bound (ESetLit n es) =
 renameScoped rm bound (EAsPat x sub) =
   EAsPat (renameLocalName rm x) (renameScoped rm bound sub)
 renameScoped rm bound (EOrPat es) = EOrPat (map (renameScoped rm bound) es)
--- ── ELABORATED-TREE ARMS (#2809) ──────────────────────────────────────────────
+-- ── ELABORATED-TREE ARMS ──────────────────────────────────────────────
 -- These two nodes exist only in a tree `elaborateModules` has already produced, so they
 -- were unreachable while the mangler ran FIRST -- and each carries a TOP-LEVEL FUNCTION
 -- name the rename map must move.
---   * `EDictAt f ev` names the constrained function whose dict the caller supplies;
+--   * `EDictAt f r ev` names the constrained function whose dict the caller supplies;
 --     leaving it bare emits a `CDict` head no `DFunDef` defines (measured: `E-PANIC:
 --     CDict head 'debugListItems' is not a known top-level function`).
---   * `EMethodAt m ev`'s FIRST field is an interface METHOD name, which this pass
+--   * `EMethodAt m r ev`'s FIRST field is an interface METHOD name, which this pass
 --     never renames.
-renameScoped rm bound (EDictAt n ev)
-  | omHasKey n bound = EDictAt (renameLocalName rm n) ev
-  | otherwise = EDictAt (renameDefName rm n) ev
-renameScoped _ _ (EMethodAt m ev) = EMethodAt m ev
+renameScoped rm bound (EDictAt n r ev)
+  | omHasKey n bound = EDictAt (renameLocalName rm n) r ev
+  | otherwise = EDictAt (renameDefName rm n) r ev
+renameScoped _ _ (EMethodAt m r ev) = EMethodAt m r ev
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => e` catch-all: this pass now consumes elaborated trees, so a new `Expr`
 -- constructor carrying a name would be a SILENT leaf ([T-GLOBAL-TABLE]).  Listed, it is a
@@ -2243,8 +2243,8 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound"))) (EVar "es"))))
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EAsPat" (PVar "x") (PVar "sub"))) (EApp (EApp (EVar "EAsPat") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "x"))) (EApp (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound")) (EVar "sub"))))
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EOrPat" (PVar "es"))) (EApp (EVar "EOrPat") (EApp (EApp (EVar "map") (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound"))) (EVar "es"))))
-(DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "n"))) (EVar "ev")) (EIf (EVar "otherwise") (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "ev")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "renameScoped" (PWild PWild (PCon "EMethodAt" (PVar "m") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "m")) (EVar "ev")))
+(DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "bound")) (EApp (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "n"))) (EVar "r")) (EVar "ev")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "r")) (EVar "ev")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "renameScoped" (PWild PWild (PCon "EMethodAt" (PVar "m") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "m")) (EVar "r")) (EVar "ev")))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "ELit" PWild))) (EVar "e"))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "ENumLit" PWild PWild PWild))) (EVar "e"))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "e"))
@@ -2654,8 +2654,8 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound"))) (EVar "es"))))
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EAsPat" (PVar "x") (PVar "sub"))) (EApp (EApp (EVar "EAsPat") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "x"))) (EApp (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound")) (EMethodRef "sub"))))
 (DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EOrPat" (PVar "es"))) (EApp (EVar "EOrPat") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EVar "bound"))) (EVar "es"))))
-(DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "n"))) (EVar "ev")) (EIf (EVar "otherwise") (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "ev")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "renameScoped" (PWild PWild (PCon "EMethodAt" (PVar "m") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "m")) (EVar "ev")))
+(DFunDef false "renameScoped" ((PVar "rm") (PVar "bound") (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "bound")) (EApp (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameLocalName") (EVar "rm")) (EVar "n"))) (EVar "r")) (EVar "ev")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "EDictAt") (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "r")) (EVar "ev")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "renameScoped" (PWild PWild (PCon "EMethodAt" (PVar "m") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "m")) (EVar "r")) (EVar "ev")))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "ELit" PWild))) (EVar "e"))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "ENumLit" PWild PWild PWild))) (EVar "e"))
 (DFunDef false "renameScoped" (PWild PWild (PAs "e" (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "e"))

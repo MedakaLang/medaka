@@ -2,12 +2,15 @@
 -- and effect-label name one module writes, bare or alias-qualified, by scope
 -- alone.  A bare value or method is answered by the module's own top level, its
 -- explicit imports, its wildcard imports and the prelude, innermost first
--- (docs/spec/SHADOW-SEMANTICS.md, clauses L2 to L4); an alias-qualified spelling
+-- (docs/spec/SHADOW-SEMANTICS.md, clauses L2 to L4); the prelude rung answers
+-- core's exports and then the runtime catalog's externs, as values of the module
+-- `runtime`; an alias-qualified spelling
 -- `A.n` by the export surfaces of every import aliased `A` (L10).  Constructors,
 -- types, interfaces and effect labels have their own ladder (the same document's
 -- scope note): the module's own declaration answers over every import, an
 -- explicit import over a wildcard one, and the prelude is a rung of the
--- constructor namespace only, below every import; every import
+-- constructor namespace only, below every import (core's constructors, `True` and
+-- `False` of the builtin origin, and the catalog's `Ref`); every import
 -- of a module, a bare `import m` included, installs its effect labels, at the
 -- explicit rung only when it names the label; and every unaliased import binds
 -- a constructor at one rung.  `importRung` states the rung each import form
@@ -34,6 +37,7 @@ import frontend.ast.{
   TyConOrigin(..),
   UsePath(..),
   identModule,
+  identOriginBuiltin,
   mkIdent,
   useMemberLoc,
   useMemberLocal,
@@ -137,9 +141,11 @@ public export data NameCollision = NameCollision {
 }
 
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
--- for this scope and `scPreludeCtors` the prelude's constructors.  `scImporters`
--- holds, for a name an import answers, the importing module of each declaration
--- that rung binds it to, in import order.
+-- for this scope and `scPreludeCtors` the prelude's constructors; `scExterns`
+-- holds the names of the runtime catalog, which the prelude rung answers as
+-- values of the module `runtime`.  `scImporters` holds, for a name an import
+-- answers, the importing module of each declaration that rung binds it to, in
+-- import order.
 -- `scAliases` holds, for each module alias, the surface of every import under
 -- it, in import order; a dotted spelling is answered from it when asked, so a
 -- scope whose consumer asks for none pays only for the table.  `scSpaces` holds,
@@ -152,6 +158,7 @@ export data NameScope = NameScope {
   scCollisions : List NameCollision,
   scPrelude : OrdMap NameBinding,
   scPreludeCtors : OrdMap NameBinding,
+  scExterns : OrdMap Unit,
   scAliases : OrdMap (List AliasSurface),
   scSpaces : Ref (Option (List (Ns, OrdMap SpaceRow))),
   scSpacesOf : Unit -> List (Ns, OrdMap SpaceRow),
@@ -183,17 +190,23 @@ data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 
 -- The part of a scope that depends on the prelude's surface alone: its
 -- bare-name bindings, values and constructors apart.  A caller scoping several
--- modules against one prelude builds it once.
+-- modules against one prelude builds it once.  The prelude rung answers core's
+-- exports, the runtime catalog's externs (values of module `runtime`, held as the
+-- set of their names) and the language's own constructors (builtin).
 export data PreludeNames = PreludeNames {
   pnBindings : OrdMap NameBinding,
   pnCtors : OrdMap NameBinding,
+  pnExterns : OrdMap Unit,
 }
 
+-- [externs] are the names the runtime catalog declares and [builtinCtors] the
+-- constructors the language provides.  A name core declares answers as core's.
 export
-preludeNamesOf : ModuleExports -> PreludeNames
-preludeNamesOf prelude = PreludeNames {
+preludeNamesOf : OrdMap Unit -> List String -> ModuleExports -> PreludeNames
+preludeNamesOf externs builtinCtors prelude = PreludeNames {
   pnBindings = preludeBindings prelude,
-  pnCtors = preludeCtorBindings prelude,
+  pnCtors = preludeCtorBindings builtinCtors prelude,
+  pnExterns = externs,
 }
 
 -- The scope of the module keyed [key] from its declarations, its import
@@ -206,7 +219,7 @@ nameScopeOf : String ->
   ModuleExports ->
   NameScope
 nameScopeOf key prog surfaces prelude =
-  nameScopeWith key (preludeNamesOf prelude) prog surfaces
+  nameScopeWith key (preludeNamesOf omEmpty [] prelude) prog surfaces
 
 -- `nameScopeOf` against prelude tables built by `preludeNamesOf`.
 export
@@ -239,6 +252,7 @@ nameScopeWith key prelude prog surfaces =
         ++ spaceClashes prog surfaces,
     scPrelude = prelude.pnBindings,
     scPreludeCtors = prelude.pnCtors,
+    scExterns = prelude.pnExterns,
     scAliases = fold insertAlias omEmpty surfaces,
     scSpaces = Ref None,
     scSpacesOf = _ => spaceTables key prog surfaces,
@@ -255,7 +269,22 @@ export
 bareBinding : NameScope -> String -> Option NameBinding
 bareBinding scope n = match omLookup n scope.scBound
   Some b => Some b
-  None => omLookup n scope.scPrelude
+  None => preludeBinding scope n
+
+-- The binding of [n] at the prelude rung: core's declaration, else the runtime
+-- catalog's extern.
+preludeBinding : NameScope -> String -> Option NameBinding
+preludeBinding scope n =
+  orElseWith (omLookup n scope.scPrelude) (_ => catalogBinding scope n)
+
+-- The binding of [n] as a name of the runtime catalog, at the prelude rung, when
+-- the catalog declares it.
+catalogBinding : NameScope -> String -> Option NameBinding
+catalogBinding scope n =
+  if omHasKey n scope.scExterns then
+    map (i => Bound RungPrelude i) (mkIdent NsValue (OriginModule "runtime") n)
+  else
+    None
 
 -- The binding of the alias-qualified spelling [q], written `A.n` as the
 -- occurrence holds it: every distinct declaration the surfaces of the imports
@@ -286,9 +315,21 @@ namespaceBinding scope NsValue spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsMethod spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsCtor spelling = match spaceRow scope NsCtor spelling
   Some row => Some (rungBinding row.srRung row.srBrought)
-  None => omLookup spelling scope.scPreludeCtors
+  None => orElseWith (omLookup spelling scope.scPreludeCtors) (_ =>
+    if initialNs spelling == NsCtor then
+      valueReadAsCtor (occurrenceBinding scope spelling)
+    else
+      None)
 namespaceBinding scope ns spelling =
   map (row => rungBinding row.srRung row.srBrought) (spaceRow scope ns spelling)
+
+-- The value a constructor-reading spelling names when no constructor space
+-- answers it: a capitalised extern is a value (`extern Ref`), declared by the
+-- module, imported, a catalog name, or reached through an alias (`R.Ref`).  Only
+-- a value identity answers; a constructor identity has its own row.
+valueReadAsCtor : Option NameBinding -> Option NameBinding
+valueReadAsCtor (Some (b@(Bound _ (Ident NsValue _ _)))) = Some b
+valueReadAsCtor _ = None
 
 -- The namespace an expression occurrence's [spelling] names: a constructor
 -- when the name after its last `.` begins with an upper-case letter (`Some`,
@@ -910,14 +951,22 @@ qualifiedBrought scope q = match splitOnChar '.' q
 
 -- ── rung 5: the prelude ────────────────────────────────────────────────────
 
--- Each prelude constructor, at the prelude rung, by its first origin.  A
--- program constructor cannot reuse a prelude constructor's spelling, so in an
--- accepted program this rung never meets an own or imported constructor.
-preludeCtorBindings : ModuleExports -> OrdMap NameBinding
-preludeCtorBindings prelude =
-  firstOriginBindings
-    (n definer => mkIdent NsCtor (OriginModule definer) n)
-    prelude.expCtorOrigins
+-- Each prelude constructor, at the prelude rung, by its first origin, and each
+-- of [builtinCtors] as a constructor of the builtin origin.  A program
+-- constructor cannot reuse a prelude constructor's spelling, so in an accepted
+-- program this rung never meets an own or imported constructor.
+preludeCtorBindings : List String -> ModuleExports -> OrdMap NameBinding
+preludeCtorBindings builtinCtors prelude =
+  fold
+    (m n =>
+      if omHasKey n m then
+        m
+      else
+        omInsert n (Bound RungPrelude (Ident NsCtor identOriginBuiltin n)) m)
+    (firstOriginBindings
+      (n definer => mkIdent NsCtor (OriginModule definer) n)
+      prelude.expCtorOrigins)
+    builtinCtors
 
 -- The first origin of a prelude name answers; import ambiguity is handled by
 -- the separate explicit and wildcard rungs.

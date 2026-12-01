@@ -337,6 +337,7 @@ resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgramG2 : List String -> List Decl -> List Decl -> List Decl -> List ResError
 resolveToLines : List Decl -> List Decl -> List Decl -> String
 resolvedCore : ResolvedProgram -> List Decl
+resolvedCoreScope : ResolvedProgram -> NameScope
 resolvedDecls : ResolvedModule -> List Decl
 resolvedErrors : ResolvedProgram -> List ResError
 resolvedErrorsByFile : List (String, String) -> ResolvedProgram -> List (String, List ResError)
@@ -392,7 +393,7 @@ stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
 stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLookup : String -> StampEnv -> Option NameRef
-stampOneModule : List (String, String) -> Map String (List (String, String)) -> String -> (String -> Option NameRef) -> List Decl -> List Decl
+stampOneModule : Map String TyConOrigin -> Map String (List (String, String)) -> String -> (String -> Option NameRef) -> List Decl -> List Decl
 stampSection : StampEnv -> Section -> Section
 stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
@@ -428,7 +429,7 @@ topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
 tupleCtorTyNames : List String
-tyOriginScope : List (String, String) -> Map String (List (String, String)) -> String -> List Decl -> Map String TyConOrigin
+tyOriginScope : Map String TyConOrigin -> Map String (List (String, String)) -> String -> List Decl -> Map String TyConOrigin
 typeDeclaredIn : String -> String -> (String, String)
 typeOriginExports : Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError

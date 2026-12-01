@@ -22,6 +22,7 @@ entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : List String -> String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
+entryTrusted : String -> String -> <IO> Bool
 entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 faultManifest : List PackageError -> Option String
@@ -35,7 +36,6 @@ finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List Module
 finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
 firstNamePerRoot : List (String, String) -> List (String, String)
 firstNaming : String -> List String -> <IO> String
-firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
 formFaultText : DepLine -> FormFault -> String
 holdsOtherFile : String -> String -> String -> <IO> Bool
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
@@ -49,10 +49,10 @@ importingPackageDir : PackageGraph -> String -> String -> <IO> String
 inFetchedCache : Option String -> String -> Bool
 inImporter : String -> String
 innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
-isTrueKey : Option TomlValue -> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
 keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
@@ -115,6 +115,7 @@ overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
+packageErrorBody : PackageNotes -> PackageError -> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
 packageGraphOfTyped : List String -> String -> <IO> Result LoadError (String, PackageGraph)
@@ -147,9 +148,6 @@ rewrittenPath : ImportEdge -> UsePath -> UsePath
 rootHome : String -> (ModuleHome, String)
 rootPackageOf : PackageNotes -> String -> String
 rootSpelling : String -> String -> <IO> List (List String)
-scanAllowInternal : List ManifestLine -> Bool
-scanLintInternal : List ManifestLine -> Bool
-scanSiteRoot : List ManifestLine -> Result String (Option String)
 segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
 settleLoad : List (String, String, List Decl) -> List String

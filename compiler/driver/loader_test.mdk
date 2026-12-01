@@ -27,21 +27,24 @@ import driver.loader.{
   keyAccepted,
   noImportNotes,
   otherRemedy,
-  scanAllowInternal,
-  scanLintInternal,
-  scanSiteRoot,
   mintScopeOf,
   mintImported,
   readDeps,
 }
+import driver.loader.{PackageNotes(..), packageErrorText}
 import driver.package_graph.{
+  DepLine(..),
+  DepSource(..),
+  FormFault(..),
+  PackageError(..),
+  Unread(..),
   ImportTarget(..),
   contextOf,
   packageGraphOf,
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
-import support.manifest.{readManifestText}
+import support.manifest.{Opener(..)}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.content_digest.{sha256Hex}
 import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
@@ -204,190 +207,6 @@ test "a root named twice, relatively and absolutely, keeps the written spelling 
     (map
       (mods => sort (map ((_, path, _) => path) mods))
       (mapErr loadErrorMessage loaded))
-
--- ── the key readers over a manifest's lines ────────────────────────────────
-
--- `allow-internal` over the lines of a manifest text.
-allowsInternal : String -> Bool
-allowsInternal text = scanAllowInternal (readManifestText text)
-
--- `site-root`, as a value or the reason it cannot be read.
-siteRootOf : String -> Result String (Option String)
-siteRootOf text = scanSiteRoot (readManifestText text)
-
-lintInternal : String -> Bool
-lintInternal text = scanLintInternal (readManifestText text)
-
--- One row: whether [reader] says yes of [text].
-boolRow : (String -> Bool) -> String -> String -> Bool -> (String, Expectation)
-boolRow reader name text expected = (name, expectEqual expected (reader text))
-
--- One row: whether [text] grants `allow-internal`.
-allowRow : String -> String -> Bool -> (String, Expectation)
-allowRow name text granted = boolRow allowsInternal name text granted
-
--- One row: whether [text] switches on lint's internal scope.
-lintRow : String -> String -> Bool -> (String, Expectation)
-lintRow name text on = boolRow lintInternal name text on
-
-notString : Result String (Option String)
-notString =
-  Err
-    "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
-
-test "allow-internal is granted by the boolean true and by nothing else" = expectEach
-  [
-    allowRow "plain" "allow-internal = true" True,
-    allowRow "a comment after it" "allow-internal = true # c" True,
-    allowRow "a trailing form feed" "allow-internal = true\u{0c}" True,
-    allowRow "a trailing vertical tab" "allow-internal = true\u{0b}" True,
-    allowRow
-      "a spaced and commented header"
-      "[ package ] # c\nallow-internal = true"
-      True,
-    allowRow
-      "a byte order mark before the header"
-      "﻿[package]\nallow-internal = true"
-      True,
-    allowRow "a byte order mark before the key" "﻿allow-internal = true" True,
-    allowRow "a string" "allow-internal = \"true\"" False,
-    allowRow "an integer" "allow-internal = 1" False,
-    allowRow "false" "allow-internal = false" False,
-    allowRow "a line the reader refuses" "allow-internal = True" False,
-    allowRow "a quoted key is the key" "\"allow-internal\" = true" True,
-    allowRow "a literal-quoted key is the key" "'allow-internal' = true" True,
-    allowRow
-      "the first occurrence decides: false first"
-      "allow-internal = false\nallow-internal = true"
-      False,
-    allowRow
-      "the first occurrence decides: a string first"
-      """
-      allow-internal = "yes"
-      [package]
-      allow-internal = true"""
-      False,
-    allowRow
-      "a dependency named allow-internal is no opt-in"
-      "[dependencies]\nallow-internal = \"../x\""
-      False,
-    allowRow
-      "a key after a multi-line string is not read"
-      "[package]\ndescription = \"\"\"\nallow-internal = true\n\"\"\""
-      False,
-    allowRow
-      "the first occurrence decides: a refused line first"
-      "allow-internal = True\nallow-internal = true"
-      False,
-  ]
-
-test "site-root takes a string, and the first occurrence decides" = expectEach [
-  (
-    "before any header",
-    expectEqual (Ok (Some "src")) (siteRootOf "site-root = \"src\""),
-  ),
-  (
-    "a trailing form feed",
-    expectEqual (Ok (Some "src")) (siteRootOf "site-root = \"src\"\u{0c}"),
-  ),
-  (
-    "a spaced header and a comment",
-    expectEqual
-      (Ok (Some "src"))
-      (siteRootOf "[ package ] # c\nsite-root = \"src\" # c"),
-  ),
-  (
-    "a byte order mark",
-    expectEqual (Ok (Some "src")) (siteRootOf "﻿[package]\nsite-root = \"src\""),
-  ),
-  (
-    "an escape is decoded",
-    expectEqual (Ok (Some "a\"b")) (siteRootOf "site-root = \"a\\\"b\""),
-  ),
-  ("none", expectEqual (Ok None) (siteRootOf "[package]\nname = \"x\"")),
-  ("an integer is loud", expectEqual notString (siteRootOf "site-root = 5")),
-  ("a boolean is loud", expectEqual notString (siteRootOf "site-root = true")),
-  (
-    "an unquoted word is a line the reader refuses, no value",
-    expectEqual (Ok None) (siteRootOf "site-root = src"),
-  ),
-  (
-    "the first occurrence decides: a string first",
-    expectEqual (Ok (Some "a")) (siteRootOf "site-root = \"a\"\nsite-root = 5"),
-  ),
-  (
-    "the first occurrence decides: an integer first",
-    expectEqual notString (siteRootOf "site-root = 5\nsite-root = \"a\""),
-  ),
-  (
-    "a dependency named site-root is none",
-    expectEqual (Ok None) (siteRootOf "[dependencies]\nsite-root = \"../x\""),
-  ),
-  (
-    "an escaped NUL is loud",
-    expectEqual
-      (Err
-        "`site-root` holds a control character (U+0000), which a path cannot hold; write the path without the escape")
-      (siteRootOf "site-root = \"..\\u0000/x\""),
-  ),
-  (
-    "an escaped newline is loud",
-    expectEqual
-      (Err
-        "`site-root` holds a control character (U+000A), which a path cannot hold; write the path without the escape")
-      (siteRootOf "site-root = \"..\\n./medaka.toml:1: fake\""),
-  ),
-]
-
-test "lint internal is read in [lint] only, from the boolean true" = expectEach
-  [
-    lintRow "plain" "[lint]\ninternal = true" True,
-    lintRow
-      "a spaced and commented header"
-      "[ lint ] # c\ninternal = true"
-      True,
-    lintRow "a trailing form feed" "[lint]\ninternal = true\u{0c}" True,
-    lintRow
-      "a comment after a form feed"
-      "[lint]\ninternal = true\u{0c}# c"
-      True,
-    lintRow
-      "a form feed before the equals sign"
-      "[lint]\ninternal\u{0c}= true"
-      True,
-    lintRow
-      "a byte order mark before the header"
-      "﻿[lint]\ninternal = true"
-      True,
-    lintRow "a quoted key is the key" "[lint]\n\"internal\" = true" True,
-    lintRow "a quoted header is the section" "[\"lint\"]\ninternal = true" True,
-    lintRow "another section" "[package]\ninternal = true" False,
-    lintRow "no section" "internal = true" False,
-    lintRow "a string" "[lint]\ninternal = \"true\"" False,
-    lintRow "a line the reader refuses" "[lint]\ninternal = yes" False,
-    lintRow
-      "the first occurrence decides"
-      """
-      [lint]
-      internal = false
-      internal = true"""
-      False,
-    lintRow
-      "a key after a multi-line string is not read"
-      "[lint]\nnotes = \"\"\"\ninternal = true\n\"\"\""
-      False,
-    lintRow
-      "the first occurrence decides: a refused quoted line first"
-      "[lint]\n\"internal\" = True\ninternal = true"
-      False,
-    lintRow
-      "the first occurrence decides: a refused line first"
-      """
-      [lint]
-      internal = True
-      internal = true"""
-      False,
-  ]
 
 -- The module-id mint over generated file trees and dependency manifests.
 -- Each generated file sits in one of the search roots (`proj`, whose `src`
@@ -1127,3 +946,97 @@ test "a nested package named like a key the importer declares is offered a key o
         expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
       ),
     ]))
+
+-- The text of a refused line of /m/medaka.toml at line 4.
+unreadText : String -> String -> String
+unreadText text why =
+  packageErrorText
+    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    (UnreadLine Unread {
+      urManifest = "/m/medaka.toml",
+      urLine = 4,
+      urText = text,
+      urReason = why,
+      urOpens = None,
+    })
+
+test "a refused line prints a control byte of its text and reason escaped, and any other line as it is" = expectEach
+  [
+    (
+      "an ESC in the key, in the line and in the reason",
+      expectEqual
+        "/m/medaka.toml:4: the line `k\\u001bx = bad` is not read (key 'k\\u001bx' is not a bare key). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+        (unreadText "k\u{1b}x = bad" "key 'k\u{1b}x' is not a bare key"),
+    ),
+    (
+      "a quote and a backslash are not escaped",
+      expectEqual
+        "/m/medaka.toml:4: the line `k = \"a\\b\" x` is not read (trailing content after value for key 'k': x). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+        (unreadText
+          "  k = \"a\\b\" x  "
+          "trailing content after value for key 'k': x"),
+    ),
+  ]
+
+-- The text of a fault of /m/medaka.toml, with no package named.
+faultText : PackageError -> String
+faultText err =
+  packageErrorText
+    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    err
+
+-- The line of dependency [name] at /m/medaka.toml:4 that [form] refuses.
+badLine : String -> FormFault -> PackageError
+badLine name form =
+  BadForm
+    DepLine {
+      dlManifest = "/m/medaka.toml",
+      dlLine = 4,
+      dlName = name,
+      dlPath = "../nope",
+      dlSource = BadSource form,
+      dlRoot = "/m/../nope",
+    }
+    form
+
+test "a fault prints no control byte: the key a multi-line opener opens and a dependency name are escaped" = expectEach
+  [
+    (
+      "the key of a multi-line string",
+      expectEqual
+        "/m/medaka.toml:4: `k\\nmedaka check: ok, 0 errors\\r` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read."
+        (faultText
+          (UnreadLine Unread {
+            urManifest = "/m/medaka.toml",
+            urLine = 4,
+            urText = "x",
+            urReason = "r",
+            urOpens = Some (OpensString "k\nmedaka check: ok, 0 errors\r"),
+          })),
+    ),
+    (
+      "the key of a multi-line array",
+      expectEqual
+        "/m/medaka.toml:4: `k\\u001bx` opens a multi-line array, which medaka.toml does not read; write it on one line. The lines after it are not read."
+        (faultText
+          (UnreadLine Unread {
+            urManifest = "/m/medaka.toml",
+            urLine = 4,
+            urText = "x",
+            urReason = "r",
+            urOpens = Some (OpensArray "k\u{1b}x"),
+          })),
+    ),
+    (
+      "a dependency name that is not one segment",
+      expectEqual
+        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+        (faultText (badLine "d\nFAKE" NotAName)),
+    ),
+    (
+      "a name without a control byte prints as it is",
+      expectEqual
+        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+        (faultText (badLine "d.e" DottedName)),
+    ),
+  ]

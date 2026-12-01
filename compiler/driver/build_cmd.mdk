@@ -39,10 +39,8 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  findProjectRoot,
   findProjectRootOrSelf,
   loadErrorMessage,
-  manifestSiteRoot,
   packageFaultsOf,
   packageGraphOfTyped,
   readDeps,
@@ -51,7 +49,8 @@ import driver.loader.{
 }
 import driver.package_graph.{PackageGraph, entryDirOf, graphPackages}
 import driver.link_libraries.{
-  ForeignLib(..), LinkPlan(..), Remedy(..), emptyLinkPlan, linkPlanOf
+  ForeignLib(..), LinkPlan(..), OtherLine(..), Remedy(..), emptyLinkPlan,
+  linkPlanOf
 }
 import support.manifest.{keyValueLine}
 import support.path.{
@@ -1265,13 +1264,12 @@ data EntryPlace = EntryPlace {
 }
 
 -- What `build` judges before any target-specific step, on either target: the
--- graph of the packages and the project's `site-root`, for a `build` whose
--- emitter child runs the front gate ([frontGate] `Some`).  A fault of the
--- packages is the status `check` prints for it, `site-root`'s is the reader's
--- own sentence; each ends the build alone.  The `--json` route leaves both to
--- the child, whose envelope carries the packages' fault (`R-PACKAGE-MANIFEST`):
--- printing it here would turn it into `R-BUILD-FAILED`.  `Ok None` = no graph
--- to plan from.
+-- graph of the packages, with every key of their manifests (`site-root` and
+-- `[foreign-libraries]` among them), for a `build` whose emitter child runs the
+-- front gate ([frontGate] `Some`).  A fault is the status `check` prints for
+-- it, and ends the build.  The `--json` route leaves it to the child, whose
+-- envelope carries it (`R-PACKAGE-MANIFEST`): printing it here would turn it
+-- into `R-BUILD-FAILED`.  `Ok None` = no graph to plan from.
 judgedFirst : Option GateAsk ->
   EntryPlace ->
   <IO> Result String (Option PackageGraph)
@@ -1281,25 +1279,12 @@ judgedFirst (Some ask) place =
   match packageGraphOfTyped roots place.epInput
     Err fault =>
       if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
-    Ok (_, g) =>
-      if ask.askDiagJson then
-        Ok (Some g)
-      else match siteRootFault place.epHome
-        Some why => Err "error: \{why}"
-        None => Ok (Some g)
-
--- The reason the entry's project cannot name its `site-root`, the read the
--- emitter children make (`entries/entry_support.mdk`) before they stamp trap sites.
-siteRootFault : String -> <IO> Option String
-siteRootFault inputHome = do
-  projectRoot <- findProjectRoot inputHome
-  match manifestSiteRoot projectRoot
-    Err why => Some why
-    Ok _ => None
+    Ok (_, g) => Ok (Some g)
 
 -- The directory of the build's root package, which the provenance stamp reads,
--- and the plan of the link.  A value that cannot name a directory, or a library
--- the linker does not find, is its own error.
+-- and the plan of the link.  A library the linker does not find is its own
+-- error; a line that cannot name a library or a directory is the graph's fault,
+-- and the plan's own reading of it is a refusal the graph has already made.
 linkInputsOf : Option GateAsk ->
   BuildPaths ->
   String ->
@@ -1775,7 +1760,9 @@ foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
 -- [rootManifest] that fixes it — instead of clang's bare `ld: library not found
 -- for -lfoo`.  A library a dependency declares is searched for in no directory
 -- of its own, so the edit is a root line: the dependency's directory spelled
--- from the root project when there is one (`flRemedy`).
+-- from the root project when there is one (`flRemedy`).  Each other dependency
+-- line of the name (`flAlso`) is named after it, since the deciding line is
+-- not the only one a user may mean to change.
 missingLibMsg : String -> ForeignLib -> String
 missingLibMsg rootManifest lib =
   let name = lib.flName
@@ -1797,7 +1784,16 @@ missingLibMsg rootManifest lib =
         "\{declaredAt}, a package in the package cache, whose directory is not yours to point into; \{pointAt}"
       WriteDir dir =>
         "\{declaredAt}, whose directory is not searched; write `\{keyValueLine name dir}` under [foreign-libraries] in \{rootManifest}"
-  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}"
+  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}\{joinWith "" (map alsoClause lib.flAlso)}"
+
+-- `; it is also declared at <manifest>:<line> (`dir`)`, the directory left out
+-- when the line wrote none.
+alsoClause : OtherLine -> String
+alsoClause o =
+  let dir = match o.olDir
+    None => ""
+    Some d => " (`\{d}`)"
+  "; it is also declared at \{o.olManifest}:\{intToString o.olLine}\{dir}"
 
 -- ---- build provenance (`medaka build --stamp-build`, issue #2960) ---------
 -- runtime/medaka_rt.c defines mdk_build_{fingerprint,commit,date}_str WEAK and

@@ -27,14 +27,17 @@ import types.module_interface.{
   privateBindingsOf,
   recordModuleInterface,
 }
-import types.publish.{ModDiags, PubScheme, TcDiag, freezeRows}
+import types.publish.{
+  ModDiags, PubScheme, TcDiag, freezeRows, CompletedMains, emptyCompletedMains,
+  completedMain
+}
 import types.repr.{Mono}
 import types.tc_types.{
-  ExportBinding, GraphCtx(..), InvocationView, ModuleCtx(..), ModuleServe(..),
-  ServeStep(..)
+  ExportBinding(..), GraphCtx(..), InvocationView, ModuleCtx(..),
+  ModuleServe(..), ServeStep(..)
 }
 export import types.tc_types.{StepKeys(..)}
-import types.prelude_interface.{joinKey}
+import types.prelude_interface.{joinKey, thawScheme}
 import frontend.ast.{Decl}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
@@ -82,6 +85,7 @@ export data ServeState = ServeState {
   ssRecords : Bool,
   ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
+  ssCompleted : CompletedMains,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
   ssGraph : String,
@@ -111,6 +115,7 @@ serveStateOf ops capture gctx modules (chain, keys) =
   let (records, replayTrees, seeded, steps) = match keys
     Recording ks => (True, True, omEmpty, ks)
     RecordingWithFiles ks files => (True, False, files, ks)
+    RecordingWithValues ks _ => (True, False, omEmpty, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
     ReadOnlyTrees ks => (False, True, omEmpty, ks)
@@ -120,6 +125,9 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssRecords = records,
     ssReplayTrees = replayTrees,
     ssSeeded = seeded,
+    ssCompleted = match keys
+      RecordingWithValues _ values => values
+      _ => emptyCompletedMains,
     ssCapture = capture,
     ssKeys = steps,
     ssGraph =
@@ -181,6 +189,24 @@ serveStep st mid prog prev =
       if st.ssRecords then st.ssIfaces ++ interfaceRows mid prog else [],
     ssRows = st.ssRows + 1,
   }
+  match completedMain mid st.ssCompleted
+    Some (name, scheme) =>
+      let binding = ExportBinding (thawScheme scheme) None False False
+      let payload = diagsPayload [] [(name, scheme)] [] [] None
+      ServeHit
+        [(name, binding)]
+        []
+        payload
+        (diagsServe (servedState next mid ("value " ++ mid)))
+    None => serveChecked st mid prog prev next
+
+serveChecked : ServeState ->
+  String ->
+  List Decl ->
+  ModuleCtx ->
+  ServeState ->
+  ServeStep DiagsPayload
+serveChecked st mid prog prev next =
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
   match stepSource st prev mid
     Some source =>
@@ -203,7 +229,7 @@ serveStep st mid prog prev =
                 else
                   None,
             }
-            (diagsServe (servedState next mid mi))
+            (diagsServe (servedState next mid (moduleInterfaceIdentity mi)))
         None =>
           let before = captureModuleRows prev.mcGraph
           let mark = queueMarkOf prev.mcGraph
@@ -309,14 +335,15 @@ servedTrees st prev mi = match mi.miTrees
   _ => []
 
 -- A served row extends the frozen prefix when every row before it is frozen.
-servedState : ServeState -> String -> ModuleInterface -> ServeState
-servedState st mid mi = { rowFrozen st mid mi | ssServed = st.ssServed + 1 }
+servedState : ServeState -> String -> String -> ServeState
+servedState st mid ident =
+  { rowFrozen st mid ident | ssServed = st.ssServed + 1 }
 
 -- [st] with [mid]'s interface identity recorded and its row frozen when every row
 -- before it is.
-rowFrozen : ServeState -> String -> ModuleInterface -> ServeState
-rowFrozen st mid mi = { st |
-  ssIdents = omInsert mid (moduleInterfaceIdentity mi) st.ssIdents,
+rowFrozen : ServeState -> String -> String -> ServeState
+rowFrozen st mid ident = { st |
+  ssIdents = omInsert mid ident st.ssIdents,
   ssFrozen = if st.ssFrozen + 1 == st.ssRows then st.ssRows else st.ssFrozen,
 }
 
@@ -454,7 +481,7 @@ recordChecked st key before mctx own private done =
             },
           )
           :: older,
-        diagsServe (rowFrozen st mid mi),
+        diagsServe (rowFrozen st mid (moduleInterfaceIdentity mi)),
       )
 
 -- [f] over the diagnostics rows of [done], each payload keeping its marked tree.

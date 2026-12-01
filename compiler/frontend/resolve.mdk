@@ -30,7 +30,6 @@ import frontend.ast.{
   identModule,
   mkIdent,
   variantFieldTys,
-  isHint,
   letBindName,
   declBinderNames,
   propParamName,
@@ -1048,10 +1047,10 @@ checkExpr _ _ _ (EDictApp _) = []
 -- these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
-checkExpr _ _ _ (EMethodAt _ _) =
+checkExpr _ _ _ (EMethodAt _ _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
-checkExpr _ _ _ (EDictAt _ _) =
+checkExpr _ _ _ (EDictAt _ _ _) =
   panic
     "unreachable: EDictAt is introduced by typecheck elaboration after resolve"
 checkExpr cur env scope (EVar n) = checkVar cur env scope n
@@ -1132,10 +1131,9 @@ checkExpr cur env scope (ESection s) = checkSection cur env scope s
 checkExpr _ env scope (ELoc l e) = checkExpr (Some l) env scope e
 checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 
--- an `@Name` impl hint is not a value reference (resolve must not flag it)
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
-  | scopeMem n scope || isHint n = []
+  | scopeMem n scope = []
   -- internal-only extern referenced (and not locally shadowed) from an
   -- untrusted module ⇒ compile error (see internalExterns / Env.internalGuard).
   | omHasKey n env.internalGuard = [InternalExternAccess n cur]
@@ -1619,7 +1617,11 @@ storeSugPool cell pool =
 test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
-      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      (nameScopeWith
+        userModuleId
+        (preludeNamesOf omEmpty [] (coreExports []))
+        []
+        [])
       []
       []
       []
@@ -1634,7 +1636,11 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
   let env =
     buildEnv
-      (nameScopeWith userModuleId (preludeNamesOf (coreExports [])) [] [])
+      (nameScopeWith
+        userModuleId
+        (preludeNamesOf omEmpty [] (coreExports []))
+        []
+        [])
       []
       []
       []
@@ -2229,6 +2235,7 @@ primitiveTypes = [
   "ByteBlock", "U8", "U16", "U32", "U64", "I32", "I64"
 ]
 
+export
 primitiveConstructors : List String
 primitiveConstructors = ["True", "False"]
 
@@ -2462,12 +2469,8 @@ filterOutNamesIn : List String ->
   (ResError -> String) ->
   List ResError ->
   List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-filterOutNamesIn _ _ [] = []
-filterOutNamesIn names nameOf (e :: rest)
-  | contains (nameOf e) names = filterOutNamesIn names nameOf rest
-  | otherwise = e :: filterOutNamesIn names nameOf rest
+filterOutNamesIn names nameOf errs =
+  filterList (e => not (contains (nameOf e) names)) errs
 
 -- S-2 root check: a top-level name with >=2 of its OWN `DTypeSig` entries
 -- (anywhere in the file, contiguous or not) is unambiguously two definitions,
@@ -2729,12 +2732,8 @@ deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
 -- a bound name that is in the closed set is a non-contiguous re-appearance.
 -- Stage B: carry the offending decl's source span (first ELoc in its body).
 newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-newlyDuplicated _ _ [] = []
-newlyDuplicated loc closed (n :: ns)
-  | omHasKey n closed = DuplicateBinding n loc :: newlyDuplicated loc closed ns
-  | otherwise = newlyDuplicated loc closed ns
+newlyDuplicated loc closed ns =
+  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -2779,7 +2778,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -2953,13 +2952,12 @@ ifaceMethodErrs : String ->
   OrdMap String ->
   List (String, Option Loc) ->
   List ResError
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ifaceMethodErrs _ _ [] = []
-ifaceMethodErrs iname seen ((m, loc) :: rest) = match omLookup m seen
-  Some prev =>
-    DuplicateInterfaceMethod m prev iname loc :: ifaceMethodErrs iname seen rest
-  None => ifaceMethodErrs iname seen rest
+ifaceMethodErrs iname seen ms0 = go ms0
+  where
+    go [] = []
+    go ((m, loc) :: rest) = match omLookup m seen
+      Some prev => DuplicateInterfaceMethod m prev iname loc :: go rest
+      None => go rest
 
 -- first declarer wins, so a name colliding three ways names the SAME first
 -- interface in both reports rather than chaining.
@@ -3174,7 +3172,7 @@ resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
 
 -- The single-file resolve of [prog] as the module [name], which is not `""`: the
 -- module's scope is keyed by it.  A single file builds no exports (nothing after it
--- reads them), and its imports bring no surface.
+-- reads them), and the only surface its imports bring is core's.
 fileModule : List String ->
   List Decl ->
   List Decl ->
@@ -3184,7 +3182,16 @@ fileModule : List String ->
 fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let coreExp = coreExports preludeDecls
-  let scope = nameScopeWith name (preludeNamesOf coreExp) prog []
+  let externs = omFromNames (externNames runtimeDecls) omEmpty
+  let surfaces =
+    flatMap
+      (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
+      prog
+  -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
+  -- which a single file never reads and the record would build eagerly; a change
+  -- to how the prelude rung's names are built goes to both.
+  let prelude = preludeNamesOf externs primitiveConstructors coreExp
+  let scope = nameScopeWith name prelude prog surfaces
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
@@ -4267,6 +4274,7 @@ preludeScopeOf runtimeDecls preludeDecls =
   let cts = ctorNames preludeDecls
   let vls = preludeValueNames preludeDecls
   let coreExp = coreExports preludeDecls
+  let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
     psTypes = tys,
     psCtors = cts,
@@ -4276,9 +4284,9 @@ preludeScopeOf runtimeDecls preludeDecls =
     psValuesM = omFromNames (externNames runtimeDecls ++ vls) omEmpty,
     psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
     psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
-    psExternsM = omFromNames (externNames runtimeDecls) omEmpty,
+    psExternsM = externsM,
     psCoreExports = coreExp,
-    psNames = preludeNamesOf coreExp,
+    psNames = preludeNamesOf externsM primitiveConstructors coreExp,
     psCoreAliasValues = coreAliasableValues preludeDecls,
   }
 
@@ -4885,6 +4893,19 @@ resolvedScopes (ResolvedProgram _ _ _ mods) =
 resolvedScope : ResolvedModule -> NameScope
 resolvedScope (ResolvedModule _ _ _ _ scope) = scope
 
+-- The scope of the program's prelude, core, built by the rule every module's is
+-- (`resolveModuleG`): its own declarations over the prelude rung.  Built on each
+-- call, so a drive asks for it only when it stamps core's text.
+export
+resolvedCoreScope : ResolvedProgram -> NameScope
+resolvedCoreScope (ResolvedProgram key rt core _) =
+  let ps = preludeScopeFor key rt core
+  nameScopeWith
+    "core"
+    ps.psNames
+    core
+    (flatMap (importedSurfaces (surfaceOfModule ps omEmpty)) core)
+
 -- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
 -- Stamps every surviving plain `EVar x` occurrence with the binder it names
 -- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
@@ -4967,13 +4988,11 @@ topBinderNames (_ :: rest) = topBinderNames rest
 
 -- ── the walk ────────────────────────────────────────────────────────────────
 stampExpr : StampEnv -> Expr -> Expr
-stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ | EDictAt _ _ | EVarAt _ _ | ERef _ _)) =
+stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | EDictAt _ _ _ | EVarAt _ _ | ERef _ _)) =
   e
-stampExpr env (e@(EVar n))
-  | isHint n = e
-  | otherwise = match stampLookup n env
-    Some r => ERef n r
-    None => e
+stampExpr env (e@(EVar n)) = match stampLookup n env
+  Some r => ERef n r
+  None => e
 stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
 stampExpr env (ELam pats body) =
   ELam pats (stampExpr (insertParams pats env) body)
@@ -5316,7 +5335,7 @@ stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
 -- resolve would reject: an occurrence resolve reports as ambiguous still gets a
 -- diagnostic, and this map merely says which declaration the head would name if it
 -- is legal.  Diagnosing the ambiguity is the NEXT PR's job, not this map's.
-tyOriginScope : List (String, String) ->
+tyOriginScope : OrdMap TyConOrigin ->
   OrdMap (List (String, String)) ->
   String ->
   List Decl ->
@@ -5327,13 +5346,7 @@ tyOriginScope : List (String, String) ->
 -- `iface:<Name>` (see `ifaceKey` for why the tag rather than a second parameter).
 -- The precedence argument below applies to each namespace independently, because
 -- the keys are disjoint by construction.
-tyOriginScope coreTypes known mid prog =
-  -- one layer per `let`, LOWEST precedence first; concatenated in that order and
-  -- folded once, last-wins.  Naming the layers is not decoration: it is what keeps
-  -- the order readable after `fmt`, which reflows a bare five-way `++` chain onto
-  -- a single line and hides the very thing this function's comment argues about.
-  let builtinLayer = builtinTyOrigins ++ builtinEffOrigins
-  let preludeLayer = map importedTyOrigin coreTypes
+tyOriginScope base known mid prog =
   let paths = usePathsOf prog
   let wildPaths = filterList isWildPath paths
   let namedPaths = filterList (p => not (isWildPath p)) paths
@@ -5352,9 +5365,7 @@ tyOriginScope coreTypes known mid prog =
     map (ownTyOrigin mid) (dataRecordNames prog)
       ++ map (ownIfaceOrigin mid) (interfaceNamesOf prog)
       ++ map (ownEffOrigin mid) (effectNames prog)
-  omFromPairs
-    (builtinLayer ++ preludeLayer ++ wildLayer ++ namedLayer ++ ownLayer)
-    omEmpty
+  omFromPairs (wildLayer ++ namedLayer ++ ownLayer) base
 
 -- The language's own labels have one program-global identity, like its
 -- builtin type heads.
@@ -5998,8 +6009,8 @@ unqualExpr _ (ENumLit n d lx) = ENumLit n d lx
 unqualExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 unqualExpr _ (EMethodRef m) = EMethodRef m
 unqualExpr _ (EDictApp d) = EDictApp d
-unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
-unqualExpr _ (EDictAt name r) = EDictAt name r
+unqualExpr _ (EMethodAt name r ev) = EMethodAt name r ev
+unqualExpr _ (EDictAt name r ev) = EDictAt name r ev
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (ERef n r) = ERef (unqualCtor ctx n) r
 unqualExpr ctx (EVar n) = unqualCtorOcc ctx n
@@ -6510,7 +6521,11 @@ stampGraphTyOrigins sibling reference coreDecls modules =
     map (typeDeclaredIn "core") (dataRecordNames coreDecls)
       ++ map (ifaceDeclaredIn "core") (interfaceNamesOf coreDecls)
       ++ map (effectDeclaredIn "core") (effectNames coreDecls)
-  let coreS = stampOneModule coreTypes omEmpty "core" (_ => None) coreDecls
+  let base =
+    omFromPairs
+      (builtinTyOrigins ++ builtinEffOrigins ++ map importedTyOrigin coreTypes)
+      omEmpty
+  let coreS = stampOneModule base omEmpty "core" (reference "core") coreDecls
   -- A test sibling's occurrences are stamped against its subject's full view
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
@@ -6522,7 +6537,7 @@ stampGraphTyOrigins sibling reference coreDecls modules =
         None => known
         Some (subject, sprog) =>
           omInsert subject (originsUnder FullView known subject sprog) known
-      (mid, stampOneModule coreTypes seen mid (reference mid) prog)
+      (mid, stampOneModule base seen mid (reference mid) prog)
         :: go (omInsert mid (typeOriginExports known mid prog) known) rest
   (coreS, go omEmpty modules)
 
@@ -6532,16 +6547,16 @@ stampGraphTyOrigins sibling reference coreDecls modules =
 -- (type AND interface, one walk): the two are independent (the occurrence scope is
 -- built from `dataRecordNames`/`interfaceNamesOf`, which read names, not origins),
 -- so the order is for readability only.
-stampOneModule : List (String, String) ->
+stampOneModule : OrdMap TyConOrigin ->
   OrdMap (List (String, String)) ->
   String ->
   (String -> Option NameRef) ->
   List Decl ->
   List Decl
-stampOneModule coreTypes known mid reference prog =
+stampOneModule base known mid reference prog =
   stampTyOriginsWith
     reference
-    (tyOriginScope coreTypes known mid prog)
+    (tyOriginScope base known mid prog)
     (stampDeclOrigins mid prog)
 
 -- Builtins, plus the prelude's own types AND interfaces when the caller told us

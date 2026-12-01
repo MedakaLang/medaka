@@ -104,6 +104,7 @@ import types.publish.{
   TcDiag(..),
   ModDiags,
   PubScheme(..),
+  CompletedMains,
   TcReport,
   EntryOutcome,
   noEntryOutcome,
@@ -966,11 +967,13 @@ public export data DriveInputs = DriveInputs {
 -- What the program's module scopes answer, by module id: a bare name's class at
 -- rungs 2 to 5, an alias key's binding, and the declaration a spelling names,
 -- typed as `MarkSets` holds them, since this module cannot name
--- `frontend.name_scope.NameScope`.
+-- `frontend.name_scope.NameScope`.  [saRuntime] is the runtime catalog the
+-- prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
+  saRuntime : List Decl,
 }
 
 -- The source keys of a keyed drive, one per module, and whether it records the
@@ -982,6 +985,7 @@ public export data StepKeys =
   | Recording (List (Option String))
   | RecordingWithFiles (List (Option String)) (OrdMap String)
   | RecordingWithTrees (List (Option String)) (OrdMap String)
+  | RecordingWithValues (List (Option String)) CompletedMains
   | ReadOnly (List (Option String))
   | ReadOnlyTrees (List (Option String))
 

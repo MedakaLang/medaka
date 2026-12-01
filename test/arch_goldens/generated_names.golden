@@ -230,6 +230,7 @@ tools.prop_runner lineDetailPrefix "line \{intToString line}: " unspellable	1
 tools.prop_runner propLocPrefix "" unspellable	1
 tools.prop_runner propLocPrefix "\{target}:\{intToString line}: " unspellable	1
 tools.repl replWrapPrefix "__repl__ () = " unspellable	1
+tools.repl_session resultName "$replValue" unspellable	1
 tools.snapshot tmpPrefix "/medaka_build_" unspellable	1
 tools.target_check withheldName "any host label for `IO` to join" unspellable	1
 tools.test_cmd cliPrimaryEngineName "unknown" spellable	1

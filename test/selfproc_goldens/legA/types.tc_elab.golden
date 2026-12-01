@@ -7,6 +7,7 @@ binopRouteSplit : Route -> (Route, List Route)
 bottomGrant : Expr
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinMethodIfaceWord : GraphCtx -> String -> String
+builtinMethodRef : GraphCtx -> String -> NameRef
 clauseImplDictUser : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> ImplMethod -> List String
 collectDictSites : PassEvidence -> Expr -> List String
 constrainedSigPredicateSlots : Decl -> List (String, List PredicateSlot)
@@ -47,7 +48,7 @@ grantSpine : Expr -> List Expr -> (Expr, List Expr)
 grantStmt : GraphCtx -> PassEvidence -> DoStmt -> DoStmt
 grantTerm : GraphCtx -> List GrantBinder -> Authority -> Expr
 grantTerms : GraphCtx -> GrantOcc -> List Expr
-grantUse : GraphCtx -> String -> EvId -> Expr
+grantUse : GraphCtx -> String -> NameRef -> EvId -> Expr
 grantVarParams : GraphCtx -> List GrantBinder -> List (Ref Authvar) -> List String -> Option (List String)
 grantWholeDomain : List Decl -> List Decl
 guardDictSites : PassEvidence -> Guard -> List String

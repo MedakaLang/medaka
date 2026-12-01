@@ -1,6 +1,9 @@
+import tools.repl_compile.{checkInput}
+import frontend.visibility.{useModuleIds}
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
-  inputDecls
+  ReplInput, ReplSession, inputOwner, inputCodeUnits, prepareInput,
+  acceptExpression, prepareExpression
 }
 import backend.bc_emit.{emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -8,26 +11,16 @@ import backend.bc_object.{BytecodeObject, FunctionCode}
 import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
-import types.capability_manifest.{
-  ManifestRequirement(..), ManifestSelector(..), InvocationProtocol(..),
-  EntryKey(..)
-}
-import frontend.ast.{Decl(..)}
-import frontend.desugar.{desugarIn}
 import frontend.parser.{parseLocated}
-import frontend.resolve.{
-  ResolveWalk, keyedWalk, resolveGraph, resolvedErrors, ppResError
-}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..), ElabResult(..)}
-import types.serve_policy.{StepKeys(..)}
-import types.typecheck.{defaultDriveInputs, elaborateModulesChainReport, tcMsg}
+import frontend.ast.{Decl(..)}
+import frontend.resolve.{keyedWalk, ppResError}
+import types.typecheck.{defaultDriveInputs, tcMsg}
 import types.private_mangle.{mangleUnitsEv}
-import types.program_facts.{factsOfElab, withSymbolOrigins}
-import types.publish.{PubScheme, TcReport, ppPubScheme}
+import types.program_facts.{withSymbolOrigins}
+import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
 import ir.core_ir.{LinkedRows}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
-import support.ordmap.{omEmpty}
 import list.{lookup}
 import string.{join}
 import test.{expectEqual}
@@ -39,53 +32,22 @@ entryIndex i (f :: fs) =
 
 -- Only prior declarations supply mangling scope. The linked lowering receives
 -- exclusively the current module and the typed rows of its session imports.
-phrase : ResolveWalk ->
-  String ->
-  List (String, String, List Decl) ->
+phrase : ReplInput ->
   LinkedRows ->
-  Result String (BytecodeObject, Int, List (String, PubScheme))
-phrase walk owner sources rows = do
-  let syntax = map ((mid, src, ds) => (mid, ds)) sources
-  let end = ("phrase_end", [])
-  let key = EntryKey owner "main"
-  let inputs = { defaultDriveInputs |
-    diManifestRequests = [ExactEntry key HostInvocation],
-  }
-  let resolved = resolveGraph walk (syntax ++ [end])
-  _ <- match resolvedErrors resolved
-    [] => Ok ()
-    es => Err (join "\n" (map ppResError es))
-  let (elab, report, outputs) =
-    elaborateModulesChainReport
-      inputs
-      False
-      "runtime phrases"
-      (RecordingWithFiles
-        (map ((_, src, _) => Some src) sources ++ [None])
-        omEmpty)
-      resolved
-  let errors =
-    flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
-  _ <- match report.trChecked
-    Some _ => Ok ()
-    None =>
-      Err (join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
-  let marked = (elab : ElabResult).erModules
-  let nonempty = map fst (filter ((_, ds) => not (isEmpty ds)) marked)
-  _ <- if nonempty == [owner] then
-    Ok ()
-  else
-    Err ("unexpected emitted modules " ++ debug nonempty)
-  let units =
-    map
-      ((mid, ds) =>
-        if mid == owner then
-          (mid, optionOr [] (lookup mid marked))
-        else
-          (mid, ds))
-      syntax
-  let (coreD, renamed, origins) = mangleUnitsEv elab.erCore units
-  let facts = withSymbolOrigins origins (factsOfElab elab)
+  Result String (BytecodeObject, Int, List (String, PubScheme), CheckedProgram)
+phrase input rows = do
+  typed <- mapErr
+    (report =>
+      let errors =
+        flatMap
+          ((_, (_, es, _)) => map tcMsg es)
+          (report : TcReport).trDiagnostics
+      join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
+    (checkInput defaultDriveInputs input)
+  let owner = typed.code.inputOwner
+  let (coreD, renamed, origins) =
+    mangleUnitsEv typed.code.inputCore typed.code.inputModules
+  let facts = withSymbolOrigins origins typed.code.inputFacts
   let cp =
     lowerProgramEmitLinked
       rows
@@ -97,40 +59,48 @@ phrase walk owner sources rows = do
     display
     (emitProgramObjectLinked
       selected
-      (CheckedEntry key HostInvocation)
+      typed.code.inputRequirement
       owner
       cp
       (buildEmitPlan VmBackend PreludeFreeRuntime cp))
-  let pub = match lookup owner report.trDiagnostics
-    Some (schemes, _, _) => filter ((name, _) => name /= "main") schemes
-    None => []
-  Ok (obj, (outputs : DriveOutputs).doServedModules, pub)
+  Ok (obj, typed.served, typed.published, typed.checked)
+
+unit : ReplSession -> String -> Result String ReplInput
+unit scope source =
+  mapErr
+    (errors => join "\n" (map ppResError errors))
+    (prepareInput scope source (parseLocated source))
 
 runInputs : Unit -> <IO> Result String (String, List Int, Option String)
 runInputs _ = do
   let walk = keyedWalk [] [] (85671, 85672)
-  let unit scope owner src =
-    (owner, src, inputDecls scope (desugarIn owner (parseLocated src)))
-  s0 <- openSession []
-  let p = unit s0 "first" "x = 41\nmain = ()\n"
-  (o1, n1, names1) <- phrase walk "first" [p] (sessionRows s0)
-  s1 <- acceptDeclarations s0 o1 names1
-  let q = unit s1 "saved" "old = let bias = x in (n => bias+n)\nmain = ()\n"
-  (o2, n2, names2) <- phrase walk "saved" [p, q] (sessionRows s1)
-  s2 <- acceptDeclarations s1 o2 names2
-  let r = unit s2 "shadow" "x = 100\nmain = ()\n"
-  (o3, n3, names3) <- phrase walk "shadow" [p, q, r] (sessionRows s2)
-  s3 <- acceptDeclarations s2 o3 names3
-  let bad = unit s3 "failed" "main = old \"wrong\"\n"
-  _ <- match phrase walk "failed" [p, q, r, bad] (sessionRows s3)
+  s0 <- openSession walk []
+  p <- unit s0 "x = 41\nmain = 1 / 0\n"
+  (o1, n1, names1, _) <- phrase p (sessionRows s0)
+  other <- unit s0 "x = 0\nmain = ()\n"
+  _ <- match acceptDeclarations other o1 names1
+    Err "compiled object belongs to a different REPL input" => Ok ()
+    _ => Err "a different input accepted the object"
+  s1 <- acceptDeclarations p o1 names1
+  q <- unit s1 "old = let bias = x in (n => bias+n)\nmain = ()\n"
+  (o2, n2, names2, _) <- phrase q (sessionRows s1)
+  s2 <- acceptDeclarations q o2 names2
+  r <- unit s2 "x = 100\nmain = ()\n"
+  (o3, n3, names3, _) <- phrase r (sessionRows s2)
+  s3 <- acceptDeclarations r o3 names3
+  _ <- match unit s3 "main = missingName\n"
+    Err _ => Ok ()
+    Ok _ => Err "resolve accepted an unknown name"
+  bad <- unit s3 "main = old \"wrong\"\n"
+  _ <- match phrase bad (sessionRows s3)
     Err _ => Ok ()
     Ok _ => Err "ill-typed input was accepted"
-  let t = unit s3 "answer" "main = old 1 + x\n"
+  t <- unit s3 "main = old 1 + x\n"
   _ <- if map ppPubScheme (bindingScheme "x" s3) == Some "Int" then
     Ok ()
   else
     Err "lost published x scheme"
-  (o4, n4, _) <- phrase walk "answer" [p, q, r, t] (sessionRows s3)
+  (o4, n4, _, _) <- phrase t (sessionRows s3)
   program <- loadInput s3 o4
   index <- entryIndex 0 o4.functions
   value <- vmRunValue program index
@@ -144,10 +114,10 @@ checkPublication : String -> <IO> Result String String
 checkPublication src = do
   let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
   let walk = keyedWalk rt [] (85673, 85674)
-  s0 <- openSession []
-  let ds = inputDecls s0 (desugarIn "cell" (parseLocated src))
-  (obj, _, names) <- phrase walk "cell" [("cell", src, ds)] (sessionRows s0)
-  next <- acceptDeclarations s0 obj names
+  s0 <- openSession walk []
+  pending <- unit s0 src
+  (obj, _, names, _) <- phrase pending (sessionRows s0)
+  next <- acceptDeclarations pending obj names
   match bindingScheme "saved" next
     None => Err "missing saved binding"
     Some scheme => Ok (ppPubScheme scheme)
@@ -164,3 +134,112 @@ test "a saved cell with a concrete element type retains its scheme" =
 
 test "saving a polymorphic identity function preserves its quantified type" =
   expectEqual (Ok "a -> a") (checkPublication "saved x = x\nmain = ()\n")
+
+evaluate : ReplSession ->
+  String ->
+  <IO> Result String (ReplSession, VmValue, Int)
+evaluate scope source = do
+  input <- match parseLocated source
+    [DFunDef _ "main" [] body site _] =>
+      mapErr
+        (errors => join "\n" (map ppResError errors))
+        (prepareExpression scope source site body)
+    _ => Err "expected expression"
+  (code, served, _, checked) <- phrase input (sessionRows scope)
+  (next, value) <- acceptExpression input code checked
+  Ok (next, value, served)
+
+savedExpressions : Unit ->
+  <IO> Result String (List String, List Int, Option String)
+savedExpressions _ = do
+  let rt =
+    parseLocated
+      "export\nextern Ref : a -> Ref a\nextern setRef : Ref a -> a -> Unit\n"
+  s0 <- openSession (keyedWalk rt [] (85675, 85676)) []
+  start <- unit s0 "counter = Ref 0\nmain = ()\n"
+  (obj, _, names, _) <- phrase start (sessionRows s0)
+  s1 <- acceptDeclarations start obj names
+  let run scope source = do
+    (next, value, served) <- evaluate scope source
+    text <- vmValueScalar value 0
+    Ok (next, text, served)
+  (s2, x, n2) <- run s1 "main =\n  counter := !counter + 1\n  !counter + 40\n"
+  (s3, y, n3) <- run s2 "main = it + !counter\n"
+  (s4, z, n4) <- run s3 "main = it + it\n"
+  Ok ([x, y, z], [n2, n3, n4], map ppPubScheme (bindingScheme "it" s4))
+
+test "reading an effectful expression result uses its saved value exactly once" =
+  expectEqual
+    (Ok (["41", "42", "84"], [1, 2, 2], Some "Int"))
+    (savedExpressions ())
+
+test "an expression yielding a mutable cell cannot publish a weak element type" =
+  let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
+  let observed = do
+    s0 <- openSession (keyedWalk rt [] (85677, 85678)) []
+    (next, _, _) <- evaluate s0 "main = Ref []\n"
+    Ok (map ppPubScheme (bindingScheme "it" next))
+  expectEqual
+    (Err "add a type annotation before saving this expression")
+    observed
+
+test "saving a function retains the effect on calling it" =
+  let rt = parseLocated "export\nextern putStrLn : String -> <IO> Unit\n"
+  let observed = do
+    s0 <- openSession (keyedWalk rt [] (85679, 85680)) []
+    (s1, _, _) <- evaluate s0 "main = (s => putStrLn s)\n"
+    Ok (map ppPubScheme (bindingScheme "it" s1))
+  expectEqual (Ok (Some "String -> <IO> Unit")) observed
+
+test "a declaration retains its captured result as later expressions replace it" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85681, 85682)) []
+    (s1, _, _) <- evaluate s0 "main = 41\n"
+    (s2, _, _) <- evaluate s1 "main = let x = it in (n => n + x)\n"
+    keep <- unit s2 "remember n = it n\nmain = ()\n"
+    (obj, _, names, _) <- phrase keep (sessionRows s2)
+    s3 <- acceptDeclarations keep obj names
+    (s4, x, _) <- evaluate s3 "main = it 1\n"
+    (s5, y, _) <- evaluate s4 "main = it + 100\n"
+    (_, z, _) <- evaluate s5 "main = remember 1\n"
+    traverse (v => vmValueScalar v 0) [x, y, z]
+  expectEqual (Ok ["42", "142", "42"]) observed
+
+test "200 consecutive results check only the current result dependency" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85683, 85684)) []
+    (s1, _, _) <- evaluate s0 "main = 1\n"
+    let advance state i = do
+      scope <- state
+      (next, value, served) <- evaluate scope "main = it + 1\n"
+      rendered <- vmValueScalar value 0
+      if served == 1 && rendered == intToString i then
+        Ok next
+      else
+        Err
+          ("unexpected result or served module count at input "
+            ++ intToString i)
+    final <- fold advance (Ok s1) [2..=200]
+    Ok (map ppPubScheme (bindingScheme "it" final))
+  expectEqual (Ok (Some "Int")) observed
+
+test "compiled value modules shed their private imports while type declarations keep their scope" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85685, 85686)) []
+    let declare scope source = do
+      input <- unit scope source
+      (obj, _, names, _) <- phrase input (sessionRows scope)
+      next <- acceptDeclarations input obj names
+      Ok (inputOwner input, next)
+    (base, s1) <- declare s0 "offset = 41\n"
+    (plain, s2) <- declare s1 "add n = n + offset\n"
+    (mixed, s3) <- declare
+      s2
+      "type Count = Int\nanswer : Count\nanswer = add 1\n"
+    final <- unit s3 "main = answer\n"
+    let units = inputCodeUnits final []
+    let imports mid = map useModuleIds (lookup mid units)
+    (_, result, _) <- evaluate s3 "main = answer\n"
+    text <- vmValueScalar result 0
+    Ok (text, imports plain, map (elem base) (imports mixed))
+  expectEqual (Ok ("42", Some [], Some True)) observed

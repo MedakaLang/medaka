@@ -14,12 +14,14 @@
 
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
-import test.{expectAll, expectEach, expectEqual, expectNotEqual}
+import test.{
+  expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
+}
 import frontend.ast.{
   Decl(..), EvEntry(..), EvVal(..), Loc(..), Ns(..), Route(..), Ty(..),
   TyConOrigin(..), tyConBuiltin, variantName
 }
-import frontend.name_scope_test.{declRef, refsOf}
+import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
 }
@@ -138,9 +140,16 @@ bodyCheckedFull mid m decls =
 -- The modules [mods] checked in one graph, then the graph drained.
 export
 driven : List (String, String) -> (List Checked, List (String, String))
-driven mods =
+driven = drivenRejecting []
+
+-- The same with the graph listing [rejected] as the modules resolve rejected.
+drivenRejecting : List String ->
+  List (String, String) ->
+  (List Checked, List (String, String))
+drivenRejecting rejected mods =
   let (m, decls) = prepared mods
-  let checked = checkEach m.mcGraph [] decls
+  let g = { m.mcGraph | graphRejected = rejected }
+  let checked = checkEach g [] decls
   (checked, findingsOf (drainStampQueue m))
 
 -- The one module "m" of source [src], checked and drained; a source that is not one module
@@ -175,7 +184,7 @@ callingSz arg = sizeable ++ "y : Int\ny = sz \{arg}\n"
 export
 importingSz : String -> String
 importingSz arg = """
-import m.{Sz(..)}
+import m.{Sz(..), sz}
 y : Int
 y = sz \{arg}
 """
@@ -307,26 +316,30 @@ impl Sz Int where
 
 -- ── importing an earlier module ───────────────────────────────────────────
 
+-- Module "k" reads `A`, which it never imported: resolve rejects it, so the graph lists it.
 test "a later module reads an imported constructor at its home type, and another type is a mismatch" =
-  let (checked, _) = driven [
-    ("m", "public export data T = A | B"),
-    (
-      "n",
-      """
+  let (checked, _) =
+    drivenRejecting
+      ["k"]
+      [
+        ("m", "public export data T = A | B"),
+        (
+          "n",
+          """
 import m.{T(..)}
 f : T -> Int
 f A = 1
 f B = 2
 """,
-    ),
-    (
-      "k",
-      """
+        ),
+        (
+          "k",
+          """
 f : Int
 f = A
 """,
-    ),
-  ]
+        ),
+      ]
   expectEqual
     [([], []), ([("f", "T -> Int")], []), ([("f", "Int")], ["T-TYPE-MISMATCH"])]
     (map (c => (c.chSchemes, c.chErrors)) checked)
@@ -428,9 +441,14 @@ test "a body check under a module id the envelope never indexed says so, once" =
 -- The tree `checkBodyImpl` returns for module [mid] of [mods] (id, source), checked in a
 -- graph that holds all of [mods].
 stampedTree : String -> List (String, String) -> List Decl
-stampedTree mid mods =
+stampedTree mid mods = stampedTreeAs mid mid mods
+
+-- The tree `checkBodyImpl` returns for the declarations of module [src] of [mods],
+-- checked as module [mid].
+stampedTreeAs : String -> String -> List (String, String) -> List Decl
+stampedTreeAs mid src mods =
   let (m, decls) = prepared mods
-  let (_, tree, _) = bodyCheckedFull mid m (optionOr [] (lookupAssoc mid decls))
+  let (_, tree, _) = bodyCheckedFull mid m (optionOr [] (lookupAssoc src decls))
   tree
 
 -- `ext` and the subject module export one value each; the module that reads them is
@@ -503,8 +521,27 @@ test "a module stamped under the id its scope is keyed by holds the identities t
     ),
   ]
 
-test "a module checked under an id with no scope gets no answer: its imported names stay EVar and nothing panics" =
-  expectEqual [] (refsOf "shown" (stampedTree "" stampMods))
+test "a module checked under an id with no scope of its own gets no answer for its imports: they stay EVar and nothing panics" = expectEach
+  [
+    (
+      "an id no scope holds",
+      expectEqual
+        ([], 1)
+        (
+          refsOf "shown" (stampedTreeAs "ghost" "bit_test" stampMods),
+          bareVarsOf "shown" (stampedTreeAs "ghost" "bit_test" stampMods),
+        ),
+    ),
+    (
+      "the prelude pass's id, answered by core's scope",
+      expectEqual
+        ([], 1)
+        (
+          refsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
+          bareVarsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
+        ),
+    ),
+  ]
 
 -- ── what a graph is stamped with ──────────────────────────────────────────
 
@@ -747,3 +784,70 @@ test "an overlay member names its own module's type before another module's" =
       "Col@lib.b:Red,Blue"
       (overlayAnswer (findOverlayDecl "lib.b" "Red" False 3 envs.deOverlayIdx)),
   ]
+
+-- ── clause 1: no EVar survives the stamp of an accepted module ─────────────
+
+-- The error codes the one module "m" of [src] reports when the graph lists
+-- [rejected] as the modules resolve rejected.
+errorsRejecting : List String -> String -> List String
+errorsRejecting rejected src =
+  flatMap (c => c.chErrors) (fst (drivenRejecting rejected [("m", src)]))
+
+unresolvedShapes : List (String, String)
+unresolvedShapes = [
+  ("a top-level function", "f x = g x\n"),
+  (
+    "a where body",
+    """
+f x = h x
+  where
+    h y = g y
+""",
+  ),
+  (
+    "a let body",
+    """
+f x =
+  let y = g x
+  y
+""",
+  ),
+  (
+    "an instance method body",
+    """
+interface Sz a where
+  sz : a -> Int
+
+impl Sz Int where
+  sz x = g x
+""",
+  ),
+  ("a test body", "test \"t\" = g\n"),
+]
+
+test "an unresolved variable in a module resolve accepted is an internal stamp error" =
+  expectEach
+    (map
+      ((label, src) => (
+        label,
+        expectTrue (any (== codeText TInternalStamp) (errorsRejecting [] src)),
+      ))
+      unresolvedShapes)
+
+-- Module "k" spells the method `sz` of module "m" without importing it: resolve rejects it
+-- and the occurrence stays a plain variable, which the mark pass leaves unmarked.
+test "an unresolved method name in a module resolve rejected is no internal stamp error" =
+  let (checked, _) =
+    drivenRejecting ["k"] [("m", sizeable), ("k", "f x = sz x\n")]
+  expectFalse
+    (any (== codeText TInternalStamp) (flatMap (c => c.chErrors) checked))
+
+test "an unresolved variable in a module resolve rejected is no internal stamp error" =
+  expectEach
+    (map
+      ((label, src) => (
+        label,
+        expectFalse
+          (any (== codeText TInternalStamp) (errorsRejecting ["m"] src)),
+      ))
+      unresolvedShapes)

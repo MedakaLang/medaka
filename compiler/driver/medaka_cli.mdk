@@ -85,8 +85,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{
-  ProfileFault(..), carryVerbProfile, dieManifestJson, profileFaultText,
-  selectProjectProfile
+  carryManifestProfile, carryVerbProfile, selectProjectProfile
 }
 import types.target_profile.{
   Backend(..),
@@ -131,7 +130,8 @@ import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership
+  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership,
+  loadErrorMessage
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -653,7 +653,7 @@ runCheckCmd argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryVerbProfile dieMsg jsonMode (lastValue "--target" a) stdlibDir target
+      carryVerbProfile dieMsg (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
@@ -1025,7 +1025,7 @@ reportKey _ _ path = path
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
 carryTargetProfile flagValue stdlibDir entry =
-  carryVerbProfile dieMsg False flagValue stdlibDir entry
+  carryVerbProfile dieMsg flagValue stdlibDir entry
 
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
@@ -2044,8 +2044,7 @@ runBuildJsonEntry a = match parseBuildArgs a
     println (cjBuildFailedJson "" msg)
     stageExit 1
   Ok (input, outOpt, _) => match selectBuildProfile a input
-    Err (ManifestFault le) => dieManifestJson (buildStdlibDir ()) input le
-    Err (ProfileUsage msg) =>
+    Err msg =>
       println (cjBuildFailedJson "" msg)
       stageExit 1
     Ok target =>
@@ -2156,13 +2155,13 @@ parseTarget name = match lookupProfile name
 -- `build`'s profile: `--target`, else the manifest's `[target] profile`, else
 -- `llvm/native-posix`.  Its backend picks the emitter, and it is carried to the
 -- emitter child, which checks the program against it before lowering.
-selectBuildProfile : Args -> String -> <IO> Result ProfileFault BuildTarget
+selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
 selectBuildProfile a input = do
   let flag = lastValue "--target" a
   selected <- selectProjectProfile flag (buildStdlibDir ()) input
   let name = optionOr "llvm/native-posix" (map profileName selected)
-  p <- mapErr (m => ProfileUsage ("error: " ++ m)) (lookupProfile name)
-  target <- mapErr ProfileUsage (parseTarget name)
+  p <- mapErr ("error: " ++ _) (lookupProfile name)
+  target <- parseTarget name
   let _ = selectedProfile := Some p
   Ok target
 
@@ -2172,8 +2171,8 @@ buildStdlibDir () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
   Ok target => target
-  Err fault =>
-    dieMsg (profileFaultText fault)
+  Err msg =>
+    dieMsg msg
     TNative
 
 finishBuildArgs : List String ->
@@ -3583,6 +3582,14 @@ replUsageLine = stringConcat [
   "                 stdin closes (EOF) or you enter :quit.\n"
 ]
 
+-- The repl's profile, from the project holding the working directory.  The
+-- repl loads no package graph, so it reports an unreadable `[target]` itself.
+carryReplProfile : String -> <IO> Unit
+carryReplProfile stdlibDir =
+  match carryManifestProfile stdlibDir (canonicalOrSelf "." ++ "/repl")
+    Err le => dieMsg (loadErrorMessage le)
+    Ok _ => ()
+
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
 -- stdin forever if stdin is an open terminal, the same shape as the bug
@@ -3592,7 +3599,7 @@ replUsageLine = stringConcat [
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  carryTargetProfile None (root ++ "/stdlib") (canonicalOrSelf "." ++ "/repl")
+  carryReplProfile (root ++ "/stdlib")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     -- S-1/#2234 (F-converge): content-keyed prelude memo, same as every other

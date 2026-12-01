@@ -57,11 +57,11 @@ import compiler_cli_test_support.{
   resultTo, runMedaka, uriOf
 }
 import json.{Json(..), get, parse}
-import list.{break, drop, dropWhile, lookup, takeWhile}
+import list.{break, drop, dropWhile, head, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
-  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, toInt,
-  trim, unlines, unwords, words
+  contains, lines, replaceAll, split, startsWith, stripPrefix, stripSuffix,
+  toInt, trim, unlines, unwords, words
 }
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
@@ -2644,38 +2644,17 @@ test "reader: a header with a trailing comment is read" =
 test "reader: a spaced [ lint ] header is read and accepts the file" =
   acceptedAt (readerEntry "spaced-lint") "ok"
 
--- `check` and `run` do not read `site-root` or `[foreign-libraries]`: `build`
--- alone reads them, so a value it cannot read is refused there and accepted
--- on the other two verbs. `build` says `cannot read `[what]` in <the probe's
--- manifest>: [said]`, and each of [also] besides.
-buildOnlyRefused : String ->
-  String ->
-  String ->
-  List String ->
-  <Exec, IO> Expectation
-buildOnlyRefused probe what said also =
-  let entry = readerEntry probe
-  let manifest = "\{readerDir ()}/\{probe}/app/medaka.toml"
-  let wrapped = "cannot read `\{what}` in \{manifest}: \{said}"
-  expectAll [
-    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
-    labelFail "run" (runPrints [] entry "ok"),
-    rejectsOn [] (wrapped :: also) entry "build",
-  ]
-
-test "reader: an integer site-root is refused by build and not read by check or run" =
-  buildOnlyRefused
+test "reader: an integer site-root is refused at its line by every verb" =
+  readerRefused
     "site-root-int"
-    "site-root"
+    3
     "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
-    []
 
-test "reader: an integer foreign-library value is refused by build and not read by check or run" =
-  buildOnlyRefused
+test "reader: an integer foreign-library value is refused at its line by every verb" =
+  readerRefused
     "ffi-int"
-    "[foreign-libraries]"
+    4
     "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none"
-    []
 
 -- # docs: the messages `docs/spec/MANIFEST.md` quotes
 --
@@ -2827,6 +2806,7 @@ data LibraryArchive = LibraryArchive {
 docLibraryArchives : List (String, LibraryArchive)
 docLibraryArchives = [
   ("not-found", LibraryArchive "dep/vendor" False),
+  ("not-found-also", LibraryArchive "q/vendor" False),
   ("root-line", LibraryArchive "dep/vendor" False),
   ("unused-dir", LibraryArchive "libpath" True),
 ]
@@ -3076,10 +3056,16 @@ lspFrame body =
 
 -- The lines of an MCP session that checks `main.mdk` of the project at [project].
 mcpStream : String -> String
-mcpStream project = unlines [
+mcpStream project =
+  mcpToolStream "medaka_check" "{\"file\":\"\{project}/main.mdk\"}"
+
+-- The lines of an MCP session that calls the tool [tool] with the arguments
+-- [arguments], a JSON object.
+mcpToolStream : String -> String -> String
+mcpToolStream tool arguments = unlines [
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}",
   "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
-  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"file\":\"\{project}/main.mdk\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"\{tool}\",\"arguments\":\{arguments}}}",
 ]
 
 -- `medaka [verb]` run with [stream] on its standard input, [env] set: its exit
@@ -3394,17 +3380,30 @@ svRealUri : String -> <FileRead> String
 svRealUri path = "file://" ++ resultOr path (canonicalizePath path)
 
 -- The package fault of a buffer that imports nothing: published on the
--- manifest at 0:0, and at 0:0 on the buffer, with the same message on both.
-svPackageFaultRows : String -> List Json -> String -> <FileRead> Expectation
-svPackageFaultRows app objs located =
-  let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
+-- manifest at [at], the start of its line, and at 0:0 on the buffer, with the
+-- same message on both.
+svPackageFaultRows : String ->
+  List Json ->
+  String ->
+  String ->
+  <FileRead> Expectation
+svPackageFaultRows app = svManifestFaultRows "\{app}/medaka.toml" app
+
+-- `svPackageFaultRows` for the manifest at the path [owner], which may be a
+-- dependency's.
+svManifestFaultRows : String ->
+  String ->
+  List Json ->
+  String ->
+  String ->
+  <FileRead> Expectation
+svManifestFaultRows owner app objs at located =
+  let manifest = svShown (svRealUri owner) objs
   let buffer = svShown "file://\{app}/main.mdk" objs
   expectAll [
     labelFail
-      "the manifest's fault is at 0:0"
-      (expectEqual
-        [("0:0", "R-PACKAGE-MANIFEST")]
-        (map svDropMessage manifest)),
+      "the manifest's fault is at its line"
+      (expectEqual [(at, "R-PACKAGE-MANIFEST")] (map svDropMessage manifest)),
     labelFail
       "the buffer carries the same fault at 0:0"
       (expectEqual [("0:0", "R-PACKAGE-MANIFEST")] (map svDropMessage buffer)),
@@ -3416,56 +3415,79 @@ svPackageFaultRows app objs located =
       (expectEqual (map svMessageOf manifest) (map svMessageOf buffer)),
   ]
 
--- The rows a `check` document of the [target] fault of [app] passes.
-svTargetDocRows : String -> Json -> Expectation
-svTargetDocRows app doc = expectAll [
+-- The rows a `check` document passes for a manifest fault: one diagnostic,
+-- unlocated, filed under the manifest [file], whose message holds [said].
+svFaultDocRows : String -> String -> Json -> Expectation
+svFaultDocRows file said doc = expectAll [
   labelFail
     "one diagnostic, unlocated, on the manifest"
     (expectEqual
-      [("\{app}/medaka.toml", "null", "R-PACKAGE-MANIFEST")]
+      [(file, "null", "R-PACKAGE-MANIFEST")]
       (map svDocShape (svDocDiags doc))),
   labelFail
     "the located message"
-    (expectTextContainsAll
-      ["medaka.toml:5: unknown target `nope`"]
-      (unlines (map svDocMessage (svDocDiags doc)))),
+    (expectTextContainsAll [said] (unlines (map svDocMessage (svDocDiags doc)))),
 ]
 
--- `medaka check --json` of the [target] fault of [app]: exit 1, one document
--- on standard output, nothing on standard error.
+-- `medaka [args]` of a manifest fault, run with `--json`: exit 1, one
+-- document on standard output, nothing on standard error.
+svFaultJsonRows : List String -> String -> String -> <Exec, IO> Expectation
+svFaultJsonRows args file said = exitsWith 1 (runMedakaWith []) (unwords
+  args) args (out => match parse out
+  Err e => fail "\{unwords args} printed no document (\{e}): \{debug out}"
+  Ok doc => labelFail "the document" (svFaultDocRows file said doc))
+
+-- `medaka check --json` of the [target] fault of [app].
 svCheckJsonRows : String -> <Exec, IO> Expectation
 svCheckJsonRows app =
-  exitsWith
-    1
-    (runMedakaWith [])
-    "check --json"
+  svFaultJsonRows
     ["check", "--json", "\{app}/main.mdk"]
-    (out => match parse out
-      Err e => fail "check --json printed no document (\{e}): \{debug out}"
-      Ok doc => labelFail "the document" (svTargetDocRows app doc))
+    "\{app}/medaka.toml"
+    "medaka.toml:5: unknown target `nope`"
 
--- MCP `medaka_check` of the [target] fault of [app]: the same document, as an
--- error result.
-svMcpRows : String -> <Exec, IO> Expectation
-svMcpRows app = match serving [] "mcp" (mcpStream app)
-  Err e => fail "could not run `medaka mcp`: \{e}"
-  Ok (code, out, _) => svMcpReply app code out
+-- The MCP tool [tool], called with the arguments [arguments] (a JSON object),
+-- answers the manifest fault as an error result whose document files [said]
+-- under the manifest [file].
+svMcpFaultRows : String -> String -> String -> String -> <Exec, IO> Expectation
+svMcpFaultRows tool arguments file said =
+  match serving [] "mcp" (mcpToolStream tool arguments)
+    Err e => fail "could not run `medaka mcp`: \{e}"
+    Ok (code, out, _) => svMcpReply file said code out
 
-svMcpReply : String -> Int -> String -> <Exec, IO> Expectation
-svMcpReply app code out = match resultTo 2 (svObjectsIn out)
+svMcpReply : String -> String -> Int -> String -> <Exec, IO> Expectation
+svMcpReply file said code out = match resultTo 2 (svObjectsIn out)
   None => fail "the server answered no tools/call: \{debug out}"
   Some result => expectAll [
     labelFail "exit" (expectEqual 0 code),
     labelFail
       "isError"
       (expectEqual (Some (JBool True)) (get "isError" result)),
-    labelFail "the document" (svToolRows app result),
+    labelFail "the document" (svToolRows file said result),
   ]
 
-svToolRows : String -> Json -> Expectation
-svToolRows app result = match svToolDoc result
+svToolRows : String -> String -> Json -> Expectation
+svToolRows file said result = match svToolDoc result
   Err e => fail e
-  Ok doc => svTargetDocRows app doc
+  Ok doc => svFaultDocRows file said doc
+
+-- MCP `medaka_lint` of [app]'s entry answers the manifest fault [said] as an
+-- error result filed under its manifest.
+svMcpLintRows : String -> String -> <Exec, IO> Expectation
+svMcpLintRows app said =
+  svMcpFaultRows
+    "medaka_lint"
+    "{\"paths\":[\"\{app}/main.mdk\"]}"
+    "\{app}/medaka.toml"
+    said
+
+-- MCP `medaka_check` of the [target] fault of [app].
+svMcpRows : String -> <Exec, IO> Expectation
+svMcpRows app =
+  svMcpFaultRows
+    "medaka_check"
+    "{\"file\":\"\{app}/main.mdk\"}"
+    "\{app}/medaka.toml"
+    "medaka.toml:5: unknown target `nope`"
 
 -- The language server's rows for the [target] fault of [app]: the fault on the
 -- manifest at its line, and at 0:0 on the buffer.
@@ -3509,8 +3531,9 @@ test "server pins: a stdlib import resolves for a server started in a project wi
       (expectEqual [] (svShown "file://\{app}/main.mdk" objs)),
   ]))))
 
--- A refused manifest line is faulted at 0:0 on a buffer that imports nothing.
-test "server pins: a refused manifest line is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A refused manifest line is faulted at its line on the manifest and at 0:0 on a
+-- buffer that imports nothing.
+test "server pins: a refused manifest line is published at its line on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\nx = junk\n"
@@ -3521,10 +3544,12 @@ test "server pins: a refused manifest line is published on the manifest and at 0
     svPackageFaultRows
       app
       objs
+      "2:0"
       "medaka.toml:3: the line `x = junk` is not read")))
 
--- A missing path dependency is faulted at 0:0 on a buffer that imports nothing.
-test "server pins: a missing path dependency is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A missing path dependency is faulted at its line on the manifest and at 0:0 on
+-- a buffer that imports nothing.
+test "server pins: a missing path dependency is published at its line on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
@@ -3535,6 +3560,7 @@ test "server pins: a missing path dependency is published on the manifest and at
     svPackageFaultRows
       app
       objs
+      "4:0"
       "medaka.toml:5: dependency `x` names a directory that does not exist")))
 
 -- A dependency reached as `../alpha` is published under its real
@@ -3575,6 +3601,299 @@ test "server pins: the language server publishes the [target] fault on the manif
     "\{app}/main.mdk"
     svNoImportMain) (objs =>
     svTargetLspRows app objs)))
+
+-- # server pins: the manifest keys the package graph judges
+--
+-- Each tree is a manifest key of the wrong kind, or an unreadable manifest.
+-- The graph states it once: `check --json` files it under the manifest
+-- without a range, the language server publishes it at the manifest's line
+-- and at 0:0 on the buffer, and the verbs that load print it located.
+
+-- The entry of the dependency tree: it imports `dep`, whose manifest is the
+-- one under test.
+svDepMain : String
+svDepMain = "import dep.m.{two}\n\nmain = println (debug two)\n"
+
+svDepManifest : String
+svDepManifest = "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n"
+
+-- The module `dep` exports, as a file of its directory.
+svDepModule : (String, String)
+svDepModule = ("m.mdk", "export\ntwo : Int\ntwo = 2\n")
+
+-- The project `app` at [dir]/app, depending on `dep` at [dir]/dep, whose
+-- manifest holds [manifest] and exports `two`; the project's directory.
+svDepApp : String -> String -> <Exec, IO> Result String String
+svDepApp dir manifest = do
+  _ <- putFiles "\{dir}/dep" [("medaka.toml", manifest), svDepModule]
+  svApp dir svDepManifest svDepMain
+
+-- The project `app` whose dependency's `medaka.toml` is a directory.
+svDepDirApp : String -> <Exec, IO> Result String String
+svDepDirApp dir = do
+  _ <- putFiles "\{dir}/dep" [svDepModule]
+  _ <- putFiles "\{dir}/dep/medaka.toml" []
+  svApp dir svDepManifest svDepMain
+
+-- The project `app` whose `medaka.toml` is a directory.
+svDirManifestApp : String -> <Exec, IO> Result String String
+svDirManifestApp dir = do
+  _ <- putFiles "\{dir}/app/medaka.toml" []
+  _ <- putFiles "\{dir}/app" [("main.mdk", svNoImportMain)]
+  Ok "\{dir}/app"
+
+-- `medaka [verb]` of [app]'s entry exits 1 and says [said].
+svVerbRefuses : String -> String -> String -> <Exec, IO> Expectation
+svVerbRefuses verb app said =
+  exitsOne
+    []
+    verb
+    [verb, "\{app}/main.mdk"]
+    (out => labelFail verb (expectTextContainsAll [said] out))
+
+-- `check --json` of [app]'s entry files [said] under the manifest [file].
+svKeyJson : String -> String -> String -> <Exec, IO> Expectation
+svKeyJson app file said =
+  svFaultJsonRows ["check", "--json", "\{app}/main.mdk"] file said
+
+-- A fault the server publishes: the manifest that holds it, the `line:character`
+-- it is at on that manifest, and the located text it says.
+data FaultSite = FaultSite {
+  fsFile : String,
+  fsAt : String,
+  fsSaid : String,
+}
+
+-- The language server over [app], whose entry is [main], publishes the fault
+-- [site] on its manifest and at 0:0 on the entry.
+svKeyServer : String -> String -> FaultSite -> <Exec, IO> Expectation
+svKeyServer app main site = svServe app (svOpenStream
+  app
+  "\{app}/main.mdk"
+  main) (objs =>
+  svManifestFaultRows site.fsFile app objs site.fsAt site.fsSaid)
+
+test "key pins: a site-root that is not a string is faulted by check --json and the server" = withScratchDir
+  (dir => needs (svApp
+    dir
+    "[package]\nname = \"app\"\nsite-root = 5\n"
+    svNoImportMain) (app => expectAll [
+    labelFail
+      "check --json"
+      (svKeyJson
+        app
+        "\{app}/medaka.toml"
+        "\{app}/medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`"),
+    labelFail
+      "the server"
+      (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "2:0", fsSaid = "medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`" })),
+  ]))
+
+test "key pins: a foreign-library path that is not a string is faulted by check --json and the server" = withScratchDir
+  (dir => needs (svApp
+    dir
+    "[package]\nname = \"app\"\n[foreign-libraries]\nz = 5\n"
+    svNoImportMain) (app => expectAll [
+    labelFail
+      "check --json"
+      (svKeyJson
+        app
+        "\{app}/medaka.toml"
+        "\{app}/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none"),
+    labelFail
+      "the server"
+      (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "3:0", fsSaid = "medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none" })),
+  ]))
+
+test "key pins: a dependency's foreign-library path that is not a string is faulted on the dependency's manifest by check, check --json and the server" = withScratchDir
+  (dir => needs (svDepApp
+    dir
+    "[package]\nname = \"dep\"\n[foreign-libraries]\nz = 5\n") (app =>
+    let said =
+      "\{app}/../dep/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none"
+    expectAll [
+      labelFail "check" (svVerbRefuses "check" app said),
+      labelFail "check --json" (svKeyJson app "\{app}/../dep/medaka.toml" said),
+      labelFail
+        "the server"
+        (svKeyServer app svDepMain (FaultSite { fsFile = "\{dir}/dep/medaka.toml", fsAt = "3:0", fsSaid = "dep/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none" })),
+    ]))
+
+test "key pins: a dependency whose manifest is a directory is faulted on the dependency's manifest by check, check --json and the server" = withScratchDir
+  (dir => needs (svDepDirApp dir) (app =>
+    let said =
+      "\{app}/../dep/medaka.toml: cannot read the manifest: Is a directory"
+    expectAll [
+      labelFail "check" (svVerbRefuses "check" app said),
+      labelFail "check --json" (svKeyJson app "\{app}/../dep/medaka.toml" said),
+      labelFail
+        "the server"
+        (svKeyServer app svDepMain (FaultSite { fsFile = "\{dir}/dep/medaka.toml", fsAt = "0:0", fsSaid = "dep/medaka.toml: cannot read the manifest: Is a directory" })),
+    ]))
+
+-- A manifest of `app` whose boolean key [key] holds what is not a boolean at
+-- its line [line]: `check` refuses it, and the server publishes it at that line.
+svBoolKeyRow : String -> String -> Int -> String -> <Exec, IO> Expectation
+svBoolKeyRow key manifest line dir = needs (svApp dir manifest svNoImportMain) (app =>
+  let said =
+    "medaka.toml:\{intToString line}: `\{key}` is not a boolean; write `true` or `false`, such as `\{key} = true`"
+  expectAll [
+    labelFail "check" (svVerbRefuses "check" app "\{app}/\{said}"),
+    labelFail
+      "the server"
+      (svKeyServer
+        app
+        svNoImportMain
+        (FaultSite {
+          fsFile = "\{app}/medaka.toml",
+          fsAt = "\{intToString (line - 1)}:0",
+          fsSaid = said,
+        })),
+  ])
+
+test "key pins: an allow-internal that is not a boolean is faulted by check and the server" = withScratchDir
+  (svBoolKeyRow
+    "allow-internal"
+    "[package]\nname = \"app\"\nallow-internal = \"true\"\n"
+    3)
+
+test "key pins: a lint internal that is not a boolean is faulted by check and the server" = withScratchDir
+  (svBoolKeyRow
+    "internal"
+    "[package]\nname = \"app\"\n[lint]\ninternal = 5\n"
+    4)
+
+test "key pins: a manifest that is a directory is faulted by check, check --json, lint, MCP medaka_lint and the server" = withScratchDir
+  (dir => needs (svDirManifestApp dir) (app =>
+    let said = "\{app}/medaka.toml: cannot read the manifest: Is a directory"
+    expectAll [
+      labelFail "check" (svVerbRefuses "check" app said),
+      labelFail "check --json" (svKeyJson app "\{app}/medaka.toml" said),
+      labelFail "lint" (svVerbRefuses "lint" app said),
+      labelFail
+        "MCP medaka_lint"
+        (svMcpLintRows app said),
+      labelFail
+        "the server"
+        (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "0:0", fsSaid = "medaka.toml: cannot read the manifest: Is a directory" })),
+    ]))
+
+test "key pins: an unknown target is faulted by lint and MCP medaka_lint" = withScratchDir
+  (dir => needs (svApp dir svTargetManifest svNoImportMain) (app =>
+    let said = "\{app}/medaka.toml:5: unknown target `nope` (known: "
+    expectAll [
+      labelFail "lint" (svVerbRefuses "lint" app said),
+      labelFail
+        "MCP medaka_lint"
+        (svMcpLintRows app said),
+    ]))
+
+-- A dependency's manifest is not read for the keys only the root's manifest
+-- holds: a `site-root` and an `allow-internal` that would fault the root's
+-- manifest leave the project checking clean.
+test "key pins: a dependency's manifest holding a site-root and an allow-internal that are not valid is not read for them" = withScratchDir
+  (dir => needs (svDepApp
+    dir
+    "[package]\nname = \"dep\"\nsite-root = 5\nallow-internal = \"x\"\n") (app =>
+    exitsZero
+      []
+      "check"
+      ["check", "\{app}/main.mdk"]
+      (out _ =>
+        labelFail
+          "no manifest is faulted"
+          (expectEqual [] (filter (contains "medaka.toml") (lines out))))))
+
+-- The flag `--target` does not skip the manifest's own `[target]` fault.
+test "key pins: an unknown target is faulted by check --target native and by build --target native" = withScratchDir
+  (dir => needs (svApp dir svTargetManifest svNoImportMain) (app =>
+    let said = "\{app}/medaka.toml:5: unknown target `nope` (known: "
+    expectAll [
+      labelFail
+        "check"
+        (exitsOne
+          []
+          "check --target native"
+          ["check", "--target", "native", "\{app}/main.mdk"]
+          (out => expectTextContainsAll [said] out)),
+      labelFail
+        "build"
+        (exitsOne
+          []
+          "build --target native"
+          [
+            "build",
+            "--target",
+            "native",
+            "\{app}/main.mdk",
+            "-o",
+            "\{dir}/flag.bin",
+          ]
+          (out => expectTextContainsAll [said] out)),
+    ]))
+
+-- A manifest with a fault on four lines, the last its `[target]`.
+svFaultsManifest : String
+svFaultsManifest =
+  "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n[dependencies]\nnope = \"../nope\"\n[target]\nprofile = \"nope\"\n"
+
+-- The faults of `svFaultsManifest` in [app], in line order, each as
+-- `svFaultLines` keeps it.
+svFaultsSaid : String -> List String
+svFaultsSaid app = [
+  "\{app}/medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`",
+  "\{app}/medaka.toml:4: the line `x = junk` is not read (unsupported value for key 'x': junk (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.",
+  "\{app}/medaka.toml:6: dependency `nope` names a directory that does not exist: `../nope` (as written), `\{app}/../nope` (resolved).",
+  "\{app}/medaka.toml:8: unknown target `nope`",
+]
+
+-- The lines of [text] that state a fault of [app]'s manifest, in order, each
+-- cut before the list of known profiles an unknown target's fault ends with,
+-- which grows with the profile table.
+svFaultLines : String -> String -> List String
+svFaultLines app text =
+  lines text
+    |> filter (startsWith "\{app}/medaka.toml")
+    |> map (l => optionOr l (head (split " (known: " l)))
+
+-- `medaka [verb]` of [app]'s entry exits 1 stating the faults of
+-- `svFaultsManifest`, each once, in line order.
+svVerbStatesFaults : String -> String -> <Exec, IO> Expectation
+svVerbStatesFaults app verb = match verbArgs verb "\{app}/main.mdk"
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok args => exitsOne [] verb args (out =>
+    labelFail verb (expectEqual (svFaultsSaid app) (svFaultLines app out)))
+
+-- `check --json` of [app]'s entry: one document, the faults of
+-- `svFaultsManifest` filed under the manifest without a range, in line order.
+svJsonStatesFaults : String -> <Exec, IO> Expectation
+svJsonStatesFaults app =
+  let args = ["check", "--json", "\{app}/main.mdk"]
+  exitsWith 1 (runMedakaWith []) (unwords args) args (out => match parse out
+    Err e => fail "check --json printed no document (\{e}): \{debug out}"
+    Ok doc =>
+      let diags = svDocDiags doc
+      expectAll [
+        labelFail
+          "on the manifest, unlocated"
+          (expectEqual
+            [("\{app}/medaka.toml", "null", "R-PACKAGE-MANIFEST")]
+            (map svDocShape diags)),
+        labelFail
+          "the faults, in line order"
+          (expectEqual
+            (svFaultsSaid app)
+            (svFaultLines app (unlines (map svDocMessage diags)))),
+      ])
+
+test "key pins: a [target] fault does not hide the manifest's other faults on any verb that loads" = withScratchDir
+  (dir => needs (svApp dir svFaultsManifest svNoImportMain) (app => expectAll [
+    svVerbStatesFaults app "check",
+    svJsonStatesFaults app,
+    svVerbStatesFaults app "run",
+    svVerbStatesFaults app "build",
+    svVerbStatesFaults app "doc",
+  ]))
 
 -- A verb's exit code, or why it could not be run.
 exitText : Result String (Int, String) -> String
