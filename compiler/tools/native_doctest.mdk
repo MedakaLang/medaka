@@ -215,35 +215,16 @@ nativeRendered backend target tsrc userDecls examples synthResults =
         rendered
 
 -- ── the scratch project ─────────────────────────────────────────────────────
--- ⚠️ TRUSTED-ROOT PROBLEM.  A copy of a stdlib module living outside `stdlib/`
--- loses trusted-root status, so its internal-only externs (`arrayGetUnsafe`, …)
--- become hard errors — 7 of them in `stdlib/string.mdk`, measured.
+-- The copy's internal externs are not judged here.  `medaka test` judged them
+-- at the target's real path, as `medaka check` does, before this probe is
+-- built.  The copy lives outside `stdlib/`, in a project whose manifest grants
+-- nothing, so judging the copy would refuse every stdlib doctest; the emit path
+-- this module uses (`runBuildNativeRoots`, then the emitter binary) applies no
+-- internal-extern guard.
 --
--- The fix is a `medaka.toml` written beside the copy.  That is not a trick: it
--- is `loader.mdk`'s OWN documented trust rule (`projectTrustedMods`) — when the
--- entry belongs to a REAL PROJECT (a manifest is found walking up), every module
--- owned by the entry's own search roots is trusted.  The scratch dir genuinely
--- IS a one-module project, so it earns trust by the rule rather than by evading
--- the check.
---
--- Two things were verified on the binary rather than assumed:
---   * `medaka build <copy>` WITHOUT the manifest fails with those 7 errors, and
---     WITH it succeeds — so the manifest is what carries the trust;
---   * the emit path this module actually uses (`runBuildNativeRoots` → the
---     emitter binary) applies no internal-extern guard at all today,
---     so the copy would build either way.  The manifest is therefore belt AND
---     braces: it makes the trust hold by rule, so this engine keeps working if
---     the guard is ever extended to the emit path.
---
--- The alternative — teaching the seam an `--allow-internal`-style bypass — was
--- rejected: it would grant EVERY native doctest run unguarded access to the
--- unsafe array kernels, which is strictly more permission than the module under
--- test has at its real path.
---
--- The manifest also carries the TARGET project's own `[dependencies]`, without
+-- The manifest carries the TARGET project's own `[dependencies]`, without
 -- which the probe cannot resolve a cross-project import the interpreter arm
--- resolves fine — see `scratchProbeManifest`.  That is content, not trust:
--- the trust argument above is unchanged by it.
+-- resolves fine — see `scratchProbeManifest`.
 
 -- The copy is named `dt_<basename>` rather than `<basename>`.  A module id
 -- collision is otherwise reachable: a copy of `stdlib/string.mdk` in the scratch

@@ -144,6 +144,7 @@ emptyScope : Scope
 expandMemberErrs : ModuleExports -> UseMember -> List ResError
 exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
+externSpelling : Decl -> List String
 externTyOriginScope : List Decl -> Map String TyConOrigin
 externWithBodyErrors : List String -> List Decl -> List ResError
 fieldCheck : Option Loc -> Env -> String -> String -> List ResError
@@ -254,6 +255,7 @@ mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
 moduleErrorPair : ResolvedModule -> (String, List ResError)
+moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
