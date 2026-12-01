@@ -40,6 +40,8 @@ import frontend.visibility.{
   pubIfaceMethodSets,
   typeCtorsOf,
   useModId,
+  valueDeclsByName,
+  valueOriginRows,
   viewOf,
 }
 import list.{drop, take, zipWith}
@@ -322,6 +324,14 @@ test "the full view holds what the exported view withholds" = expectEach [
   ),
 ]
 
+test "a repeated value lookup keeps the full and exported views of the same module separate" =
+  let publicView = subjectExports ExportedView
+  let fullView = subjectExports FullView
+  let hasStep surface = isSome (omLookup "step" (valueDeclsByName surface))
+  expectEqual
+    [True, False, True, False]
+    (map hasStep [fullView, publicView, fullView, publicView])
+
 test "a re-export of the subject carries a privileged name only from the full view" = expectEach
   [
     (
@@ -521,7 +531,7 @@ chainKnown mods =
 -- The declarations module [mid] carries `foo` as.
 fooRowsAt : OrdMap ModuleExports -> String -> List ValueDecl
 fooRowsAt known mid = match omLookup mid known
-  Some exp => map snd (filter (r => fst r == "foo") exp.expValueOrigins)
+  Some exp => map snd (filter (r => fst r == "foo") (valueOriginRows exp))
   None => []
 
 sameSet : List ValueDecl -> List ValueDecl -> Bool

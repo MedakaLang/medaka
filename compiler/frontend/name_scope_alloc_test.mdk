@@ -2,7 +2,7 @@ import frontend.name_scope.{
   NameBinding(..), NameRung(..), NameScope, bareBinding, nameScopeOf
 }
 import frontend.ast.{Ident, Ns(..), TyConOrigin(..), mkIdent}
-import frontend.visibility.{ValueDecl(..), coreExports}
+import frontend.visibility.{ValueDecl(..), coreExports, valueOrigins}
 import test.{expectAll, expectAtMost, expectEqual}
 
 -- The hits among [n] lookups, a hit being the prelude declaration [want]
@@ -26,7 +26,9 @@ test "repeated prelude hits and misses stay within the lookup allocation budget"
         let name = "value" ++ intToString i
         (name, ValueDecl { vdModule = "core", vdName = name, vdNs = NsValue }))
       [0..=127]
-  let scope = nameScopeOf "main" [] [] { surface | expValueOrigins = origins }
+  let scope = nameScopeOf "main" [] [] { surface |
+    expValueOrigins = valueOrigins origins,
+  }
   let want =
     optionOrPanic
       "empty module key"
