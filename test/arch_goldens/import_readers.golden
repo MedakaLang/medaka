@@ -32,6 +32,8 @@ tools.printer UseMember	3
 tools.prop_helpers DUse	1
 tools.refindex DUse	6
 tools.refindex UseMember	7
+tools.repl_session DUse	2
+tools.repl_session UseMember	2
 tools.syntax_queries DUse	2
 types.annotate DUse	1
 types.annotate UseMember	1

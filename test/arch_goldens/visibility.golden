@@ -12,6 +12,7 @@ visibility.tools.lint_walk	2
 visibility.tools.printer	5
 visibility.tools.prop_plan	3
 visibility.tools.refindex	12
+visibility.tools.repl_session	3
 visibility.types.interface_sexp	2
 visibility.types.tc_decls	2
 visibility.types.tc_decls_types	4
