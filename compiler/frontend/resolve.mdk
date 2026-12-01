@@ -5316,7 +5316,7 @@ stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
 -- resolve would reject: an occurrence resolve reports as ambiguous still gets a
 -- diagnostic, and this map merely says which declaration the head would name if it
 -- is legal.  Diagnosing the ambiguity is the NEXT PR's job, not this map's.
-tyOriginScope : List (String, String) ->
+tyOriginScope : OrdMap TyConOrigin ->
   OrdMap (List (String, String)) ->
   String ->
   List Decl ->
@@ -5327,13 +5327,7 @@ tyOriginScope : List (String, String) ->
 -- `iface:<Name>` (see `ifaceKey` for why the tag rather than a second parameter).
 -- The precedence argument below applies to each namespace independently, because
 -- the keys are disjoint by construction.
-tyOriginScope coreTypes known mid prog =
-  -- one layer per `let`, LOWEST precedence first; concatenated in that order and
-  -- folded once, last-wins.  Naming the layers is not decoration: it is what keeps
-  -- the order readable after `fmt`, which reflows a bare five-way `++` chain onto
-  -- a single line and hides the very thing this function's comment argues about.
-  let builtinLayer = builtinTyOrigins ++ builtinEffOrigins
-  let preludeLayer = map importedTyOrigin coreTypes
+tyOriginScope base known mid prog =
   let paths = usePathsOf prog
   let wildPaths = filterList isWildPath paths
   let namedPaths = filterList (p => not (isWildPath p)) paths
@@ -5352,9 +5346,7 @@ tyOriginScope coreTypes known mid prog =
     map (ownTyOrigin mid) (dataRecordNames prog)
       ++ map (ownIfaceOrigin mid) (interfaceNamesOf prog)
       ++ map (ownEffOrigin mid) (effectNames prog)
-  omFromPairs
-    (builtinLayer ++ preludeLayer ++ wildLayer ++ namedLayer ++ ownLayer)
-    omEmpty
+  omFromPairs (wildLayer ++ namedLayer ++ ownLayer) base
 
 -- The language's own labels have one program-global identity, like its
 -- builtin type heads.
@@ -6510,7 +6502,11 @@ stampGraphTyOrigins sibling reference coreDecls modules =
     map (typeDeclaredIn "core") (dataRecordNames coreDecls)
       ++ map (ifaceDeclaredIn "core") (interfaceNamesOf coreDecls)
       ++ map (effectDeclaredIn "core") (effectNames coreDecls)
-  let coreS = stampOneModule coreTypes omEmpty "core" (_ => None) coreDecls
+  let base =
+    omFromPairs
+      (builtinTyOrigins ++ builtinEffOrigins ++ map importedTyOrigin coreTypes)
+      omEmpty
+  let coreS = stampOneModule base omEmpty "core" (_ => None) coreDecls
   -- A test sibling's occurrences are stamped against its subject's full view
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
@@ -6522,7 +6518,7 @@ stampGraphTyOrigins sibling reference coreDecls modules =
         None => known
         Some (subject, sprog) =>
           omInsert subject (originsUnder FullView known subject sprog) known
-      (mid, stampOneModule coreTypes seen mid (reference mid) prog)
+      (mid, stampOneModule base seen mid (reference mid) prog)
         :: go (omInsert mid (typeOriginExports known mid prog) known) rest
   (coreS, go omEmpty modules)
 
@@ -6532,16 +6528,16 @@ stampGraphTyOrigins sibling reference coreDecls modules =
 -- (type AND interface, one walk): the two are independent (the occurrence scope is
 -- built from `dataRecordNames`/`interfaceNamesOf`, which read names, not origins),
 -- so the order is for readability only.
-stampOneModule : List (String, String) ->
+stampOneModule : OrdMap TyConOrigin ->
   OrdMap (List (String, String)) ->
   String ->
   (String -> Option NameRef) ->
   List Decl ->
   List Decl
-stampOneModule coreTypes known mid reference prog =
+stampOneModule base known mid reference prog =
   stampTyOriginsWith
     reference
-    (tyOriginScope coreTypes known mid prog)
+    (tyOriginScope base known mid prog)
     (stampDeclOrigins mid prog)
 
 -- Builtins, plus the prelude's own types AND interfaces when the caller told us
