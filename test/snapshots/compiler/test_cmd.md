@@ -1,5 +1,5 @@
 # META
-source_lines=5856
+source_lines=5864
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -88,6 +88,7 @@ import driver.loader.{
   modIdToPath,
   loadErrorMessage,
   LoadError(..),
+  packageFaultsOf,
   targetSearchRoots,
   canonicalPathId,
   readDeps,
@@ -368,19 +369,26 @@ runTest engines runtimeP coreP target roots cases filterOpt
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
--- every selected engine's tools, then the target's project profile, read with
--- the stdlib directory [stdlibDir].  The first failure: a missing tool as the
--- error line to print, a manifest whose `[target]` cannot be read as the
--- manifest's fault, as a failed load reports it.
+-- the package graph of the target's load, judged as `medaka check` judges it
+-- with the stdlib directory [stdlibDir]; every selected engine's tools; then
+-- the target's project profile.  The first failure: a package fault as the
+-- load failure `check` prints, a missing tool as the error line to print.  The
+-- profile step selects the manifest's profile and reports nothing, since the
+-- graph already judged the manifest.
 prepareTarget : List Engine ->
   String ->
   String ->
   <IO> Result TestReportError Unit
-prepareTarget engines stdlibDir target = match enginesReady engines
-  Err m => Err (TestSetupError (engineNotReady target m))
-  Ok _ => match carryManifestProfile stdlibDir target
-    Err le => Err (loadFailure stdlibDir target le)
-    Ok _ => Ok ()
+prepareTarget engines stdlibDir target =
+  match packageFaultsOf target (targetSearchRoots stdlibDir target)
+    Some le => Err (loadFailure stdlibDir target le)
+    None => match enginesReady engines
+      Err m => Err (TestSetupError (engineNotReady target m))
+      Ok _ =>
+        bestEffort
+          "the package graph judged the manifest above"
+          (carryManifestProfile stdlibDir target)
+        Ok ()
 
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.
@@ -5865,7 +5873,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetRaw" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" false) (mem "ResolvedProgram" false) (mem "internalGuardFor" false) (mem "openWalk" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resolveFile" false) (mem "ResolveWalk" false) (mem "resolveGraph" false) (mem "resolveLastAgain" false) (mem "resolveProgramG2" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrorsByModule" false) (mem "resolvedModules" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "LoadError" true) (mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false) (mem "projectTrustedMods" false) (mem "entryTrusted" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "LoadError" true) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false) (mem "projectTrustedMods" false) (mem "entryTrusted" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "shippedInputs" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
@@ -5913,7 +5921,7 @@ summaryLineFor lead line
 (DTypeSig true "runTest" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))))
 (DFunDef false "runTest" ((PVar "engines") (PVar "runtimeP") (PVar "coreP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "besideRuntime") (EVar "runtimeP")) (EVar "coreP"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `core.mdk` must be the one beside `runtime.mdk`, got `")) (EApp (EVar "$core.display") (EVar "coreP"))) (ELit (LString "`"))))) (DoExpr (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "prepareTarget") (EVar "engines")) (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "target")) (arm (PCon "Err" (PVar "failure")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "renderTestReportError") (EVar "failure")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestUnderProfile") (EVar "engines")) (EVar "runtimeP")) (EVar "target")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prepareTarget" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "Unit")))))))
-(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))))
+(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
 (DTypeSig false "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))
@@ -6637,7 +6645,7 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetRaw" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" false) (mem "ResolvedProgram" false) (mem "internalGuardFor" false) (mem "openWalk" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resolveFile" false) (mem "ResolveWalk" false) (mem "resolveGraph" false) (mem "resolveLastAgain" false) (mem "resolveProgramG2" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrorsByModule" false) (mem "resolvedModules" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "LoadError" true) (mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false) (mem "projectTrustedMods" false) (mem "entryTrusted" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "loadErrorMessage" false) (mem "LoadError" true) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "readSource" false) (mem "projectTrustedMods" false) (mem "entryTrusted" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOfRoots" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "shippedInputs" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
@@ -6685,7 +6693,7 @@ summaryLineFor lead line
 (DTypeSig true "runTest" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))))
 (DFunDef false "runTest" ((PVar "engines") (PVar "runtimeP") (PVar "coreP") (PVar "target") (PVar "roots") (PVar "cases") (PVar "filterOpt")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "besideRuntime") (EVar "runtimeP")) (EVar "coreP"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `core.mdk` must be the one beside `runtime.mdk`, got `")) (EApp (EVar "$core.display") (EVar "coreP"))) (ELit (LString "`"))))) (DoExpr (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "prepareTarget") (EVar "engines")) (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "target")) (arm (PCon "Err" (PVar "failure")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "renderTestReportError") (EVar "failure")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestUnderProfile") (EVar "engines")) (EVar "runtimeP")) (EVar "target")) (EVar "roots")) (EVar "cases")) (EVar "filterOpt")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prepareTarget" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "Unit")))))))
-(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))))
+(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
 (DTypeSig false "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))

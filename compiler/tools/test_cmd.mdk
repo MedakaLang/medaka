@@ -84,6 +84,7 @@ import driver.loader.{
   modIdToPath,
   loadErrorMessage,
   LoadError(..),
+  packageFaultsOf,
   targetSearchRoots,
   canonicalPathId,
   readDeps,
@@ -364,19 +365,26 @@ runTest engines runtimeP coreP target roots cases filterOpt
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
--- every selected engine's tools, then the target's project profile, read with
--- the stdlib directory [stdlibDir].  The first failure: a missing tool as the
--- error line to print, a manifest whose `[target]` cannot be read as the
--- manifest's fault, as a failed load reports it.
+-- the package graph of the target's load, judged as `medaka check` judges it
+-- with the stdlib directory [stdlibDir]; every selected engine's tools; then
+-- the target's project profile.  The first failure: a package fault as the
+-- load failure `check` prints, a missing tool as the error line to print.  The
+-- profile step selects the manifest's profile and reports nothing, since the
+-- graph already judged the manifest.
 prepareTarget : List Engine ->
   String ->
   String ->
   <IO> Result TestReportError Unit
-prepareTarget engines stdlibDir target = match enginesReady engines
-  Err m => Err (TestSetupError (engineNotReady target m))
-  Ok _ => match carryManifestProfile stdlibDir target
-    Err le => Err (loadFailure stdlibDir target le)
-    Ok _ => Ok ()
+prepareTarget engines stdlibDir target =
+  match packageFaultsOf target (targetSearchRoots stdlibDir target)
+    Some le => Err (loadFailure stdlibDir target le)
+    None => match enginesReady engines
+      Err m => Err (TestSetupError (engineNotReady target m))
+      Ok _ =>
+        bestEffort
+          "the package graph judged the manifest above"
+          (carryManifestProfile stdlibDir target)
+        Ok ()
 
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.
