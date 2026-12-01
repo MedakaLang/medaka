@@ -892,7 +892,7 @@ single : List Gate -> Result String Gate
 single [g] = Ok g
 single _ = Err "expected exactly one gate"
 
--- Runs the one gate `test/g.sh` (which passes only when `prepared` exists in
+-- Runs the one gate `g.sh` (which passes only when `prepared` exists in
 -- the repository root, where a prepare runs) through `runOneGate` with the
 -- given prepare argv.
 runPrepared : String -> String -> <IO> Result String GateResult
