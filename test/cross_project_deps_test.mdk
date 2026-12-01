@@ -6067,18 +6067,34 @@ doorEntry rel = fixtureIn corpus "doors/\{rel}"
 -- and runs no native probe: no `[native]` line, no scratch build directory.
 testDoorRejects : String -> List String -> <Exec, IO> Expectation
 testDoorRejects entry needles =
-  exitsOne
-    []
+  exitsOne [] "test \{entry}" ["test", entry] (rejectedBy needles)
+
+-- The output of a refused `medaka test` names each of [needles] and shows no
+-- native probe: no `[native]` line, no scratch build directory.
+rejectedBy : List String -> String -> Expectation
+rejectedBy needles out =
+  labelFail
+    "test"
+    (expectAll [
+      expectTextContainsAll needles out,
+      labelFail "native" (expectFalse (contains "[native]" out)),
+      labelFail "native" (expectFalse (contains "medaka_build_" out)),
+    ])
+
+-- `testDoorRejects` for `medaka test [flags] [entry]` run in the directory
+-- [cwd], so the diagnostics print the entry as spelled.
+testDoorRejectsFrom : String ->
+  List String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+testDoorRejectsFrom cwd flags entry needles =
+  exitsWith
+    1
+    (runFrom cwd [])
     "test \{entry}"
-    ["test", entry]
-    (out =>
-      labelFail
-        "test"
-        (expectAll [
-          expectTextContainsAll needles out,
-          labelFail "native" (expectFalse (contains "[native]" out)),
-          labelFail "native" (expectFalse (contains "medaka_build_" out)),
-        ]))
+    (["test"] ++ flags ++ [entry])
+    (rejectedBy needles)
 
 -- `medaka test [entry]` exits 0 and its output contains [said].
 testPasses : String -> String -> <Exec, IO> Expectation
@@ -6296,3 +6312,264 @@ test "a git dependency's library is not found in its cache entry, and the remedy
           expectFalse (contains "write `" out),
           expectFalse (contains "\{at}/vendor" out),
         ])))))
+
+-- # the test door: one trust rule, one link
+--
+-- `medaka test` judges a file's names as `check` does, and links the libraries
+-- the project's manifests declare as `build` does.  Each row writes its tree to
+-- a scratch directory.  A refused file names no probe position after
+-- `t_test.mdk`: a position there is the probe's, not the target's.
+
+twiceManifest : String
+twiceManifest =
+  """
+  [package]
+  name = "app"
+
+  [foreign-libraries]
+  twice = "vendor"
+  """
+
+twiceTestSource : String
+twiceTestSource =
+  """
+  import test.{expectEqual}
+
+  extern twice : Int -> <FFI "c"> Int
+
+  test "twice links" = expectEqual 42 (twice 21)
+  """
+
+-- The extern names a symbol no library has.
+missingSymbolTestSource : String
+missingSymbolTestSource =
+  """
+  import test.{expectEqual}
+
+  extern nosuchsym : Int -> <FFI "c"> Int
+
+  test "no such symbol" = expectEqual 42 (nosuchsym 21)
+  """
+
+twiceDoctestSource : String
+twiceDoctestSource =
+  """
+  extern twice : Int -> <FFI "c"> Int
+
+  -- | Doubles.
+  --
+  -- > dbl 21
+  -- 42
+  export
+  dbl : Int -> <FFI "c"> Int
+  dbl x = twice x
+  """
+
+twicePropSource : String
+twicePropSource =
+  """
+  extern twice : Int -> <FFI "c"> Int
+
+  prop "twice is even" (x : Int) = twice x % 2 == 0
+  """
+
+-- The module `dbl` of a dependency that calls the extern `twice`.
+depDblSource : String
+depDblSource =
+  """
+  extern twice : Int -> <FFI "c"> Int
+
+  export
+  dbl : Int -> <FFI "c"> Int
+  dbl x = twice x
+  """
+
+depDblTestSource : String
+depDblTestSource =
+  """
+  import test.{expectEqual}
+  import dep.lib.t.{dbl}
+
+  test "dbl links" = expectEqual 42 (dbl 21)
+  """
+
+-- The app at [dir]/app that declares its own `twice = "vendor"`, with [files]
+-- and the archive in `vendor`.
+twiceApp : String -> List (String, String) -> <Exec, IO> Result String Unit
+twiceApp dir files = do
+  _ <- putFiles "\{dir}/app" (("medaka.toml", twiceManifest) :: files)
+  _ <- docLibraryArchive "\{dir}/app" (LibraryArchive "vendor" False)
+  Ok ()
+
+-- The dependency at [dir]/dep declaring `twice = "vendor"` over its archive,
+-- and the app at [dir]/app that depends on it, its manifest [appToml], and a
+-- `t_test.mdk` calling `dbl`.
+twiceDepTree : String -> String -> <Exec, IO> Result String Unit
+twiceDepTree dir appToml = do
+  _ <- spawnOut "mkdir" ["-p", "\{dir}/dep/lib"]
+  _ <- putFiles "\{dir}/dep" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"dep\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n",
+    ),
+    ("lib/t.mdk", depDblSource),
+  ]
+  _ <- docLibraryArchive "\{dir}/dep" (LibraryArchive "vendor" False)
+  putFiles "\{dir}/app" [
+    ("medaka.toml", appToml),
+    ("t_test.mdk", depDblTestSource),
+  ]
+
+depAppManifest : String
+depAppManifest =
+  """
+  [package]
+  name = "app"
+
+  [dependencies]
+  dep = "../dep"
+  """
+
+-- L1
+test "test door: a project's own foreign library links under medaka test" = withScratchDir
+  (dir => needs (twiceApp dir [("t_test.mdk", twiceTestSource)]) (_ =>
+    testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
+
+-- L2
+test "test door: a foreign library links in a doctest and in a prop" = withScratchDir
+  (dir => needs (twiceApp dir [
+    ("lib.mdk", twiceDoctestSource),
+    ("t_test.mdk", twicePropSource),
+  ]) (_ => expectAll [
+    testPasses "\{dir}/app/lib.mdk" "lib.mdk: 1/1 passed",
+    testPasses "\{dir}/app/t_test.mdk" "OK (100 tests passed)",
+  ]))
+
+-- L3
+test "test door: a dependency's library links through the root's line for it" = withScratchDir
+  (dir => needs (twiceDepTree
+    dir
+    (depAppManifest
+      ++ "\n[foreign-libraries]\ntwice = \"../dep/vendor\"\n")) (_ =>
+    testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
+
+-- L4: the fault is `build`'s, run from the app so the paths print as `build`
+-- prints them, and no scratch build directory shows.
+test "test door: a dependency's library with no root line is not found, as build says" = withScratchDir
+  (dir => needs (twiceDepTree dir depAppManifest) (_ =>
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test t_test.mdk"
+      ["test", "t_test.mdk"]
+      (out => expectAll [
+        expectTextContainsAll
+          [
+            "B-FFI-LIB-NOT-FOUND",
+            "foreign library `twice` not found",
+            "declared at ./../dep/medaka.toml:5",
+          ]
+          out,
+        labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+      ])))
+
+-- L5
+test "test door: a symbol no library has fails the test's own link, naming the file" = withScratchDir
+  (dir => needs (twiceApp dir [
+    (
+      "t_test.mdk",
+      missingSymbolTestSource,
+    ),
+  ]) (_ =>
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test t_test.mdk"
+      ["test", "t_test.mdk"]
+      (out => expectAll [
+        expectTextContainsAll ["linking t_test.mdk failed"] out,
+        labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+      ])))
+
+-- The `test` entry `t_test.mdk` of a project that calls the internal extern
+-- `arrayGetUnsafe`, under the manifest [manifest].
+unsafeApp : String -> String -> <Exec, IO> Result String Unit
+unsafeApp dir manifest = putFiles "\{dir}/app" [
+  ("medaka.toml", manifest),
+  (
+    "t_test.mdk",
+    """
+    import test.{expectEqual}
+
+    test "unsafe get" = expectEqual 1 (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
+    """,
+  ),
+]
+
+noGrantManifest : String
+noGrantManifest = "[package]\nname = \"app\"\n"
+
+unsafeNeedles : List String
+unsafeNeedles = [
+  "name error in t_test.mdk",
+  "internal-only primitive",
+  "t_test.mdk:3:35",
+]
+
+-- T1: no grant; the refusal is `check`'s and no engine ran.
+test "test door: a test calling an internal extern in a project with no grant is refused as check refuses it" = withScratchDir
+  (dir => needs (unsafeApp dir noGrantManifest) (_ =>
+    testDoorRejectsFrom "\{dir}/app" [] "t_test.mdk" unsafeNeedles))
+
+-- The dependency at [dir]/dep whose module calls `arrayGetUnsafe`, and the app
+-- at [dir]/app whose test calls it; both manifests say `allow-internal = true`.
+grantedDepTree : String -> <Exec, IO> Result String Unit
+grantedDepTree dir = do
+  _ <- spawnOut "mkdir" ["-p", "\{dir}/dep/lib"]
+  _ <- putFiles "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\nallow-internal = true\n"),
+    (
+      "lib/u.mdk",
+      "export\nfirst : Array Int -> Int\nfirst a = arrayGetUnsafe 0 a\n",
+    ),
+  ]
+  putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\nallow-internal = true\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    (
+      "t_test.mdk",
+      "import test.{expectEqual}\nimport dep.lib.u.{first}\n\ntest \"dep unsafe\" = expectEqual 1 (first (arrayFromList [1, 2, 3]))\n",
+    ),
+  ]
+
+-- T2: the dependency is never trusted, whatever the dependency and the root
+-- grant themselves.
+test "test door: a dependency calling an internal extern is refused though both manifests grant" = withScratchDir
+  (dir => needs (grantedDepTree
+    dir) (_ => testDoorRejectsFrom "\{dir}/app" [] "t_test.mdk" [
+    "../dep/lib/u.mdk:3:10", "internal-only primitive"
+  ]))
+
+-- T3: the root manifest's own grant is honoured.
+test "test door: a test calling an internal extern passes in a project that grants itself" = withScratchDir
+  (dir => needs (unsafeApp
+    dir
+    "[package]\nname = \"app\"\nallow-internal = true\n") (_ =>
+    testPasses "\{dir}/app/t_test.mdk" "1/1 passed"))
+
+-- T4: the refusal does not depend on the engine.
+test "test door: the refusal is the same under the vm and eval engines" = withScratchDir
+  (dir => needs (unsafeApp dir noGrantManifest) (_ => expectAll [
+    testDoorRejectsFrom
+      "\{dir}/app"
+      ["--engines", "vm"]
+      "t_test.mdk"
+      unsafeNeedles,
+    testDoorRejectsFrom
+      "\{dir}/app"
+      ["--engines", "eval"]
+      "t_test.mdk"
+      unsafeNeedles,
+  ]))

@@ -759,6 +759,38 @@ test "internal-extern 29-32: an own definition shadows the primitive; an own ext
     ("32 own extern refused", ownDefRefused tmp "ext.mdk" ownExternSource),
   ])
 
+-- 33-34. doctest-reject: `medaka test` on a module whose only call of an internal
+-- extern is a doctest example is refused as `check` refuses a call, with and
+-- without an import in the module, and the example does not pass.
+doctestExampleSource : String
+doctestExampleSource =
+  "-- | Identity.\n--\n-- > ident (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n-- 1\nexport\nident : Int -> Int\nident x = x\n"
+
+doctestImportExampleSource : String
+doctestImportExampleSource =
+  "import h.{helper}\n\n-- | Identity.\n--\n-- > ident (arrayGetUnsafe helper (arrayFromList [1, 2, 3]))\n-- 1\nexport\nident : Int -> Int\nident x = x\n"
+
+doctestRefused : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+doctestRefused tmp src =
+  let helper = writeFile "\{tmp}/h.mdk" "export\nhelper : Int\nhelper = 0\n"
+  match helper
+    Err e => fail "could not write h.mdk: \{e}"
+    Ok _ => match ownDefRun tmp "test" "lib.mdk" src
+      Err e => fail e
+      Ok (code, out) =>
+        if code /= 1 then
+          fail "doctest example exited \{intToString code}, want 1: [\{out}]"
+        else if contains "1/1 passed" out then
+          fail "doctest example passed: [\{out}]"
+        else
+          expectTextContainsAll ["internal-only primitive"] out
+
+test "internal-extern 33-34: a doctest example calling an internal extern is refused, with and without an import" = withScratchDir
+  (tmp => expectEach [
+    ("33 doctest no import", doctestRefused tmp doctestExampleSource),
+    ("34 doctest with import", doctestRefused tmp doctestImportExampleSource),
+  ])
+
 test "internal-extern 25-26: a nested stdlib module is trusted by its file, not its root" = withNested
   (tmp => expectEach [
     ("25 nested-stdlib-entry", nestedEntry tmp),
