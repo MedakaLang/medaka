@@ -61,11 +61,11 @@ public export data ForeignLib = ForeignLib {
 
 -- A dependency's line of a library name that another line decided: its
 -- manifest and line as `flManifest` and `flLine` spell them, and the
--- directory the line wrote (`""` for none).
+-- directory the line wrote, none when it wrote `""`.
 public export data OtherLine = OtherLine {
   olManifest : String,
   olLine : Int,
-  olDir : String,
+  olDir : Option String,
 } deriving (Eq, Debug)
 
 -- The libraries of one link, one per name in link order, and the notes to
@@ -125,7 +125,7 @@ otherLine : String -> Declared -> OtherLine
 otherLine dir d = OtherLine {
   olManifest = "\{dir}/medaka.toml",
   olLine = d.dcLine,
-  olDir = d.dcValue,
+  olDir = if d.dcValue == "" then None else Some d.dcValue,
 }
 
 -- [lib] with the lines of its name in [hidden] that did not decide it.
@@ -150,9 +150,10 @@ declaredIn (dir :: rest) = do
 -- read, at its line.
 readForeignLibs : String -> <IO> Result String (List Declared)
 readForeignLibs dir =
-  mapErr
-    (keyFaultText "\{dir}/medaka.toml")
-    (foreignLibrariesOf (optionOr [] (readManifestAt dir)))
+  readManifestAt dir
+    |> optionOr []
+    |> foreignLibrariesOf
+    |> mapErr (keyFaultText "\{dir}/medaka.toml")
 
 -- A library the root package at [root] declares.
 rootLib : String -> Declared -> ForeignLib
@@ -218,13 +219,16 @@ remedyFrom rootCanon dir value =
   else if inPackageCache pkg then
     CacheEntry
   else if startsWith "/" value then
-    writable value
+    remedyDir value
   else
-    writable (relativeBetween rootCanon (canonicalOrSelf (joinPathL pkg value)))
+    joinPathL pkg value
+      |> canonicalOrSelf
+      |> relativeBetween rootCanon
+      |> remedyDir
 
 -- `WriteDir [to]`, or `NoRemedy` when [to] holds a control character.
-writable : String -> Remedy
-writable to = match controlIn to
+remedyDir : String -> Remedy
+remedyDir to = match controlIn to
   Some _ => NoRemedy
   None => WriteDir to
 

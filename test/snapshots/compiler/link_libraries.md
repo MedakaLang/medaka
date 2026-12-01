@@ -1,5 +1,5 @@
 # META
-source_lines=246
+source_lines=250
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/link_libraries.mdk — the foreign (C) libraries one native
@@ -65,11 +65,11 @@ public export data ForeignLib = ForeignLib {
 
 -- A dependency's line of a library name that another line decided: its
 -- manifest and line as `flManifest` and `flLine` spell them, and the
--- directory the line wrote (`""` for none).
+-- directory the line wrote, none when it wrote `""`.
 public export data OtherLine = OtherLine {
   olManifest : String,
   olLine : Int,
-  olDir : String,
+  olDir : Option String,
 } deriving (Eq, Debug)
 
 -- The libraries of one link, one per name in link order, and the notes to
@@ -129,7 +129,7 @@ otherLine : String -> Declared -> OtherLine
 otherLine dir d = OtherLine {
   olManifest = "\{dir}/medaka.toml",
   olLine = d.dcLine,
-  olDir = d.dcValue,
+  olDir = if d.dcValue == "" then None else Some d.dcValue,
 }
 
 -- [lib] with the lines of its name in [hidden] that did not decide it.
@@ -154,9 +154,10 @@ declaredIn (dir :: rest) = do
 -- read, at its line.
 readForeignLibs : String -> <IO> Result String (List Declared)
 readForeignLibs dir =
-  mapErr
-    (keyFaultText "\{dir}/medaka.toml")
-    (foreignLibrariesOf (optionOr [] (readManifestAt dir)))
+  readManifestAt dir
+    |> optionOr []
+    |> foreignLibrariesOf
+    |> mapErr (keyFaultText "\{dir}/medaka.toml")
 
 -- A library the root package at [root] declares.
 rootLib : String -> Declared -> ForeignLib
@@ -222,13 +223,16 @@ remedyFrom rootCanon dir value =
   else if inPackageCache pkg then
     CacheEntry
   else if startsWith "/" value then
-    writable value
+    remedyDir value
   else
-    writable (relativeBetween rootCanon (canonicalOrSelf (joinPathL pkg value)))
+    joinPathL pkg value
+      |> canonicalOrSelf
+      |> relativeBetween rootCanon
+      |> remedyDir
 
 -- `WriteDir [to]`, or `NoRemedy` when [to] holds a control character.
-writable : String -> Remedy
-writable to = match controlIn to
+remedyDir : String -> Remedy
+remedyDir to = match controlIn to
   Some _ => NoRemedy
   None => WriteDir to
 
@@ -263,7 +267,7 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DData Public "ForeignLib" () ((variant "ForeignLib" (ConNamed (field "flName" (TyCon "String")) (field "flDir" (TyCon "String")) (field "flManifest" (TyCon "String")) (field "flLine" (TyCon "Int")) (field "flRemedy" (TyCon "Remedy")) (field "flAlso" (TyApp (TyCon "List") (TyCon "OtherLine")))))) ())
 (DImpl true "Eq" ((TyCon "ForeignLib")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ForeignLib" ((rf "flName" (PVar "$der$a0")) (rf "flDir" (PVar "$der$a1")) (rf "flManifest" (PVar "$der$a2")) (rf "flLine" (PVar "$der$a3")) (rf "flRemedy" (PVar "$der$a4")) (rf "flAlso" (PVar "$der$a5"))) false) (PRec "ForeignLib" ((rf "flName" (PVar "$der$b0")) (rf "flDir" (PVar "$der$b1")) (rf "flManifest" (PVar "$der$b2")) (rf "flLine" (PVar "$der$b3")) (rf "flRemedy" (PVar "$der$b4")) (rf "flAlso" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "ForeignLib")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ForeignLib" ((rf "flName" (PVar "$der$a0")) (rf "flDir" (PVar "$der$a1")) (rf "flManifest" (PVar "$der$a2")) (rf "flLine" (PVar "$der$a3")) (rf "flRemedy" (PVar "$der$a4")) (rf "flAlso" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ForeignLib {")) (ELit (LString " flName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", flDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", flLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", flRemedy = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", flAlso = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "OtherLine" () ((variant "OtherLine" (ConNamed (field "olManifest" (TyCon "String")) (field "olLine" (TyCon "Int")) (field "olDir" (TyCon "String"))))) ())
+(DData Public "OtherLine" () ((variant "OtherLine" (ConNamed (field "olManifest" (TyCon "String")) (field "olLine" (TyCon "Int")) (field "olDir" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DImpl true "Eq" ((TyCon "OtherLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "OtherLine" ((rf "olManifest" (PVar "$der$a0")) (rf "olLine" (PVar "$der$a1")) (rf "olDir" (PVar "$der$a2"))) false) (PRec "OtherLine" ((rf "olManifest" (PVar "$der$b0")) (rf "olLine" (PVar "$der$b1")) (rf "olDir" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "OtherLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "OtherLine" ((rf "olManifest" (PVar "$der$a0")) (rf "olLine" (PVar "$der$a1")) (rf "olDir" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "OtherLine {")) (ELit (LString " olManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", olLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", olDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "LinkPlan" () ((variant "LinkPlan" (ConNamed (field "lpLibs" (TyApp (TyCon "List") (TyCon "ForeignLib"))) (field "lpNotes" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -276,14 +280,14 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DTypeSig false "linesByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared")))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine")))))
 (DFunDef false "linesByName" ((PVar "deps")) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PTuple (PVar "dir") (PVar "d")) (PVar "m")) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "d") "dcName")) (EListLit (EApp (EApp (EVar "otherLine") (EVar "dir")) (EVar "d")))) (EVar "m")))) (EApp (EVar "M.fromList") (EListLit))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EVar "dir") (EVar "d")))) (EVar "ds")))) (EVar "deps"))))
 (DTypeSig false "otherLine" (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyCon "OtherLine"))))
-(DFunDef false "otherLine" ((PVar "dir") (PVar "d")) (ERecordCreate "OtherLine" ((fa "olManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (fa "olLine" (EFieldAccess (EVar "d") "dcLine")) (fa "olDir" (EFieldAccess (EVar "d") "dcValue")))))
+(DFunDef false "otherLine" ((PVar "dir") (PVar "d")) (ERecordCreate "OtherLine" ((fa "olManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (fa "olLine" (EFieldAccess (EVar "d") "dcLine")) (fa "olDir" (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcValue") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "d") "dcValue")))))))
 (DTypeSig false "alsoDeclared" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine"))) (TyFun (TyCon "ForeignLib") (TyCon "ForeignLib"))))
 (DFunDef false "alsoDeclared" ((PVar "hidden") (PVar "lib")) (ERecordUpdate (EVar "lib") ((fa "flAlso" (EApp (EApp (EVar "filter") (ELam ((PVar "o")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "o") "olManifest") (EFieldAccess (EVar "lib") "flManifest")) (EBinOp "==" (EFieldAccess (EVar "o") "olLine") (EFieldAccess (EVar "lib") "flLine")))))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EFieldAccess (EVar "lib") "flName")) (EVar "hidden")))))))
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared"))))))))
 (DFunDef false "declaredIn" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "declaredIn" ((PCons (PVar "dir") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForeignLibs") (EVar "dir"))) (ELam ((PVar "ds")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "declaredIn") (EVar "rest"))) (ELam ((PVar "more")) (EApp (EVar "Ok") (EBinOp "::" (ETuple (EVar "dir") (EVar "ds")) (EVar "more"))))))))
 (DTypeSig false "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Declared"))))))
-(DFunDef false "readForeignLibs" ((PVar "dir")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "foreignLibrariesOf") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "dir"))))))
+(DFunDef false "readForeignLibs" ((PVar "dir")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "readManifestAt") (EVar "dir")) (EApp (EVar "optionOr") (EListLit))) (EVar "foreignLibrariesOf")) (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))))
 (DTypeSig false "rootLib" (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyCon "ForeignLib"))))
 (DFunDef false "rootLib" ((PVar "root") (PVar "d")) (ERecordCreate "ForeignLib" ((fa "flName" (EFieldAccess (EVar "d") "dcName")) (fa "flDir" (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcValue") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EFieldAccess (EVar "d") "dcValue")))) (fa "flManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (fa "flLine" (EFieldAccess (EVar "d") "dcLine")) (fa "flRemedy" (EVar "NoRemedy")) (fa "flAlso" (EListLit)))))
 (DTypeSig false "dependencyLib" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Remedy")))) (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyEffect ("IO") None (TyCon "ForeignLib"))))))
@@ -293,9 +297,9 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DTypeSig false "nameADirectory" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nameADirectory" ((PVar "root") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "To link from a directory, name it under [foreign-libraries] in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml, such as `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "name")) (ELit (LString "vendor/lib"))))) (ELit (LString "`."))))
 (DTypeSig false "remedyFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Remedy"))))))
-(DFunDef false "remedyFrom" ((PVar "rootCanon") (PVar "dir") (PVar "value")) (EBlock (DoLet false false (PVar "pkg") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EBinOp "==" (EVar "value") (ELit (LString ""))) (EVar "NoRemedy") (EIf (EApp (EVar "inPackageCache") (EVar "pkg")) (EVar "CacheEntry") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "value")) (EApp (EVar "writable") (EVar "value")) (EApp (EVar "writable") (EApp (EApp (EVar "relativeBetween") (EVar "rootCanon")) (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPathL") (EVar "pkg")) (EVar "value")))))))))))
-(DTypeSig false "writable" (TyFun (TyCon "String") (TyCon "Remedy")))
-(DFunDef false "writable" ((PVar "to")) (EMatch (EApp (EVar "controlIn") (EVar "to")) (arm (PCon "Some" PWild) () (EVar "NoRemedy")) (arm (PCon "None") () (EApp (EVar "WriteDir") (EVar "to")))))
+(DFunDef false "remedyFrom" ((PVar "rootCanon") (PVar "dir") (PVar "value")) (EBlock (DoLet false false (PVar "pkg") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EBinOp "==" (EVar "value") (ELit (LString ""))) (EVar "NoRemedy") (EIf (EApp (EVar "inPackageCache") (EVar "pkg")) (EVar "CacheEntry") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "value")) (EApp (EVar "remedyDir") (EVar "value")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "joinPathL") (EVar "pkg")) (EVar "value")) (EVar "canonicalOrSelf")) (EApp (EVar "relativeBetween") (EVar "rootCanon"))) (EVar "remedyDir"))))))))
+(DTypeSig false "remedyDir" (TyFun (TyCon "String") (TyCon "Remedy")))
+(DFunDef false "remedyDir" ((PVar "to")) (EMatch (EApp (EVar "controlIn") (EVar "to")) (arm (PCon "Some" PWild) () (EVar "NoRemedy")) (arm (PCon "None") () (EApp (EVar "WriteDir") (EVar "to")))))
 (DTypeSig false "inPackageCache" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "inPackageCache" ((PVar "pkg")) (EMatch (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit))) (arm (PCon "Some" (PVar "cache")) () (EBinOp "||" (EBinOp "==" (EVar "pkg") (EVar "cache")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "/")))) (EVar "pkg")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "firstOfEach" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "ForeignLib"))))
@@ -315,7 +319,7 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DData Public "ForeignLib" () ((variant "ForeignLib" (ConNamed (field "flName" (TyCon "String")) (field "flDir" (TyCon "String")) (field "flManifest" (TyCon "String")) (field "flLine" (TyCon "Int")) (field "flRemedy" (TyCon "Remedy")) (field "flAlso" (TyApp (TyCon "List") (TyCon "OtherLine")))))) ())
 (DImpl true "Eq" ((TyCon "ForeignLib")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ForeignLib" ((rf "flName" (PVar "$der$a0")) (rf "flDir" (PVar "$der$a1")) (rf "flManifest" (PVar "$der$a2")) (rf "flLine" (PVar "$der$a3")) (rf "flRemedy" (PVar "$der$a4")) (rf "flAlso" (PVar "$der$a5"))) false) (PRec "ForeignLib" ((rf "flName" (PVar "$der$b0")) (rf "flDir" (PVar "$der$b1")) (rf "flManifest" (PVar "$der$b2")) (rf "flLine" (PVar "$der$b3")) (rf "flRemedy" (PVar "$der$b4")) (rf "flAlso" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "ForeignLib")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ForeignLib" ((rf "flName" (PVar "$der$a0")) (rf "flDir" (PVar "$der$a1")) (rf "flManifest" (PVar "$der$a2")) (rf "flLine" (PVar "$der$a3")) (rf "flRemedy" (PVar "$der$a4")) (rf "flAlso" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ForeignLib {")) (ELit (LString " flName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", flDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", flManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", flLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", flRemedy = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", flAlso = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "OtherLine" () ((variant "OtherLine" (ConNamed (field "olManifest" (TyCon "String")) (field "olLine" (TyCon "Int")) (field "olDir" (TyCon "String"))))) ())
+(DData Public "OtherLine" () ((variant "OtherLine" (ConNamed (field "olManifest" (TyCon "String")) (field "olLine" (TyCon "Int")) (field "olDir" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DImpl true "Eq" ((TyCon "OtherLine")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "OtherLine" ((rf "olManifest" (PVar "$der$a0")) (rf "olLine" (PVar "$der$a1")) (rf "olDir" (PVar "$der$a2"))) false) (PRec "OtherLine" ((rf "olManifest" (PVar "$der$b0")) (rf "olLine" (PVar "$der$b1")) (rf "olDir" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "OtherLine")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "OtherLine" ((rf "olManifest" (PVar "$der$a0")) (rf "olLine" (PVar "$der$a1")) (rf "olDir" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "OtherLine {")) (ELit (LString " olManifest = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", olLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", olDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "LinkPlan" () ((variant "LinkPlan" (ConNamed (field "lpLibs" (TyApp (TyCon "List") (TyCon "ForeignLib"))) (field "lpNotes" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -328,14 +332,14 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DTypeSig false "linesByName" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared")))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine")))))
 (DFunDef false "linesByName" ((PVar "deps")) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PTuple (PVar "dir") (PVar "d")) (PVar "m")) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "d") "dcName")) (EListLit (EApp (EApp (EVar "otherLine") (EVar "dir")) (EVar "d")))) (EVar "m")))) (EApp (EVar "M.fromList") (EListLit))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "dir") (PVar "ds"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EVar "dir") (EVar "d")))) (EVar "ds")))) (EVar "deps"))))
 (DTypeSig false "otherLine" (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyCon "OtherLine"))))
-(DFunDef false "otherLine" ((PVar "dir") (PVar "d")) (ERecordCreate "OtherLine" ((fa "olManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (fa "olLine" (EFieldAccess (EVar "d") "dcLine")) (fa "olDir" (EFieldAccess (EVar "d") "dcValue")))))
+(DFunDef false "otherLine" ((PVar "dir") (PVar "d")) (ERecordCreate "OtherLine" ((fa "olManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (fa "olLine" (EFieldAccess (EVar "d") "dcLine")) (fa "olDir" (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcValue") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "d") "dcValue")))))))
 (DTypeSig false "alsoDeclared" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyCon "List") (TyCon "OtherLine"))) (TyFun (TyCon "ForeignLib") (TyCon "ForeignLib"))))
 (DFunDef false "alsoDeclared" ((PVar "hidden") (PVar "lib")) (ERecordUpdate (EVar "lib") ((fa "flAlso" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "o")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "o") "olManifest") (EFieldAccess (EVar "lib") "flManifest")) (EBinOp "==" (EFieldAccess (EVar "o") "olLine") (EFieldAccess (EVar "lib") "flLine")))))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EFieldAccess (EVar "lib") "flName")) (EVar "hidden")))))))
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Declared"))))))))
 (DFunDef false "declaredIn" ((PList)) (EApp (EVar "Ok") (EListLit)))
 (DFunDef false "declaredIn" ((PCons (PVar "dir") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readForeignLibs") (EVar "dir"))) (ELam ((PVar "ds")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "declaredIn") (EVar "rest"))) (ELam ((PVar "more")) (EApp (EVar "Ok") (EBinOp "::" (ETuple (EVar "dir") (EVar "ds")) (EVar "more"))))))))
 (DTypeSig false "readForeignLibs" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Declared"))))))
-(DFunDef false "readForeignLibs" ((PVar "dir")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "foreignLibrariesOf") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "dir"))))))
+(DFunDef false "readForeignLibs" ((PVar "dir")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "readManifestAt") (EVar "dir")) (EApp (EVar "optionOr") (EListLit))) (EVar "foreignLibrariesOf")) (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))))
 (DTypeSig false "rootLib" (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyCon "ForeignLib"))))
 (DFunDef false "rootLib" ((PVar "root") (PVar "d")) (ERecordCreate "ForeignLib" ((fa "flName" (EFieldAccess (EVar "d") "dcName")) (fa "flDir" (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcValue") (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "joinPathL") (EVar "root")) (EFieldAccess (EVar "d") "dcValue")))) (fa "flManifest" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (fa "flLine" (EFieldAccess (EVar "d") "dcLine")) (fa "flRemedy" (EVar "NoRemedy")) (fa "flAlso" (EListLit)))))
 (DTypeSig false "dependencyLib" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Remedy")))) (TyFun (TyCon "String") (TyFun (TyCon "Declared") (TyEffect ("IO") None (TyCon "ForeignLib"))))))
@@ -345,9 +349,9 @@ firstOfEach libs0 = go (Set.fromList []) libs0
 (DTypeSig false "nameADirectory" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "nameADirectory" ((PVar "root") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "To link from a directory, name it under [foreign-libraries] in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml, such as `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "name")) (ELit (LString "vendor/lib"))))) (ELit (LString "`."))))
 (DTypeSig false "remedyFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Remedy"))))))
-(DFunDef false "remedyFrom" ((PVar "rootCanon") (PVar "dir") (PVar "value")) (EBlock (DoLet false false (PVar "pkg") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EBinOp "==" (EVar "value") (ELit (LString ""))) (EVar "NoRemedy") (EIf (EApp (EVar "inPackageCache") (EVar "pkg")) (EVar "CacheEntry") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "value")) (EApp (EVar "writable") (EVar "value")) (EApp (EVar "writable") (EApp (EApp (EVar "relativeBetween") (EVar "rootCanon")) (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "joinPathL") (EVar "pkg")) (EVar "value")))))))))))
-(DTypeSig false "writable" (TyFun (TyCon "String") (TyCon "Remedy")))
-(DFunDef false "writable" ((PVar "to")) (EMatch (EApp (EVar "controlIn") (EVar "to")) (arm (PCon "Some" PWild) () (EVar "NoRemedy")) (arm (PCon "None") () (EApp (EVar "WriteDir") (EVar "to")))))
+(DFunDef false "remedyFrom" ((PVar "rootCanon") (PVar "dir") (PVar "value")) (EBlock (DoLet false false (PVar "pkg") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EBinOp "==" (EVar "value") (ELit (LString ""))) (EVar "NoRemedy") (EIf (EApp (EVar "inPackageCache") (EVar "pkg")) (EVar "CacheEntry") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "value")) (EApp (EVar "remedyDir") (EVar "value")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "joinPathL") (EVar "pkg")) (EVar "value")) (EVar "canonicalOrSelf")) (EApp (EVar "relativeBetween") (EVar "rootCanon"))) (EVar "remedyDir"))))))))
+(DTypeSig false "remedyDir" (TyFun (TyCon "String") (TyCon "Remedy")))
+(DFunDef false "remedyDir" ((PVar "to")) (EMatch (EApp (EVar "controlIn") (EVar "to")) (arm (PCon "Some" PWild) () (EVar "NoRemedy")) (arm (PCon "None") () (EApp (EVar "WriteDir") (EVar "to")))))
 (DTypeSig false "inPackageCache" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "inPackageCache" ((PVar "pkg")) (EMatch (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit))) (arm (PCon "Some" (PVar "cache")) () (EBinOp "||" (EBinOp "==" (EVar "pkg") (EVar "cache")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cache"))) (ELit (LString "/")))) (EVar "pkg")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "firstOfEach" (TyFun (TyApp (TyCon "List") (TyCon "ForeignLib")) (TyApp (TyCon "List") (TyCon "ForeignLib"))))

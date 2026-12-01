@@ -1421,18 +1421,18 @@ lineErrors facts choice order clashing =
               (u => (u.urLine, [UnreadLine u]))
               (optionOr [] (omLookup c facts.fUnread))
             ++ map
-              (e => (faultLine e, [e]))
+              (e => (optionOr 0 (faultLine e), [e]))
               (optionOr [] (omLookup c facts.fKeyFaults))))
         (map
           (lf => (lf.lfLine.dlLine, lineFaults facts choice clashing c lf))
           (linesOf facts c)))
     order
 
--- The line [err] is at in its manifest, 0 for none.
-faultLine : PackageError -> Int
+-- The line [err] is at in its manifest, none when it is at none.
+faultLine : PackageError -> Option Int
 faultLine err = match faultSites err
-  (_, n) :: _ => n
-  [] => 0
+  (_, n) :: _ => Some n
+  [] => None
 
 -- The faults of two lists each in line order, merged in line order.
 inLineOrder : List (Int, List PackageError) ->
@@ -2195,9 +2195,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "replaced" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyCon "Bool"))))))
 (DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EVar "not") (EApp (EVar "guessesName") (EFieldAccess (EVar "lf") "lfLine")))) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
 (DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "inLineOrder") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "u")) (ETuple (EFieldAccess (EVar "u") "urLine") (EListLit (EApp (EVar "UnreadLine") (EVar "u")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread")))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "faultLine") (EVar "e")) (EListLit (EVar "e"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fKeyFaults"))))))) (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlLine") (EApp (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c")) (EVar "lf"))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")))))) (EVar "order")))
-(DTypeSig false "faultLine" (TyFun (TyCon "PackageError") (TyCon "Int")))
-(DFunDef false "faultLine" ((PVar "err")) (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PCons (PTuple PWild (PVar "n")) PWild) () (EVar "n")) (arm (PList) () (ELit (LInt 0)))))
+(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "inLineOrder") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "u")) (ETuple (EFieldAccess (EVar "u") "urLine") (EListLit (EApp (EVar "UnreadLine") (EVar "u")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread")))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EVar "faultLine") (EVar "e"))) (EListLit (EVar "e"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fKeyFaults"))))))) (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlLine") (EApp (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c")) (EVar "lf"))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")))))) (EVar "order")))
+(DTypeSig false "faultLine" (TyFun (TyCon "PackageError") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "faultLine" ((PVar "err")) (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PCons (PTuple PWild (PVar "n")) PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PList) () (EVar "None"))))
 (DTypeSig false "inLineOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "PackageError")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "PackageError")))) (TyApp (TyCon "List") (TyCon "PackageError")))))
 (DFunDef false "inLineOrder" ((PList) (PVar "ys")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "ys")))
 (DFunDef false "inLineOrder" ((PVar "xs") (PList)) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "xs")))
@@ -2578,9 +2578,9 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "replaced" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyCon "Bool"))))))
 (DFunDef false "replaced" ((PVar "facts") (PVar "choice") (PVar "c") (PVar "lf")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "c") (EFieldAccess (EVar "facts") "fRootCanon")) (EApp (EVar "not") (EApp (EVar "guessesName") (EFieldAccess (EVar "lf") "lfLine")))) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "choice"))))
 (DTypeSig false "lineErrors" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "LineFact")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "inLineOrder") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (ETuple (EFieldAccess (EVar "u") "urLine") (EListLit (EApp (EVar "UnreadLine") (EVar "u")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EVar "faultLine") (EVar "e")) (EListLit (EVar "e"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fKeyFaults"))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlLine") (EApp (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c")) (EVar "lf"))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")))))) (EVar "order")))
-(DTypeSig false "faultLine" (TyFun (TyCon "PackageError") (TyCon "Int")))
-(DFunDef false "faultLine" ((PVar "err")) (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PCons (PTuple PWild (PVar "n")) PWild) () (EVar "n")) (arm (PList) () (ELit (LInt 0)))))
+(DFunDef false "lineErrors" ((PVar "facts") (PVar "choice") (PVar "order") (PVar "clashing")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "inLineOrder") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (ETuple (EFieldAccess (EVar "u") "urLine") (EListLit (EApp (EVar "UnreadLine") (EVar "u")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EVar "faultLine") (EVar "e"))) (EListLit (EVar "e"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fKeyFaults"))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlLine") (EApp (EApp (EApp (EApp (EApp (EVar "lineFaults") (EVar "facts")) (EVar "choice")) (EVar "clashing")) (EVar "c")) (EVar "lf"))))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EVar "c")))))) (EVar "order")))
+(DTypeSig false "faultLine" (TyFun (TyCon "PackageError") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "faultLine" ((PVar "err")) (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PCons (PTuple PWild (PVar "n")) PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PList) () (EVar "None"))))
 (DTypeSig false "inLineOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "PackageError")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "PackageError")))) (TyApp (TyCon "List") (TyCon "PackageError")))))
 (DFunDef false "inLineOrder" ((PList) (PVar "ys")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "ys")))
 (DFunDef false "inLineOrder" ((PVar "xs") (PList)) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "xs")))

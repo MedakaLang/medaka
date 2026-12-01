@@ -1417,18 +1417,18 @@ lineErrors facts choice order clashing =
               (u => (u.urLine, [UnreadLine u]))
               (optionOr [] (omLookup c facts.fUnread))
             ++ map
-              (e => (faultLine e, [e]))
+              (e => (optionOr 0 (faultLine e), [e]))
               (optionOr [] (omLookup c facts.fKeyFaults))))
         (map
           (lf => (lf.lfLine.dlLine, lineFaults facts choice clashing c lf))
           (linesOf facts c)))
     order
 
--- The line [err] is at in its manifest, 0 for none.
-faultLine : PackageError -> Int
+-- The line [err] is at in its manifest, none when it is at none.
+faultLine : PackageError -> Option Int
 faultLine err = match faultSites err
-  (_, n) :: _ => n
-  [] => 0
+  (_, n) :: _ => Some n
+  [] => None
 
 -- The faults of two lists each in line order, merged in line order.
 inLineOrder : List (Int, List PackageError) ->

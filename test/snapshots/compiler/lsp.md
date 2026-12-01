@@ -1,5 +1,5 @@
 # META
-source_lines=2965
+source_lines=2969
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -2002,13 +2002,17 @@ placedFaults (LoadPackages errs notes) =
     errs
 placedFaults _ = []
 
+-- [placed], each diagnostic filed under its manifest on its own.
+diagsByManifest : List (String, Diag) -> List (String, List Diag)
+diagsByManifest = map ((manifest, p) => (manifest, [p]))
+
 -- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
 -- [file]: its package faults on their manifests at their lines, anything else
 -- as [d] on [file].
 faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
 faultFiles le file d = match placedFaults le
   [] => [(file, [d])]
-  placed => map ((manifest, p) => (manifest, [p])) placed
+  placed => diagsByManifest placed
 
 -- A package fault the project load states on a manifest names no line; the
 -- package graph of the project does.
@@ -2036,7 +2040,7 @@ placeFaultLines manifests (Err le) = match placedFaults le
       map
         (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
         manifests
-    Some (kept ++ map ((manifest, p) => (manifest, [p])) placed)
+    Some (kept ++ diagsByManifest placed)
 placeFaultLines _ (Ok _) = None
 
 isUnplacedFault : Diag -> Bool
@@ -3393,12 +3397,14 @@ unit = ()
 (DTypeSig false "placedFaults" (TyFun (TyCon "LoadError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))))
 (DFunDef false "placedFaults" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EListLit (EVar "err"))) (EVar "notes")))) (DoExpr (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PList) () (EApp (EApp (EVar "map") (ELam ((PVar "manifest")) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EVar "None"))))) (EApp (EVar "faultManifests") (EVar "err")))) (arm (PVar "sites") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "manifest") (PVar "line"))) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "manifest")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))) (EVar "sites")))))))) (EVar "errs")))
 (DFunDef false "placedFaults" (PWild) (EListLit))
+(DTypeSig false "diagsByManifest" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "diagsByManifest" () (EApp (EVar "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))))
 (DTypeSig false "faultFiles" (TyFun (TyCon "LoadError") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "faultFiles" ((PVar "le") (PVar "file") (PVar "d")) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EListLit (ETuple (EVar "file") (EListLit (EVar "d"))))) (arm (PVar "placed") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))) (EVar "placed")))))
+(DFunDef false "faultFiles" ((PVar "le") (PVar "file") (PVar "d")) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EListLit (ETuple (EVar "file") (EListLit (EVar "d"))))) (arm (PVar "placed") () (EApp (EVar "diagsByManifest") (EVar "placed")))))
 (DTypeSig false "withFaultLines" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DFunDef false "withFaultLines" ((PVar "stdlibDir") (PVar "rootFile") (PVar "manifests")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "b")) (EApp (EApp (EVar "any") (EVar "isUnplacedFault")) (EApp (EVar "snd") (EVar "b"))))) (EVar "manifests")) (EBlock (DoLet false false (PVar "graph") (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "rootFile"))) (EVar "rootFile"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "manifests")) (EApp (EApp (EVar "placeFaultLines") (EVar "manifests")) (EVar "graph"))))) (EVar "manifests")))
 (DTypeSig false "placeFaultLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "placeFaultLines" ((PVar "manifests") (PCon "Err" (PVar "le"))) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EVar "None")) (arm (PVar "placed") () (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isUnplacedFault") (EVar "d"))))) (EApp (EVar "snd") (EVar "b")))))) (EVar "manifests"))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EVar "kept") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))) (EVar "placed")))))))))
+(DFunDef false "placeFaultLines" ((PVar "manifests") (PCon "Err" (PVar "le"))) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EVar "None")) (arm (PVar "placed") () (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isUnplacedFault") (EVar "d"))))) (EApp (EVar "snd") (EVar "b")))))) (EVar "manifests"))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EVar "kept") (EApp (EVar "diagsByManifest") (EVar "placed")))))))))
 (DFunDef false "placeFaultLines" (PWild (PCon "Ok" PWild)) (EVar "None"))
 (DTypeSig false "isUnplacedFault" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isUnplacedFault" ((PCon "Diag" PWild (PCon "Coded" (PCon "RPackageManifest")) PWild (PCon "None") PWild PWild)) (EVar "True"))
@@ -3931,12 +3937,14 @@ unit = ()
 (DTypeSig false "placedFaults" (TyFun (TyCon "LoadError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))))
 (DFunDef false "placedFaults" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EListLit (EVar "err"))) (EVar "notes")))) (DoExpr (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PList) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "manifest")) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EVar "None"))))) (EApp (EVar "faultManifests") (EVar "err")))) (arm (PVar "sites") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "manifest") (PVar "line"))) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "manifest")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))) (EVar "sites")))))))) (EVar "errs")))
 (DFunDef false "placedFaults" (PWild) (EListLit))
+(DTypeSig false "diagsByManifest" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "diagsByManifest" () (EApp (EMethodRef "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))))
 (DTypeSig false "faultFiles" (TyFun (TyCon "LoadError") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "faultFiles" ((PVar "le") (PVar "file") (PVar "d")) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EListLit (ETuple (EVar "file") (EListLit (EVar "d"))))) (arm (PVar "placed") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))) (EVar "placed")))))
+(DFunDef false "faultFiles" ((PVar "le") (PVar "file") (PVar "d")) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EListLit (ETuple (EVar "file") (EListLit (EVar "d"))))) (arm (PVar "placed") () (EApp (EVar "diagsByManifest") (EVar "placed")))))
 (DTypeSig false "withFaultLines" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DFunDef false "withFaultLines" ((PVar "stdlibDir") (PVar "rootFile") (PVar "manifests")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "b")) (EApp (EApp (EDictApp "any") (EVar "isUnplacedFault")) (EApp (EVar "snd") (EVar "b"))))) (EVar "manifests")) (EBlock (DoLet false false (PVar "graph") (EApp (EApp (EVar "packageGraphOfTyped") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "rootFile"))) (EVar "rootFile"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "manifests")) (EApp (EApp (EVar "placeFaultLines") (EVar "manifests")) (EVar "graph"))))) (EVar "manifests")))
 (DTypeSig false "placeFaultLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyVar "a")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "placeFaultLines" ((PVar "manifests") (PCon "Err" (PVar "le"))) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EVar "None")) (arm (PVar "placed") () (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isUnplacedFault") (EVar "d"))))) (EApp (EVar "snd") (EVar "b")))))) (EVar "manifests"))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EVar "kept") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "manifest") (PVar "p"))) (ETuple (EVar "manifest") (EListLit (EVar "p"))))) (EVar "placed")))))))))
+(DFunDef false "placeFaultLines" ((PVar "manifests") (PCon "Err" (PVar "le"))) (EMatch (EApp (EVar "placedFaults") (EVar "le")) (arm (PList) () (EVar "None")) (arm (PVar "placed") () (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EVar "isUnplacedFault") (EVar "d"))))) (EApp (EVar "snd") (EVar "b")))))) (EVar "manifests"))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EVar "kept") (EApp (EVar "diagsByManifest") (EVar "placed")))))))))
 (DFunDef false "placeFaultLines" (PWild (PCon "Ok" PWild)) (EVar "None"))
 (DTypeSig false "isUnplacedFault" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "isUnplacedFault" ((PCon "Diag" PWild (PCon "Coded" (PCon "RPackageManifest")) PWild (PCon "None") PWild PWild)) (EVar "True"))

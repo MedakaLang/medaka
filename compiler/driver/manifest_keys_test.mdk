@@ -6,6 +6,7 @@ import driver.manifest_keys.{
   Declared(..),
   KeyFault(..),
   allowsInternalOf,
+  faultAt,
   foreignLibrariesOf,
   lintInternalOf,
   packageKeyFaults,
@@ -16,10 +17,6 @@ import driver.manifest_keys.{
 }
 import support.manifest.{readManifestText}
 import types.target_profile.{profileName, selectProfile}
-
--- The fault at line [n] with the reason [why].
-at : Int -> String -> KeyFault
-at n why = KeyFault { kfLine = Some n, kfReason = why }
 
 notABoolean : String -> String
 notABoolean key =
@@ -43,7 +40,7 @@ lintRow name text expected =
 
 -- `allow-internal` that is not a boolean, at line [n].
 allowFault : Int -> Result KeyFault Bool
-allowFault n = Err (at n (notABoolean "allow-internal"))
+allowFault n = Err (faultAt n (notABoolean "allow-internal"))
 
 test "allow-internal is granted by the boolean true, declined by false, and any other value is a fault" = expectEach
   [
@@ -138,11 +135,11 @@ test "lint internal is read in [lint] only, as a boolean" = expectEach [
   lintRow
     "a string"
     "[lint]\ninternal = \"true\""
-    (Err (at 2 (notABoolean "internal"))),
+    (Err (faultAt 2 (notABoolean "internal"))),
   lintRow
     "an integer"
     "[package]\nname = \"x\"\n[lint]\ninternal = 5"
-    (Err (at 4 (notABoolean "internal"))),
+    (Err (faultAt 4 (notABoolean "internal"))),
   lintRow "a line the reader refuses" "[lint]\ninternal = yes" (Ok False),
   lintRow
     "the first occurrence decides"
@@ -175,7 +172,7 @@ siteRootIn text = siteRootOf (readManifestText text)
 notString : Int -> Result KeyFault (Option String)
 notString n =
   Err
-    (at
+    (faultAt
       n
       "`site-root` is not a string; write a directory, such as `site-root = \"..\"`")
 
@@ -247,7 +244,7 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
     "an escaped NUL is a fault",
     expectEqual
       (Err
-        (at
+        (faultAt
           1
           "`site-root` holds a control character (U+0000), which a path cannot hold; write the path without the escape"))
       (siteRootIn "site-root = \"..\\u0000/x\""),
@@ -256,7 +253,7 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
     "an escaped newline is a fault",
     expectEqual
       (Err
-        (at
+        (faultAt
           1
           "`site-root` holds a control character (U+000A), which a path cannot hold; write the path without the escape"))
       (siteRootIn "site-root = \"..\\n./medaka.toml:1: fake\""),
@@ -269,7 +266,7 @@ packageNameIn text = packageNameOf (readManifestText text)
 notAName : Int -> Result KeyFault (Option String)
 notAName n =
   Err
-    (at
+    (faultAt
       n
       "`name` is not a string; write the package's name, such as `name = \"app\"`")
 
@@ -320,7 +317,7 @@ test "[target] names a profile the table knows" = expectEach [
     "a profile that is not a string",
     expectEqual
       (Err
-        (at
+        (faultAt
           3
           "`profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`"))
       (targetIn "[package]\n[target]\nprofile = 5"),
@@ -329,7 +326,7 @@ test "[target] names a profile the table knows" = expectEach [
     "a control character",
     expectEqual
       (Err
-        (at
+        (faultAt
           2
           "`profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape"))
       (targetIn "[target]\nprofile = \"a\\nb\""),
@@ -337,7 +334,9 @@ test "[target] names a profile the table knows" = expectEach [
   (
     "an unknown profile is a fault at its line",
     expectEqual
-      (mapErr (at 2) (map (map profileName) (selectProfile None (Some "nope"))))
+      (mapErr
+        (faultAt 2)
+        (map (map profileName) (selectProfile None (Some "nope"))))
       (targetIn "[target]\nprofile = \"nope\""),
   ),
 ]
@@ -361,7 +360,7 @@ test "the [foreign-libraries] lines are read, or the first that cannot be is a f
       "an integer is a fault",
       expectEqual
         (Err
-          (at
+          (faultAt
             3
             "`v` is not a string; write a search directory, such as `v = \"vendor/lib\"`, or `\"\"` for none"))
         (librariesIn "[foreign-libraries]\nm = \"\"\nv = 5\nw = true"),
@@ -370,7 +369,7 @@ test "the [foreign-libraries] lines are read, or the first that cannot be is a f
       "a control character in a value",
       expectEqual
         (Err
-          (at
+          (faultAt
             2
             "`m` holds a control character (U+0000), which a path cannot hold; write the path without the escape"))
         (librariesIn "[foreign-libraries]\nm = \"v\\u0000\""),
@@ -423,7 +422,7 @@ test "the judges report every faulty key in line order, the root's keys in the r
       "a library named site-root is judged as a library only: one fault",
       expectEqual
         [
-          at
+          faultAt
             2
             "`site-root` is not a string; write a search directory, such as `site-root = \"vendor/lib\"`, or `\"\"` for none",
         ]
