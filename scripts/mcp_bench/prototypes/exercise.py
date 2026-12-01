@@ -24,7 +24,7 @@ def assert_child_exited(pid, timeout=2):
     while True:
         try:
             state = stat.read_text().rsplit(') ', 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return
         if state == 'Z':
             return
