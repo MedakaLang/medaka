@@ -99,9 +99,13 @@ test "a missing library names each other dependency line after the deciding one,
           OtherLine {
             olManifest = "/d/q/medaka.toml",
             olLine = 5,
-            olDir = "qv",
+            olDir = Some "qv",
           },
-          OtherLine { olManifest = "/d/r/medaka.toml", olLine = 7, olDir = "" },
+          OtherLine {
+            olManifest = "/d/r/medaka.toml",
+            olLine = 7,
+            olDir = None,
+          },
         ])),
     expectEqual
       "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; it is declared at /d/p/medaka.toml:5; point the key `v` under [foreign-libraries] in /d/app/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`"
@@ -117,8 +121,12 @@ test "a missing library names each other dependency line after the deciding one,
           OtherLine {
             olManifest = "/d/q/medaka.toml",
             olLine = 5,
-            olDir = "qv",
+            olDir = Some "qv",
           },
-          OtherLine { olManifest = "/d/r/medaka.toml", olLine = 7, olDir = "" },
+          OtherLine {
+            olManifest = "/d/r/medaka.toml",
+            olLine = 7,
+            olDir = None,
+          },
         ])),
   ]

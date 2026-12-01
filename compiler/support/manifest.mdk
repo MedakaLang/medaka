@@ -284,19 +284,23 @@ controlIn value = map charCode (find isControlChar (charsOf value))
    "a\\u001bb = \"c\""
 
    > controlsEscaped "k = \"v\""
-   "k = \"v\"" -}
+   "k = \"v\""
+
+   > controlsEscaped "\t"
+   "\\t" -}
 export
 controlsEscaped : String -> String
 controlsEscaped text = stringConcat (map spelled (charsOf text))
   where
     spelled c =
       if isControlChar c then
-        unquoted (display (TString (fromChars [c])))
+        TString (fromChars [c]) |> display |> unquoted
       else
         fromChars [c]
-    unquoted quoted = match stripPrefix "\"" quoted
-      Some rest => optionOr rest (stripSuffix "\"" rest)
-      None => quoted
+    -- `display` of a string is its escaped text between two quotes.
+    unquoted quoted =
+      let inner = L.drop 1 (charsOf quoted)
+      fromChars (L.take (length inner - 1) inner)
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}

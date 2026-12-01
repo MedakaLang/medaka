@@ -99,6 +99,13 @@ firstValue inSection key ls = match linesOfKey inSection key ls
 faultAt : Int -> String -> KeyFault
 faultAt n why = KeyFault { kfLine = Some n, kfReason = why }
 
+-- The string [value] of the key [key] at line [n], or the fault of a control
+-- character in it.
+pathValue : Int -> String -> String -> Result KeyFault String
+pathValue n key value = match controlIn value
+  Some code => Err (faultAt n (controlCharText key code))
+  None => Ok value
+
 -- Every section whose keys are settings: not `[dependencies]` or
 -- `[foreign-libraries]`, whose keys are names (`holdsNames`).
 outsideNames : String -> Bool
@@ -122,9 +129,7 @@ packageNameOf ls = match firstValue (== "package") "name" ls
 export
 siteRootOf : List ManifestLine -> Result KeyFault (Option String)
 siteRootOf ls = match firstValue outsideNames "site-root" ls
-  Some (n, TString dir) => match controlIn dir
-    Some code => Err (faultAt n (controlCharText "site-root" code))
-    None => Ok (Some dir)
+  Some (n, TString dir) => map Some (pathValue n "site-root" dir)
   Some (n, _) =>
     Err
       (faultAt
@@ -199,9 +204,10 @@ librariesDeclared (_ :: rest) = librariesDeclared rest
 declaredAs : Int -> String -> TomlValue -> Result KeyFault Declared
 declaredAs n k v = match (controlIn k, v)
   (Some code, _) => Err (faultAt n (controlNameText k code))
-  (None, TString dir) => match controlIn dir
-    Some code => Err (faultAt n (controlCharText k code))
-    None => Ok Declared { dcName = k, dcValue = dir, dcLine = n }
+  (None, TString dir) =>
+    map
+      (path => Declared { dcName = k, dcValue = path, dcLine = n })
+      (pathValue n k dir)
   (None, _) =>
     Err
       (faultAt

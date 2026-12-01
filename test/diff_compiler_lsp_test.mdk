@@ -161,7 +161,9 @@ import json.{
 }
 import list.{nub, reverse, somes, sort, take}
 import path.{basename}
-import string.{contains, join, lines, split, startsWith, trim, unlines}
+import string.{
+  contains, countOccurrences, join, lines, split, startsWith, trim, unlines
+}
 import percent.{encodeString}
 import test.{
   Expectation,
@@ -2255,75 +2257,125 @@ faultDepImporter = """import dep.m.{two}
 main = println (debug two)
 """
 
--- `app/main.mdk` holding [main] is opened in the project [lay] lays out under
--- the scratch directory: each of [sites], a manifest below that directory and
--- its 1-based line, has one diagnostic at that line and column 0, and the
--- buffer has the fault once, at its start.
-faultLinesRow : (String -> <FileWrite, IO> Result String Unit) ->
-  String ->
-  List (String, Int) ->
+-- The project [lay] lays out under the scratch directory [dir], with the
+-- server driven by the messages [msgs] makes from the URI of `app/main.mdk`:
+-- the process is quiet, and the rows [rows] makes from the directory, that URI
+-- and the decoded answers hold.
+projectRows : (String -> <FileWrite, IO> Result String Unit) ->
+  (String -> List Json) ->
+  (String -> String -> List Json -> <FileRead> List (String, Expectation)) ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-faultLinesRow lay main sites dir = match lay dir
+projectRows lay msgs rows dir = match lay dir
   Err e => fail e
   Ok _ =>
     let uri = "file://\{dir}/app/main.mdk"
-    let (errors, out) = drive [didOpenMsg uri main, bye]
+    let (errors, out) = drive (msgs uri ++ [bye])
     match decodeFrames out
       Err e => fail e
-      Ok objs =>
-        let onBuffer =
-          filter
-            (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
-            (onUri objs uri)
-        expectEach
-          ([
-              ("process", expectEqual [] errors),
-              (
-                "buffer at the start, once",
-                expectEqual
-                  [Some (coordRange 0 0 0)]
-                  (map (get "range") onBuffer),
-              ),
-            ]
-            ++ map
-              ((manifest, line) => (
-                manifest,
-                expectEqual
-                  [Some (coordRange (line - 1) 0 0)]
-                  (map
-                    (get "range")
-                    (onUri objs "file://\{realDir dir}/\{manifest}")),
-              ))
-              sites)
+      Ok objs => expectEach (("process", expectEqual [] errors) :: rows dir uri objs)
+
+-- `app/main.mdk` holding [main] is opened in the project [lay] lays out under
+-- the scratch directory: each of [sites], a manifest below that directory and
+-- the 1-based lines of its faults, has one diagnostic at each line and column
+-- 0, and the buffer has the fault once, at its start.
+faultLinesRow : (String -> <FileWrite, IO> Result String Unit) ->
+  String ->
+  List (String, List Int) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+faultLinesRow lay main sites = projectRows lay (uri => [didOpenMsg uri main]) (dir uri objs =>
+  let onBuffer =
+    filter
+      (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+      (onUri objs uri)
+  ("buffer at the start, once", expectEqual [Some (coordRange 0 0 0)] (map (get "range") onBuffer))
+    :: map
+      ((manifest, atLines) => (
+        manifest,
+        expectEqual
+          (map (line => Some (coordRange (line - 1) 0 0)) atLines)
+          (map (get "range") (onUri objs "file://\{realDir dir}/\{manifest}")),
+      ))
+      sites)
 
 test "a refused manifest line is published at its line, for a buffer that imports nothing" =
   withScratchDir
     (faultLinesRow
       (dir => soloProject dir refusedManifest)
       soloMain
-      [("app/medaka.toml", 3)])
+      [("app/medaka.toml", [3])])
 
 test "a refused manifest line is published at its line, for a buffer with a stdlib import" =
   withScratchDir
     (faultLinesRow
       (dir => soloProject dir refusedManifest)
       stdlibImporter
-      [("app/medaka.toml", 3)])
+      [("app/medaka.toml", [3])])
 
 test "a refused line in a dependency's manifest is published at its line, for a buffer that imports nothing" =
   withScratchDir
-    (faultLinesRow depFaultProject soloMain [("dep/medaka.toml", 3)])
+    (faultLinesRow depFaultProject soloMain [("dep/medaka.toml", [3])])
 
 test "a refused line in a dependency's manifest is published at its line, for a buffer that imports the dependency" =
   withScratchDir
-    (faultLinesRow depFaultProject faultDepImporter [("dep/medaka.toml", 3)])
+    (faultLinesRow depFaultProject faultDepImporter [("dep/medaka.toml", [3])])
 
 test "a two-roots fault is published on each manifest at its line, for a buffer that imports nothing" =
   withScratchDir
     (faultLinesRow twoRootsProject soloMain [
-      ("alpha/medaka.toml", 5),
-      ("beta/medaka.toml", 6),
+      ("alpha/medaka.toml", [5]),
+      ("beta/medaka.toml", [6]),
+    ])
+
+-- Two faults in one manifest, at its lines 3 and 4.
+severalFaultsManifest : String
+severalFaultsManifest = "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n"
+
+-- A manifest with several faults publishes one diagnostic per fault, each at
+-- its line and once, and the buffer carries every fault's text once in its one
+-- diagnostic.
+test "two faults in one manifest are published at their own lines, once each, and joined once on the buffer" = withScratchDir
+  (projectRows
+    (dir => soloProject dir severalFaultsManifest)
+    (uri => [didOpenMsg uri soloMain])
+    (dir uri objs =>
+      let onBuffer = onUri objs uri
+      let joined = unlines (map (strField "message") onBuffer)
+      [
+        (
+          "the manifest: two diagnostics, at lines 3 and 4",
+          expectEqual
+            [Some (coordRange 2 0 0), Some (coordRange 3 0 0)]
+            (map (get "range") (onUri objs "file://\{realDir dir}/app/medaka.toml")),
+        ),
+        ("the buffer: one diagnostic", expectEqual 1 (length onBuffer)),
+        (
+          "the buffer's text holds each fault once",
+          expectEqual
+            [1, 1]
+            (map
+              (fault => countOccurrences fault joined)
+              ["`site-root` is not a string", "the line `x = junk` is not read"]),
+        ),
+      ]))
+
+-- `depFaultProject`, with a fault in `app`'s manifest too, at its line 3.
+bothFaultedProject : String -> <FileWrite, IO> Result String Unit
+bothFaultedProject dir = do
+  _ <- depFaultProject dir
+  layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\nsite-root = 5\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+  ]
+
+test "a fault in the root manifest and one in a dependency's are each published once, on their own manifest" =
+  withScratchDir
+    (faultLinesRow bothFaultedProject faultDepImporter [
+      ("app/medaka.toml", [3]),
+      ("dep/medaka.toml", [3]),
     ])
 
 test "a manifest that cannot be read is published at the start of the manifest" = withScratchDir
@@ -2356,7 +2408,7 @@ test "a [target] fault and an unreadable manifest are each published once per fi
       faultLinesRow
         (d => unknownTargetProject d soloMain)
         soloMain
-        [("app/medaka.toml", 5)]
+        [("app/medaka.toml", [5])]
         "\{dir}/target",
     ),
     (
@@ -2364,7 +2416,7 @@ test "a [target] fault and an unreadable manifest are each published once per fi
       faultLinesRow
         (d => mkdirAll "\{d}/app/medaka.toml")
         soloMain
-        [("app/medaka.toml", 1)]
+        [("app/medaka.toml", [1])]
         "\{dir}/unread",
     ),
   ])
@@ -2386,29 +2438,34 @@ internalDepModule =
 internalDepImporter : String
 internalDepImporter = "import dep.m.{first}\n\nmain = println (debug first)\n"
 
--- `app` holding [main], with `allow-internal` set or not.
-internalSoloProject : Bool ->
+-- Whether a manifest sets `allow-internal`.
+data Grant = Granted | Withheld
+
+-- `app` holding [main], with `allow-internal` set as [grant] says.
+internalSoloProject : Grant ->
   String ->
   String ->
   <FileWrite, IO> Result String Unit
-internalSoloProject granted main dir = layOut "\{dir}/app" [
-  ("medaka.toml", internalManifest granted []),
+internalSoloProject grant main dir = layOut "\{dir}/app" [
+  ("medaka.toml", internalManifest grant []),
   ("main.mdk", main),
 ]
 
--- A manifest of `app` with `allow-internal` set or not, and [deps].
-internalManifest : Bool -> List String -> String
-internalManifest granted deps =
-  let grant = if granted then "allow-internal = true\n" else ""
+-- A manifest of `app` with `allow-internal` set as [grant] says, and [deps].
+internalManifest : Grant -> List String -> String
+internalManifest grant deps =
+  let granted = match grant
+    Granted => "allow-internal = true\n"
+    Withheld => ""
   let section = if isEmpty deps then "" else "[dependencies]\n\{unlines deps}"
-  "[package]\nname = \"app\"\n\{grant}\{section}"
+  "[package]\nname = \"app\"\n\{granted}\{section}"
 
 -- `app` imports `dep`, whose manifest grants `allow-internal` and whose module
--- uses an internal extern; `app` grants it or not as [rootGranted] says.
-internalDepProject : Bool -> String -> <FileWrite, IO> Result String Unit
-internalDepProject rootGranted dir = do
+-- uses an internal extern; `app` grants it or not as [rootGrant] says.
+internalDepProject : Grant -> String -> <FileWrite, IO> Result String Unit
+internalDepProject rootGrant dir = do
   _ <- layOut "\{dir}/app" [
-    ("medaka.toml", internalManifest rootGranted ["dep = \"../dep\""]),
+    ("medaka.toml", internalManifest rootGrant ["dep = \"../dep\""]),
     ("main.mdk", internalDepImporter),
   ]
   layOut "\{dir}/dep" [
@@ -2424,138 +2481,96 @@ codesAt objs u =
 internalRefusal : String
 internalRefusal = "R-INTERNAL-EXTERN"
 
+-- `app` holding `internalMain`, `allow-internal` set as [grant] says, driven
+-- by the messages [msgs] makes from the buffer's URI; [rows] makes the rows
+-- the decoded answers have to hold from that URI.
+internalBufferRow : Grant ->
+  (String -> List Json) ->
+  (String -> List Json -> List (String, Expectation)) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+internalBufferRow grant msgs rows =
+  projectRows (internalSoloProject grant internalMain) msgs (_ uri objs =>
+    rows uri objs)
+
 test "an internal extern in a buffer of a project without the grant is refused at its use" = withScratchDir
-  (dir => match internalSoloProject False internalMain dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/app/main.mdk"
-      let (errors, out) = drive [didOpenMsg uri internalMain, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "refused at 0:16",
-            expectEqual [(internalRefusal, "0:16")] (codesAt objs uri),
-          ),
-        ])
+  (internalBufferRow
+    Withheld
+    (uri => [didOpenMsg uri internalMain])
+    (uri objs => [
+      (
+        "refused at 0:16",
+        expectEqual [(internalRefusal, "0:16")] (codesAt objs uri),
+      ),
+    ]))
 
 test "an internal extern in a buffer of a project with the grant is accepted" = withScratchDir
-  (dir => match internalSoloProject True internalMain dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/app/main.mdk"
-      let (errors, out) = drive [didOpenMsg uri internalMain, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          ("none", expectEqual [] (codesAt objs uri)),
-        ])
+  (internalBufferRow
+    Granted
+    (uri => [didOpenMsg uri internalMain])
+    (uri objs => [("none", expectEqual [] (codesAt objs uri))]))
 
 test "a refused internal extern the edit repairs is cleared" = withScratchDir
-  (dir => match internalSoloProject False internalMain dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/app/main.mdk"
-      let (errors, out) = drive [
-        didOpenMsg uri internalMain,
-        didChangeMsg uri internalFixed,
-        bye,
+  (internalBufferRow
+    Withheld
+    (uri => [didOpenMsg uri internalMain, didChangeMsg uri internalFixed])
+    (uri objs => [
+      ("refused, then clean", expectEqual [1, 0] (countsOn objs uri)),
+    ]))
+
+-- The buffer imports a dependency whose own manifest grants `allow-internal`:
+-- the refusal is on the dependency's file, whether or not the root grants it.
+depRefusedRow : Grant -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+depRefusedRow rootGrant = projectRows
+  (internalDepProject rootGrant)
+  (uri => [didOpenMsg uri internalDepImporter])
+  (dir uri objs => [
+    (
+      "refused on the dependency's file",
+      expectEqual
+        [(internalRefusal, "2:8")]
+        (codesAt objs "file://\{realDir dir}/dep/m.mdk"),
+    ),
+    (
+      "none on the buffer, as `check --json` buckets it",
+      expectEqual [] (codesAt objs uri),
+    ),
+  ])
+
+test "a dependency's internal extern is refused though its own manifest grants it, whether or not the root grants its own" = withScratchDir
+  (dir => expectEach [
+    ("root withholds", depRefusedRow Withheld "\{dir}/withheld"),
+    ("root grants", depRefusedRow Granted "\{dir}/granted"),
+  ])
+
+-- A file at [path], opened in the editor, is trusted whether or not it
+-- imports.
+openTrustedFile : String -> <Exec, IO, FileRead> Expectation
+openTrustedFile path = match readFile path
+  Err e => fail "could not read \{path}: \{e}"
+  Ok text =>
+    let uri = "file://\{path}"
+    let (errors, out) = drive [didOpenMsg uri text, bye]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "no internal-extern refusal",
+          expectEqual
+            []
+            (filter (c => fst c == internalRefusal) (codesAt objs uri)),
+        ),
       ]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          ("refused, then clean", expectEqual [1, 0] (countsOn objs uri)),
-        ])
-
-test "a dependency's internal extern is refused though its own manifest grants it" = withScratchDir
-  (dir => match internalDepProject False dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/app/main.mdk"
-      let depUri = "file://\{realDir dir}/dep/m.mdk"
-      let (errors, out) = drive [didOpenMsg uri internalDepImporter, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "refused on the dependency's file",
-            expectEqual [(internalRefusal, "2:8")] (codesAt objs depUri),
-          ),
-          (
-            "none on the buffer, as `check --json` buckets it",
-            expectEqual [] (codesAt objs uri),
-          ),
-        ])
-
-test "a dependency's internal extern is refused though the root grants its own" = withScratchDir
-  (dir => match internalDepProject True dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/app/main.mdk"
-      let depUri = "file://\{realDir dir}/dep/m.mdk"
-      let (errors, out) = drive [didOpenMsg uri internalDepImporter, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "refused on the dependency's file",
-            expectEqual [(internalRefusal, "2:8")] (codesAt objs depUri),
-          ),
-          (
-            "none on the buffer, as `check --json` buckets it",
-            expectEqual [] (codesAt objs uri),
-          ),
-        ])
-
--- A stdlib file, opened in the editor, is trusted whether or not it imports.
-openStdlibFile : String -> <Exec, IO, FileRead> Expectation
-openStdlibFile rel =
-  let path = "\{medakaRoot ()}/stdlib/\{rel}"
-  match readFile path
-    Err e => fail "could not read \{path}: \{e}"
-    Ok text =>
-      let uri = "file://\{path}"
-      let (errors, out) = drive [didOpenMsg uri text, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "no internal-extern refusal",
-            expectEqual
-              []
-              (filter (c => fst c == internalRefusal) (codesAt objs uri)),
-          ),
-        ]
 
 test "a stdlib file opened in the editor is not refused for its internal externs" = expectEach
   [
-    ("array", openStdlibFile "array.mdk"),
-    ("nested crypto/hmac", openStdlibFile "crypto/hmac.mdk"),
+    ("array", openTrustedFile "\{medakaRoot ()}/stdlib/array.mdk"),
+    ("nested crypto/hmac", openTrustedFile "\{medakaRoot ()}/stdlib/crypto/hmac.mdk"),
   ]
 
 test "a compiler file opened in the editor is not refused for its internal externs" =
-  match readFile "\{medakaRoot ()}/compiler/support/util.mdk"
-    Err e => fail "could not read compiler/support/util.mdk: \{e}"
-    Ok text =>
-      let uri = "file://\{medakaRoot ()}/compiler/support/util.mdk"
-      let (errors, out) = drive [didOpenMsg uri text, bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "no internal-extern refusal",
-            expectEqual
-              []
-              (filter (c => fst c == internalRefusal) (codesAt objs uri)),
-          ),
-        ]
+  openTrustedFile "\{medakaRoot ()}/compiler/support/util.mdk"
 
 -- A module with a type error, the same module fixed, and an importer of it.
 badUtil : String

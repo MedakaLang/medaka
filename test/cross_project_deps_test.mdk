@@ -3470,6 +3470,16 @@ svToolRows file said result = match svToolDoc result
   Err e => fail e
   Ok doc => svFaultDocRows file said doc
 
+-- MCP `medaka_lint` of [app]'s entry answers the manifest fault [said] as an
+-- error result filed under its manifest.
+svMcpLintRows : String -> String -> <Exec, IO> Expectation
+svMcpLintRows app said =
+  svMcpFaultRows
+    "medaka_lint"
+    "{\"paths\":[\"\{app}/main.mdk\"]}"
+    "\{app}/medaka.toml"
+    said
+
 -- MCP `medaka_check` of the [target] fault of [app].
 svMcpRows : String -> <Exec, IO> Expectation
 svMcpRows app =
@@ -3607,20 +3617,21 @@ svDepMain = "import dep.m.{two}\n\nmain = println (debug two)\n"
 svDepManifest : String
 svDepManifest = "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n"
 
+-- The module `dep` exports, as a file of its directory.
+svDepModule : (String, String)
+svDepModule = ("m.mdk", "export\ntwo : Int\ntwo = 2\n")
+
 -- The project `app` at [dir]/app, depending on `dep` at [dir]/dep, whose
 -- manifest holds [manifest] and exports `two`; the project's directory.
 svDepApp : String -> String -> <Exec, IO> Result String String
 svDepApp dir manifest = do
-  _ <- putFiles "\{dir}/dep" [
-    ("medaka.toml", manifest),
-    ("m.mdk", "export\ntwo : Int\ntwo = 2\n"),
-  ]
+  _ <- putFiles "\{dir}/dep" [("medaka.toml", manifest), svDepModule]
   svApp dir svDepManifest svDepMain
 
 -- The project `app` whose dependency's `medaka.toml` is a directory.
 svDepDirApp : String -> <Exec, IO> Result String String
 svDepDirApp dir = do
-  _ <- putFiles "\{dir}/dep" [("m.mdk", "export\ntwo : Int\ntwo = 2\n")]
+  _ <- putFiles "\{dir}/dep" [svDepModule]
   _ <- putFiles "\{dir}/dep/medaka.toml" []
   svApp dir svDepManifest svDepMain
 
@@ -3645,19 +3656,22 @@ svKeyJson : String -> String -> String -> <Exec, IO> Expectation
 svKeyJson app file said =
   svFaultJsonRows ["check", "--json", "\{app}/main.mdk"] file said
 
+-- A fault the server publishes: the manifest that holds it, the `line:character`
+-- it is at on that manifest, and the located text it says.
+data FaultSite = FaultSite {
+  fsFile : String,
+  fsAt : String,
+  fsSaid : String,
+}
+
 -- The language server over [app], whose entry is [main], publishes the fault
--- of the manifest [owner] at [at] on it and at 0:0 on the entry.
-svKeyServer : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <Exec, IO> Expectation
-svKeyServer app main owner at located = svServe app (svOpenStream
+-- [site] on its manifest and at 0:0 on the entry.
+svKeyServer : String -> String -> FaultSite -> <Exec, IO> Expectation
+svKeyServer app main site = svServe app (svOpenStream
   app
   "\{app}/main.mdk"
   main) (objs =>
-  svManifestFaultRows owner app objs at located)
+  svManifestFaultRows site.fsFile app objs site.fsAt site.fsSaid)
 
 test "key pins: a site-root that is not a string is faulted by check --json and the server" = withScratchDir
   (dir => needs (svApp
@@ -3672,12 +3686,7 @@ test "key pins: a site-root that is not a string is faulted by check --json and 
         "\{app}/medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`"),
     labelFail
       "the server"
-      (svKeyServer
-        app
-        svNoImportMain
-        "\{app}/medaka.toml"
-        "2:0"
-        "medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`"),
+      (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "2:0", fsSaid = "medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`" })),
   ]))
 
 test "key pins: a foreign-library path that is not a string is faulted by check --json and the server" = withScratchDir
@@ -3693,12 +3702,7 @@ test "key pins: a foreign-library path that is not a string is faulted by check 
         "\{app}/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none"),
     labelFail
       "the server"
-      (svKeyServer
-        app
-        svNoImportMain
-        "\{app}/medaka.toml"
-        "3:0"
-        "medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none"),
+      (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "3:0", fsSaid = "medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none" })),
   ]))
 
 test "key pins: a dependency's foreign-library path that is not a string is faulted on the dependency's manifest by check, check --json and the server" = withScratchDir
@@ -3712,12 +3716,7 @@ test "key pins: a dependency's foreign-library path that is not a string is faul
       labelFail "check --json" (svKeyJson app "\{app}/../dep/medaka.toml" said),
       labelFail
         "the server"
-        (svKeyServer
-          app
-          svDepMain
-          "\{dir}/dep/medaka.toml"
-          "3:0"
-          "dep/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none"),
+        (svKeyServer app svDepMain (FaultSite { fsFile = "\{dir}/dep/medaka.toml", fsAt = "3:0", fsSaid = "dep/medaka.toml:4: `z` is not a string; write a search directory, such as `z = \"vendor/lib\"`, or `\"\"` for none" })),
     ]))
 
 test "key pins: a dependency whose manifest is a directory is faulted on the dependency's manifest by check, check --json and the server" = withScratchDir
@@ -3729,41 +3728,40 @@ test "key pins: a dependency whose manifest is a directory is faulted on the dep
       labelFail "check --json" (svKeyJson app "\{app}/../dep/medaka.toml" said),
       labelFail
         "the server"
-        (svKeyServer
-          app
-          svDepMain
-          "\{dir}/dep/medaka.toml"
-          "0:0"
-          "dep/medaka.toml: cannot read the manifest: Is a directory"),
+        (svKeyServer app svDepMain (FaultSite { fsFile = "\{dir}/dep/medaka.toml", fsAt = "0:0", fsSaid = "dep/medaka.toml: cannot read the manifest: Is a directory" })),
     ]))
+
+-- A manifest of `app` whose boolean key [key] holds what is not a boolean at
+-- its line [line]: `check` refuses it, and the server publishes it at that line.
+svBoolKeyRow : String -> String -> Int -> String -> <Exec, IO> Expectation
+svBoolKeyRow key manifest line dir = needs (svApp dir manifest svNoImportMain) (app =>
+  let said =
+    "medaka.toml:\{intToString line}: `\{key}` is not a boolean; write `true` or `false`, such as `\{key} = true`"
+  expectAll [
+    labelFail "check" (svVerbRefuses "check" app "\{app}/\{said}"),
+    labelFail
+      "the server"
+      (svKeyServer
+        app
+        svNoImportMain
+        (FaultSite {
+          fsFile = "\{app}/medaka.toml",
+          fsAt = "\{intToString (line - 1)}:0",
+          fsSaid = said,
+        })),
+  ])
 
 test "key pins: an allow-internal that is not a boolean is faulted by check and the server" = withScratchDir
-  (dir => needs (svApp
-    dir
+  (svBoolKeyRow
+    "allow-internal"
     "[package]\nname = \"app\"\nallow-internal = \"true\"\n"
-    svNoImportMain) (app =>
-    let said =
-      "medaka.toml:3: `allow-internal` is not a boolean; write `true` or `false`, such as `allow-internal = true`"
-    expectAll [
-      labelFail "check" (svVerbRefuses "check" app "\{app}/\{said}"),
-      labelFail
-        "the server"
-        (svKeyServer app svNoImportMain "\{app}/medaka.toml" "2:0" said),
-    ]))
+    3)
 
 test "key pins: a lint internal that is not a boolean is faulted by check and the server" = withScratchDir
-  (dir => needs (svApp
-    dir
+  (svBoolKeyRow
+    "internal"
     "[package]\nname = \"app\"\n[lint]\ninternal = 5\n"
-    svNoImportMain) (app =>
-    let said =
-      "medaka.toml:4: `internal` is not a boolean; write `true` or `false`, such as `internal = true`"
-    expectAll [
-      labelFail "check" (svVerbRefuses "check" app "\{app}/\{said}"),
-      labelFail
-        "the server"
-        (svKeyServer app svNoImportMain "\{app}/medaka.toml" "3:0" said),
-    ]))
+    4)
 
 test "key pins: a manifest that is a directory is faulted by check, check --json, lint, MCP medaka_lint and the server" = withScratchDir
   (dir => needs (svDirManifestApp dir) (app =>
@@ -3774,19 +3772,10 @@ test "key pins: a manifest that is a directory is faulted by check, check --json
       labelFail "lint" (svVerbRefuses "lint" app said),
       labelFail
         "MCP medaka_lint"
-        (svMcpFaultRows
-          "medaka_lint"
-          "{\"paths\":[\"\{app}/main.mdk\"]}"
-          "\{app}/medaka.toml"
-          said),
+        (svMcpLintRows app said),
       labelFail
         "the server"
-        (svKeyServer
-          app
-          svNoImportMain
-          "\{app}/medaka.toml"
-          "0:0"
-          "medaka.toml: cannot read the manifest: Is a directory"),
+        (svKeyServer app svNoImportMain (FaultSite { fsFile = "\{app}/medaka.toml", fsAt = "0:0", fsSaid = "medaka.toml: cannot read the manifest: Is a directory" })),
     ]))
 
 test "key pins: an unknown target is faulted by lint and MCP medaka_lint" = withScratchDir
@@ -3796,11 +3785,51 @@ test "key pins: an unknown target is faulted by lint and MCP medaka_lint" = with
       labelFail "lint" (svVerbRefuses "lint" app said),
       labelFail
         "MCP medaka_lint"
-        (svMcpFaultRows
-          "medaka_lint"
-          "{\"paths\":[\"\{app}/main.mdk\"]}"
-          "\{app}/medaka.toml"
-          said),
+        (svMcpLintRows app said),
+    ]))
+
+-- A dependency's manifest is not read for the keys only the root's manifest
+-- holds: a `site-root` and an `allow-internal` that would fault the root's
+-- manifest leave the project checking clean.
+test "key pins: a dependency's manifest holding a site-root and an allow-internal that are not valid is not read for them" = withScratchDir
+  (dir => needs (svDepApp
+    dir
+    "[package]\nname = \"dep\"\nsite-root = 5\nallow-internal = \"x\"\n") (app =>
+    exitsZero
+      []
+      "check"
+      ["check", "\{app}/main.mdk"]
+      (out _ =>
+        labelFail
+          "no manifest is faulted"
+          (expectEqual [] (filter (contains "medaka.toml") (lines out))))))
+
+-- The flag `--target` does not skip the manifest's own `[target]` fault.
+test "key pins: an unknown target is faulted by check --target native and by build --target native" = withScratchDir
+  (dir => needs (svApp dir svTargetManifest svNoImportMain) (app =>
+    let said = "\{app}/medaka.toml:5: unknown target `nope` (known: "
+    expectAll [
+      labelFail
+        "check"
+        (exitsOne
+          []
+          "check --target native"
+          ["check", "--target", "native", "\{app}/main.mdk"]
+          (out => expectTextContainsAll [said] out)),
+      labelFail
+        "build"
+        (exitsOne
+          []
+          "build --target native"
+          [
+            "build",
+            "--target",
+            "native",
+            "\{app}/main.mdk",
+            "-o",
+            "\{dir}/flag.bin",
+          ]
+          (out => expectTextContainsAll [said] out)),
     ]))
 
 -- A manifest with a fault on four lines, the last its `[target]`.

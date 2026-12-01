@@ -302,7 +302,7 @@ of these runs once per CLI invocation.
 | `compiler/tools/doctest.mdk` `isInputLine` and siblings | four predicates plus magic slice offsets | `^--(?: (>) ?)?(.*)$` with one capture |
 | `compiler/tools/snapshot.mdk` `isHeaderLine`, `streamGo` protocol, duration normaliser | `startsWith` plus `drop N` constants kept in sync by eye | `^(BEGIN\|END\|SECD\|SEC\|D) ?(.*)$`, `^[0-9]+(\.[0-9]+)?(ms\|s)$` |
 | `compiler/tools/lsp.mdk` and `lsp_harness.mdk` `Content-Length` parsers | two hand parsers with two `parseDigits` | `Content-Length:[ ]*([0-9]+)\r\n\r\n` |
-| `compiler/driver/loader.mdk` manifest line scanner, `scanAllowInternal` | about 90 lines of index arithmetic | `^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*(?:#.*)?$`, `^\s*\[([^\]]+)\]` |
+| `compiler/support/manifest.mdk` manifest line reader, `compiler/driver/manifest_keys.mdk` `allowsInternalOf` | about 90 lines of index arithmetic | `^\s*([A-Za-z0-9_-]+)\s*=\s*(.*?)\s*(?:#.*)?$`, `^\s*\[([^\]]+)\]` |
 | `compiler/driver/diagnostics.mdk` `allBacktickWords`, `wordBetweenBackticks`; `lint.mdk` `backtickedAfterReads` | double `stringIndexOf` and slice, twice | `` `([^`]*)` `` with `findAll` |
 | `compiler/driver/medaka_cli.mdk` `codemodFlagEq` | prefix and split | `^--([^=]+)=(.*)$` |
 | `compiler/tools/mcp.mdk` `identsOf` | tokeniser with offsets | `findAll` of `[A-Za-z0-9_']+`, offsets from `Match.start` |

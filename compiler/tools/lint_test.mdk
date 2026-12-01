@@ -623,7 +623,7 @@ test "internal rules are off unless a manifest or --internal turns them on" = ex
           "test/lint_internal_fixtures/wrong_section/a.mdk"),
     ),
     (
-      "a quoted value",
+      "a quoted value: the fixture's manifest holds `internal = \"true\"`, a faulted manifest the in-process reader reads as false",
       expectEqual
         internalRuleNames
         (internalDisabledFor False "test/lint_internal_fixtures/quoted/a.mdk"),
@@ -866,7 +866,7 @@ test "internal activation does not depend on how the target is spelled" = expect
           "test/lint_internal_fixtures/no_key/../on/leak.mdk"),
     ),
     (
-      "a parent step from the on project into a manifest-less one",
+      "a parent step from the on project into one whose manifest holds `internal = \"true\"`, a faulted manifest the in-process reader reads as false",
       expectFalse
         (internalActiveFor
           False

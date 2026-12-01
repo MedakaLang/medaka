@@ -1790,7 +1790,9 @@ missingLibMsg rootManifest lib =
 -- when the line wrote none.
 alsoClause : OtherLine -> String
 alsoClause o =
-  let dir = if o.olDir == "" then "" else " (`\{o.olDir}`)"
+  let dir = match o.olDir
+    None => ""
+    Some d => " (`\{d}`)"
   "; it is also declared at \{o.olManifest}:\{intToString o.olLine}\{dir}"
 
 -- ---- build provenance (`medaka build --stamp-build`, issue #2960) ---------

@@ -1998,13 +1998,17 @@ placedFaults (LoadPackages errs notes) =
     errs
 placedFaults _ = []
 
+-- [placed], each diagnostic filed under its manifest on its own.
+diagsByManifest : List (String, Diag) -> List (String, List Diag)
+diagsByManifest = map ((manifest, p) => (manifest, [p]))
+
 -- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
 -- [file]: its package faults on their manifests at their lines, anything else
 -- as [d] on [file].
 faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
 faultFiles le file d = match placedFaults le
   [] => [(file, [d])]
-  placed => map ((manifest, p) => (manifest, [p])) placed
+  placed => diagsByManifest placed
 
 -- A package fault the project load states on a manifest names no line; the
 -- package graph of the project does.
@@ -2032,7 +2036,7 @@ placeFaultLines manifests (Err le) = match placedFaults le
       map
         (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
         manifests
-    Some (kept ++ map ((manifest, p) => (manifest, [p])) placed)
+    Some (kept ++ diagsByManifest placed)
 placeFaultLines _ (Ok _) = None
 
 isUnplacedFault : Diag -> Bool

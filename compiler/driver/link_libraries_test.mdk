@@ -26,9 +26,10 @@ import support.path.{dirOf}
 -- each name with its search directory, or the reason of the first fault.
 libsOf : String -> Result String (List (String, String))
 libsOf text =
-  map
-    (map (asRootLib "r"))
-    (mapErr (f => f.kfReason) (foreignLibrariesOf (readManifestText text)))
+  readManifestText text
+    |> foreignLibrariesOf
+    |> mapErr (f => f.kfReason)
+    |> map (map (asRootLib "r"))
 
 asRootLib : String -> Declared -> (String, String)
 asRootLib root d =
@@ -227,11 +228,11 @@ test "the root's libraries come first, then each dependency's in reach order, ea
       (Ok LinkPlan {
         lpLibs = [
           withAlso
-            [OtherLine { olManifest = r, olLine = 6, olDir = "" }]
+            [OtherLine { olManifest = r, olLine = 6, olDir = None }]
             (lib "z" "" app 9 NoRemedy),
           lib "y" "" p 8 NoRemedy,
           withAlso
-            [OtherLine { olManifest = q, olLine = 5, olDir = "" }]
+            [OtherLine { olManifest = q, olLine = 5, olDir = None }]
             (lib "x" "" p 9 NoRemedy),
           lib "w" "" q 6 NoRemedy,
           lib "v" "" r 5 NoRemedy,
@@ -300,7 +301,7 @@ test "the root's line decides a name and names the dependency line of it, and a 
       (Ok LinkPlan {
         lpLibs = [
           withAlso
-            [OtherLine { olManifest = p, olLine = 5, olDir = "pv" }]
+            [OtherLine { olManifest = p, olLine = 5, olDir = Some "pv" }]
             (lib "t" "\{dir}/app/vendor" app 8 NoRemedy),
           lib "u" "" p 6 (WriteDir "../p/uv"),
           lib "n" "" p 7 NoRemedy,
@@ -421,8 +422,8 @@ test "a library two dependencies declare names the deciding line and each other 
           lib "t" "\{dir}/app/vendor" app 10 NoRemedy,
           withAlso
             [
-              OtherLine { olManifest = q, olLine = 5, olDir = "qv" },
-              OtherLine { olManifest = r, olLine = 5, olDir = "" },
+              OtherLine { olManifest = q, olLine = 5, olDir = Some "qv" },
+              OtherLine { olManifest = r, olLine = 5, olDir = None },
             ]
             (lib "v" "" p 5 (WriteDir "../p/pv")),
         ],
@@ -490,8 +491,8 @@ test "a name the root declares is decided by the root line and names each depend
         lpLibs = [
           withAlso
             [
-              OtherLine { olManifest = p, olLine = 5, olDir = "" },
-              OtherLine { olManifest = q, olLine = 5, olDir = "qv" },
+              OtherLine { olManifest = p, olLine = 5, olDir = None },
+              OtherLine { olManifest = q, olLine = 5, olDir = Some "qv" },
             ]
             (lib "v" "" app 9 NoRemedy),
         ],
@@ -668,7 +669,7 @@ test "a dependency cycle back to the root reads the root once" = withScratchDir
               OtherLine {
                 olManifest = "\{dir}/app/../p/medaka.toml",
                 olLine = 9,
-                olDir = "x",
+                olDir = Some "x",
               },
             ]
             (lib "a" "" "\{dir}/app/medaka.toml" 8 NoRemedy),
