@@ -145,6 +145,7 @@ nativeSkipReason backend target userDecls
 skippedHow : ProbeBackend -> String
 skippedHow NativeProbe = "natively"
 skippedHow WasmProbe = "on wasm"
+skippedHow VmProbe = "on the VM"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
 -- the `Foldable` interface (same discriminator as `resolve.mdk`'s and

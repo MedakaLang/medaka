@@ -81,8 +81,14 @@ compileCheckedModules sources = do
 compileObjectWithNatives : List String ->
   String ->
   <IO, FileRead> Result String BytecodeObject
-compileObjectWithNatives nativeNames source = do
-  cp <- compileCheckedCore source
+compileObjectWithNatives = compileInputObject "sample"
+
+compileInputObject : String ->
+  List String ->
+  String ->
+  <IO, FileRead> Result String BytecodeObject
+compileInputObject owner nativeNames source = do
+  cp <- compileCheckedModules [(owner, source)]
   let emit =
     if isEmpty nativeNames then
       emitObject
@@ -90,7 +96,7 @@ compileObjectWithNatives nativeNames source = do
       emitProgramObjectWithNatives nativeNames []
   match (emit
     RawUnchecked
-    "sample"
+    owner
     cp
     (buildEmitPlan VmBackend PreludeFreeRuntime cp))
     Ok object => Ok object
@@ -100,6 +106,42 @@ entryIndex : Int -> List FunctionCode -> Result String Int
 entryIndex _ [] = Err "missing main function"
 entryIndex index (entry :: rest) =
   if entry.name == "main" then Ok index else entryIndex (index + 1) rest
+
+runSessionObject : VmSession ->
+  Array (String, String, VmValue) ->
+  BytecodeObject ->
+  <IO> Result String VmValue
+runSessionObject session imports object = do
+  bytes <- mapErr display (encodeObject object)
+  entry <- entryIndex 0 object.functions
+  program <- vmLoadInput session (B.lendByteBlockUnsafe bytes) imports
+  vmRunValue program entry
+
+test "a saved VM closure is callable from another checked input" =
+  let result = do
+    earlier <- compileInputObject "old" [] "bias = 41\nmain = n => bias + n\n"
+    let saved = mangledName "old" "saved"
+    cp <- compileCheckedModules [
+      (
+        "old",
+        "export saved : Int -> Int\nsaved = if True then (n => n - 700) else (n => n + 700)\n",
+      ),
+      ("later", "import old.{saved}\nmain = saved 1\n"),
+    ]
+    later <- mapErr
+      display
+      (emitProgramObjectWithNatives
+        [saved]
+        []
+        RawUnchecked
+        "later"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+    session <- vmOpenSession ["literal"]
+    value <- runSessionObject session [||] earlier
+    answer <- runSessionObject session [|("old", saved, value)|] later
+    vmValueScalar answer 0
+  expectEqual (Ok "42") result
 
 runSource : String ->
   String ->
@@ -193,6 +235,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/runtime/vm/native.c",
         root ++ "/runtime/vm/exports.c",
         root ++ "/runtime/vm/package.c",
+        root ++ "/runtime/vm/session.c",
         root ++ "/runtime/vm/budget.c",
         root ++ "/runtime/vm/apply.c",
         root ++ "/runtime/vm/number.c",

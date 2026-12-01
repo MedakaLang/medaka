@@ -1,4 +1,5 @@
 #include "vm/package.h"
+#include "vm/closure.h"
 #include "vm/object.h"
 #include "vm/opcodes.h"
 #include <stdint.h>
@@ -14,10 +15,6 @@ static void text(object *o, const char *s) {
   memcpy(o->data + o->n, s, strlen(s));
   o->n += strlen(s);
 }
-
-/* The binary's own site table, which the loader joins an object's files to. */
-static const char *const own_table[] = {"cli/one.mdk", "cli/two.mdk", NULL};
-static const char *const *site_table = own_table;
 
 typedef struct { uint32_t id; const char *path; } site_file;
 
@@ -110,47 +107,96 @@ static int initialize(const object *o, const char *expected_log) {
   return 1;
 }
 
-/* A package id resolves, a program id resolves, the ids between the binary's own
-   table and the first file name no file, and an id at or below the binary's own
-   files, or repeated, is refused with the table left as it was. */
-static int install_site_files(void) {
-  const char *all[] = {"core"};
-  const site_file joined[] = {{5, "pkg/a.mdk"}, {7, "prog.mdk"}};
-  const site_file below[] = {{2, "pkg/a.mdk"}};
-  const site_file twice[] = {{5, "pkg/a.mdk"}, {5, "prog.mdk"}};
-  const site_file zero[] = {{0, "pkg/a.mdk"}};
-  const site_file later[] = {{3, "later.mdk"}};
-  mdk_vm_package_use_site_cell(&site_table);
-  object ok = build_files("pkg-1", all, 1, 0, joined, 2);
-  object under = build_files("pkg-1", all, 1, 0, below, 1);
-  object repeats = build_files("pkg-1", all, 1, 0, twice, 2);
-  object nil = build_files("pkg-1", all, 1, 0, zero, 1);
-  object second = build_files("pkg-1", all, 1, 0, later, 1);
+static int has_path(unsigned id, const char *path) {
+  struct mdk_source_location source;
+  unsigned long long site = ((unsigned long long)id << MDK_SITE_FILE_SHIFT) |
+                            (3ULL << MDK_SITE_LINE_SHIFT) | 7;
+  if (!mdk_packed_site_source(site, &source)) return path == NULL;
+  return path && source.line == 3 && source.column == 7 &&
+         source.file_size == strlen(path) && !memcmp(source.file, path, source.file_size);
+}
+
+static mdk_vm_program *inner_program;
+static int visiting_inner, site_visits, site_failures;
+
+static void check_site(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)self;
+  const char *expected = visiting_inner ? "later.mdk" : "pkg/a.mdk";
+  ++site_visits;
+  if (!has_path(1, "cli/one.mdk") || !has_path(3, NULL) || !has_path(5, expected) ||
+      !has_path(65535, visiting_inner ? NULL : "prog.mdk")) ++site_failures;
+  if (!visiting_inner) {
+    mdk_vm_result value = {0};
+    mdk_vm_fault fault = {0};
+    visiting_inner = 1;
+    mdk_vm_word closure = mdk_vm_closure_new(inner_program, 0, NULL);
+    if (!mdk_vm_apply(closure, NULL, 0, limits, &value, &fault)) ++site_failures;
+    mdk_vm_result_destroy(&value);
+    visiting_inner = 0;
+    if (!has_path(5, expected)) ++site_failures;
+  }
+  *out = (mdk_vm_native_result){.kind = MDK_VM_NATIVE_VALUE, .value = args[0]};
+}
+
+static void jump_to_input(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)args;
+  mdk_vm_word target = ((mdk_vm_word *)(uintptr_t)self)[MDK_VM_NATIVE_CAPTURE_START];
+  mdk_vm_native_transfer(out, target, 0, NULL);
+}
+
+static int program_site_files(void) {
+  const site_file joined[] = {{65535, "prog.mdk"}, {5, "pkg/a.mdk"}};
+  const site_file below[] = {{2, "bad.mdk"}}, twice[] = {{5, "a"}, {5, "b"}};
+  const site_file zero[] = {{0, "bad.mdk"}}, later[] = {{5, "later.mdk"}};
+  object under = build_files("pkg-1", NULL, 0, 0, below, 1);
+  object repeats = build_files("pkg-1", NULL, 0, 0, twice, 2);
+  object nil = build_files("pkg-1", NULL, 0, 0, zero, 1);
   if (!load_fails(&under, &package, (const char *[]){"at or below", NULL}) ||
       !load_fails(&repeats, &package, (const char *[]){"repeated", NULL}) ||
-      !load_fails(&nil, &package, (const char *[]){"out of range", NULL}) ||
-      site_table != own_table) {
-    fputs("site file refusal failed\n", stderr); return 1;
-  }
+      !load_fails(&nil, &package, (const char *[]){"out of range", NULL})) return 1;
+
+  static const mdk_vm_native_export probe[] = {
+    {.module = "app", .name = "mark", .arity = 1, .entry = check_site}
+  };
+  mdk_vm_package pack = package;
+  pack.exports = probe;
+  object first = build_files("pkg-1", NULL, 0, 1, joined, 2);
+  object second = build_files("pkg-1", NULL, 0, 1, later, 1);
+  /* Function zero is a public entry in the second object. */
+  second.n -= 4;
+  second.data[second.n - 1] = 0;
   mdk_vm_fault fault = {0};
-  mdk_vm_program *program = mdk_vm_load_with_package(ok.data, ok.n, &package, &fault);
-  if (!program) { fprintf(stderr, "load: %s\n", fault.reason); return 1; }
-  /* Installed by the load, before any initialiser can run. */
-  const char *const *t = site_table;
-  if (log_size || t == own_table || strcmp(t[0], "cli/one.mdk") || strcmp(t[1], "cli/two.mdk") ||
-      strcmp(t[2], "") || strcmp(t[3], "") || strcmp(t[4], "pkg/a.mdk") || strcmp(t[5], "") ||
-      strcmp(t[6], "prog.mdk") || t[7]) {
-    fputs("site files not joined\n", stderr); return 1;
+  mdk_vm_session *session = mdk_vm_session_open(&pack, &fault);
+  if (!session) return 1;
+  mdk_vm_program *outer = mdk_vm_session_load(session, first.data, first.n, NULL, 0, &fault);
+  object wrong = build("other-package", NULL, 0, 0);
+  if (mdk_vm_session_load(session, wrong.data, wrong.n, NULL, 0, &fault) ||
+      !fault.reason || !strstr(fault.reason, "other-package")) return 1;
+  inner_program = mdk_vm_session_load(session, second.data, second.n, NULL, 0, &fault);
+  mdk_vm_session_close(session);
+  if (!outer || !inner_program || !has_path(5, NULL)) return 1;
+  mdk_vm_word target = mdk_vm_native_new(outer, 1, mark, 0, NULL);
+  mdk_vm_word jump = mdk_vm_native_new(inner_program, 0, jump_to_input, 1, &target);
+  mdk_vm_result value = {0};
+  int ok = !mdk_vm_apply(jump, NULL, 0, limits, &value, &fault) && fault.reason &&
+           strstr(fault.reason, "not initialized");
+  ok = ok && mdk_vm_initialize(outer, limits, &fault);
+  /* A native transfer from the first input enters bytecode in the second. */
+  target = mdk_vm_closure_new(inner_program, 0, NULL);
+  jump = mdk_vm_native_new(outer, 0, jump_to_input, 1, &target);
+  visiting_inner = 1;
+  ok = ok && mdk_vm_apply(jump, NULL, 0, limits, &value, &fault);
+  mdk_vm_result_destroy(&value);
+  ok = ok && mdk_vm_run(inner_program, 0, limits, &value, &fault);
+  mdk_vm_result_destroy(&value);
+  mdk_vm_program_destroy(inner_program);
+  mdk_vm_program_destroy(outer);
+  inner_program = NULL;
+  if (!ok || site_visits != 4 || site_failures || !has_path(5, NULL) ||
+      !has_path(2, "cli/two.mdk")) {
+    fputs("native file ids did not follow the executing bytecode object\n", stderr);
+    return 1;
   }
-  mdk_vm_program_destroy(program);
-  program = mdk_vm_load_with_package(second.data, second.n, &package, &fault);
-  if (!program) { fprintf(stderr, "load: %s\n", fault.reason); return 1; }
-  t = site_table;
-  if (strcmp(t[2], "later.mdk") || t[3]) {
-    fputs("second object not joined to the binary's own table\n", stderr); return 1;
-  }
-  mdk_vm_program_destroy(program);
-  mdk_vm_package_use_site_cell(NULL);
   return 0;
 }
 
@@ -209,5 +255,5 @@ int vm_package_load_tests(void) {
     }
     mdk_vm_program_destroy(program);
   }
-  return install_site_files();
+  return program_site_files();
 }

@@ -1,5 +1,5 @@
 # META
-source_lines=564
+source_lines=565
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -96,13 +96,14 @@ runDetails (RunResult _ _ _ _ d) = d
 -- reporting, so callers can derive labels/JSON fields from the engine(s)
 -- actually run instead of hardcoding a string that would start lying the day a
 -- second engine ships.
-public export data Engine = EngInterp | EngNative | EngWasm
+public export data Engine = EngInterp | EngNative | EngWasm | EngVm
 
 export
 engineName : Engine -> String
 engineName EngInterp = "eval"
 engineName EngNative = "native"
 engineName EngWasm = "wasm"
+engineName EngVm = "vm"
 
 -- ── reporting ────────────────────────────────────────────────────────────
 -- The per-example `ok`/`FAIL`/`ERROR` lines and the `(F failed, E errors)`
@@ -594,11 +595,12 @@ isUse _ = False
 (DFunDef false "runErrors" ((PCon "RunResult" PWild PWild PWild (PVar "e") PWild)) (EVar "e"))
 (DTypeSig true "runDetails" (TyFun (TyCon "RunResult") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "runDetails" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EVar "d"))
-(DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos))) ())
+(DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos)) (variant "EngVm" (ConPos))) ())
 (DTypeSig true "engineName" (TyFun (TyCon "Engine") (TyCon "String")))
 (DFunDef false "engineName" ((PCon "EngInterp")) (ELit (LString "eval")))
 (DFunDef false "engineName" ((PCon "EngNative")) (ELit (LString "native")))
 (DFunDef false "engineName" ((PCon "EngWasm")) (ELit (LString "wasm")))
+(DFunDef false "engineName" ((PCon "EngVm")) (ELit (LString "vm")))
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
 (DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -761,11 +763,12 @@ isUse _ = False
 (DFunDef false "runErrors" ((PCon "RunResult" PWild PWild PWild (PVar "e") PWild)) (EVar "e"))
 (DTypeSig true "runDetails" (TyFun (TyCon "RunResult") (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))
 (DFunDef false "runDetails" ((PCon "RunResult" PWild PWild PWild PWild (PVar "d"))) (EVar "d"))
-(DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos))) ())
+(DData Public "Engine" () ((variant "EngInterp" (ConPos)) (variant "EngNative" (ConPos)) (variant "EngWasm" (ConPos)) (variant "EngVm" (ConPos))) ())
 (DTypeSig true "engineName" (TyFun (TyCon "Engine") (TyCon "String")))
 (DFunDef false "engineName" ((PCon "EngInterp")) (ELit (LString "eval")))
 (DFunDef false "engineName" ((PCon "EngNative")) (ELit (LString "native")))
 (DFunDef false "engineName" ((PCon "EngWasm")) (ELit (LString "wasm")))
+(DFunDef false "engineName" ((PCon "EngVm")) (ELit (LString "vm")))
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
 (DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))

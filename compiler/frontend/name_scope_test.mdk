@@ -48,6 +48,7 @@ import frontend.visibility.{
   coreExports,
   findExports,
   pubIfaceMethodSets,
+  valueOrigins,
 }
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert}
 
@@ -785,14 +786,14 @@ otherValue = 1
 
 test "the first prelude origin answers even when later origins differ" =
   let first = nameScopeOf mainKey [] [] { prelude |
-    expValueOrigins = [
+    expValueOrigins = valueOrigins [
       ("alias", valueRow "core" "optionOr"),
       ("alias", valueRow "other" "value"),
       ("alias", valueRow "core" "optionOr"),
     ],
   }
   let second = nameScopeOf mainKey [] [] { prelude |
-    expValueOrigins = [
+    expValueOrigins = valueOrigins [
       ("alias", valueRow "other" "value"),
       ("alias", valueRow "core" "optionOr"),
     ],

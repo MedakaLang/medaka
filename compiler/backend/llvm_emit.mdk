@@ -108,7 +108,9 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --            GC-managed under Boehm for free (aligned pointer, low bit 0).
 
 import types.extern_source.{ExternBindingKind(..)}
-import backend.extern_requirements.{ExternRequirements, requirementFacts}
+import backend.extern_requirements.{
+  ExternRequirements, RequirementBinding(..), requirementFacts
+}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{
   hostSymbol,
@@ -856,9 +858,8 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   siteTraps : Ref (List String),
-  -- whether the program calls `vmLoadObject` or `vmExecuteReported`: both load
-  -- an object, and a binary that loads bytecode objects installs their file
-  -- tables into its `mdk_site_files`.
+  -- A bytecode host reserves the package's file-id range and keeps the
+  -- writable site-table symbol expected by earlier ABI-compatible runtimes.
   loadsObjects : Ref Bool,
   -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
   -- registering them, latest first, and the binding whose emission is running
@@ -3083,55 +3084,32 @@ emitVmExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitVmExtern e env "vmLoadObject" args = match emitArgs e env args
-  [bytes, arguments] =>
-    let result = freshReg e
-    e.loadsObjects := True
-    emit
-      e
-      (rtLine e result "i64" "mdk_vm_load_object" (i64Ops [bytes, arguments]))
-    (result, LTCon)
-  _ => gapE e "vmLoadObject takes two arguments"
-emitVmExtern e env "vmPackageInterface" args = match emitArgs e env args
-  [unit] =>
-    let result = freshReg e
-    emit e (rtLine e result "i64" "mdk_vm_package_interface" (i64Ops [unit]))
-    (result, LTCon)
-  _ => gapE e "vmPackageInterface takes one argument"
-emitVmExtern e env "vmRunInt" args = match emitArgs e env args
-  [program, entry] =>
-    let result = freshReg e
-    emit e (rtLine e result "i64" "mdk_vm_run_int" (i64Ops [program, entry]))
-    (result, LTCon)
-  _ => gapE e "vmRunInt takes two arguments"
-emitVmExtern e env "vmRunScalar" args = match emitArgs e env args
-  [program, entry, kind] =>
-    let result = freshReg e
-    emit
-      e
-      (rtLine
-        e
-        result
-        "i64"
-        "mdk_vm_run_scalar"
-        (i64Ops [program, entry, kind]))
-    (result, LTCon)
-  _ => gapE e "vmRunScalar takes three arguments"
-emitVmExtern e env "vmExecuteReported" args = match emitArgs e env args
-  [bytes, arguments, entry, reports, fallback, envelope, clean] =>
-    let result = freshReg e
-    e.loadsObjects := True
-    emit
-      e
-      (rtLine
-        e
-        result
-        "i64"
-        "mdk_vm_execute_reported"
-        (i64Ops [bytes, arguments, entry, reports, fallback, envelope, clean]))
-    (result, LTCon)
-  _ => gapE e "vmExecuteReported takes seven arguments"
-emitVmExtern e _ name _ = gapE e ("unsupported VM extern " ++ name)
+emitVmExtern e env name args =
+  let call arity expected symbol =
+    if length args /= arity then
+      gapE e ("\{name} takes " ++ expected)
+    else
+      let operands = emitArgs e env args
+      let result = freshReg e
+      emit e (rtLine e result "i64" symbol (i64Ops operands))
+      (result, LTCon)
+  match name
+    "vmOpenSession" => call 1 "one argument" "mdk_vm_open_session"
+    "vmLoadInput" =>
+      e.loadsObjects := True
+      call 3 "three arguments" "mdk_vm_load_input"
+    "vmRunValue" => call 2 "two arguments" "mdk_vm_run_value"
+    "vmValueScalar" => call 2 "two arguments" "mdk_vm_value_scalar"
+    "vmLoadObject" =>
+      e.loadsObjects := True
+      call 2 "two arguments" "mdk_vm_load_object"
+    "vmPackageInterface" => call 1 "one argument" "mdk_vm_package_interface"
+    "vmRunInt" => call 2 "two arguments" "mdk_vm_run_int"
+    "vmRunScalar" => call 3 "three arguments" "mdk_vm_run_scalar"
+    "vmExecuteReported" =>
+      e.loadsObjects := True
+      call 7 "seven arguments" "mdk_vm_execute_reported"
+    _ => gapE e ("unsupported VM extern " ++ name)
 
 -- Hashable per-type hashers.
 -- Each unpacks the native arg the C helper wants (untagged int / codepoint /
@@ -5420,11 +5398,9 @@ siteTrapDeclares e =
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
 -- defines none). The prelude half never defines a table, and neither does a
--- library package: its files are named by its interface and the loader joins
--- them to the table of the binary that links it. A program that loads bytecode
--- objects gets a writable pointer, which the loader replaces with the joined
--- table; a read-only pointer is folded into its readers at link time, so a store
--- to it would change nothing.
+-- library package: its interface supplies the additional paths for each
+-- linked bytecode object. Keep writable linkage for bytecode hosts built
+-- against runtimes that install those paths in the host table.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match if libraryHalf e.input then [] else (identityOf e).orderedFiles
@@ -14599,7 +14575,7 @@ emitVmProgram registerCells names extra input plan (cp@(CProgram groups ctorArs 
     let base =
       buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
     let e =
-      { base | staticCells = if registerCells then Some (Ref []) else None }
+      if registerCells then { base | staticCells = Some (Ref []) } else base
     let _ = noteUnprovidedExterns e found
     mapErr
       debug
@@ -14673,6 +14649,15 @@ buildEmitState : EmitStateConfig ->
   Emit
 buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   let rows = binderRowsOf facts.factBinders
+  -- Bytecode entry checks the storage bounds of native literals just as it
+  -- checks collector-owned cells. Record the literals of a program hosting it.
+  let hostsVm =
+    anyList
+      (row => match row.selectedBinding
+        RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
+          True
+        _ => False)
+      cfg.externRequirements.rows
   let e = Emit {
     input = input,
     implNames = Ref omEmpty,
@@ -14727,7 +14712,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     sharedCallHelpers = Ref omEmpty,
     vectorArities = Ref [],
     dictConstCache = Ref [],
-    staticCells = None,
+    staticCells = if hostsVm then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref [],
     floatFwSet = Ref [],

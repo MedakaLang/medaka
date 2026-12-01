@@ -1,0 +1,27 @@
+import frontend.ast.{Decl}
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugarIn}
+import frontend.resolve.{stampGraphTyOrigins, openWalk, resolveGraph, resolvedScopes}
+import frontend.ast_codec.{declsSExp}
+import support.sexp_value.{renderSExp}
+import types.tc_mark.{scopeAnswersOf}
+import support.timer.{allocSnap}
+import string.{join}
+
+readUnit : String -> String -> <IO> List Decl
+readUnit dir mid = match readFile (dir ++ "/" ++ mid ++ ".mdk")
+  Ok source => desugarIn mid (parseLocated source)
+  Err msg => panic msg
+
+main = match args ()
+  dir :: names =>
+    let core = readUnit dir "core"
+    let units = map (mid => (mid, readUnit dir mid)) names
+    let before = allocSnap ()
+    let answers = scopeAnswersOf (resolvedScopes (resolveGraph (openWalk [] core) units))
+    let (prelude, result) = stampGraphTyOrigins [] answers.saReference core units
+    let after = allocSnap ()
+    ePutStrLn (floatToString (after - before))
+    println (renderSExp (declsSExp prelude))
+    println (join "\n" (map ((mid, ds) => mid ++ "\n" ++ renderSExp (declsSExp ds)) result))
+  _ => panic "expected directory and modules"

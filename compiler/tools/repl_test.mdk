@@ -12,20 +12,38 @@ import tools.repl.{
   initFailure,
 }
 
+prompt : String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+prompt source = boundedVerb "sh" [
+  "-c",
+  "printf '%s' \"$1\" | \"$2\" repl",
+  "medaka-repl-test",
+  source,
+  medakaBin (),
+]
+
 test "the prompt prints source booleans, shadowing bindings and published constraints" =
   let source =
     "Some True\n[False, True]\ncompareNaN x y = 1\n:type max\n:browse\n:reset\n:browse\n:q\n"
   let expected =
     "medaka repl (:quit to exit, :reset to clear session)\n> Some True : Option Bool\n> [False, True] : List Bool\n> val compareNaN : a -> b -> Int\n> Ord a => a -> a -> a\n> val compareNaN : a -> b -> Int\n> Session reset\n> (no user-defined bindings)\n> "
-  expectEqual
-    (Ok (0, expected, ""))
-    (boundedVerb "sh" [
-      "-c",
-      "printf '%s' \"$1\" | \"$2\" repl",
-      "medaka-repl-test",
-      source,
-      medakaBin (),
-    ])
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "the prompt accepts pattern and guarded definitions, recursive declarations and annotated expressions" =
+  let source =
+    "left ((x, y), z) = x\nleft ((7, 8), 9)\nlet rec ident n = n\nident 5\nguarded n | otherwise = n\nguarded 7\nfoo = 3\nfoo : Int\nlet x = 1 in x + 1\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> val left : ((a, b), c) -> a\n> 7 : Int\n> val ident : a -> a\n> 5 : Int\n> val guarded : a -> a\n> 7 : Int\n> val foo : Int\n> 3 : Int\n> 2 : Int\n> "
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "invalid interface and let inputs report prompt positions and the next expression runs" =
+  let source =
+    "interface Speak a where speak : a -> String\ninterface X a where { a : b ; ... }\nlet y = 5\n2 + 3\n"
+  let expected =
+    "medaka repl (:quit to exit, :reset to clear session)\n> > > > 5 : Int\n> "
+  let errors =
+    "<repl>:1:24: a `where` block must start on the next line; move this member onto its own line, indented below the `interface` header\n<repl>:1:28: Medaka has no statement terminator `;`; write each statement on its own line\n<repl>:1:9: unexpected line break; expected `in`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
 
 test "a trailing vertical tab or form feed does not hide a block-opening keyword" = expectAll
   [

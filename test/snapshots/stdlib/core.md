@@ -1,5 +1,5 @@
 # META
-source_lines=2724
+source_lines=2730
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -2726,6 +2726,12 @@ export extern data LaunchTicket (p : Authority Exec)
 {- | A bytecode program the runtime has loaded. The compiler's own tools use
    it; nothing in the standard library produces one. -}
 export extern data VmProgram
+
+{- | A compiler-owned session whose compiled inputs can share values. -}
+export extern data VmSession
+
+{- | A value retained from one checked bytecode input. -}
+export extern data VmValue
 # DESUGAR
 (DData Public "Ordering" () ((variant "Lt" (ConPos)) (variant "Eq" (ConPos)) (variant "Gt" (ConPos))) ())
 (DData Public "Option" ("a") ((variant "Some" (ConPos (TyVar "a"))) (variant "None" (ConPos))) ())
@@ -3212,6 +3218,8 @@ export extern data VmProgram
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
 (DExternData Abstract "VmProgram" ())
+(DExternData Abstract "VmSession" ())
+(DExternData Abstract "VmValue" ())
 # MARK
 (DData Public "Ordering" () ((variant "Lt" (ConPos)) (variant "Eq" (ConPos)) (variant "Gt" (ConPos))) ())
 (DData Public "Option" ("a") ((variant "Some" (ConPos (TyVar "a"))) (variant "None" (ConPos))) ())
@@ -3698,3 +3706,5 @@ export extern data VmProgram
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
 (DExternData Abstract "VmProgram" ())
+(DExternData Abstract "VmSession" ())
+(DExternData Abstract "VmValue" ())

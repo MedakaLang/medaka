@@ -85,6 +85,7 @@ import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
   isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
 }
+import array.{partitionPoint}
 import list.{last, sortBy}
 import hex as Hex
 import bytes as B
@@ -895,27 +896,16 @@ cmpPos : (Int, Int) -> (Int, Int) -> Ordering
 cmpPos (l1, c1) (l2, c2) = if l1 == l2 then compare c1 c2 else compare l1 l2
 
 -- number of entries strictly before (line, col)
-posLowerBound : Array (Int, Int) -> Int -> Int -> Int -> Int -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-posLowerBound arr line col lo hi =
-  if lo >= hi then
-    lo
-  else
-    let mid = (lo + hi) / 2
-    match arr[mid]
-      (l, c) =>
-        if l < line || l == line && c < col then
-          posLowerBound arr line col (mid + 1) hi
-        else
-          posLowerBound arr line col lo mid
+posLowerBound : Array (Int, Int) -> Int -> Int -> Int
+posLowerBound arr line col =
+  partitionPoint ((l, c) => l < line || l == line && c < col) arr
 
 -- A recorded trailing comma strictly after (`lastLine`, `lastCol`) — the last
 -- element's end — and before the literal's closing line/col.
 hasTrailingComma : Int -> Int -> Int -> Int -> Bool
 hasTrailingComma lastLine lastCol endLine endCol =
   let arr = !trailingCommasRef
-  let i = posLowerBound arr lastLine lastCol 0 (arrayLength arr)
+  let i = posLowerBound arr lastLine lastCol
   if i >= arrayLength arr then
     False
   else match arr[i]
@@ -1937,21 +1927,11 @@ cmpUnit (k1, l1, c1) (k2, l2, c2) =
   if k1 /= k2 then compare k1 k2 else cmpPos (l1, c1) (l2, c2)
 
 -- number of entries at or before (kind, line, col)
-unitUpperBound : Array (Int, Int, Int) -> Int -> Int -> Int -> Int -> Int -> Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-unitUpperBound arr kind line col lo hi =
-  if lo >= hi then
-    lo
-  else
-    let mid = (lo + hi) / 2
-    match arr[mid]
-      (k, l, c) =>
-        let le = k < kind || k == kind && (l < line || l == line && c <= col)
-        if le then
-          unitUpperBound arr kind line col (mid + 1) hi
-        else
-          unitUpperBound arr kind line col lo mid
+unitUpperBound : Array (Int, Int, Int) -> (Int, Int, Int) -> Int
+unitUpperBound arr (kind, line, col) =
+  partitionPoint
+    ((k, l, c) => k < kind || k == kind && (l < line || l == line && c <= col))
+    arr
 
 -- the latest recorded unit start of `kind` at or before (line, col); (line,
 -- col) itself when none is recorded (or the unit carries no location at all)
@@ -1961,7 +1941,7 @@ unitStartAt kind line col =
     (0, 0)
   else
     let arr = !unitStartsRef
-    let i = unitUpperBound arr kind line col 0 (arrayLength arr)
+    let i = unitUpperBound arr (kind, line, col)
     if i == 0 then
       (line, col)
     else match arr[i - 1]

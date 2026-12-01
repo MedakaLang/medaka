@@ -159,8 +159,18 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # typed corpora do not carry them.  The scan's literal mode stays an `Int`,
 # because a six-constructor `data` for it measured 1632812 B / 7124 funcs.  The
 # funcs ceiling is exact.
+#
+# `stdlib/list.mdk` gained the value global `walkChunk` (the chunk length shared
+# by `unsnoc` and `isSortedBy`), and a module with a value global emits one
+# `$f.init.<module>` function.  Two modules fixtures reach `list` through `map`
+# (`w7_map_key_not_found.mdk`) and through `hash_map` (`user_list_beside_hash_map/`),
+# and each gains that one function, so the corpus goes from 7060 to 7062 funcs.  `reverse` now calls the top-level
+# `reverseOnto` that `unsnoc` shares, which replaces its local `go` function
+# one for one.  Inlining the literal at the two uses measured 7060 again, so the
+# constant is the whole cost.  The F1-floor ratio ceiling stands (7062 * 1000 /
+# 1518 = 4652.2, integer 4652).
 MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute trap paths, so the ceiling keeps room
-MODULES_FUNCS_CEIL=7061   # measured, exact
+MODULES_FUNCS_CEIL=7062   # measured, exact
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -206,7 +216,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4652  # 7061 * 1000 / 1518 = 4651.5, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4652  # 7062 * 1000 / 1518 = 4652.2, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

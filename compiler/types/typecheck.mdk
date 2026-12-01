@@ -1,8 +1,9 @@
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
 -- interface continuation, serving, import seeding, publication, value-main judgment,
--- configuration and the verb-facing API; the pre-inference alias rewrite, a driver step
--- (`aliasSchemes`, `aliasSchemeEntry`, `coreAliasSchemes`, `renameAliasedMethods*`,
--- `deAliasMethod*`, `resolveAliasMethodSpellings`); and the `export import types.publish` facade.
+-- configuration and the verb-facing API; the alias seeding and restore, driver steps
+-- (`aliasSchemes`, `aliasSchemeEntry`, `coreAliasSchemes`, `deAliasMethodMembers`,
+-- `resolveAliasMethodSpellings`; the method-alias rewrite before inference is
+-- `renameAliasedMethods` in `types/tc_scope.mdk`); and the `export import types.publish` facade.
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
@@ -55,7 +56,6 @@ import types.invocation_basis.{
 import frontend.ast.{
   Ns(..),
   DataVis(..),
-  implMethodName,
   Ty(..),
   EffParamTy(..),
   TyConOrigin(..),
@@ -325,7 +325,6 @@ import types.tc_state.{
   wMark,
 }
 import types.tc_env.{
-  addIfaceRows,
   aliasOwnAt,
   aliasUniverseAt,
   boundNames,
@@ -340,16 +339,14 @@ import types.tc_env.{
   ieRowOrd,
   ieRowsAll,
   ieRowTriple,
-  ifaceMethodNames,
   ifaceNamedMethodRows,
   ifaceTabKey,
   instRefMid,
   instRefSeq,
-  methodExportsIndex,
+  importerMethodRows,
   namesToSet,
   ordOfIndex,
   publicDataDecls,
-  reexportedMethodNames,
 }
 import types.tc_diag_text.{
   prependConflict,
@@ -358,10 +355,10 @@ import types.tc_diag_text.{
   stickyDiagsInPushOrder,
 }
 import types.tc_scope.{
-  aliasMethodNames,
   importFormRows,
   memberAliasSpellings,
   qualifiedAliasSpellings,
+  renameAliasedMethods,
   seedExplicitOverWild,
   seedFromBindings,
 }
@@ -1068,131 +1065,13 @@ importFormSchemes deps (UseAlias _ alias) depSchemes =
 importFormSchemes _ path depSchemes = importFormRows path depSchemes
 
 -- ── import aliasing of an interface/impl METHOD ─────────────────────────────────
--- A method is GLOBAL-BY-NAME.  Impl coalescing, dispatch routing, the emitter's method
--- tables and the METHOD-side dict-arity tables are every one of them keyed by the
--- method's own name, and there is exactly ONE cell per name — a method is deliberately
--- NOT a per-module binding (eval.mdk's globalCells / coalesceImpls).  So an alias of a
--- method is not a new binding at all: it is a second SPELLING of the same method.
---
--- No alias spelling is resolved here, module or member.  The alias spelling is what
--- makes the occurrence decidable.  Erasing `A.area` makes it the same name as an
--- unrelated imported standalone `area`, and the standalone shadow wins (#1386 Repro B);
--- erasing a member alias `import m.{area as computeArea}` makes the alias and a bare
--- `area` one name, so the import's method captures an `area` that resolve bound to
--- another declaration (#3708).  Inference gets the spelling supplied to it
--- (`aliasQualifiedMethodEntries`, `moduleMarkCtx`, `originMethodName`) and
--- `resolveAliasMethodSpellings` puts the occurrence back under its origin name once
--- inference is done, so every stage after elaboration still sees an ordinary method
--- reference and needs no alias awareness.
---
--- That is also precisely why the METHOD-side predicate carrier and its qualified
--- scoped projection need no alias re-keying the
--- way funConstraintsRef did: by the time they are built, no aliased method name survives.
--- The standalone `=>`-constrained functions are the opposite case — they ARE per-module
--- bindings that keep their local name, which is why they needed the re-keying.
---
--- What this pass does rewrite is a module alias's `DUse`: it keeps its own non-method
--- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
--- in scope for the occurrence `resolveAliasMethodSpellings` resolves it to.  A member
--- alias's `DUse` loses the member in that same restore, after inference.
--- Beside the rewritten modules it returns each module's admissions, which the drive's
--- mint installs (`GraphCtx.graphAdmittedMethodsRef`, read by `admittedIn`).
-renameAliasedMethods : List Decl ->
-  List (String, List Decl) ->
-  (OrdMap (List (String, String)), List (String, List Decl))
-renameAliasedMethods coreDecls modules =
-  let coreEntry = ("core", declMethodNames coreDecls)
-  let coreIfaces = addIfaceRows "core" coreDecls omEmpty
-  let methodsPerMid =
-    coreEntry :: methodsPerMidGo [coreEntry] coreIfaces modules
-  let admitted =
-    omFromPairs
-      (map
-        ((mid, prog) => (mid, synthesizedAdmissions methodsPerMid prog))
-        modules)
-      omEmpty
-  (admitted, map (renameAliasedMethodsIn methodsPerMid) modules)
-
+-- The rewrite before inference is `renameAliasedMethods`
+-- (compiler/types/tc_scope.mdk), whose header carries the design; the restore after
+-- inference is `resolveAliasMethodSpellings` below.  Module [mid]'s admissions, the
+-- pairs that rewrite admitted for dispatch without the program binding them.
 admittedIn : GraphCtx -> String -> List (String, String)
 admittedIn gctx mid =
   optionOr [] (omLookup mid gctx.graphAdmittedMethodsRef.value)
-
--- Every method of an alias-imported module, the names `deAliasMethodImports` admits.
--- The seed never sees that synthetic import (`explicitOverWild`), so `importSeed` reads
--- this only to leave a written import of one of those methods without a supplier.
-synthesizedAdmissions : List (String, List String) ->
-  List Decl ->
-  List (String, String)
-synthesizedAdmissions _ [] = []
-synthesizedAdmissions mm ((DAttrib _ d) :: rest) =
-  synthesizedAdmissions mm (d :: rest)
-synthesizedAdmissions mm ((DUse _ path _) :: rest) =
-  let mid = useModId path
-  let here = match lookupAssoc mid mm
-    None => []
-    Some methods => match path
-      UseAlias _ _ => map (n => (mid, n)) methods
-      _ => []
-  here ++ synthesizedAdmissions mm rest
-synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
-
--- A module's method set is what it DECLARES *plus what it RE-EXPORTS*, folded in
--- dependency-first (loader) order so a re-export resolves against its source's
--- already-computed set (and a >1-hop chain still resolves).
---
--- The `++ reexportedMethodNames` half closes a run≠build divergence that predates
--- core re-exports and is NOT core-specific: with a module's set limited to its own
--- `declMethodNames`, a module that re-exports a method did not list it, so at an
--- importer's `import reExporter.{method as alias}` neither half of the rewrite fired
--- — the alias was not dropped from the DUse (b) and references were not renamed to the
--- origin (a).  `run` still worked (eval's import frame binds the alias to the origin's
--- cell), but a method is global-by-name with no per-module symbol, so EMIT had nothing
--- to bind `alias` to and died with `unbound variable '<alias>'`.  Observed on a pure
--- user-module chain (b defines `area`; c re-exports it; main imports `area as surface`
--- → run prints 16, build fails), and on `import list.{filter as f}` once
--- `export import core.{filter}` began re-exporting at all.
--- [ifaces] folds each module's interface rows beside, for `export import m.{I}`.
-methodsPerMidGo : List (String, List String) ->
-  OrdMap (List (String, List String)) ->
-  List (String, List Decl) ->
-  List (String, List String)
-methodsPerMidGo _ _ [] = []
-methodsPerMidGo acc ifaces ((mid, decls) :: rest) =
-  let names = declMethodNames decls ++ reexportedMethodNames acc ifaces decls
-  let entry = (mid, aliasMethodNames decls names)
-  entry :: methodsPerMidGo (entry :: acc) (addIfaceRows mid decls ifaces) rest
-
--- Only a MODULE alias is rewritten before inference (`deAliasMethodImports`).  A
--- member alias reaches inference as written, so `import m.{mth as loc}` binds `loc`
--- and not `mth`; `resolveAliasMethodSpellings` restores the origin name afterwards.
--- The pass is a no-op on a module whose imports name no method.
-renameAliasedMethodsIn : List (String, List String) ->
-  (String, List Decl) ->
-  (String, List Decl)
-renameAliasedMethodsIn methodsPerMid (mid, prog) =
-  (mid, flatMap (deAliasMethodImports methodsPerMid) prog)
-
--- `import m as A` is kept (its non-method values are still `A.f`) and gains a sibling
--- `import m.{…m's methods…}`, the origin name `resolveAliasMethodSpellings` resolves
--- `A.area` to once inference is done.  The rewrite is recorded in
--- `graphAdmittedMethodsRef` (`synthesizedAdmissions`), because the resolver never saw
--- it.  The added import keeps the alias import's path and location, which is how the
--- method scope ladder tells it from a written one (`writtenImportsOf`).
-deAliasMethodImports : List (String, List String) -> Decl -> List Decl
-deAliasMethodImports mm (DAttrib attrs d) =
-  map (DAttrib attrs) (deAliasMethodImports mm d)
-deAliasMethodImports mm (d@(DUse pub path loc)) =
-  match lookupAssoc (useModId path) mm
-    None => [d]
-    Some methods => match path
-      UseAlias quals _ => match methodMembersOf methods loc
-        [] => [d]
-        mems => [d, DUse pub (UseGroup quals mems) loc]
-      _ => [d]
-deAliasMethodImports _ d = [d]
-
-methodMembersOf : List String -> Loc -> List UseMember
-methodMembersOf methods loc = map (n => UseMember n False loc None) methods
 
 -- [qualified] holds the `A.mth` spellings: nothing but the method can be spelled that
 -- way, so every occurrence moves.  [members] holds the member-alias locals no own
@@ -1217,11 +1096,12 @@ renameMethodVar qualified members (e@(EMethodAt x r ev)) =
       None => e
 renameMethodVar _ _ e = e
 
--- ── #1386: the alias-qualified spelling, resolved AFTER inference ───────────────
+-- ── the alias-qualified spelling, resolved AFTER inference ───────────────────────
 -- `A.mth`, and a member alias `loc` from `import m.{mth as loc}`, reach inference
 -- spelled as written, because that spelling is what makes the occurrence decidable:
 -- rewriting either to a bare `mth` up front merges it with whatever else a bare `mth`
--- names in this module (`renameAliasedMethods`' header, #1386 Repro B, #3708).  Every
+-- names in this module (see the header of `renameAliasedMethods` in
+-- `compiler/types/tc_scope.mdk`).  Every
 -- reader inference needs is supplied under that spelling — the obligation table, the
 -- mark sets, the dispatch index — so the distinction survives exactly as long as it
 -- decides something.
@@ -1262,17 +1142,6 @@ keepsMember : List (String, String) -> UseMember -> Bool
 keepsMember rows (UseMember n _ _ (Some local)) =
   not (containsPair (local, n) rows)
 keepsMember _ _ = True
-
--- every interface/impl method name a decl list declares (interface methods with or
--- without a default, plus impl method names).
-declMethodNames : List Decl -> List String
-declMethodNames decls = dedup (flatMap declMethodNamesOf decls)
-
-declMethodNamesOf : Decl -> List String
-declMethodNamesOf (DAttrib _ d) = declMethodNamesOf d
-declMethodNamesOf (DInterface { methods, ... }) = ifaceMethodNames methods
-declMethodNamesOf (DImpl { methods, ... }) = map implMethodName methods
-declMethodNamesOf _ = []
 
 -- `core` is never in `depEnv` (it is the implicit prelude — `reexportSeed`'s comment
 -- carries the full reason), so it is passed separately as `coreV`, and it contributes
@@ -1319,11 +1188,7 @@ importSeed gctx mid coreV admitted xs0 depEnv = go xs0
           let methods =
             identKeysByName
               omEmpty
-              (importFormRows
-                path
-                (match omLookup depId (methodExportsIndex gctx ())
-                  Some rows => rows
-                  None => []))
+              (importFormRows path (importerMethodRows gctx mid depId))
           map
               (row =>
                 suppliedBy
@@ -2523,7 +2388,8 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- the origin name the restore writes an import downstream.
   -- Only the RESTORE (`resolveAliasMethodSpellings`) is tree-arm-only: it rewrites
   -- occurrences in trees the diags arm does not emit.
-  let (admitted, modulesAliased) = renameAliasedMethods coreDecls0 modulesIn
+  let (admitted, modulesAliased) =
+    renameAliasedMethods inputs.diSibling coreDecls0 modulesIn
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
   -- unstamped tree.  It is HERE, not in the preamble, because this is the seam the

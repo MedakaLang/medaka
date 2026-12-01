@@ -1,0 +1,33 @@
+wall 0 parent 1.9064675588160753
+wall 0 candidate 1.4708469677716494
+wall 1 candidate 1.6679088273085654
+wall 1 parent 1.6915355287492275
+wall 2 parent 1.6975246602669358
+wall 2 candidate 1.4926988948136568
+wall 3 candidate 1.4882088010199368
+wall 3 parent 1.6285871122963727
+wall 4 parent 1.725690749939531
+wall 4 candidate 1.4684834172949195
+wall 5 candidate 1.4521900918334723
+wall 5 parent 1.843642445281148
+wall 6 parent 1.6049610348418355
+wall 6 candidate 1.4813046767376363
+wall 7 candidate 1.5665342640131712
+wall 7 parent 1.6308695478364825
+wall 8 parent 1.611338681075722
+wall 8 candidate 1.410918630193919
+median wall {'parent': 1.6915355287492275, 'candidate': 1.4813046767376363}
+instructions 0 parent 17321468892
+instructions 0 candidate 15261082728
+instructions 1 candidate 15261086376
+instructions 1 parent 17321464396
+instructions 2 parent 17321473359
+instructions 2 candidate 15261079052
+median instructions {'parent': 17321468892, 'candidate': 15261082728}
+cycles 0 parent 4692807350
+cycles 0 candidate 4332306734
+cycles 1 candidate 4264174326
+cycles 1 parent 4822166585
+cycles 2 parent 4782337300
+cycles 2 candidate 4280344287
+median cycles {'parent': 4782337300, 'candidate': 4280344287}

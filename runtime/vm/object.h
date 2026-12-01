@@ -8,9 +8,12 @@
 #include "../medaka_abi.h"
 #include "../medaka_runtime.h"
 
-/* Only the loader's private, validated code image can contain this opcode. */
-enum { MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_DISPATCH_COUNT };
-_Static_assert(MDK_VM_SLOT_CONST_INT <= UINT8_MAX, "VM dispatch opcodes fit a byte");
+/* Only the loader's private, validated code image can contain these opcodes. */
+enum {
+  MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH,
+  MDK_VM_SLOT_INT_CALL, MDK_VM_DISPATCH_COUNT
+};
+_Static_assert(MDK_VM_DISPATCH_COUNT - 1 <= UINT8_MAX, "VM dispatch opcodes fit a byte");
 
 typedef struct {
   const unsigned char *name;
@@ -24,10 +27,6 @@ typedef struct {
      operand count in the low two bits and the stack inputs above them. */
   unsigned char *layout;
 } mdk_vm_function;
-
-/* One file of the site table an object carries: the id a native trap's packed
-   site names it by, and its path (valid UTF-8 without NUL, not terminated). */
-typedef struct { uint32_t id; const unsigned char *path; uint32_t size; } mdk_vm_site_file;
 
 extern const char mdk_vm_program_identity;
 
@@ -105,6 +104,7 @@ typedef struct {
 
 struct mdk_vm_program {
   const void *identity;
+  const struct mdk_vm_session *session;
   struct mdk_vm_program **root;
   mdk_vm_word arguments; /* Zero preserves an embedding caller's argument scope. */
   unsigned char *image;
@@ -127,8 +127,7 @@ struct mdk_vm_program {
   const void *library; /* The mdk_vm_package it was loaded against; NULL when none. */
   uint32_t *needed;    /* Indices into that package's modules, in the object's order. */
   uint32_t needed_count;
-  mdk_vm_site_file *site_files; /* The site table of an object that names a package. */
-  uint32_t site_file_count;
+  struct mdk_site_file_table site_files;
   enum mdk_vm_init_state init_state;
 };
 
@@ -150,7 +149,7 @@ static inline uint64_t mdk_vm_stack_inputs(const struct mdk_bc_shape *shape,
 
 static inline int mdk_vm_error(mdk_vm_fault *fault, uint32_t function,
                                size_t offset, const char *reason) {
-  if (fault) *fault = (mdk_vm_fault){reason, function, offset};
+  if (fault) *fault = (mdk_vm_fault){reason, function, offset, 0};
   return 0;
 }
 

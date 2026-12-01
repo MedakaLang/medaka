@@ -30,9 +30,13 @@ import types.serve_policy.{
   stepSource, fileServed, servable
 }
 import types.tc_types.{
-  DriveInputs(..), DriveOutputs(..), GraphCtx(..), GraphRun(..), TcConfig(..)
+  DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..), GraphRun(..),
+  TcConfig(..)
 }
-import types.typecheck.{checkModulesChainReportForGraph, defaultDriveInputs}
+import types.typecheck.{
+  checkModulesChainReportForGraph, defaultDriveInputs,
+  elaborateModulesChainReport
+}
 import frontend.resolve.{keyedWalk, resolveGraph}
 
 -- ── drives ──────────────────────────────────────────────────────────────────
@@ -231,6 +235,62 @@ test "a recording drive reuses its relocated leaf and records its source importe
         ("same diagnostics after replay", expectEqual first second),
         ("same diagnostics after checking", expectEqual first replaced),
       ])
+
+test "a linked recording emits only newly checked inputs and keeps their published schemes" =
+  let first = ("phrase_one", "export x : Int\nx = 41")
+  let second =
+    ("phrase_two", "import phrase_one.{x}\nexport y : Int\ny = x + 1")
+  let check keysFor inputs =
+    let graph = inputs ++ [("phrase_end", "")]
+    let (elab, report, outputs) =
+      elaborateModulesChainReport
+        defaultDriveInputs
+        False
+        "linked phrases"
+        (keysFor (stepKeys graph))
+        (resolveGraph
+          (keyedWalk [] [] (7891, 7892))
+          (map ((mid, source) => (mid, desugar (parseLocated source))) graph))
+    let bodies =
+      filter ((_, ds) => not (isEmpty ds)) (elab : ElabResult).erModules
+    (map fst bodies, render report, outputs.doServedModules)
+  let linked = check (ks => RecordingWithFiles ks omEmpty)
+  let cold = linked [first]
+  let warm = linked [first, second]
+  let both = linked [first, second]
+  let replay = check Recording [first, second]
+  expectEach [
+    (
+      "first input",
+      expectEqual (["phrase_one"], ["phrase_one.x : Int"], 0) cold,
+    ),
+    (
+      "only the new body",
+      expectEqual
+        (["phrase_two"], ["phrase_one.x : Int", "phrase_two.y : Int"], 1)
+        warm,
+    ),
+    (
+      "both already compiled",
+      expectEqual ([], ["phrase_one.x : Int", "phrase_two.y : Int"], 2) both,
+    ),
+    (
+      "a drive requiring bodies rebuilds both facts-only recordings",
+      expectEqual
+        (
+          ["phrase_one", "phrase_two"],
+          ["phrase_one.x : Int", "phrase_two.y : Int"],
+          0,
+        )
+        replay,
+    ),
+    (
+      "a linked drive reuses a full recording without replaying its body",
+      expectEqual
+        ([], ["phrase_one.x : Int", "phrase_two.y : Int"], 2)
+        (linked [first, second]),
+    ),
+  ]
 
 -- The subject of a test sibling needs its private bindings, which no interface file
 -- holds: a read-only drive checks it, and serves the rest.

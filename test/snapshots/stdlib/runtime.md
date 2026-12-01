@@ -1,5 +1,5 @@
 # META
-source_lines=1302
+source_lines=1310
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -358,6 +358,14 @@ extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
 extern vmPackageInterface : Unit -> <IO> Option String
 extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
 extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
+-- The session driver supplies each binding's checked scheme and source module.
+extern vmOpenSession : List String -> <IO> Result String VmSession
+extern vmLoadInput : VmSession ->
+  ByteBlock ->
+  Array (String, String, VmValue) ->
+  <IO> Result String VmProgram
+extern vmRunValue : VmProgram -> Int -> <IO> Result String VmValue
+extern vmValueScalar : VmValue -> Int -> <IO> Result String String
 extern vmExecuteReported : ByteBlock ->
   List String ->
   Int ->
@@ -1364,6 +1372,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
+(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
+(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "$fallthrough" (TyFun (TyCon "Unit") (TyVar "a")))
@@ -1616,6 +1628,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
+(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
+(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "$fallthrough" (TyFun (TyCon "Unit") (TyVar "a")))

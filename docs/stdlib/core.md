@@ -1662,6 +1662,22 @@ extern data VmProgram
 A bytecode program the runtime has loaded. The compiler's own tools use
 it; nothing in the standard library produces one.
 
+### `VmSession`
+
+```
+extern data VmSession
+```
+
+A compiler-owned session whose compiled inputs can share values.
+
+### `VmValue`
+
+```
+extern data VmValue
+```
+
+A value retained from one checked bytecode input.
+
 ## Instances
 
 - `Int`: `Eq`, `Ord`, `Debug`, `Display`, `Hashable`, `Num`, [`Bounded`](#bounded-int), [`Arbitrary`](#arbitrary-int), `Generic`

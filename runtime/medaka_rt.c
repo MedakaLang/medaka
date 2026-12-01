@@ -116,6 +116,39 @@ static int mdk_static_cell_compare(const void *left, const void *right) {
   return (a > b) - (a < b);
 }
 
+/* Linkers place most static cells close together. A stable byte pass is
+   needed only for address bytes that vary within this segment. */
+static void mdk_sort_static_cells(struct mdk_static_cell *cells, size_t count,
+                                  uintptr_t varying) {
+  struct mdk_static_cell *scratch = count >= 256 ? malloc(count * sizeof(*scratch)) : NULL;
+  if (!scratch) {
+    qsort(cells, count, sizeof(*cells), mdk_static_cell_compare);
+    return;
+  }
+  struct mdk_static_cell *from = cells, *to = scratch;
+  for (unsigned shift = 0; varying; shift += 8, varying >>= 8) {
+    if (!(varying & 255)) continue;
+    size_t offsets[256] = {0};
+    for (size_t i = 0; i < count; ++i)
+      ++offsets[((uintptr_t)from[i].address >> shift) & 255];
+    size_t total = 0;
+    for (unsigned digit = 0; digit < 256; ++digit) {
+      size_t frequency = offsets[digit];
+      offsets[digit] = total;
+      total += frequency;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      unsigned digit = ((uintptr_t)from[i].address >> shift) & 255;
+      to[offsets[digit]++] = from[i];
+    }
+    struct mdk_static_cell *previous = from;
+    from = to;
+    to = previous;
+  }
+  if (from != cells) memcpy(cells, from, count * sizeof(*cells));
+  free(scratch);
+}
+
 void mdk_register_static_cells(const void *rows, long long count) {
   if (count == 0) return;
   if (count < 0 || !rows || (uint64_t)count >
@@ -124,14 +157,18 @@ void mdk_register_static_cells(const void *rows, long long count) {
   struct mdk_static_segment *segment = malloc(size);
   if (!segment) abort();
   memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+  uintptr_t first = (uintptr_t)segment->cells[0].address, varying = 0;
+  int ordered = 1;
   for (size_t i = 0; i < (size_t)count; ++i) {
     struct mdk_static_cell *cell = segment->cells + i;
     uintptr_t address = (uintptr_t)cell->address;
+    varying |= address ^ first;
+    if (i && address < (uintptr_t)segment->cells[i - 1].address) ordered = 0;
     if (!address || address % _Alignof(long long) || cell->words <= 0 ||
         (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
         (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
   }
-  qsort(segment->cells, (size_t)count, sizeof(struct mdk_static_cell), mdk_static_cell_compare);
+  if (!ordered) mdk_sort_static_cells(segment->cells, (size_t)count, varying);
   size_t used = 0;
   for (size_t i = 0; i < (size_t)count; ++i) {
     struct mdk_static_cell cell = segment->cells[i];
@@ -630,7 +667,24 @@ static void mdk_flush_run_stdout_on_abort(void);
  * program that defines none (the cold seed bootstrap among them), the same
  * weak-default scheme as the build stamps below.  A file number past the table, or
  * no table, prints the unlocated line. */
-__attribute__((weak)) const char *const *const mdk_site_files = 0;
+/* A bytecode host may supply a writable definition. A separately compiled
+   runtime must read the linked pointer even when its weak default is null. */
+__attribute__((weak)) const char *const *mdk_site_files = NULL;
+
+static _Thread_local const struct mdk_site_file_table *active_site_files;
+
+size_t mdk_binary_site_file_count(void) {
+  const char *const *table = mdk_site_files;
+  size_t count = 0;
+  while (table && table[count]) ++count;
+  return count;
+}
+
+const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *next) {
+  const struct mdk_site_file_table *previous = active_site_files;
+  active_site_files = next;
+  return previous;
+}
 
 /* The abort report `setAbortReport` registers (mdk_set_abort_report below), held
  * in malloc memory because the abort path reads it from a signal handler after
@@ -730,19 +784,42 @@ static void mdk_abort_put_source(const struct mdk_source_location *source) {
   mdk_abort_write(a.b, a.n);
 }
 
-static void mdk_abort_put_site(unsigned long long site) {
+int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
-  const char *const *table = mdk_site_files;
-  if (file == 0 || table == 0) return;
-  for (unsigned long long i = 0; i + 1 < file; i++)
-    if (table[i] == 0) return;
-  if (table[file - 1] == 0) return;
-  const struct mdk_source_location source = {
-    .file = table[file - 1], .file_size = strlen(table[file - 1]),
+  if (!file) return 0;
+  struct mdk_source_location source = {
     .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
     .column = site & MDK_SITE_COLUMN_MASK
   };
-  mdk_abort_put_source(&source);
+  const struct mdk_site_file_table *object = active_site_files;
+  if (object) {
+    size_t lo = 0, hi = object->count;
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2;
+      const struct mdk_site_file *row = &object->rows[mid];
+      if (row->id < file) lo = mid + 1;
+      else if (row->id > file) hi = mid;
+      else {
+        source.file = (const char *)row->path;
+        source.file_size = row->size;
+        *result = source;
+        return 1;
+      }
+    }
+  }
+  const char *const *table = mdk_site_files;
+  if (!table) return 0;
+  for (size_t i = 0; i < file; ++i)
+    if (!table[i]) return 0;
+  source.file = table[file - 1];
+  source.file_size = strlen(source.file);
+  *result = source;
+  return 1;
+}
+
+static void mdk_abort_put_site(unsigned long long site) {
+  struct mdk_source_location source;
+  if (mdk_packed_site_source(site, &source)) mdk_abort_put_source(&source);
 }
 
 static void mdk_abort_write_note(const char *note) {
@@ -5640,6 +5717,12 @@ static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
   mdk_flush_build_stdout_on_fatal_signal();
   mdk_abort_coded(0, "E-FATAL-SIGNAL", "fatal memory fault (segmentation fault)", 0, 0, 0);
   _exit(139);
+}
+
+noreturn void mdk_vm_stack_overflow(void) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_coded(0, "E-STACK-OVERFLOW", "VM stack limit reached (recursion too deep)", 0, 0, 0);
+  exit(1);
 }
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {

@@ -22,6 +22,7 @@ static const struct {
 static const mdk_vm_word static_array[] = {2, 41, 45};
 static const mdk_vm_word static_block[] = {MDK_BYTEBLOCK_TAG, 0};
 static const mdk_vm_word unregistered[] = {MDK_TUPLE_TAG, 41, 45};
+static const mdk_vm_word many_cells[521][3];
 
 static mdk_vm_word word(const void *p) { return (mdk_vm_word)(uintptr_t)p; }
 
@@ -44,6 +45,18 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(mdk_static_cell_bytes(tuple) == 24, "duplicate tuple descriptor");
   CHECK(mdk_static_cell_bytes((const char *)tuple + 8) == 0, "interior descriptor");
   CHECK(mdk_static_cell_bytes(unregistered) == 0, "unregistered descriptor");
+  struct mdk_static_cell many[522];
+  for (size_t i = 0; i < 521; ++i) {
+    size_t index = (i * 197) % 521;
+    many[i] = (struct mdk_static_cell){many_cells[index], (long long)(1 + index % 3)};
+  }
+  many[521] = many[0];
+  mdk_register_static_cells(many, 522);
+  for (size_t i = 0; i < 521; ++i) {
+    CHECK(mdk_static_cell_bytes(many_cells[i]) == (long long)(8 * (1 + i % 3)),
+          "large shuffled segment size");
+    CHECK(mdk_static_cell_bytes(many_cells[i] + 1) == 0, "large segment interior");
+  }
   CHECK(mdk_vm_tuple(word(tuple), 2), "registered tuple");
   CHECK(!mdk_vm_tuple(word(short_tuple), 2), "short tuple");
   CHECK(!mdk_vm_tuple(word(unregistered), 2), "unregistered tuple");

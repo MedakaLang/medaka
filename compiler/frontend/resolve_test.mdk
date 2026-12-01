@@ -47,6 +47,7 @@ import frontend.resolve.{
   ResError,
   ResolvedProgram,
   ResolveWalk(..),
+  aliasCtx,
   aliasShadowedCtors,
   bestOfNames,
   filterNsInSetFor,
@@ -77,6 +78,7 @@ import frontend.resolve.{
   stampDeclWith,
   stampGraphTyOrigins,
   stampTopScope,
+  unqualIfExported,
 }
 import frontend.ast.{
   Arm(..),
@@ -1406,6 +1408,17 @@ test "an own, explicitly imported, wildcard-imported and prelude constructor hol
       "prelude",
       expectEqual [declRef NsCtor "core" "None"] (refsOf "None" decls),
     ),
+  ]
+
+test "only two segments owned by an alias lose their qualifier" =
+  let ctx = aliasCtx ["Δ"] omEmpty
+  let shorten = unqualIfExported (n _ => n /= "Δ.Hidden") ctx
+  expectEach [
+    ("Unicode alias", expectEqual "葉" (shorten "Δ.葉")),
+    ("bare", expectEqual "葉" (shorten "葉")),
+    ("other alias", expectEqual "L.葉" (shorten "L.葉")),
+    ("unexported", expectEqual "Δ.Hidden" (shorten "Δ.Hidden")),
+    ("three segments", expectEqual "Δ.Inner.葉" (shorten "Δ.Inner.葉")),
   ]
 
 -- `main` reaches `lib`'s constructors only through the alias `L`: nothing binds a bare
