@@ -122,6 +122,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 
   static void *const dispatch[MDK_VM_DISPATCH_COUNT] = {
     [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
+    [MDK_VM_SLOT_INT_BRANCH] = &&slot_int_branch,
     [MDK_BC_CONST] = &&constant,
     [MDK_BC_WITH_FILE_READ] = &&file_bound,
     [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
@@ -445,6 +446,18 @@ load_capture:
   goto push;
 load_slot:
   value = stack.words[frame->base + OPERAND(0)];
+  goto push;
+slot_int_branch:
+  value = stack.words[frame->base + OPERAND(0)];
+  if ((value & 1) && stack.word_capacity - stack.word_count >= 2 &&
+      budget.deadline - budget.root->steps >= 3) {
+    const unsigned char *constant = function->code + pc;
+    mdk_vm_word right = program->constants[mdk_vm_u32(constant + 1)].value;
+    budget.root->steps += 3;
+    if (stack.word_count + 2 > stack.peak_words) stack.peak_words = stack.word_count + 2;
+    pc = compare(constant[5], value, right) == 1 ? mdk_vm_u32(constant + 11) : pc + 15;
+    goto next_instruction;
+  }
   goto push;
 slot_const_int:
   value = stack.words[frame->base + OPERAND(0)];

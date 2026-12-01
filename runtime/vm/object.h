@@ -8,9 +8,9 @@
 #include "../medaka_abi.h"
 #include "../medaka_runtime.h"
 
-/* Only the loader's private, validated code image can contain this opcode. */
-enum { MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_DISPATCH_COUNT };
-_Static_assert(MDK_VM_SLOT_CONST_INT <= UINT8_MAX, "VM dispatch opcodes fit a byte");
+/* Only the loader's private, validated code image can contain these opcodes. */
+enum { MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH, MDK_VM_DISPATCH_COUNT };
+_Static_assert(MDK_VM_DISPATCH_COUNT - 1 <= UINT8_MAX, "VM dispatch opcodes fit a byte");
 
 typedef struct {
   const unsigned char *name;
