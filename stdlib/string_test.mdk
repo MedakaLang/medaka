@@ -9,8 +9,9 @@ import string.{
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
-  toFixed, trim, trimAscii, trimLeft, trimRight, unlines, unwords,
-  utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix, toIntRadix
+  toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight,
+  unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
+  toIntRadix
 }
 import math.{floorMod}
 import test.{
@@ -1399,3 +1400,42 @@ test "equalsIgnoreCaseAscii gives a non-ASCII character only itself" = expectAll
 
 prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : String) (b : String) =
   eq (equalsIgnoreCaseAscii a b) (eq (toLower a) (toLower b))
+
+-- # The ASCII case forms
+
+prop "toUpperAscii agrees with toUpper (step 1 of MedakaLang/medaka#417)" (s : String) =
+  toUpperAscii s == toUpper s
+
+prop "toLowerAscii agrees with toLower (step 1 of MedakaLang/medaka#417)" (s : String) =
+  toLowerAscii s == toLower s
+
+prop "toUpperAscii is idempotent" (s : String) =
+  toUpperAscii (toUpperAscii s) == toUpperAscii s
+
+prop "toLowerAscii is idempotent" (s : String) =
+  toLowerAscii (toLowerAscii s) == toLowerAscii s
+
+prop "toUpperAscii and toLowerAscii keep the code point length" (s : String) =
+  eq (stringLength (toUpperAscii s)) (stringLength s)
+    && eq (stringLength (toLowerAscii s)) (stringLength s)
+
+prop "toLowerAscii of toUpperAscii is toLowerAscii" (s : String) =
+  toLowerAscii (toUpperAscii s) == toLowerAscii s
+
+test "toUpperAscii and toLowerAscii map the ASCII letters" = expectAll [
+  expectEqual "HELLO, WORLD 123" (toUpperAscii "hello, World 123"),
+  expectEqual "hello, world 123" (toLowerAscii "HELLO, World 123"),
+]
+
+test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expectAll
+  [
+    expectEqual "ß" (toUpperAscii "ß"),
+    expectEqual "ß" (toLowerAscii "ß"),
+    expectEqual "É" (toUpperAscii "É"),
+    expectEqual "É" (toLowerAscii "É"),
+    expectEqual "é" (toUpperAscii "é"),
+    expectEqual "😀" (toUpperAscii "😀"),
+    expectEqual "😀" (toLowerAscii "😀"),
+    expectEqual "STRAßE" (toUpperAscii "straße"),
+    expectEqual "hÉllo" (toLowerAscii "HÉllo"),
+  ]

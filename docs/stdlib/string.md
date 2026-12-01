@@ -685,10 +685,27 @@ toUpper s
 
 The string with every ASCII letter in uppercase.
 
-Other characters are unchanged, so `ß` stays `ß`.
+Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
+ASCII is what you mean.
 
 ```medaka
 > toUpper "Straße"
+"STRAßE"
+```
+
+### `toUpperAscii`
+
+```
+toUpperAscii : String -> String
+toUpperAscii s
+```
+
+The string with every ASCII letter `a` to `z` in uppercase.
+
+Every other code point is unchanged, so `ß` stays `ß`.
+
+```medaka
+> toUpperAscii "straße"
 "STRAßE"
 ```
 
@@ -701,10 +718,27 @@ toLower s
 
 The string with every ASCII letter in lowercase.
 
-Other characters are unchanged.
+Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
+mean.
 
 ```medaka
 > toLower "HÉLLO"
+"hÉllo"
+```
+
+### `toLowerAscii`
+
+```
+toLowerAscii : String -> String
+toLowerAscii s
+```
+
+The string with every ASCII letter `A` to `Z` in lowercase.
+
+Every other code point is unchanged, so `É` stays `É`.
+
+```medaka
+> toLowerAscii "HÉllo"
 "hÉllo"
 ```
 

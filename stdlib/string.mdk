@@ -706,7 +706,8 @@ firstSpace a i n
 
 {- | The string with every ASCII letter in uppercase.
 
-   Other characters are unchanged, so `ß` stays `ß`.
+   Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
+   ASCII is what you mean.
 
    > toUpper "Straße"
    "STRAßE" -}
@@ -714,15 +715,36 @@ export
 toUpper : String -> String
 toUpper s = stringToUpper s
 
+{- | The string with every ASCII letter `a` to `z` in uppercase.
+
+   Every other code point is unchanged, so `ß` stays `ß`.
+
+   > toUpperAscii "straße"
+   "STRAßE" -}
+export
+toUpperAscii : String -> String
+toUpperAscii s = stringToUpper s
+
 {- | The string with every ASCII letter in lowercase.
 
-   Other characters are unchanged.
+   Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
+   mean.
 
    > toLower "HÉLLO"
    "hÉllo" -}
 export
 toLower : String -> String
 toLower s = stringToLower s
+
+{- | The string with every ASCII letter `A` to `Z` in lowercase.
+
+   Every other code point is unchanged, so `É` stays `É`.
+
+   > toLowerAscii "HÉllo"
+   "hÉllo" -}
+export
+toLowerAscii : String -> String
+toLowerAscii s = stringToLower s
 
 {- | Whether two strings are the same except for the case of ASCII letters.
 

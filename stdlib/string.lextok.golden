@@ -1727,6 +1727,20 @@ IDENT "s"
 NEWLINE
 EXPORT
 NEWLINE
+IDENT "toUpperAscii"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "toUpperAscii"
+IDENT "s"
+EQUAL
+IDENT "stringToUpper"
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
 IDENT "toLower"
 COLON
 UPPER "String"
@@ -1734,6 +1748,20 @@ ARROW
 UPPER "String"
 NEWLINE
 IDENT "toLower"
+IDENT "s"
+EQUAL
+IDENT "stringToLower"
+IDENT "s"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "toLowerAscii"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "toLowerAscii"
 IDENT "s"
 EQUAL
 IDENT "stringToLower"
