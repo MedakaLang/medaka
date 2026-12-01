@@ -121,9 +121,9 @@ none.
 A manifest that exists and cannot be read (a directory named `medaka.toml`) is a fault of the
 same kind, for the root and for every dependency, and not a manifest with nothing in it: the
 message is `<manifest>: cannot read the manifest: <why>`,
-with no line. A dependency's is spelled as the graph spells its manifests
-(``./../dep/medaka.toml: cannot read the manifest: Is a directory``); the root's, from an
-entry in its own directory, is printed with its absolute path.
+with no line. Both are spelled as the graph spells its manifests: the root's, from an entry
+in its own directory, as ``./medaka.toml: cannot read the manifest: Is a directory``, and a
+dependency's as ``./../dep/medaka.toml: cannot read the manifest: Is a directory``.
 
 A limit of the judges: a `[foreign-libraries]` line named `site-root` or `allow-internal` is
 read as a library name and as that key, so a value that is not a string there is faulted
@@ -172,8 +172,10 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
   line (the `[target]` header when there is no `profile` line), code `R-PACKAGE-MANIFEST`
   (see "Codes"), on every verb that loads the project, whether or not `--target` is given
   (`targetOf`, `compiler/driver/manifest_keys.mdk:138`, judged by the package graph;
-  `manifestProfileOf`, `compiler/driver/profile_select.mdk:49`, reads the profile a verb
-  selects, over the reader's lines). A `--target` value the table does not know is a
+  `manifestProfileOf`, `compiler/driver/profile_select.mdk:33`, reads the profile a verb
+  selects, over the reader's lines). A verb does not stop at a `[target]` it cannot read:
+  it selects no profile, and its load prints the graph's report, the `[target]` fault with
+  every other fault of the manifest, in line order. A `--target` value the table does not know is a
   usage error instead, and prints
   ``error: unknown target `<name>` (known: …)`` without a location. A line of the
   manifest that the reader refuses is the package graph's fault at that line, and the
@@ -181,16 +183,16 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: forms/target-no-profile -->
   ```
-  <dir>/medaka.toml:4: it states no `profile`; write one, such as `profile = "wasmgc/node"`
+  ./medaka.toml:4: it states no `profile`; write one, such as `profile = "wasmgc/node"`
   ```
 
-  (`<dir>` is the absolute path of the project; the text is the one printed for
-  `[target]` holding `profil = "wasmgc/node"`.) An unknown profile name, here
+  (The text is the one printed for `[target]` holding `profil = "wasmgc/node"`.) An
+  unknown profile name, here
   `profile = "nope"` under a byte order mark that the reader drops:
 
   <!-- fixture: reader/bom-target -->
   ```
-  <dir>/medaka.toml:2: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+  ./medaka.toml:2: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
   ```
 
   A profile that holds a control character once decoded (`profile = "nope\u000Aforged: line"`)
@@ -199,7 +201,7 @@ list allows. A misspelled key is therefore silent, with one exception: `[target]
 
   <!-- fixture: forms/target-control-char -->
   ```
-  <dir>/medaka.toml:5: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
+  ./medaka.toml:5: `profile` holds a control character (U+000A), which a name cannot hold; write the profile name without the escape
   ```
 
 - An unknown key in `[package]`, an unknown section, and a key beside `[lint]`'s
@@ -391,7 +393,7 @@ A header whose segment is quoted is the table it spells (`["target"]` with `prof
 
 <!-- fixture: reader/quoted-target -->
 ```
-<dir>/medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
+./medaka.toml:5: unknown target `nope` (known: llvm/native-posix, eval/run, wasmgc/node, wasmgc/browser-worker, wasmgc/edge, wasmgc/wasi-p2, native, wasm)
 ```
 
 A value followed by text that is not a comment (`json5 = "../json5" then more`, line 4):
@@ -1806,7 +1808,7 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/loader.mdk:1826` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:160` `allowsInternalOf` | `allow-internal` |
 | `compiler/driver/loader.mdk:1839` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:122` `siteRootOf` | `site-root` |
 | `compiler/driver/loader.mdk:1849` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:170` `lintInternalOf` | `[lint] internal` |
-| `compiler/driver/profile_select.mdk:49` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:138` `targetOf`, `compiler/support/manifest.mdk:403` `targetProfile`, `:434` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:995`) |
+| `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:138` `targetOf`, `compiler/support/manifest.mdk:403` `targetProfile`, `:434` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:995`) |
 | `compiler/driver/manifest_keys.mdk:62` `rootKeyFaults`, `:74` `packageKeyFaults` | the judges the package graph runs over each manifest it reads (`readPackage`, `compiler/driver/package_graph.mdk:1141`): the keys above, in line order, each a `ManifestUnread` at its line; `rootKeyFaults` for the entry project's manifest, `packageKeyFaults` for every other |
 | `compiler/tools/test_cmd.mdk:684` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 

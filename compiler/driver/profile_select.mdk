@@ -7,25 +7,8 @@ import support.path.{hostText, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{
-  LoadError(..), PackageNotes(..), findProjectRoot, loadErrorMessage
-}
+import driver.loader.{LoadError(..), PackageNotes(..), findProjectRoot}
 import driver.package_graph.{PackageError(..), entryDirOf}
-import driver.diagnostics.{checkJsonLoadErr, ppCheckJson}
-import support.stage_count.{stageExit}
-import support.timer.{emitAbortTotal}
-
--- Why no profile could be selected: a `--target` value the profile table does
--- not know, as the line a verb prints for it, or a manifest whose `[target]`
--- cannot be read, which is a fault of the manifest as the package graph's are.
--- lint-disable-next-line rule-clone-type
-public export data ProfileFault = ProfileUsage String | ManifestFault LoadError
-
--- The text a verb prints for [fault].
-export
-profileFaultText : ProfileFault -> String
-profileFaultText (ProfileUsage line) = line
-profileFaultText (ManifestFault le) = loadErrorMessage le
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
@@ -43,8 +26,9 @@ manifestPathOf stdlibDir entry =
 -- (`targetOf`); `Err` when a manifest exists but its `[target]` cannot be
 -- read, located at the line of the fault.  A line the manifest reader refuses
 -- is no key of `[target]`: the package graph faults it at its line on every
--- verb that loads.  This read runs before any load, so a verb that selects a
--- profile stops at it with the one text the graph would print.
+-- verb that loads.  The graph also judges `[target]`, beside every other
+-- fault of the manifest, so a verb does not report this `Err`: it selects no
+-- profile and its load reports the manifest.
 export
 manifestProfileOf : String ->
   String ->
@@ -67,16 +51,18 @@ targetFault path line why =
     PackageNotes { pnRootManifest = path, pnNames = [] }
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest, which
--- is not read when the flag is given.
+-- is not read when the flag is given.  `Err` is the usage line for a
+-- `--target` value the profile table does not know; a manifest whose
+-- `[target]` cannot be read selects no profile (`manifestProfileOf`).
 export
 selectProjectProfile : Option String ->
   String ->
   String ->
-  <IO> Result ProfileFault (Option TargetProfile)
+  <IO> Result String (Option TargetProfile)
 selectProjectProfile (Some flag) _ _ =
-  mapErr (m => ProfileUsage ("error: " ++ m)) (selectProfile (Some flag) None)
+  mapErr ("error: " ++ _) (selectProfile (Some flag) None)
 selectProjectProfile None stdlibDir entry =
-  mapErr ManifestFault (manifestProfileOf stdlibDir entry)
+  Ok (resultOr None (manifestProfileOf stdlibDir entry))
 
 -- Select and publish: after the call the typechecker reads the profile for
 -- `entry`, or no profile when it cannot be read.  A long-lived process calls
@@ -86,38 +72,26 @@ export
 carryProjectProfile : Option String ->
   String ->
   String ->
-  <IO> Result ProfileFault Unit
+  <IO> Result String Unit
 carryProjectProfile flagValue stdlibDir entry =
   carried (selectProjectProfile flagValue stdlibDir entry)
 
 -- `carryProjectProfile` for a verb that aborts through [die]: a name the
--- profile table does not know is a usage error on stderr.  With [json] a
--- manifest whose `[target]` cannot be read aborts with the one document
--- `check --json` prints for a failed load.
+-- profile table does not know is a usage error on stderr.
 export
 carryVerbProfile : (String -> <IO> Unit) ->
-  Bool ->
   Option String ->
   String ->
   String ->
   <IO> Unit
-carryVerbProfile die json flagValue stdlibDir entry =
+carryVerbProfile die flagValue stdlibDir entry =
   match carryProjectProfile flagValue stdlibDir entry
     Ok _ => ()
-    Err (ManifestFault le) if json => dieManifestJson stdlibDir entry le
-    Err fault => die (profileFaultText fault)
+    Err line => die line
 
--- Print a manifest's fault as the `{"files":[…]}` document of a failed load,
--- and exit 1.
-export
-dieManifestJson : String -> String -> LoadError -> <IO> Unit
-dieManifestJson stdlibDir entry le =
-  let (cj, _) = checkJsonLoadErr entry "" stdlibDir le
-  emitAbortTotal ()
-  println (ppCheckJson cj)
-  stageExit 1
-
--- `carryProjectProfile` with no `--target`: the manifest's profile alone.
+-- `carryProjectProfile` with no `--target`: the manifest's profile alone, and
+-- `manifestProfileOf`'s `Err` for a caller whose own load may not report the
+-- manifest.
 export
 carryManifestProfile : String -> String -> <IO> Result LoadError Unit
 carryManifestProfile stdlibDir entry =
