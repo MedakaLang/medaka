@@ -1,0 +1,13 @@
+-- Shows: c = same 1 2 reaches an Eq Int impl in lib through an import; the local impl reads c.
+-- Expected: accepted, prints False on run, vm, native and Wasm.
+import init_solved_two_modules.lib.{same}
+
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+c : Bool
+c = same 1 2
+
+main = println (debug c)

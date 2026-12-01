@@ -613,7 +613,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 158
+typecheckErrorFixtureCount = 162
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -711,6 +711,10 @@ typecheckPreludeDep = [
   "graded_index_eager_apply.mdk",
   "graded_index_deferred_ok.mdk",
   "graded_prelude_head_wrong_kind_flat.mdk",
+  "init_solved_literal_fromint_cycle.mdk",
+  "init_solved_list_eq_cycle.mdk",
+  "init_solved_method_local_cycle.mdk",
+  "init_solved_method_unresolved_cycle.mdk",
 ]
 
 sortedText : String -> String
