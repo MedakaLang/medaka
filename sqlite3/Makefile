@@ -5,7 +5,8 @@
 #
 # The runtime library is found with `ldconfig -p` (Linux). Elsewhere, or to pick
 # one, name it: make -C sqlite3 vendor SQLITE3_LIB=/path/to/libsqlite3.so.0
-# Running it again is harmless: the link is replaced in place.
+# Running it again changes nothing: a link that already names the library is left
+# alone, because gates run concurrently and a replaced link has a moment with no target.
 
 SQLITE3_LIB ?=
 
@@ -24,4 +25,8 @@ vendor:
 	  echo "sqlite3: no libsqlite3.so.0 found (install libsqlite3-0, or pass SQLITE3_LIB=/path/to/libsqlite3.so.0)" >&2; \
 	  exit 1; \
 	fi; \
-	mkdir -p vendor && ln -sfn "$$lib" vendor/libsqlite3.so && echo "sqlite3: vendor/libsqlite3.so -> $$lib"
+	if [ "$$(readlink vendor/libsqlite3.so 2>/dev/null)" = "$$lib" ]; then \
+	  echo "sqlite3: vendor/libsqlite3.so -> $$lib"; \
+	else \
+	  mkdir -p vendor && ln -sfn "$$lib" vendor/libsqlite3.so && echo "sqlite3: vendor/libsqlite3.so -> $$lib"; \
+	fi

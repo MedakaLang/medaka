@@ -1,4 +1,5 @@
 backend.core_validate	1
+driver.build_cmd	1
 driver.diagnostics	5
 driver.interface_files	4
 driver.loader	1

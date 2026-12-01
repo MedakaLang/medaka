@@ -1,5 +1,5 @@
 # META
-source_lines=1890
+source_lines=1908
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -203,6 +203,15 @@ mangleUnits coreDecls modules =
   let (coreOut, modsOut, _) = mangleUnitsEv coreDecls modules
   (coreOut, modsOut)
 
+-- Both operations use the same import and lexical scope. A target reach can
+-- resolve a definition name before deciding whether it needs the body.
+public export data ScopedUnit = ScopedUnit {
+  unitId : String,
+  unitDecls : List Decl,
+  scopeName : String -> String,
+  scopeDecl : Decl -> Decl,
+}
+
 -- The same rename for the target check's reach (`ir.dce.reachedExternChains`),
 -- which must tell which declaration each reference denotes.  Every extern takes
 -- its module-scoped name, with bind clauses or without, so a reference
@@ -215,7 +224,7 @@ export
 scopeUnitNames : Option (String, List Decl) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
+  (ScopedUnit, List ScopedUnit)
 scopeUnitNames None coreDecls modules =
   renameUnits scopedExternName [] coreDecls modules
 scopeUnitNames (Some (mid, decls)) coreDecls modules =
@@ -238,7 +247,7 @@ renameUnits : (String -> ExternDecl -> String) ->
   List (String, String) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
+  (ScopedUnit, List ScopedUnit)
 renameUnits externName implicit coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
@@ -252,9 +261,18 @@ renameUnits externName implicit coreDecls modules =
   let externExports = externExportsFrom externName allUnits surfaces
   let exports = exportMaps exportsPerUnit ctorExportsPerUnit externExports
   let scoped =
-    unit =>
-      renameUnitEntry (unitRenameMapEntry entryMid externName exports unit)
-  (snd (scoped ("core", coreDecls)), map scoped modules)
+    unit => targetUnit (unitRenameMapEntry entryMid externName exports unit)
+  (scoped ("core", coreDecls), map scoped modules)
+
+targetUnit : (String, (OrdMap String, List Decl)) -> ScopedUnit
+targetUnit (mid, (names, decls)) =
+  let plan = makeRenamePlan names
+  ScopedUnit {
+    unitId = mid,
+    unitDecls = decls,
+    scopeName = renameDefName plan,
+    scopeDecl = if omSize names == 0 then identity else renameDecl plan,
+  }
 
 -- The entry unit is the LAST one: the loader hands modules dependency-first (the
 -- invariant `driver/main_autoprint.entryPair` also reads), and a single-file
@@ -1909,15 +1927,18 @@ stripModPrefix n = match stringIndexOf "__" n
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omEmpty" false) (mem "omSize" false))))
 (DTypeSig true "mangleUnits" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "mangleUnits" ((PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreOut") (PVar "modsOut") PWild) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "coreOut") (EVar "modsOut")))))
-(DTypeSig true "scopeUnitNames" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DData Public "ScopedUnit" () ((variant "ScopedUnit" (ConNamed (field "unitId" (TyCon "String")) (field "unitDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "scopeName" (TyFun (TyCon "String") (TyCon "String"))) (field "scopeDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))))) ())
+(DTypeSig true "scopeUnitNames" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "ScopedUnit")))))))
 (DFunDef false "scopeUnitNames" ((PCon "None") (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EVar "renameUnits") (EVar "scopedExternName")) (EListLit)) (EVar "coreDecls")) (EVar "modules")))
 (DFunDef false "scopeUnitNames" ((PCon "Some" (PTuple (PVar "mid") (PVar "decls"))) (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EVar "renameUnits") (EVar "scopedExternName")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "mid")))) (EApp (EVar "externDeclNames") (EVar "decls")))) (EVar "coreDecls")) (EBinOp "::" (ETuple (EVar "mid") (EVar "decls")) (EVar "modules"))))
 (DTypeSig false "scopedExternName" (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))))
 (DFunDef false "scopedExternName" ((PVar "mid") (PVar "ed")) (EApp (EApp (EVar "mangledName") (EVar "mid")) (EFieldAccess (EVar "ed") "edName")))
 (DTypeSig false "externDeclNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "externDeclNames" ((PVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "externDeclEntries") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EVar "decls"))))
-(DTypeSig false "renameUnits" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "renameUnits" ((PVar "externName") (PVar "implicit") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "allUnits") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "entryMid") (EApp (EVar "entryUnitMid") (EVar "allUnits"))) (DoLet false false (PVar "surfaces") (EApp (EVar "unitSurfaces") (EVar "allUnits"))) (DoLet false false (PVar "exportsPerUnit") (EApp (EApp (EApp (EVar "withPreludeDefs") (EApp (EVar "dedup") (EApp (EVar "unitDefNames") (ETuple (ELit (LString "")) (EVar "coreDecls"))))) (EVar "implicit")) (EApp (EApp (EApp (EVar "fnExportsFrom") (ELam (PWild) (EVar "ExportedView"))) (EVar "allUnits")) (EVar "surfaces")))) (DoLet false false (PVar "ctorExportsPerUnit") (EApp (EVar "ctorExportsFrom") (EVar "surfaces"))) (DoLet false false (PVar "externExports") (EApp (EApp (EApp (EVar "externExportsFrom") (EVar "externName")) (EVar "allUnits")) (EVar "surfaces"))) (DoLet false false (PVar "exports") (EApp (EApp (EApp (EVar "exportMaps") (EVar "exportsPerUnit")) (EVar "ctorExportsPerUnit")) (EVar "externExports"))) (DoLet false false (PVar "scoped") (ELam ((PVar "unit")) (EApp (EVar "renameUnitEntry") (EApp (EApp (EApp (EApp (EVar "unitRenameMapEntry") (EVar "entryMid")) (EVar "externName")) (EVar "exports")) (EVar "unit"))))) (DoExpr (ETuple (EApp (EVar "snd") (EApp (EVar "scoped") (ETuple (ELit (LString "core")) (EVar "coreDecls")))) (EApp (EApp (EVar "map") (EVar "scoped")) (EVar "modules"))))))
+(DTypeSig false "renameUnits" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "ScopedUnit"))))))))
+(DFunDef false "renameUnits" ((PVar "externName") (PVar "implicit") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "allUnits") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "entryMid") (EApp (EVar "entryUnitMid") (EVar "allUnits"))) (DoLet false false (PVar "surfaces") (EApp (EVar "unitSurfaces") (EVar "allUnits"))) (DoLet false false (PVar "exportsPerUnit") (EApp (EApp (EApp (EVar "withPreludeDefs") (EApp (EVar "dedup") (EApp (EVar "unitDefNames") (ETuple (ELit (LString "")) (EVar "coreDecls"))))) (EVar "implicit")) (EApp (EApp (EApp (EVar "fnExportsFrom") (ELam (PWild) (EVar "ExportedView"))) (EVar "allUnits")) (EVar "surfaces")))) (DoLet false false (PVar "ctorExportsPerUnit") (EApp (EVar "ctorExportsFrom") (EVar "surfaces"))) (DoLet false false (PVar "externExports") (EApp (EApp (EApp (EVar "externExportsFrom") (EVar "externName")) (EVar "allUnits")) (EVar "surfaces"))) (DoLet false false (PVar "exports") (EApp (EApp (EApp (EVar "exportMaps") (EVar "exportsPerUnit")) (EVar "ctorExportsPerUnit")) (EVar "externExports"))) (DoLet false false (PVar "scoped") (ELam ((PVar "unit")) (EApp (EVar "targetUnit") (EApp (EApp (EApp (EApp (EVar "unitRenameMapEntry") (EVar "entryMid")) (EVar "externName")) (EVar "exports")) (EVar "unit"))))) (DoExpr (ETuple (EApp (EVar "scoped") (ETuple (ELit (LString "core")) (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EVar "scoped")) (EVar "modules"))))))
+(DTypeSig false "targetUnit" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ScopedUnit")))
+(DFunDef false "targetUnit" ((PTuple (PVar "mid") (PTuple (PVar "names") (PVar "decls")))) (EBlock (DoLet false false (PVar "plan") (EApp (EVar "makeRenamePlan") (EVar "names"))) (DoExpr (ERecordCreate "ScopedUnit" ((fa "unitId" (EVar "mid")) (fa "unitDecls" (EVar "decls")) (fa "scopeName" (EApp (EVar "renameDefName") (EVar "plan"))) (fa "scopeDecl" (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "names")) (ELit (LInt 0))) (EVar "identity") (EApp (EVar "renameDecl") (EVar "plan")))))))))
 (DTypeSig false "entryUnitMid" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
 (DFunDef false "entryUnitMid" ((PVar "units")) (EMatch (EApp (EVar "last") (EVar "units")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EVar "mid")) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "mangleUnitsEv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "SymbolOrigins")))))
@@ -2320,15 +2341,18 @@ stripModPrefix n = match stringIndexOf "__" n
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omEmpty" false) (mem "omSize" false))))
 (DTypeSig true "mangleUnits" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "mangleUnits" ((PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreOut") (PVar "modsOut") PWild) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreDecls")) (EVar "modules"))) (DoExpr (ETuple (EVar "coreOut") (EVar "modsOut")))))
-(DTypeSig true "scopeUnitNames" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DData Public "ScopedUnit" () ((variant "ScopedUnit" (ConNamed (field "unitId" (TyCon "String")) (field "unitDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "scopeName" (TyFun (TyCon "String") (TyCon "String"))) (field "scopeDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))))) ())
+(DTypeSig true "scopeUnitNames" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "ScopedUnit")))))))
 (DFunDef false "scopeUnitNames" ((PCon "None") (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EVar "renameUnits") (EVar "scopedExternName")) (EListLit)) (EVar "coreDecls")) (EVar "modules")))
 (DFunDef false "scopeUnitNames" ((PCon "Some" (PTuple (PVar "mid") (PVar "decls"))) (PVar "coreDecls") (PVar "modules")) (EApp (EApp (EApp (EApp (EVar "renameUnits") (EVar "scopedExternName")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "mid")))) (EApp (EVar "externDeclNames") (EVar "decls")))) (EVar "coreDecls")) (EBinOp "::" (ETuple (EVar "mid") (EVar "decls")) (EVar "modules"))))
 (DTypeSig false "scopedExternName" (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))))
 (DFunDef false "scopedExternName" ((PVar "mid") (PVar "ed")) (EApp (EApp (EVar "mangledName") (EVar "mid")) (EFieldAccess (EVar "ed") "edName")))
 (DTypeSig false "externDeclNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "externDeclNames" ((PVar "decls")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "externDeclEntries") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EVar "decls"))))
-(DTypeSig false "renameUnits" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "renameUnits" ((PVar "externName") (PVar "implicit") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "allUnits") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "entryMid") (EApp (EVar "entryUnitMid") (EVar "allUnits"))) (DoLet false false (PVar "surfaces") (EApp (EVar "unitSurfaces") (EVar "allUnits"))) (DoLet false false (PVar "exportsPerUnit") (EApp (EApp (EApp (EVar "withPreludeDefs") (EApp (EVar "dedup") (EApp (EVar "unitDefNames") (ETuple (ELit (LString "")) (EVar "coreDecls"))))) (EVar "implicit")) (EApp (EApp (EApp (EVar "fnExportsFrom") (ELam (PWild) (EVar "ExportedView"))) (EVar "allUnits")) (EVar "surfaces")))) (DoLet false false (PVar "ctorExportsPerUnit") (EApp (EVar "ctorExportsFrom") (EVar "surfaces"))) (DoLet false false (PVar "externExports") (EApp (EApp (EApp (EVar "externExportsFrom") (EVar "externName")) (EVar "allUnits")) (EVar "surfaces"))) (DoLet false false (PVar "exports") (EApp (EApp (EApp (EVar "exportMaps") (EVar "exportsPerUnit")) (EVar "ctorExportsPerUnit")) (EVar "externExports"))) (DoLet false false (PVar "scoped") (ELam ((PVar "unit")) (EApp (EVar "renameUnitEntry") (EApp (EApp (EApp (EApp (EVar "unitRenameMapEntry") (EVar "entryMid")) (EVar "externName")) (EVar "exports")) (EVar "unit"))))) (DoExpr (ETuple (EApp (EVar "snd") (EApp (EVar "scoped") (ETuple (ELit (LString "core")) (EVar "coreDecls")))) (EApp (EApp (EMethodRef "map") (EVar "scoped")) (EVar "modules"))))))
+(DTypeSig false "renameUnits" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "ExternDecl") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "ScopedUnit"))))))))
+(DFunDef false "renameUnits" ((PVar "externName") (PVar "implicit") (PVar "coreDecls") (PVar "modules")) (EBlock (DoLet false false (PVar "allUnits") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "entryMid") (EApp (EVar "entryUnitMid") (EVar "allUnits"))) (DoLet false false (PVar "surfaces") (EApp (EVar "unitSurfaces") (EVar "allUnits"))) (DoLet false false (PVar "exportsPerUnit") (EApp (EApp (EApp (EVar "withPreludeDefs") (EApp (EVar "dedup") (EApp (EVar "unitDefNames") (ETuple (ELit (LString "")) (EVar "coreDecls"))))) (EVar "implicit")) (EApp (EApp (EApp (EVar "fnExportsFrom") (ELam (PWild) (EVar "ExportedView"))) (EVar "allUnits")) (EVar "surfaces")))) (DoLet false false (PVar "ctorExportsPerUnit") (EApp (EVar "ctorExportsFrom") (EVar "surfaces"))) (DoLet false false (PVar "externExports") (EApp (EApp (EApp (EVar "externExportsFrom") (EVar "externName")) (EVar "allUnits")) (EVar "surfaces"))) (DoLet false false (PVar "exports") (EApp (EApp (EApp (EVar "exportMaps") (EVar "exportsPerUnit")) (EVar "ctorExportsPerUnit")) (EVar "externExports"))) (DoLet false false (PVar "scoped") (ELam ((PVar "unit")) (EApp (EVar "targetUnit") (EApp (EApp (EApp (EApp (EVar "unitRenameMapEntry") (EVar "entryMid")) (EVar "externName")) (EVar "exports")) (EVar "unit"))))) (DoExpr (ETuple (EApp (EVar "scoped") (ETuple (ELit (LString "core")) (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EVar "scoped")) (EVar "modules"))))))
+(DTypeSig false "targetUnit" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "ScopedUnit")))
+(DFunDef false "targetUnit" ((PTuple (PVar "mid") (PTuple (PVar "names") (PVar "decls")))) (EBlock (DoLet false false (PVar "plan") (EApp (EVar "makeRenamePlan") (EVar "names"))) (DoExpr (ERecordCreate "ScopedUnit" ((fa "unitId" (EVar "mid")) (fa "unitDecls" (EVar "decls")) (fa "scopeName" (EApp (EVar "renameDefName") (EVar "plan"))) (fa "scopeDecl" (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "names")) (ELit (LInt 0))) (EVar "identity") (EApp (EVar "renameDecl") (EVar "plan")))))))))
 (DTypeSig false "entryUnitMid" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
 (DFunDef false "entryUnitMid" ((PVar "units")) (EMatch (EApp (EVar "last") (EVar "units")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EVar "mid")) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "mangleUnitsEv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "SymbolOrigins")))))

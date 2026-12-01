@@ -1,5 +1,5 @@
 # META
-source_lines=348
+source_lines=371
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -314,6 +314,29 @@ public export data BodyOwner =
 
 public export data DeclBody = DeclBody BodyOwner Expr
 
+-- Apply the traversal once at each expression root of the declaration.
+export
+mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
+mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
+mapDeclBodies f (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (mapIfaceMethod f) methods }
+mapDeclBodies f (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map (mapImplMethod f) methods }
+mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
+mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
+mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
+mapDeclBodies f (DLetGroup pub binds) = DLetGroup pub (map (mapLetBind f) binds)
+mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
+mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (mapFunClause f) cs))) mloc
+
+mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
+mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (f e)
+
 -- Every expression body directly held by one top-level declaration, in source
 -- order; an attributed declaration yields the bodies of the one it wraps.
 export
@@ -539,6 +562,20 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DData Public "BodyOwner" () ((variant "OwnerClause" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerImplMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerIfaceDefault" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerTest" (ConPos (TyCon "String"))) (variant "OwnerProp" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")))) (variant "OwnerLetGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat"))))) ())
 (DData Public "DeclBody" () ((variant "DeclBody" (ConPos (TyCon "BodyOwner") (TyCon "Expr")))) ())
+(DTypeSig true "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
+(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
+(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))
@@ -750,6 +787,20 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DData Public "BodyOwner" () ((variant "OwnerClause" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerImplMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerIfaceDefault" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")))) (variant "OwnerTest" (ConPos (TyCon "String"))) (variant "OwnerProp" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")))) (variant "OwnerLetGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat"))))) ())
 (DData Public "DeclBody" () ((variant "DeclBody" (ConPos (TyCon "BodyOwner") (TyCon "Expr")))) ())
+(DTypeSig true "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
+(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
+(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))

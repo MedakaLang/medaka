@@ -4,10 +4,13 @@
 
 import driver.build_cmd.{
   ScratchManifestError(..),
+  ScratchProbe(..),
   cleanupTempDir,
   makeTempDir,
   scratchProbeManifest,
 }
+import tools.probe_backend.{ProbeBackend(..), probeLinksLibraries}
+import path.{dirname}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
 import test.{
   Expectation,
@@ -104,16 +107,20 @@ test "native probe manifests refuse a runtime dependency collision" =
     collisionManifest
     [("main.mdk", "main = 1\n")]
     (target =>
-      let collision =
-        scratchProbeManifest
-          "native_probe_collision"
-          target
-          "np_runtime_dep_fixture"
-      let noncolliding =
-        scratchProbeManifest
-          "native_probe_collision"
-          target
-          "np_runtime_extra_fixture"
+      let collision = scratchProbeManifest ScratchProbe {
+        spName = "native_probe_collision",
+        spTarget = target,
+        spRuntimeDep = "np_runtime_dep_fixture",
+        spTmpDir = dirname target,
+        spLinks = probeLinksLibraries NativeProbe,
+      }
+      let noncolliding = scratchProbeManifest ScratchProbe {
+        spName = "native_probe_collision",
+        spTarget = target,
+        spRuntimeDep = "np_runtime_extra_fixture",
+        spTmpDir = dirname target,
+        spLinks = probeLinksLibraries NativeProbe,
+      }
       expectAll [
         expectEqual
           (Err

@@ -199,6 +199,15 @@ mangleUnits coreDecls modules =
   let (coreOut, modsOut, _) = mangleUnitsEv coreDecls modules
   (coreOut, modsOut)
 
+-- Both operations use the same import and lexical scope. A target reach can
+-- resolve a definition name before deciding whether it needs the body.
+public export data ScopedUnit = ScopedUnit {
+  unitId : String,
+  unitDecls : List Decl,
+  scopeName : String -> String,
+  scopeDecl : Decl -> Decl,
+}
+
 -- The same rename for the target check's reach (`ir.dce.reachedExternChains`),
 -- which must tell which declaration each reference denotes.  Every extern takes
 -- its module-scoped name, with bind clauses or without, so a reference
@@ -211,7 +220,7 @@ export
 scopeUnitNames : Option (String, List Decl) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
+  (ScopedUnit, List ScopedUnit)
 scopeUnitNames None coreDecls modules =
   renameUnits scopedExternName [] coreDecls modules
 scopeUnitNames (Some (mid, decls)) coreDecls modules =
@@ -234,7 +243,7 @@ renameUnits : (String -> ExternDecl -> String) ->
   List (String, String) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
+  (ScopedUnit, List ScopedUnit)
 renameUnits externName implicit coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
@@ -248,9 +257,18 @@ renameUnits externName implicit coreDecls modules =
   let externExports = externExportsFrom externName allUnits surfaces
   let exports = exportMaps exportsPerUnit ctorExportsPerUnit externExports
   let scoped =
-    unit =>
-      renameUnitEntry (unitRenameMapEntry entryMid externName exports unit)
-  (snd (scoped ("core", coreDecls)), map scoped modules)
+    unit => targetUnit (unitRenameMapEntry entryMid externName exports unit)
+  (scoped ("core", coreDecls), map scoped modules)
+
+targetUnit : (String, (OrdMap String, List Decl)) -> ScopedUnit
+targetUnit (mid, (names, decls)) =
+  let plan = makeRenamePlan names
+  ScopedUnit {
+    unitId = mid,
+    unitDecls = decls,
+    scopeName = renameDefName plan,
+    scopeDecl = if omSize names == 0 then identity else renameDecl plan,
+  }
 
 -- The entry unit is the LAST one: the loader hands modules dependency-first (the
 -- invariant `driver/main_autoprint.entryPair` also reads), and a single-file

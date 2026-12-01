@@ -34,6 +34,8 @@ Build the OCaml example with `ocamlc -I +unix unix.cma fib.ml -o fib.byte` and r
 
 ## Where Medaka spends the time
 
+A separate CPU 8 comparison timed a prebuilt Medaka object using the CLI's private test worker. Prebuild with `medaka test --vm-probe build SOURCE OBJECT SOURCE`, then time `medaka test --vm-probe run OBJECT` in a fresh process. The worker loads the saved entry index and bytecode file, links them against the built-in package and invokes the entry with no program arguments. OCaml used `ocamlrun hello.byte`. With two warmup rounds and 31 randomized measured rounds, Medaka took 9.2 ms [8.2–10.7] and OCaml took 2.1 ms [2.0–2.4] for prebuilt hello. Source hello took 72.6 ms and 36.0 ms respectively. The prebuilt Medaka four-collection and acceptance cases took 9.2 and 8.5 ms. All six commands printed the same line. [Prebuilt and source samples](prebuilt.tsv)
+
 The installed VM on the same revision was measured separately on CPU 6 with timestamps and cumulative allocation counters at the run driver boundaries. The table shows elapsed milliseconds and decimal megabytes allocated since the previous marker. Each cell gives the median of 15 fresh processes after one warmup, with the five workloads and two binaries run in seeded random order. The clock includes any garbage collection during each interval. Both installations used the ordinary collector, had all 59 interfaces, required package linking, and produced the expected output.
 
 | Stage | Hello, ms | Hello, MB | fs/regex/json/map, ms | fs/regex/json/map, MB |

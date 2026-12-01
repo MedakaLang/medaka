@@ -66,7 +66,6 @@ literalRouteHead : String -> String
 localAbsFor : GraphCtx -> String -> Option LocalAbs
 localDictPat : String -> Pat
 localGrantIds : GraphCtx -> String -> List Int
-mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
 methodDictArityAtOrigin : ModuleCtx -> TyConOrigin -> String -> Int
 methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr

@@ -28,6 +28,7 @@
 import frontend.ast.{Decl, Expr}
 import driver.build_cmd.{
   makeTempDir,
+  ScratchProbe(..),
   scratchProbeManifest,
   cleanupTempDir,
   probeBuildPaths,
@@ -35,10 +36,16 @@ import driver.build_cmd.{
   probeBuildOptions,
 }
 import driver.loader.{targetEntryRoots}
-import support.path.{joinPath, baseOf}
+import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import tools.probe_backend.{ProbeBackend, buildProbe, runProbe}
+import tools.probe_backend.{
+  ProbeBackend,
+  buildProbe,
+  probeLinksLibraries,
+  probeNamed,
+  runProbe,
+}
 import tools.probe_transcript.{
   Section(..),
   freshProbeNonce,
@@ -221,12 +228,15 @@ buildMerged : ProbeBackend ->
   String ->
   <IO> Bool
 buildMerged backend target tsrc nonce sections tmpDir outPath =
-  -- `np_<basename>`, so the copy cannot claim the original's module id.
-  let entryPath = joinPath tmpDir ("np_" ++ baseOf target)
-  match (scratchProbeManifest
-    "medaka_native_probe"
-    target
-    (runtimeDependencyName nonce))
+  let entryPath = mergedEntryPath tmpDir target
+  let probe = ScratchProbe {
+    spName = "medaka_native_probe",
+    spTarget = target,
+    spRuntimeDep = runtimeDependencyName nonce,
+    spTmpDir = tmpDir,
+    spLinks = probeLinksLibraries backend,
+  }
+  match scratchProbeManifest probe
     Err _ => False
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err _ => False
@@ -244,6 +254,10 @@ buildMerged backend target tsrc nonce sections tmpDir outPath =
           match buildProbe backend paths tmpDir options
             Err _ => False
             Ok _ => True
+
+-- `np_<basename>`, so the copy cannot claim the original's module id.
+mergedEntryPath : String -> String -> String
+mergedEntryPath tmpDir target = joinPath tmpDir ("np_" ++ baseOf target)
 
 -- The imports of every section, each once; the target's source once, its own
 -- `main` renamed; every section's bindings; one entry per section; and a `main`
@@ -362,7 +376,14 @@ runSection backend target tsrc userDecls nonce outPath k arm prefix =
   match runProbe backend paths ["\{selectorVar nonce}=\{sectionKey k}"]
     Ok (code, out, errOut) =>
       if anyList (startsWith prefix) (splitNl out) then
-        armDecode backend nonce arm code out errOut
+        let probePath = mergedEntryPath (dirOf outPath) target
+        armDecode
+          backend
+          nonce
+          arm
+          code
+          out
+          (probeNamed probePath target errOut)
       else
         armAlone backend target tsrc userDecls arm
     Err _ => armAlone backend target tsrc userDecls arm
