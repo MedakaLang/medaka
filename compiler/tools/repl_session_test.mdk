@@ -168,7 +168,7 @@ savedExpressions _ = do
 
 test "reading an effectful expression result uses its saved value exactly once" =
   expectEqual
-    (Ok (["41", "42", "84"], [1, 2, 3], Some "Int"))
+    (Ok (["41", "42", "84"], [1, 2, 2], Some "Int"))
     (savedExpressions ())
 
 test "an expression yielding a mutable cell cannot publish a weak element type" =
@@ -188,3 +188,35 @@ test "saving a function retains the effect on calling it" =
     (s1, _, _) <- evaluate s0 "main = (s => putStrLn s)\n"
     Ok (map ppPubScheme (bindingScheme "it" s1))
   expectEqual (Ok (Some "String -> <IO> Unit")) observed
+
+test "a declaration retains its captured result as later expressions replace it" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85681, 85682)) []
+    (s1, _, _) <- evaluate s0 "main = 41\n"
+    (s2, _, _) <- evaluate s1 "main = let x = it in (n => n + x)\n"
+    keep <- unit s2 "remember n = it n\nmain = ()\n"
+    (obj, _, names, _) <- phrase keep (sessionRows s2)
+    s3 <- acceptDeclarations keep obj names
+    (s4, x, _) <- evaluate s3 "main = it 1\n"
+    (s5, y, _) <- evaluate s4 "main = it + 100\n"
+    (_, z, _) <- evaluate s5 "main = remember 1\n"
+    traverse (v => vmValueScalar v 0) [x, y, z]
+  expectEqual (Ok ["42", "142", "42"]) observed
+
+test "200 consecutive results check only the current result dependency" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85683, 85684)) []
+    (s1, _, _) <- evaluate s0 "main = 1\n"
+    let advance state i = do
+      scope <- state
+      (next, value, served) <- evaluate scope "main = it + 1\n"
+      rendered <- vmValueScalar value 0
+      if served == 1 && rendered == intToString i then
+        Ok next
+      else
+        Err
+          ("unexpected result or served module count at input "
+            ++ intToString i)
+    final <- fold advance (Ok s1) [2..=200]
+    Ok (map ppPubScheme (bindingScheme "it" final))
+  expectEqual (Ok (Some "Int")) observed

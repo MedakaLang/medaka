@@ -48,6 +48,7 @@ export data ReplSession = ReplSession {
   scope : OrdMap Binding,
   history : History,
   completed : CompletedMains,
+  beforeResult : Option ReplSession,
 }
 
 export
@@ -61,12 +62,14 @@ openSession walk args = do
       omEmpty
       omEmpty
       (History walk end omEmpty [] [])
-      emptyCompletedMains)
+      emptyCompletedMains
+      None)
 
 export data ReplInput = ReplInput {
   prior : ReplSession,
   owner : String,
-  resolved : History,
+  unit : ResolvedModule,
+  source : String,
   expressionOnly : Bool,
 }
 
@@ -105,14 +108,19 @@ prepare expressionOnly state source parsed =
   let local = inputDecls state (desugarIn owner parsed)
   let m = resolveModuleIn h.walk None h.known owner local
   match resolvedModuleErrors m
-    [] =>
-      let known = match resolvedExports m
-        Some exports => omInsert owner exports h.known
-        None => h.known
-      let next =
-        { h | known = known, past = m :: h.past, keys = source :: h.keys }
-      Ok (ReplInput state owner next expressionOnly)
+    [] => Ok (ReplInput state owner m source expressionOnly)
     errors => Err errors
+
+appendInput : ReplInput -> History -> History
+appendInput input h =
+  let known = match resolvedExports input.unit
+    Some exports => omInsert input.owner exports h.known
+    None => h.known
+  { h |
+    known = known,
+    past = input.unit :: h.past,
+    keys = input.source :: h.keys,
+  }
 
 export
 inputOwner : ReplInput -> String
@@ -123,14 +131,17 @@ inputOwner input = input.owner
 export
 inputProgram : ReplInput -> ResolvedProgram
 inputProgram input =
-  let h = input.resolved
-  assembleResolved h.walk (reverse (h.terminal :: h.past))
+  let h = input.prior.history
+  assembleResolved h.walk (reverse (h.terminal :: input.unit :: h.past))
 
 export
 inputSteps : ReplInput -> StepKeys
 inputSteps input =
+  -- An expression publishes its scheme only once its value exists. Its
+  -- temporary check never needs an entry in the process-wide interface cache.
+  let current = if input.expressionOnly then None else Some input.source
   RecordingWithValues
-    (reverse (None :: map Some input.resolved.keys))
+    (reverse (None :: current :: map Some input.prior.history.keys))
     input.prior.completed
 
 export
@@ -205,7 +216,11 @@ acceptDeclarations input object names = do
     value <- vmReadBinding program i
     Ok (name, Binding owner symbol name scheme value)
   saved <- traverse read exports
-  Ok (fold install { state | history = input.resolved } saved)
+  Ok
+    (fold
+      install
+      { state | history = appendInput input state.history, beforeResult = None }
+      saved)
 
 -- A completed expression exports the value of its checked main. Later inputs
 -- import that value as it. Effects inside a returned function stay on the arrow.
@@ -222,7 +237,10 @@ acceptExpression input object checked = do
   else
     Err "expected a single REPL expression"
   let state = input.prior
-  (stored, completed) <- saveMainType owner resultName checked state.completed
+  -- Each expression exports only it. A declaration pins the value it saw,
+  -- and breaks the run of results that the next expression can replace.
+  let base = optionOr state state.beforeResult
+  (stored, completed) <- saveMainType owner resultName checked base.completed
   entry <- match (filter
     ((_, f) =>
       (f : FunctionCode).name == "main"
@@ -235,8 +253,9 @@ acceptExpression input object checked = do
   value <- vmRunValue program entry
   let binding =
     Binding owner (mangledName owner resultName) resultName stored value
-  let next = { state |
-    history = input.resolved,
+  let next = { base |
+    history = appendInput input base.history,
+    beforeResult = Some base,
     completed = completed,
   }
   Ok (install next ("it", binding), value)
