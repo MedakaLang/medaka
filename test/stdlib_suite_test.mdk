@@ -159,6 +159,7 @@ suites = [
   -- The Array interface impls and their doctest live in `core`, so their
   -- assertions count there.
   ("array", (66, EvalAndNative)),
+  ("array_test", (10, EvalAndNative)),
   ("async", (10, Eval)),
   ("async_test", (2, NativeCapability)),
   ("process_async_test", (12, NativeCapability)),
@@ -477,6 +478,9 @@ floorExpectation name = match lookup name (results ())
 test "stdlib/args.mdk executed >= 44 assertions" = floorExpectation "args"
 
 test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
+
+test "stdlib/array_test.mdk executed >= 10 assertions" =
+  floorExpectation "array_test"
 
 test "stdlib/async.mdk executed >= 10 assertions" = floorExpectation "async"
 
