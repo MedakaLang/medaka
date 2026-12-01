@@ -48,8 +48,8 @@ public export data Remedy =
 -- reach order, spelled as the graph's faults spell that manifest.  `flRemedy`
 -- is `NoRemedy` for a library the root declares and for a dependency's line
 -- with no directory.  `flAlso` is the other dependency lines of the name, in
--- reach order, which the deciding line hides; it is empty for a root line,
--- whose hidden lines the root's own edit settles.
+-- reach order, which the deciding line hides, whether that line is the root's
+-- or a dependency's.
 public export data ForeignLib = ForeignLib {
   flName : String,
   flDir : String,
@@ -98,7 +98,7 @@ linkPlanOf g = match graphPackages g
         ((dir, ds) => (dir, filter (d => not (Set.has d.dcName rootNames)) ds))
         theirs
     let remedyAt = remedyFrom (canonicalOrSelf root)
-    let hidden = linesByName kept
+    let hidden = linesByName theirs
     Ok LinkPlan {
       lpLibs =
         map
@@ -112,14 +112,14 @@ linkPlanOf g = match graphPackages g
         flatMap ((dir, ds) => flatMap (unusedDirNote root remedyAt dir) ds) kept,
     }
 
--- The dependency lines of [kept] by library name, each name's lines in reach
+-- The dependency lines of [deps] by library name, each name's lines in reach
 -- order.
 linesByName : List (String, List Declared) -> M.Map String (List OtherLine)
-linesByName kept =
+linesByName deps =
   foldRight
     ((dir, d) m => M.insertWith (++) d.dcName [otherLine dir d] m)
     (M.fromList [])
-    (flatMap ((dir, ds) => map (d => (dir, d)) ds) kept)
+    (flatMap ((dir, ds) => map (d => (dir, d)) ds) deps)
 
 otherLine : String -> Declared -> OtherLine
 otherLine dir d = OtherLine {

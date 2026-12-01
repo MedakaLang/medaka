@@ -451,6 +451,20 @@ inTargetKey _ = False
 inTarget : String -> Bool
 inTarget section = section == "target" || startsWith "target." section
 
+-- Whether [section] is `[dependencies]`, whose keys are dependency names.
+export
+isDependenciesSection : String -> Bool
+isDependenciesSection section = section == "dependencies"
+
+-- Whether the keys of [section] are names, not settings: `[dependencies]` and
+-- `[foreign-libraries]`.  A key the compiler reads from every other section
+-- (`site-root`, `allow-internal`) is not read here, where a package or a
+-- library may be called by it.
+export
+holdsNames : String -> Bool
+holdsNames section =
+  isDependenciesSection section || section == "foreign-libraries"
+
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
 export

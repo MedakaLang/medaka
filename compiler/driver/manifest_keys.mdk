@@ -23,6 +23,7 @@ import support.manifest.{
   controlCharText,
   controlIn,
   controlNameText,
+  holdsNames,
   keyValueLine,
   linesOfKey,
   notAString,
@@ -98,10 +99,10 @@ firstValue inSection key ls = match linesOfKey inSection key ls
 faultAt : Int -> String -> KeyFault
 faultAt n why = KeyFault { kfLine = Some n, kfReason = why }
 
--- Every section but `[dependencies]`, whose keys are dependency names: a
--- package may be named `allow-internal`.
-outsideDependencies : String -> Bool
-outsideDependencies section = section /= "dependencies"
+-- Every section whose keys are settings: not `[dependencies]` or
+-- `[foreign-libraries]`, whose keys are names (`holdsNames`).
+outsideNames : String -> Bool
+outsideNames section = not (holdsNames section)
 
 -- The `name` of the `[package]` section, if it states one.
 export
@@ -116,11 +117,11 @@ packageNameOf ls = match firstValue (== "package") "name" ls
   None => Ok None
 
 -- The directory `site-root` names, if the manifest names one, read in every
--- section but `[dependencies]`.  A value that is not a string, or holds a
+-- section but those whose keys are names.  A value that is not a string, or holds a
 -- control character (`controlIn`), is a fault.
 export
 siteRootOf : List ManifestLine -> Result KeyFault (Option String)
-siteRootOf ls = match firstValue outsideDependencies "site-root" ls
+siteRootOf ls = match firstValue outsideNames "site-root" ls
   Some (n, TString dir) => match controlIn dir
     Some code => Err (faultAt n (controlCharText "site-root" code))
     None => Ok (Some dir)
@@ -154,14 +155,12 @@ nameWithoutControl (Some name) = match controlIn name
   None => Ok (Some name)
 
 -- Whether the manifest grants `allow-internal`, read in every section but
--- `[dependencies]`.  Only the boolean `true` grants it, `false` declines, and
+-- those whose keys are names.  Only the boolean `true` grants it, `false` declines, and
 -- any other value is a fault.
 export
 allowsInternalOf : List ManifestLine -> Result KeyFault Bool
 allowsInternalOf ls =
-  booleanKey
-    "allow-internal"
-    (firstValue outsideDependencies "allow-internal" ls)
+  booleanKey "allow-internal" (firstValue outsideNames "allow-internal" ls)
 
 -- Whether the manifest switches on the linter's internal-scope rules, read as
 -- `allow-internal` is but in `[lint]` only: `internal` is too common a word to

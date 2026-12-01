@@ -67,8 +67,8 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `foreignLibrariesOf`, `compiler/driver/manifest_keys.mdk:188`; `readForeignLibs`, `compiler/driver/link_libraries.mdk:151` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
 | `[target]` | `profile` | string naming a target profile | `targetOf`, `compiler/driver/manifest_keys.mdk:138`, over `targetProfile`, `compiler/support/manifest.mdk:403` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | a boolean | `lintInternalOf`, `compiler/driver/manifest_keys.mdk:170`; `manifestLintInternal`, `compiler/driver/loader.mdk:1849` | `true` turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:160`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1826` | `true` lets the entry project's own modules use internal-only externs |
-| any section but `[dependencies]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:122`; `manifestSiteRoot`, `compiler/driver/loader.mdk:1839` | The directory a native build names trap sites relative to |
+| any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:160`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1826` | `true` lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` and `[foreign-libraries]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:122`; `manifestSiteRoot`, `compiler/driver/loader.mdk:1839` | The directory a native build names trap sites relative to |
 
 The keys the compiler reads are judged in one module, `compiler/driver/manifest_keys.mdk`,
 which exports one reader per key (`packageNameOf`, `siteRootOf`, `targetOf`,
@@ -78,9 +78,11 @@ for every manifest of the graph) and `keyFaultText`. A reader returns the key's 
 fault of its line, over the lines `compiler/support/manifest.mdk` reads a manifest into.
 
 `allow-internal` and `site-root` are accepted before any section header, in
-`[package]`, in `[project]` or in `[lint]`; only the `[dependencies]` section is
-skipped, because a dependency line is `name = "path"` and a package may be named
-`allow-internal`. Each is read from the project root of the entry, never from a
+`[package]`, in `[project]` or in `[lint]`; the `[dependencies]` and `[foreign-libraries]`
+sections are skipped (`holdsNames`, `compiler/support/manifest.mdk:464`), because their keys
+are names, `name = "path"` and `lib = "dir"`, and a package or a library may be named
+`allow-internal` or `site-root`. A line there is judged as a dependency or a library line
+only. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
 its manifest says (`projectTrustedMods`, `compiler/driver/loader.mdk:1704`). The same holds
 for `site-root`, `[lint] internal` and `[target]`: in a dependency's manifest a value of any
@@ -125,10 +127,6 @@ with no line. Both are spelled as the graph spells its manifests: the root's, fr
 in its own directory, as ``./medaka.toml: cannot read the manifest: Is a directory``, and a
 dependency's as ``./../dep/medaka.toml: cannot read the manifest: Is a directory``.
 
-A limit of the judges: a `[foreign-libraries]` line named `site-root` or `allow-internal` is
-read as a library name and as that key, so a value that is not a string there is faulted
-twice, at one line, with the remedies of both.
-
 ## Unknown content
 
 A manifest is read once, by `compiler/support/manifest.mdk`, through `toml.parse`
@@ -157,8 +155,10 @@ line 4):
 
 A refused line in `[dependencies]` is worded as that section's lines are, under "What
 the reader accepts". A multi-line value ends the reading, which that section also says.
-The text of a refused line, and the reason, which quotes it, print a control byte as its
-escape, as a name is printed, so a fault holds no control character itself: a line of
+A fault of the package graph prints a control byte as its escape wherever the text came from
+the manifest (`packageErrorText` escapes the whole text): the text of a refused line, the
+reason, which quotes it, the key a multi-line value opens and a dependency name, so a fault
+holds no control character itself: a line of
 `[package]` that is the key `k`, an ESC byte and `x = bad` is reported as
 ``the line `k\u001bx = bad` is not read (key 'k\u001bx' is not a bare key …)``.
 
@@ -1713,7 +1713,7 @@ dependency whose line holds no directory (`twice = ""`), for a package fetched i
 the package cache, whose tree is not the user's to point into, and for a directory whose
 spelling holds a control character (which the reader would refuse in the line that
 named it), the error asks for a directory of the user's own instead, such as
-`twice = "vendor/lib"`; a library the root declares names only the root manifest. With that root line added (the `root-line` tree:
+`twice = "vendor/lib"`; a library the root declares names the root manifest, and then each dependency line that declares it, as above. With that root line added (the `root-line` tree:
 `twice = "../dep/vendor"` under `[foreign-libraries]` in `app`'s manifest) the same
 library is found. The build prints one line, the program prints `42`, and no note is
 printed:
@@ -1805,8 +1805,8 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/package_graph.mdk:433` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
 | `compiler/driver/package_graph.mdk:256` `readPackageName`, `compiler/driver/manifest_keys.mdk:108` `packageNameOf` | `[package] name`: the first `name` key of `[package]`: its string, or the fault of a value that is not one |
 | `compiler/driver/link_libraries.mdk:89` `linkPlanOf`, `:151` `readForeignLibs`, `compiler/driver/manifest_keys.mdk:188` `foreignLibrariesOf` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1657`: the root, then the packages in reach order); only the root's values are directories |
-| `compiler/driver/loader.mdk:1826` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:160` `allowsInternalOf` | `allow-internal` |
-| `compiler/driver/loader.mdk:1839` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:122` `siteRootOf` | `site-root` |
+| `compiler/driver/loader.mdk:1826` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:160` `allowsInternalOf` | `allow-internal`, in no section whose keys are names (`holdsNames`, `compiler/support/manifest.mdk:464`) |
+| `compiler/driver/loader.mdk:1839` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:122` `siteRootOf` | `site-root`, in no section whose keys are names |
 | `compiler/driver/loader.mdk:1849` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:170` `lintInternalOf` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:138` `targetOf`, `compiler/support/manifest.mdk:403` `targetProfile`, `:434` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:995`) |
 | `compiler/driver/manifest_keys.mdk:62` `rootKeyFaults`, `:74` `packageKeyFaults` | the judges the package graph runs over each manifest it reads (`readPackage`, `compiler/driver/package_graph.mdk:1141`): the keys above, in line order, each a `ManifestUnread` at its line; `rootKeyFaults` for the entry project's manifest, `packageKeyFaults` for every other |
@@ -1818,7 +1818,8 @@ of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:335`, wit
 `manifest_keys.mdk` uses all three, for `site-root`, a `[foreign-libraries]` name and
 value, and a `[target]` `profile`, and the dependency reader (`compiler/driver/loader.mdk`)
 uses `codePointText`. The text of a refused line prints a control byte as its escape
-(`controlsEscaped`, `compiler/support/manifest.mdk:289`; `compiler/driver/loader.mdk:609`).
+(`controlsEscaped`, `compiler/support/manifest.mdk:289`), for every fault of the package graph
+and every import fault (`packageErrorText`, `loadErrorMessage`, `compiler/driver/loader.mdk`).
 `build` asks the package graph and `linkPlanOf` before it runs an emitter (`judgedFirst`,
 `compiler/driver/build_cmd.mdk:1273`; `linkInputsOf`, `:1293`), and probes each library
 with the C compiler (`foreignLibErr`, `:1730`; `missingLibMsg`, `:1767`).
