@@ -710,23 +710,39 @@ unitDeclsOf prog =
 -- [prog] added to the declarations the units of one module id already hold: the prelude
 -- and a program module that carries the id `core` declare the one module's names.
 unitInto : OrdMap (List Decl) -> (String, List Decl) -> OrdMap (List Decl)
-unitInto m (k, prog) = omInsert k (prog ++ optionOr [] (omLookup k m)) m
+unitInto m (k, prog) =
+  let combined = match omLookup k m
+    None => prog
+    Some earlier => prog ++ earlier
+  omInsert k combined m
 
--- Whether some unit declares [i] in the namespace it says.  The tables are
--- built once, when the closure is.  A builtin constructor belongs to no unit:
--- the language provides it (`primitiveConstructors`).
+-- Installing the index releases the raw declarations held by this lookup.
+-- lint-disable-next-line rule-clone-type
+data UnitIndex = Unindexed (List Decl) | Indexed UnitDecls
+
+indexedUnit : Ref UnitIndex -> UnitDecls
+indexedUnit cell = match !cell
+  Indexed table => table
+  Unindexed decls =>
+    let table = unitDeclsOf decls
+    cell := Indexed table
+    table
+
+-- Only units named by a stamped reference need a declaration index. A builtin
+-- constructor belongs to no unit.
 declaredIn : List (String, List Decl) -> Ident -> Bool
 declaredIn units =
-  let tables = omMapValues unitDeclsOf (fold unitInto omEmpty units)
+  let tables =
+    omMapValues (ds => Ref (Unindexed ds)) (fold unitInto omEmpty units)
   (i@(Ident ns o n)) =>
     if ns == NsCtor && o == identOriginBuiltin then
       contains n primitiveConstructors
     else match omLookup (identModule i) tables
       None => False
-      Some d => match ns
-        NsValue => omHasKey n d.udValues
-        NsMethod => omHasKey n d.udMethods
-        NsCtor => omHasKey n d.udCtors
+      Some cell => match ns
+        NsValue => omHasKey n (indexedUnit cell).udValues
+        NsMethod => omHasKey n (indexedUnit cell).udMethods
+        NsCtor => omHasKey n (indexedUnit cell).udCtors
         _ => False
 
 -- What the program's module scopes answer, from the scope resolve built for each

@@ -1,0 +1,136 @@
+import support.sexp_value.{SExp(..), SexpError(..), parseSExp}
+import list.{reverse}
+
+data Input = Input {
+  text : String,
+  bytes : ByteBlock,
+  end : Int,
+  pos : Ref Int,
+}
+
+-- Each digit contributes five low-order bits. The high bit requests another digit.
+number : Input -> Int -> Int -> Int
+number input value scale
+  | input.pos.value >= input.end || scale > 33554432 = -1
+  | otherwise =
+    let b = byteBlockGetUnsafe input.pos.value input.bytes
+    input.pos := input.pos.value + 1
+    if b < 33 || b > 96 then
+      -1
+    else if b < 65 then
+      value + (b - 33) * scale
+    else
+      number input (value + (b - 65) * scale) (scale * 32)
+
+data Table = Table {
+  nodes : Array SExp,
+  sizes : Array Int,
+  depths : Array Int,
+  used : Array Bool,
+}
+
+fault : Input -> String -> Result SexpError a
+fault input msg =
+  Err SexpError { seOffset = input.pos.value, sePath = "", seWhat = msg }
+
+-- Children have smaller indices, so each size includes all occurrences that
+-- expanding the child would add. Bound work before passing a shared tree to a codec.
+children : Input ->
+  Table ->
+  Int ->
+  Int ->
+  List SExp ->
+  Int ->
+  Int ->
+  Result SexpError (SExp, Int, Int)
+children input table current remaining acc size depth
+  | size > input.end * 64 || depth > 256 =
+    fault input "packed section expands beyond its bounds"
+  | remaining == 0 = Ok (SList (reverse acc), size, depth)
+  | otherwise =
+    let index = number input 0 1
+    if index < 0 || index >= current then
+      fault input "invalid packed child index"
+    else
+      arraySetUnsafe index True table.used
+      children
+        input
+        table
+        current
+        (remaining - 1)
+        (arrayGetUnsafe index table.nodes :: acc)
+        (size + arrayGetUnsafe index table.sizes)
+        (max depth (1 + arrayGetUnsafe index table.depths))
+
+boundary : Input -> Int -> Bool
+boundary input pos =
+  let b = byteBlockGetUnsafe pos input.bytes
+  b < 128 || b >= 192
+
+readAtom : Input -> Int -> Bool -> Result SexpError SExp
+readAtom input size quoted =
+  let first = input.pos.value
+  let last = first + size
+  if not (boundary input first && boundary input last) then
+    fault input "split UTF-8 codepoint"
+  else
+    input.pos := last
+    let text = stringSliceBytes first last input.text
+    if quoted then match parseSExp text
+      Ok (node@(SAtom _)) => Ok node
+      _ => fault input "invalid packed quoted atom"
+    else
+      Ok (SAtom text)
+
+readNode : Input -> Table -> Int -> Result SexpError (SExp, Int, Int)
+readNode input table index =
+  let header = number input 0 1
+  let size = header / 4
+  if header < 0 || size > input.end - input.pos.value then
+    fault input "invalid packed node length"
+  else match header % 4
+    2 => children input table index size [] 1 1
+    3 => fault input "unknown packed node tag"
+    tag => map (atom => (atom, 1 + size, 1)) (readAtom input size (tag == 1))
+
+allUsed : Array Bool -> Int -> Bool
+allUsed used n
+  | n == 0 = True
+  | arrayGetUnsafe (n - 1) used = allUsed used (n - 1)
+  | otherwise = False
+
+readRows : Input -> Table -> Int -> Int -> Result SexpError SExp
+readRows input table i n =
+  if i == n then
+    if input.pos.value == input.end && allUsed table.used (n - 1) then
+      Ok (arrayGetUnsafe (n - 1) table.nodes)
+    else
+      fault input "unused packed nodes or trailing bytes"
+  else match readNode input table i
+    Err reason => Err reason
+    Ok (node, size, depth) =>
+      arraySetUnsafe i node table.nodes
+      arraySetUnsafe i size table.sizes
+      arraySetUnsafe i depth table.depths
+      readRows input table (i + 1) n
+
+export
+readPackedFactSyntax : String -> Result SexpError SExp
+readPackedFactSyntax text =
+  let bytes = byteBlockFromString text
+  let end = byteBlockLength bytes - 1
+  let input = Input text bytes end (Ref 3)
+  let n = number input 0 1
+  if n < 1
+    || n > end - input.pos.value
+    || n > 1048576
+    || byteBlockGetUnsafe end bytes /= 10 then
+    fault input "invalid packed node count or terminator"
+  else
+    let table =
+      Table
+        (arrayMake n (SList []))
+        (arrayMake n 0)
+        (arrayMake n 0)
+        (arrayMake n False)
+    readRows input table 0 n
