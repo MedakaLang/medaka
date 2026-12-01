@@ -1,5 +1,5 @@
 # META
-source_lines=1508
+source_lines=1512
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText, chopExt, baseOf}
@@ -149,7 +149,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
+import frontend.ast.{externDecls, programIsCore, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
   tokenize,
   tokenToString,
@@ -510,8 +510,12 @@ typesOf runtimeDecls d =
   let (text, outputs) =
     checkOneToLinesWithRuntime
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls []) userModuleId d)
+      (resolveFile (openWalk runtimeDecls (preludeOf d)) userModuleId d)
   (text, hadTypeErrors outputs || hadMatchWarnings outputs)
+
+-- A file whose text is core's is its own prelude; any other file has none.
+preludeOf : List Decl -> List Decl
+preludeOf d = if programIsCore d then d else []
 
 -- `# TYPES_USER` — the PRELUDE-AWARE user-only variant.  `# TYPES` above is
 -- prelude-FREE (`checkOneToLinesWithRuntime runtimeDecls [] d`): correct for the minimal
@@ -1521,7 +1525,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "programIsCore" false) (mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenize" false) (mem "tokenToString" false) (mem "collectComments" false) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "parseWithPositions" false) (mem "Positions" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "programToString" false))))
@@ -1627,7 +1631,9 @@ mapUnit f (x :: rest) =
 (DTypeSig false "markOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "markOf" ((PVar "coreDecls") (PVar "d")) (EApp (EVar "programToSexp") (EApp (EApp (EVar "markWithPrelude") (EVar "coreDecls")) (EVar "d"))))
 (DTypeSig false "typesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "typesOf" ((PVar "runtimeDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "d")))) (DoExpr (ETuple (EVar "text") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))))))
+(DFunDef false "typesOf" ((PVar "runtimeDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EApp (EVar "preludeOf") (EVar "d")))) (EVar "userModuleId")) (EVar "d")))) (DoExpr (ETuple (EVar "text") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))))))
+(DTypeSig false "preludeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "preludeOf" ((PVar "d")) (EIf (EApp (EVar "programIsCore") (EVar "d")) (EVar "d") (EListLit)))
 (DTypeSig false "typesUserOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "typesUserOf" ((PVar "runtimeDecls") (PVar "coreDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "full") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "coreDecls"))) (EVar "userModuleId")) (EVar "d")))) (DoLet false false (PVar "diag") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))) (DoLet false false (PVar "userNames") (EBinOp "++" (EApp (EVar "funNamesOf") (EVar "d")) (EApp (EVar "externNamesOf") (EVar "d")))) (DoLet false false (PVar "text") (EIf (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EVar "full") (EApp (EVar "blockOf") (EApp (EApp (EVar "filterList") (EApp (EVar "userSchemeLine") (EVar "userNames"))) (EApp (EVar "contentLines") (EVar "full")))))) (DoExpr (ETuple (EVar "text") (EVar "diag")))))
 (DTypeSig false "externNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1851,7 +1857,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "Decl" true) (mem "ExternDecl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false) (mem "programIsCore" false) (mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenize" false) (mem "tokenToString" false) (mem "collectComments" false) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "parseWithPositions" false) (mem "Positions" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "programToString" false))))
@@ -1957,7 +1963,9 @@ mapUnit f (x :: rest) =
 (DTypeSig false "markOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "markOf" ((PVar "coreDecls") (PVar "d")) (EApp (EVar "programToSexp") (EApp (EApp (EVar "markWithPrelude") (EVar "coreDecls")) (EVar "d"))))
 (DTypeSig false "typesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "typesOf" ((PVar "runtimeDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "d")))) (DoExpr (ETuple (EVar "text") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))))))
+(DFunDef false "typesOf" ((PVar "runtimeDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EApp (EVar "preludeOf") (EVar "d")))) (EVar "userModuleId")) (EVar "d")))) (DoExpr (ETuple (EVar "text") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))))))
+(DTypeSig false "preludeOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
+(DFunDef false "preludeOf" ((PVar "d")) (EIf (EApp (EVar "programIsCore") (EVar "d")) (EVar "d") (EListLit)))
 (DTypeSig false "typesUserOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "typesUserOf" ((PVar "runtimeDecls") (PVar "coreDecls") (PVar "d")) (EBlock (DoLet false false (PTuple (PVar "full") (PVar "outputs")) (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "coreDecls"))) (EVar "userModuleId")) (EVar "d")))) (DoLet false false (PVar "diag") (EBinOp "||" (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EApp (EVar "hadMatchWarnings") (EVar "outputs")))) (DoLet false false (PVar "userNames") (EBinOp "++" (EApp (EVar "funNamesOf") (EVar "d")) (EApp (EVar "externNamesOf") (EVar "d")))) (DoLet false false (PVar "text") (EIf (EApp (EVar "hadTypeErrors") (EVar "outputs")) (EVar "full") (EApp (EVar "blockOf") (EApp (EApp (EVar "filterList") (EApp (EVar "userSchemeLine") (EVar "userNames"))) (EApp (EVar "contentLines") (EVar "full")))))) (DoExpr (ETuple (EVar "text") (EVar "diag")))))
 (DTypeSig false "externNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))

@@ -145,7 +145,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 10
+formatVersion = 11
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -567,8 +567,8 @@ relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
 relocExpr h (ERef n (Local b)) = ERef n (Local (h.bhOccurrence b))
 relocExpr _ (e@(ERef _ (Global _))) = e
-relocExpr h (EMethodAt n ev) = EMethodAt n (h.bhEvidence ev)
-relocExpr h (EDictAt n ev) = EDictAt n (h.bhEvidence ev)
+relocExpr h (EMethodAt n r ev) = EMethodAt n r (h.bhEvidence ev)
+relocExpr h (EDictAt n r ev) = EDictAt n r (h.bhEvidence ev)
 relocExpr h (ENumLit n ev lexeme) = ENumLit n (h.bhEvidence ev) lexeme
 relocExpr h (EWideLit hi lo ev lexeme) = EWideLit hi lo (h.bhEvidence ev) lexeme
 
@@ -771,7 +771,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "localSuffix" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "localSuffix" ((PVar "s")) (EIf (EApp (EApp (EVar "S.endsWith") (ELit (LString "$lb"))) (EVar "s")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "s"))) (arm (PCons PWild (PCons (PVar "k") PWild)) () (EMatch (EApp (EVar "stringToInt") (EVar "k")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 0))))) (arm PWild () (ELit (LInt 0)))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "formatVersion" (TyCon "Int"))
-(DFunDef false "formatVersion" () (ELit (LInt 10)))
+(DFunDef false "formatVersion" () (ELit (LInt 11)))
 (DTypeSig true "elabKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "elabKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "formatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "sexpBinder" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -914,8 +914,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b")))) (EApp (EApp (EVar "ERef") (EVar "n")) (EApp (EVar "Local") (EApp (EFieldAccess (EVar "h") "bhOccurrence") (EVar "b")))))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ERef" PWild (PCon "Global" PWild)))) (EVar "e"))
-(DFunDef false "relocExpr" ((PVar "h") (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
-(DFunDef false "relocExpr" ((PVar "h") (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
+(DFunDef false "relocExpr" ((PVar "h") (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
+(DFunDef false "relocExpr" ((PVar "h") (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))) (EVar "lexeme")))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))) (EVar "lexeme")))
 (DTypeSig false "relocArm" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "Arm") (TyCon "Arm"))))
@@ -995,7 +995,7 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DTypeSig false "localSuffix" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "localSuffix" ((PVar "s")) (EIf (EApp (EApp (EVar "S.endsWith") (ELit (LString "$lb"))) (EVar "s")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "s"))) (arm (PCons PWild (PCons (PVar "k") PWild)) () (EMatch (EApp (EVar "stringToInt") (EVar "k")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 0))))) (arm PWild () (ELit (LInt 0)))) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "formatVersion" (TyCon "Int"))
-(DFunDef false "formatVersion" () (ELit (LInt 10)))
+(DFunDef false "formatVersion" () (ELit (LInt 11)))
 (DTypeSig true "elabKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "elabKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "formatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "sexpBinder" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -1138,8 +1138,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "EVarAt" PWild PWild))) (EVar "e"))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b")))) (EApp (EApp (EVar "ERef") (EVar "n")) (EApp (EVar "Local") (EApp (EFieldAccess (EVar "h") "bhOccurrence") (EVar "b")))))
 (DFunDef false "relocExpr" (PWild (PAs "e" (PCon "ERef" PWild (PCon "Global" PWild)))) (EVar "e"))
-(DFunDef false "relocExpr" ((PVar "h") (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
-(DFunDef false "relocExpr" ((PVar "h") (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
+(DFunDef false "relocExpr" ((PVar "h") (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
+(DFunDef false "relocExpr" ((PVar "h") (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))) (EVar "lexeme")))
 (DFunDef false "relocExpr" ((PVar "h") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EApp (EFieldAccess (EVar "h") "bhEvidence") (EVar "ev"))) (EVar "lexeme")))
 (DTypeSig false "relocArm" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "Arm") (TyCon "Arm"))))

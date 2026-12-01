@@ -26,7 +26,12 @@
 -- on the typed lowering path.
 
 import frontend.visibility.{ExportView(..)}
-import frontend.ast.{Lit(..), Pat(..), Addr(..), Decl, Loc(..), noBinderId}
+import frontend.ast.{
+  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Ident(..), Ns(..),
+  Loc(..), noBinderId, identModule
+}
+import frontend.desugar.{mapDecl}
+import types.extern_source.{runtimeExternSymbol}
 import ir.core_ir.{
   CExpr(..),
   MethodEvidence(..),
@@ -53,7 +58,7 @@ import ir.core_ir_lower.{
 }
 import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{isEmptyL, dedup, contains, filterList}
-import support.ordmap.{OrdMap}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
@@ -721,8 +726,16 @@ cevalModules facts preludeDecls0 modules0 =
   -- mechanism and the parity argument are written out once, on eval.mdk's
   -- `evalModulesWith`.  Must move with it: this driver seeds the SAME
   -- program-global `ctorToTypeRef`.
-  let (preludeDecls, modules) =
+  let (mangledPrelude, mangledModules) =
     mangleCtorCollisions facts.pfSibling preludeDecls0 modules0
+  let externs = externBindings ()
+  let shadowed =
+    catalogShadowedIn
+      (mangledPrelude ++ flatMap snd mangledModules)
+      (map fst externs)
+  let preludeDecls = map (mapDecl (catalogRef shadowed)) mangledPrelude
+  let modules =
+    map ((m, ds) => (m, map (mapDecl (catalogRef shadowed)) ds)) mangledModules
   let moduleDecls = flatMap snd modules
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
@@ -731,7 +744,6 @@ cevalModules facts preludeDecls0 modules0 =
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls
-  let externs = externBindings ()
   let reqCounts = instanceReqCounts allDecls
   let arities = declaredMethodArities allDecls
   let preludeGroups = lowerGroupsWith facts preludeDecls
@@ -753,7 +765,8 @@ cevalModules facts preludeDecls0 modules0 =
       ++ map cBindName preludeShared
   let globalCells = map (n => (n, Ref VUnit)) globalNames
   let globalFrame = indexedFrame globalCells
-  let runtimeFrame = indexedFrame (runtimeCellsOf externs)
+  let runtimeFrame =
+    indexedFrame (runtimeCellsOf (externs ++ catalogAliases shadowed externs))
   let privateCells = map (cBindName >> (n => (n, Ref VUnit))) preludePrivate
   let globalEnv =
     EvalEnv facts (globalFramesWith privateCells globalFrame ++ [runtimeFrame])
@@ -791,6 +804,28 @@ cevalModules facts preludeDecls0 modules0 =
       initScope facts False mid (cInits menv cells cbinds))
     mods
   cRootLocals mods
+
+-- The catalog externs whose global cell a method dispatcher or a constructor
+-- overwrites. A `CVar` carries no reference, so a catalog reference to one of
+-- them is renamed to the extern's own symbol before lowering, and only the
+-- runtime frame binds that symbol: the Core-IR half of `eval`'s `ERef` arm.
+catalogShadowedIn : List Decl -> List String -> OrdMap Unit
+catalogShadowedIn decls externNames =
+  let held =
+    omFromNames (implMethodNames decls ++ map fst (collectCtors decls)) omEmpty
+  omFromNames (filterList (n => omHasKey n held) externNames) omEmpty
+
+catalogRef : OrdMap Unit -> Expr -> Expr
+catalogRef shadowed (ERef _ (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" && omHasKey n shadowed =
+    ERef (runtimeExternSymbol n) (Global i)
+catalogRef _ e = e
+
+catalogAliases : OrdMap Unit -> List (String, Value e) -> List (String, Value e)
+catalogAliases shadowed externs =
+  map
+    ((n, v) => (runtimeExternSymbol n, v))
+    (filterList ((n, _) => omHasKey n shadowed) externs)
 
 -- pass 1: lower + allocate each module's local cells and build its env (imports
 -- resolved against already-processed modules, since loader order is

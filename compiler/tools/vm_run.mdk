@@ -50,7 +50,7 @@ import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts(..), originModule,
   isModuleMain, implOwner, entryKey, LinkedRows(..), LinkedInstance(..),
-  linkedRowsOf
+  extendLinkedBindings
 }
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey, omLookup}
 import ir.dce.{dceFilter, valueRoots}
@@ -559,24 +559,40 @@ wholeLoweringClass pkg pins units origins program =
 -- A session object keeps every definition of its current input, including a
 -- function that no expression has called yet. Earlier session modules supply
 -- names to the mangle and values to the VM through their linked rows.
+-- Applying this to a root and link verdict prepares the shared package tables.
 export
 compileSessionObject : String ->
   LinkVerdict ->
   LinkedRows ->
   VmCompileInput ->
   Result String BytecodeObject
-compileSessionObject root link session input = do
-  _ <- link.linkApplicable
-  (digest, pkg) <- match link.linkPackage
-    Some package => Ok package
-    None => Err "the VM session requires its standard library package"
-  let libs = omFromNames pkg.modules omEmpty
-  let lib = linkedRowsOfPackage pkg
-  let rows =
-    linkedRowsOf
-      (lib.linkedBindings ++ session.linkedBindings)
-      lib.linkedInstances
-      lib.linkedUnfoldings
+compileSessionObject root link =
+  let compiler = do
+    _ <- link.linkApplicable
+    (digest, pkg) <- match link.linkPackage
+      Some package => Ok package
+      None => Err "the VM session requires its standard library package"
+    Ok
+      (compileSessionWith
+        root
+        digest
+        pkg
+        (omFromNames pkg.modules omEmpty)
+        (linkedRowsOfPackage pkg))
+  session input => do
+    emit <- compiler
+    emit session input
+
+compileSessionWith : String ->
+  String ->
+  PackageInterface ->
+  M.Map String Unit ->
+  LinkedRows ->
+  LinkedRows ->
+  VmCompileInput ->
+  Result String BytecodeObject
+compileSessionWith root digest pkg libs lib session input = do
+  let rows = extendLinkedBindings lib session.linkedBindings
   let (coreD, renamed, origins) =
     mangleUnitsEvFor
       input.inputFacts.pfSibling

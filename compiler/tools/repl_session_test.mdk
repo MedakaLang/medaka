@@ -75,7 +75,7 @@ runInputs : Unit -> <IO> Result String (String, List Int, Option String)
 runInputs _ = do
   let walk = keyedWalk [] [] (85671, 85672)
   s0 <- openSession walk []
-  p <- unit s0 "x = 41\nmain = ()\n"
+  p <- unit s0 "x = 41\nmain = 1 / 0\n"
   (o1, n1, names1, _) <- phrase p (sessionRows s0)
   other <- unit s0 "x = 0\nmain = ()\n"
   _ <- match acceptDeclarations other o1 names1
@@ -231,11 +231,11 @@ test "compiled value modules shed their private imports while type declarations 
       (obj, _, names, _) <- phrase input (sessionRows scope)
       next <- acceptDeclarations input obj names
       Ok (inputOwner input, next)
-    (base, s1) <- declare s0 "offset = 41\nmain = ()\n"
-    (plain, s2) <- declare s1 "add n = n + offset\nmain = ()\n"
+    (base, s1) <- declare s0 "offset = 41\n"
+    (plain, s2) <- declare s1 "add n = n + offset\n"
     (mixed, s3) <- declare
       s2
-      "type Count = Int\nanswer : Count\nanswer = add 1\nmain = ()\n"
+      "type Count = Int\nanswer : Count\nanswer = add 1\n"
     final <- unit s3 "main = answer\n"
     let units = inputCodeUnits final []
     let imports mid = map useModuleIds (lookup mid units)

@@ -378,6 +378,10 @@ handBody =
     ERef "z" (Local (BinderId "m" 3)),
     ERef "g" (Global ownIdent),
     ERef "p" (Global builtinIdent),
+    EMethodAt "m" (Global ownIdent) (EvId "m" 4),
+    EMethodAt "n" (Global builtinIdent) (EvId "" 5),
+    EDictAt "d" (Local (BinderId "m" 3)) (EvId "m" 6),
+    EDictAt "h" (Global ownIdent) (EvId "" 7),
     EDo False [DoAssign "x" e, DoFieldAssign "r" ["f"] e],
   ]
 
@@ -969,10 +973,14 @@ dumpExpr (EVarAt a0 a1) =
   SList [SAtom "ctor:Expr.EVarAt", dumpString a0, dumpAddr a1]
 dumpExpr (ERef a0 a1) =
   SList [SAtom "ctor:Expr.ERef", dumpString a0, dumpNameRef a1]
-dumpExpr (EMethodAt a0 a1) =
-  SList [SAtom "ctor:Expr.EMethodAt", dumpString a0, dumpEvId a1]
-dumpExpr (EDictAt a0 a1) =
-  SList [SAtom "ctor:Expr.EDictAt", dumpString a0, dumpEvId a1]
+dumpExpr (EMethodAt a0 a1 a2) = SList [
+  SAtom "ctor:Expr.EMethodAt",
+  dumpString a0,
+  dumpNameRef a1,
+  dumpEvId a2,
+]
+dumpExpr (EDictAt a0 a1 a2) =
+  SList [SAtom "ctor:Expr.EDictAt", dumpString a0, dumpNameRef a1, dumpEvId a2]
 dumpExpr (ELoc a0 a1) = SList [SAtom "ctor:Expr.ELoc", dumpLoc a0, dumpExpr a1]
 dumpExpr (EDoOrigin a0 a1) =
   SList [SAtom "ctor:Expr.EDoOrigin", dumpLoc a0, dumpExpr a1]

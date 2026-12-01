@@ -56,7 +56,6 @@ intMinLiteralMsg : String
 isBoxed64Head : String -> Bool
 isFixedIntHead : String -> Bool
 isFixedWidthHead : String -> Bool
-isHint : String -> Bool
 isI32Head : String -> Bool
 isI64Head : String -> Bool
 isPreludeSpelling : String -> String -> Bool

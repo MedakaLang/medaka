@@ -952,8 +952,8 @@ renderCallArg (ELit (LChar c)) = Some ("'" ++ c ++ "'")
 renderCallArg (ELit (LByte n)) = Some (intToString n)
 renderCallArg (EVar n) = Some n
 renderCallArg (ERef n _) = Some n
-renderCallArg (EMethodAt n _) = Some n
-renderCallArg (EDictAt n _) = Some n
+renderCallArg (EMethodAt n _ _) = Some n
+renderCallArg (EDictAt n _ _) = Some n
 renderCallArg (EUnOp "-" e _) = map ("-" ++ _) (renderCallArg e)
 renderCallArg (ELit _ | EUnOp _ _ _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EDoOrigin _ _) =
   None
@@ -1510,8 +1510,8 @@ appSpineName (ERef n _) = Some n
 appSpineName (EVarAt n _) = Some n
 -- #2705: every driver marks now, so a callee can arrive as the marked occurrence
 -- shape; it still has the name a message wants.
-appSpineName (EMethodAt n _) = Some n
-appSpineName (EDictAt n _) = Some n
+appSpineName (EMethodAt n _ _) = Some n
+appSpineName (EDictAt n _ _) = Some n
 appSpineName _ = None
 
 -- The ordinal of the zero-based position [i].
@@ -1928,8 +1928,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "renderCallArg" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EUnOp" (PLit (LString "-")) (PVar "e") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "-")) (EVar "$sec$s")))) (EApp (EVar "renderCallArg") (EVar "e"))))
 (DFunDef false "renderCallArg" ((POr (PCon "ELit" PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EApp" PWild PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EDoOrigin" PWild PWild))) (EVar "None"))
 (DTypeSig true "renderCallArgs" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2100,8 +2100,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "appSpineName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" (PWild) (EVar "None"))
 (DTypeSig true "ordinalWord" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "ordinalWord" ((PLit (LInt 0))) (ELit (LString "first")))
@@ -2429,8 +2429,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "renderCallArg" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EUnOp" (PLit (LString "-")) (PVar "e") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "-")) (EVar "$sec$s")))) (EApp (EVar "renderCallArg") (EVar "e"))))
 (DFunDef false "renderCallArg" ((POr (PCon "ELit" PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EApp" PWild PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EDoOrigin" PWild PWild))) (EVar "None"))
 (DTypeSig true "renderCallArgs" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2601,8 +2601,8 @@ orphanImplMsg iface head homes =
 (DFunDef false "appSpineName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" (PWild) (EVar "None"))
 (DTypeSig true "ordinalWord" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "ordinalWord" ((PLit (LInt 0))) (ELit (LString "first")))

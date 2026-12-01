@@ -1,0 +1,6 @@
+-- SHADOW-SEMANTICS L2: `import conv.{Conv}` binds no bare method name, so the
+-- bare `intToString` answers at rung 5 as the runtime catalog's extern, even
+-- though an impl of a method spelled the same is in scope.
+import conv.{Conv}
+
+main = println (intToString 5)

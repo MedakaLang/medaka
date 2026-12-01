@@ -141,7 +141,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 10
+formatVersion = 11
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -563,8 +563,8 @@ relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e
 relocExpr h (ERef n (Local b)) = ERef n (Local (h.bhOccurrence b))
 relocExpr _ (e@(ERef _ (Global _))) = e
-relocExpr h (EMethodAt n ev) = EMethodAt n (h.bhEvidence ev)
-relocExpr h (EDictAt n ev) = EDictAt n (h.bhEvidence ev)
+relocExpr h (EMethodAt n r ev) = EMethodAt n r (h.bhEvidence ev)
+relocExpr h (EDictAt n r ev) = EDictAt n r (h.bhEvidence ev)
 relocExpr h (ENumLit n ev lexeme) = ENumLit n (h.bhEvidence ev) lexeme
 relocExpr h (EWideLit hi lo ev lexeme) = EWideLit hi lo (h.bhEvidence ev) lexeme
 

@@ -1,5 +1,5 @@
 # META
-source_lines=297
+source_lines=293
 stages=DESUGAR,MARK
 # SOURCE
 -- annotate.mdk — Lexical-addressing EMISSION pass (STAGE2-DESIGN §2.0).
@@ -26,8 +26,7 @@ stages=DESUGAR,MARK
 -- Slot order within a frame = `patBindings` order, which is byte-identical to
 -- the order `matchPat` accumulates binds (`b ++ bs` / `x :: binds`).
 -- A name found in no local frame is `AGlobal` (top-level / prelude / extern):
--- eval resolves it by name, so no slot applies.  An `@Impl` hint stays a plain
--- `EVar` (eval short-circuits it to `VUnit`, it is not a variable lookup).
+-- eval resolves it by name, so no slot applies.
 --
 -- NOTE for the consumer: this pass does the PLAIN lexical resolution only.  The
 -- The method shadow-bypass is a CONSUMER concern — for the
@@ -36,7 +35,6 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   patBindings,
-  isHint,
   letBindName,
   propParamName,
   Lit(..),
@@ -100,12 +98,10 @@ annotateExpr _ (ENumLit n d lx) = ENumLit n d lx  -- PLAN.md #11: leaf, passthro
 annotateExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 annotateExpr _ (EMethodRef m) = EMethodRef m
 annotateExpr _ (EDictApp d) = EDictApp d
-annotateExpr _ (EMethodAt name ev) = EMethodAt name ev
-annotateExpr _ (EDictAt name r) = EDictAt name r
+annotateExpr _ (EMethodAt name r ev) = EMethodAt name r ev
+annotateExpr _ (EDictAt name r ev) = EDictAt name r ev
 annotateExpr _ (EVarAt n a) = EVarAt n a
-annotateExpr fr (EVar n)
-  | isHint n = EVar n
-  | otherwise = EVarAt n (addrOf fr n)
+annotateExpr fr (EVar n) = EVarAt n (addrOf fr n)
 annotateExpr fr (EApp f x) = EApp (annotateExpr fr f) (annotateExpr fr x)
 annotateExpr fr (ELam pats body) =
   ELam pats (annotateExpr (paramFrames pats ++ fr) body)
@@ -300,7 +296,7 @@ export
 annotateProgram : List Decl -> List Decl
 annotateProgram prog = map annotateDecl prog
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "isHint" false) (mem "letBindName" false) (mem "propParamName" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "letBindName" false) (mem "propParamName" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DTypeSig false "paramFrames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "paramFrames" ((PVar "pats")) (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (EVar "patBindings")) (EVar "pats"))))
@@ -318,10 +314,10 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "annotateExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "annotateExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EIf (EApp (EVar "isHint") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EIf (EVar "otherwise") (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EBinOp "++" (EApp (EVar "paramFrames") (EVar "pats")) (EVar "fr"))) (EVar "body"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELet" (PVar "m") (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "annotateLet") (EVar "fr")) (EVar "m")) (EVar "isRec")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -407,7 +403,7 @@ annotateProgram prog = map annotateDecl prog
 (DTypeSig true "annotateProgram" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "annotateProgram" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "annotateDecl")) (EVar "prog")))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "isHint" false) (mem "letBindName" false) (mem "propParamName" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "letBindName" false) (mem "propParamName" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" false) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DTypeSig false "paramFrames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "paramFrames" ((PVar "pats")) (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (EVar "patBindings")) (EVar "pats"))))
@@ -425,10 +421,10 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "annotateExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "annotateExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EIf (EApp (EVar "isHint") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EIf (EVar "otherwise") (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EBinOp "++" (EApp (EVar "paramFrames") (EVar "pats")) (EVar "fr"))) (EVar "body"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELet" (PVar "m") (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "annotateLet") (EVar "fr")) (EVar "m")) (EVar "isRec")) (EVar "pat")) (EVar "e1")) (EVar "e2")))

@@ -8,7 +8,8 @@
 -- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
--- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
 -- siblings import it and no production module does.
 -- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
 -- one through it; the fixtures that run a source through the mark pass and `infer`
@@ -30,13 +31,17 @@ import frontend.ast.{
   EvId(..),
   Expr(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey,
   Ty(..),
   TyConOrigin(..),
+  mkIdent,
   noBinderId,
 }
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{tcCode, tcMsg}
@@ -444,3 +449,22 @@ oblOver iface args = UObligation {
   uoScope = ScopeId 0,
   oblProj = OpProjected,
 }
+
+-- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
+-- `Local`, one the declarations bind at top level is that top-level binder, and any other name
+-- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
+-- occurrence is marked in a fixture only when it is stamped.
+export
+stamped : List Decl -> List Decl
+stamped = stampedUnder libValue "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith reference top) decls
+
+libValue : String -> Option NameRef
+libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
