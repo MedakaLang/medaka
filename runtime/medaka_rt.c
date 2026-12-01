@@ -630,9 +630,9 @@ static void mdk_flush_run_stdout_on_abort(void);
  * program that defines none (the cold seed bootstrap among them), the same
  * weak-default scheme as the build stamps below.  A file number past the table, or
  * no table, prints the unlocated line. */
-/* The volatile load observes the stronger definition even when the C compiler
-   sees the default null initializer in this translation unit. */
-__attribute__((weak)) const char *const *const volatile mdk_site_files = 0;
+/* A bytecode host may supply a writable definition. A separately compiled
+   runtime must read the linked pointer even when its weak default is null. */
+__attribute__((weak)) const char *const *mdk_site_files = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
@@ -770,8 +770,11 @@ int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *
       }
     }
   }
-  if (file > mdk_binary_site_file_count()) return 0;
-  source.file = mdk_site_files[file - 1];
+  const char *const *table = mdk_site_files;
+  if (!table) return 0;
+  for (size_t i = 0; i < file; ++i)
+    if (!table[i]) return 0;
+  source.file = table[file - 1];
   source.file_size = strlen(source.file);
   *result = source;
   return 1;
