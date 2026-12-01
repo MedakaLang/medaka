@@ -10,7 +10,7 @@ drainStampQueue : ModuleCtx -> List DrainFinding
 enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
 evEntriesOf : List Obligation -> List EvEntry
 evValueOf : EvDest -> EvVal
-evidenceObservationEntriesGo : Obligation -> List Route -> List (Option Mono) -> Int -> Int -> List EvidenceObservationEntry
+evidenceObservationEntries : Obligation -> List Route -> List (Option Mono) -> List EvidenceObservationEntry
 holeDiags : String -> Option Loc -> Inner -> EvidenceRow -> List (String, TcDiag)
 holeKey : (String, TcDiag) -> String
 isInterfaceDecl : Decl -> Bool

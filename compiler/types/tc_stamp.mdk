@@ -86,8 +86,8 @@ obligationRoutes o = match o.oDest
 
 -- The predicate mono behind each slot, aligned by position with
 -- `obligationRoutes`'s answer for the SAME obligation. `GKMethodDict`'s slots
--- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono` (#8251), so
--- it answers `None` per slot rather than reconstructing one.
+-- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono`, so it
+-- answers `None` per slot rather than reconstructing one.
 obligationPredicateMonos : Obligation -> List (Option Mono)
 obligationPredicateMonos o = match o.oPayload
   GPSite _ m _ => [Some m]
@@ -135,38 +135,37 @@ noteEvidenceObservation gctx o = match gctx.trace
     if sink.tsEvidenceObservationEnabled then
       let routes = obligationRoutes o
       let predicates = obligationPredicateMonos o
-      let arity = listLen routes
       sink.tsEvidenceObservationEntries :=
-        evidenceObservationEntriesGo o routes predicates arity 0
+        evidenceObservationEntries o routes predicates
           ++ sink.tsEvidenceObservationEntries.value
   None => ()
 
-evidenceObservationEntriesGo : Obligation ->
+evidenceObservationEntries : Obligation ->
   List Route ->
   List (Option Mono) ->
-  Int ->
-  Int ->
   List EvidenceObservationEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-evidenceObservationEntriesGo _ [] _ _ _ = []
-evidenceObservationEntriesGo o (r :: rs) preds arity slot =
-  let (predHere, predsRest) = match preds
-    p :: ptail => (p, ptail)
-    [] => (None, [])
-  EvidenceObservationEntry {
-      eoeEv = o.oEv,
-      eoeGoalKind = goalKindName o.oKind,
-      eoeSlot = slot,
-      eoeArity = arity,
-      eoePredicate = map ppMono predHere,
-      eoeOutcome = routeOutcomeKind r,
-      eoeGivenBinder = routeGivenBinder r,
-      eoeInstanceKey = routeInstanceKey r,
-      eoePrerequisites = map renderRouteIdentity (routePrerequisiteRoutes r),
-      eoeScope = o.oScope,
-    }
-    :: evidenceObservationEntriesGo o rs predsRest arity (slot + 1)
+evidenceObservationEntries o routes0 predicates0 = go routes0 predicates0 0
+  where
+    arity = listLen routes0
+    go [] _ _ = []
+    go (r :: rs) preds slot =
+      let (predHere, predsRest) = match preds
+        p :: ptail => (p, ptail)
+        [] => (None, [])
+      EvidenceObservationEntry {
+          eoeEv = o.oEv,
+          eoeGoalKind = goalKindName o.oKind,
+          eoeSlot = slot,
+          eoeArity = arity,
+          eoePredicate = map ppMono predHere,
+          eoeOutcome = routeOutcomeKind r,
+          eoeGivenBinder = routeGivenBinder r,
+          eoeInstanceKey = routeInstanceKey r,
+          eoePrerequisites =
+            map renderRouteIdentity (routePrerequisiteRoutes r),
+          eoeScope = o.oScope,
+        }
+        :: go rs predsRest (slot + 1)
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
