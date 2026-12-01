@@ -1,5 +1,5 @@
 # META
-source_lines=3741
+source_lines=3736
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -88,9 +88,7 @@ import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{
-  carryManifestProfile, carryVerbProfile, selectProjectProfile
-}
+import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -134,8 +132,7 @@ import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership,
-  loadErrorMessage
+  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -193,7 +190,7 @@ import tools.test_cmd.{
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.doctest.{Engine(..)}
-import tools.repl.{initSession, replLoop}
+import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
@@ -3586,13 +3583,11 @@ replUsageLine = stringConcat [
   "                 stdin closes (EOF) or you enter :quit.\n"
 ]
 
--- The repl's profile, from the project holding the working directory.  The
--- repl loads no package graph, so it reports an unreadable `[target]` itself.
-carryReplProfile : String -> <IO> Unit
-carryReplProfile stdlibDir =
-  match carryManifestProfile stdlibDir (canonicalOrSelf "." ++ "/repl")
-    Err le => dieMsg (loadErrorMessage le)
-    Ok _ => ()
+-- The working directory's project, judged before the prompt: a fault stops
+-- the start as `check` words it, and the bit says whether the session may
+-- reference internal-only externs (`judgeReplProject`).
+judgeReplCwd : String -> <IO> Bool
+judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
@@ -3603,14 +3598,14 @@ carryReplProfile stdlibDir =
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  carryReplProfile (root ++ "/stdlib")
+  let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     -- S-1/#2234 (F-converge): content-keyed prelude memo, same as every other
     -- verb's route; consumed live by `initSession` below.
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
-    let _ = initSession runtimeDecls preludeDecls
+    let _ = initSession runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
     Ok (replLoop ())
   match r
@@ -3768,7 +3763,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false))))
-(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "trimAscii" false))))
@@ -3779,7 +3774,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "mainShapeWarnings" false))))
@@ -3793,7 +3788,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
-(DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
@@ -4186,10 +4181,10 @@ runMcpServerFromEnv _ =
 (DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit)))
 (DTypeSig false "replUsageLine" (TyCon "String"))
 (DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")))))
-(DTypeSig false "carryReplProfile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "carryReplProfile" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EBinOp "++" (EApp (EVar "canonicalOrSelf") (ELit (LString "."))) (ELit (LString "/repl")))) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "dieMsg") (EApp (EVar "loadErrorMessage") (EVar "le")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))
+(DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "carryReplProfile") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))
@@ -4240,7 +4235,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false))))
-(DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false) (mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
+(DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "toInt" false) (mem "trimAscii" false))))
@@ -4251,7 +4246,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrustedMods" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckFiles" true) (mem "ppDiagOrBare" false) (mem "loadErrorText" false) (mem "desugaredModPairs" false) (mem "CheckDrive" true) (mem "CheckDump" true) (mem "frontEnd" false) (mem "checkFrontDrive" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "FrontOutput" true) (mem "FrontDriveIn" true) (mem "ppDiagCliSrc" false) (mem "parseErrDiag" false) (mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "stdlibExportsReader" false) (mem "relDiagPath" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "Severity" true) (mem "cjAllToJson" false) (mem "pendingStaleNotice" false) (mem "pendingEnvelopeExtras" false) (mem "checkJsonFileParts" false) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "CheckJson" true) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "diagIsError" false) (mem "diagIsWarn" false) (mem "renderTripleWarnings" false) (mem "residualOrGeneric" false) (mem "coherenceWarnCode" false) (mem "mainShapeWarnings" false))))
@@ -4265,7 +4260,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
-(DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "replLoop" false))))
+(DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
 (DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "libraryInventoryJson" false) (mem "rebucketLibraryImpls" false))))
@@ -4658,10 +4653,10 @@ runMcpServerFromEnv _ =
 (DFunDef false "replArgSpec" () (EApp (EApp (EVar "spec") (ELit (LString "repl"))) (EListLit)))
 (DTypeSig false "replUsageLine" (TyCon "String"))
 (DFunDef false "replUsageLine" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka repl — Start the interactive REPL\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka repl     Start an interactive session that reads expressions\n")) (ELit (LString "                 from stdin, evaluates them, and prints results until\n")) (ELit (LString "                 stdin closes (EOF) or you enter :quit.\n")))))
-(DTypeSig false "carryReplProfile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "carryReplProfile" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EBinOp "++" (EApp (EVar "canonicalOrSelf") (ELit (LString "."))) (ELit (LString "/repl")))) (arm (PCon "Err" (PVar "le")) () (EApp (EVar "dieMsg") (EApp (EVar "loadErrorMessage") (EVar "le")))) (arm (PCon "Ok" PWild) () (ELit LUnit))))
+(DTypeSig false "judgeReplCwd" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "judgeReplCwd" ((PVar "stdlibDir")) (EApp (EVar "orExit") (EApp (EVar "judgeReplProject") (EVar "stdlibDir"))))
 (DTypeSig false "runReplCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "carryReplProfile") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runReplCmd" ((PList)) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "trusted") (EApp (EVar "judgeReplCwd") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib"))))) (ELam ((PVar "prelude")) (ELet false (PVar "runtimeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (ELet false (PVar "preludeDecls") (EApp (EVar "desugaredPrelude") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (ELet false PWild (EApp (EApp (EApp (EVar "initSession") (EVar "runtimeDecls")) (EVar "preludeDecls")) (EVar "trusted")) (ELet false PWild (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude")) (EApp (EVar "Ok") (EApp (EVar "replLoop") (ELit LUnit)))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "replUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runReplCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "replArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "replUsageLine")))))

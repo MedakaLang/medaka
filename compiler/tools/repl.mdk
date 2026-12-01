@@ -32,11 +32,16 @@ import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
+import frontend.resolve.{
+  ResolveWalk(..), openWalk, resolveFile, resolvedErrors, ppResError
+}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
+import driver.diagnostics.{loadErrorText}
+import driver.loader.{entryTrusted, packageFaultsOf, targetSearchRoots}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
@@ -68,11 +73,18 @@ runtimeDeclsRef = Ref []
 preludeDeclsRef : Ref (List Decl)
 preludeDeclsRef = Ref []
 
+-- Whether the session module may reference internal-only externs.
+sessionTrustedRef : Ref Bool
+sessionTrustedRef = Ref False
+
+-- The session over [runtimeDecls] and [preludeDecls], whose own module is
+-- trusted with internal-only externs when [trusted] (`judgeReplProject`'s bit).
 export
-initSession : List Decl -> List Decl -> Unit
-initSession runtimeDecls preludeDecls =
+initSession : List Decl -> List Decl -> Bool -> Unit
+initSession runtimeDecls preludeDecls trusted =
   runtimeDeclsRef := runtimeDecls
   preludeDeclsRef := preludeDecls
+  sessionTrustedRef := trusted
   accumulatedRef := []
   userBindingsRef := []
 
@@ -154,13 +166,49 @@ userSchemes ((n, s) :: rest) known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
+sessionModuleId : String
+sessionModuleId = "__repl__"
+
+-- The walk a session line resolves under: the internal-extern guard on, the
+-- session module exempt from it when [trusted].
+sessionWalk : Bool -> List Decl -> List Decl -> ResolveWalk
+sessionWalk trusted runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
+  rwAllowInternal = False,
+  rwTrusted = if trusted then [sessionModuleId] else [],
+}
+
+-- The file the working directory's project is judged through: an entry there
+-- that imports nothing, spelled relative as a typed `check` argument is.
+replEntry : String
+replEntry = "./repl"
+
+-- The project holding the working directory, judged before the prompt as
+-- `check` judges an entry there that imports nothing: [Err text] is `check`'s
+-- text for the first fault of the project's packages.  Otherwise the project's
+-- target profile is selected and the bit is whether the session module may
+-- reference internal-only externs (the project grants `allow-internal`, or the
+-- directory lies under [stdlibDir]).
+export
+judgeReplProject : String -> <IO> Result String Bool
+judgeReplProject stdlibDir =
+  match packageFaultsOf replEntry (targetSearchRoots stdlibDir replEntry)
+    Some le => Err (loadErrorText (Some stdlibDir) "" replEntry le)
+    None =>
+      bestEffort
+        "the package graph judged the manifest above"
+        (carryManifestProfile stdlibDir replEntry)
+      Ok (entryTrusted replEntry stdlibDir)
+
 runPipeline : List Decl ->
   <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
 runPipeline combined =
   let runtimeDecls = !runtimeDeclsRef
   let preludeDecls = !preludeDeclsRef
   let resolved =
-    resolveFile (openWalk runtimeDecls preludeDecls) "__repl__" combined
+    resolveFile
+      (sessionWalk !sessionTrustedRef runtimeDecls preludeDecls)
+      sessionModuleId
+      combined
   let resErrs = resolvedErrors resolved
   match resErrs
     e :: _ => (map ppResError resErrs, [], [])
