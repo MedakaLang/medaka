@@ -13,4 +13,13 @@ The control is `39ebad44b`. Both runtimes execute identical objects and use the 
 
 On Fibonacci 35, the median standalone runner time fell from 1.692 s to 1.481 s over nine runs per arm. Three hardware counter runs per arm gave 17.32 to 15.26 billion user instructions and 4.78 to 4.28 billion user cycles. Both runners returned 9,227,465 after 298,607,029 steps, with 36 frames and 74 words at peak. Wall times are sensitive to load on this shared Linux host.
 
+| Whole command | Control | Candidate | Native executable |
+|---|---:|---:|---:|
+| Fibonacci 25, median elapsed | 104.1 ms | 102.0 ms | 3.2 ms |
+| Fibonacci 25, median user instructions | 436.10M | 412.16M | 11.07M |
+| Fibonacci 35, median elapsed | 1.643 s | 1.547 s | 0.047 s |
+| Fibonacci 35, median user instructions | 18.64B | 16.17B | 0.50B |
+
+Build both CLIs and run the argument-driven Fibonacci source with `medaka run --engine vm` from its source checkout, under `MEDAKA_STRICT=1`, `MEDAKA_VM_LINK=require`, and `GC_INITIAL_HEAP_SIZE=2147483648`. The native arm runs the same prebuilt program. The smaller input used nine alternating wall samples and five counter samples per arm, the larger seven and three. The four-instruction branch reduced whole-command instructions by 5.5% and 13.2% respectively. At Fibonacci 25, the VM command still took about 32 times as long as native. Across 72 source runs both linked and closed VM paths agreed with the six integer comparisons for lesser, equal, and greater operands. [Fibonacci 25 samples](cli-fib25.txt) · [Fibonacci 35 samples](cli-fib35.txt)
+
 The [preceding experiment](../2026-11-30-vm-integer-sequences.Vnztew/REPORT.md) gives the source, compiler invocation, and standalone runner commands. Reuse its four object workloads with this control and candidate. For each object, measure `mdk_vm_run` with Callgrind. For Fibonacci 35, pin to one CPU, alternate arm order, and run `perf stat -e instructions:u,cycles:u` on the standalone `test/vm/profile.c` runner with `GC_INITIAL_HEAP_SIZE=268435456`. [Callgrind results and VM counters](compare-branch-study.tsv) · [Hardware and wall samples](integer-branch-wall.tsv)
