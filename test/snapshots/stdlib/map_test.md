@@ -1,5 +1,5 @@
 # META
-source_lines=250
+source_lines=252
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
@@ -198,15 +198,17 @@ prop "unions of three maps is union nested to the right" (xs : List (Int, Int)) 
 prop "unions of three maps is well formed" (xs : List (Int, Int)) (ys : List (Int, Int)) (zs : List (Int, Int)) =
   M.wellFormed (M.unions [M.fromList xs, M.fromList ys, M.fromList zs])
 
--- The same chunked builder as `tabulate` in `heap_test.mdk`, with its own chunk
--- size. One shared copy would need a new stdlib export: no module both test
--- files import can hold it without one.
+-- The same chunked builder as `tabulate` in `heap_test.mdk` and `list_test.mdk`,
+-- with its own chunk size.
 chunk : Int
 chunk = 250
 
 -- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
--- than one chunk and the chunk loop.
+-- than one chunk and the chunk loop. Identical to `heap_test.mdk`'s copy apart
+-- from the chunk size: one shared copy would need a new stdlib export, because
+-- no module both test files import can hold it.
 tabulate : Int -> (Int -> a) -> List a
+-- lint-disable-next-line rule-duplicate-body
 tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
   where
     chunksFrom lo acc

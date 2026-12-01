@@ -448,7 +448,7 @@ unqualFieldAssign : AliasCtx -> FieldAssign -> FieldAssign
 unqualGuard : AliasCtx -> Guard -> Guard
 unqualGuardArm : AliasCtx -> GuardArm -> GuardArm
 unqualHead : AliasCtx -> String -> String
-unqualIfExported : AliasCtx -> String -> Bool -> String
+unqualIfExported : (String -> Map String TyConOrigin -> Bool) -> AliasCtx -> String -> String
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
 unqualIfaceName : AliasCtx -> String -> String
 unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod

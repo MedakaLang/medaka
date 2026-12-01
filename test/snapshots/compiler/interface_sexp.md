@@ -1,5 +1,5 @@
 # META
-source_lines=1684
+source_lines=1680
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -104,7 +104,7 @@ stages=DESUGAR,MARK
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
-import list.{mapAccumL, reverse, sortOn}
+import list.{isSortedBy, mapAccumL, reverse, sortOn}
 import string as S
 import map as IdMap
 import map.{Map}
@@ -941,15 +941,11 @@ unitOfSExp : Reader Unit
 unitOfSExp _ (SList []) = Ok ()
 unitOfSExp path node = refuse path node "expected ()"
 
-ascending : Ord a => List a -> Bool
-ascending (a :: rest@(b :: _)) = a < b && ascending rest
-ascending _ = True
-
 -- The pairs of [node] as a map, refused unless their keys ascend strictly,
 -- the order the writer uses.
 keyed : Ord k => String -> SExp -> List (k, v) -> Result SexpError (Map k v)
 keyed path node pairs =
-  if ascending (map fst pairs) then
+  if isSortedBy (<) (map fst pairs) then
     Ok (IdMap.fromList pairs)
   else
     refuse path node "keys must ascend strictly"
@@ -1688,7 +1684,7 @@ decodeParsed _ _ top =
   mapErr Malformed (refuse "file" top "expected a header node")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2036,11 +2032,8 @@ decodeParsed _ _ top =
 (DTypeSig false "unitOfSExp" (TyApp (TyCon "Reader") (TyCon "Unit")))
 (DFunDef false "unitOfSExp" (PWild (PCon "SList" (PList))) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "unitOfSExp" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected ()"))))
-(DTypeSig false "ascending" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "ascending" ((PCons (PVar "a") (PAs "rest" (PCons (PVar "b") PWild)))) (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "ascending") (EVar "rest"))))
-(DFunDef false "ascending" (PWild) (EVar "True"))
 (DTypeSig false "keyed" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
-(DFunDef false "keyed" ((PVar "path") (PVar "node") (PVar "pairs")) (EIf (EApp (EVar "ascending") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs"))) (EApp (EVar "Ok") (EApp (EVar "IdMap.fromList") (EVar "pairs"))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "keys must ascend strictly")))))
+(DFunDef false "keyed" ((PVar "path") (PVar "node") (PVar "pairs")) (EIf (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs"))) (EApp (EVar "Ok") (EApp (EVar "IdMap.fromList") (EVar "pairs"))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "keys must ascend strictly")))))
 (DTypeSig false "decMap" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Reader") (TyVar "k")) (TyFun (TyApp (TyCon "Reader") (TyVar "v")) (TyApp (TyCon "Reader") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "decMap" ((PVar "key") (PVar "value") (PVar "path") (PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EApp (EApp (EVar "pairOfSExp") (EVar "key")) (EVar "value"))) (EVar "path")) (EVar "node"))) (ELam ((PVar "pairs")) (EApp (EApp (EApp (EVar "keyed") (EVar "path")) (EVar "node")) (EVar "pairs")))))
 (DTypeSig false "ordMapOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "OrdMap") (TyVar "a")))))
@@ -2255,7 +2248,7 @@ decodeParsed _ _ top =
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccumL" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -2603,11 +2596,8 @@ decodeParsed _ _ top =
 (DTypeSig false "unitOfSExp" (TyApp (TyCon "Reader") (TyCon "Unit")))
 (DFunDef false "unitOfSExp" (PWild (PCon "SList" (PList))) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "unitOfSExp" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected ()"))))
-(DTypeSig false "ascending" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "ascending" ((PCons (PVar "a") (PAs "rest" (PCons (PVar "b") PWild)))) (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EDictApp "ascending") (EVar "rest"))))
-(DFunDef false "ascending" (PWild) (EVar "True"))
 (DTypeSig false "keyed" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))))
-(DFunDef false "keyed" ((PVar "path") (PVar "node") (PVar "pairs")) (EIf (EApp (EDictApp "ascending") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs"))) (EApp (EVar "Ok") (EApp (EVar "IdMap.fromList") (EVar "pairs"))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "keys must ascend strictly")))))
+(DFunDef false "keyed" ((PVar "path") (PVar "node") (PVar "pairs")) (EIf (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs"))) (EApp (EVar "Ok") (EApp (EVar "IdMap.fromList") (EVar "pairs"))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "keys must ascend strictly")))))
 (DTypeSig false "decMap" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Reader") (TyVar "k")) (TyFun (TyApp (TyCon "Reader") (TyVar "v")) (TyApp (TyCon "Reader") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "decMap" ((PVar "key") (PVar "value") (PVar "path") (PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EApp (EApp (EVar "pairOfSExp") (EVar "key")) (EVar "value"))) (EVar "path")) (EVar "node"))) (ELam ((PVar "pairs")) (EApp (EApp (EApp (EDictApp "keyed") (EVar "path")) (EVar "node")) (EVar "pairs")))))
 (DTypeSig false "ordMapOfSExp" (TyFun (TyApp (TyCon "Reader") (TyVar "a")) (TyApp (TyCon "Reader") (TyApp (TyCon "OrdMap") (TyVar "a")))))

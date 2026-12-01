@@ -1,5 +1,5 @@
 # META
-source_lines=6685
+source_lines=6687
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -22,6 +22,7 @@ stages=DESUGAR,MARK
 -- (`ModuleExports`) is `frontend/visibility.mdk`, which this file imports.
 
 import support.diag_codes.{DiagCode(..)}
+import string as S
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patBindings,
@@ -5890,7 +5891,7 @@ aliasCtx aliases scope = AliasCtx {
 -- A constructor-only position: `EVar`/`PCon`.  A qualified VALUE (`A.f`) has a
 -- lowercase base and is in no `ctor:` row, so it passes through untouched.
 unqualCtor : AliasCtx -> String -> String
-unqualCtor ctx n = unqualIfExported ctx n (omHasKey (ctorKey n) ctx.acScope)
+unqualCtor = unqualIfExported (n scope => omHasKey (ctorKey n) scope)
 
 -- A constructor occurrence the strip shortens, `A.C` to `C`, is stamped with the
 -- declaration the scope binds the WRITTEN spelling to: the shortened spelling is
@@ -5907,21 +5908,22 @@ unqualCtorOcc ctx n =
 -- A record/map/set head names a TYPE **or one of its CONSTRUCTORS** — the same
 -- two sets `recPatHead` and `recCreateHead` consult, and for the same reason.
 unqualHead : AliasCtx -> String -> String
-unqualHead ctx n =
-  unqualIfExported
-    ctx
-    n
-    (omHasKey (ctorKey n) ctx.acScope || omHasKey n ctx.acScope)
+unqualHead =
+  unqualIfExported (n scope => omHasKey (ctorKey n) scope || omHasKey n scope)
 
 unqualIfaceName : AliasCtx -> String -> String
-unqualIfaceName ctx n =
-  unqualIfExported ctx n (omHasKey (ifaceKey n) ctx.acScope)
+unqualIfaceName = unqualIfExported (n scope => omHasKey (ifaceKey n) scope)
 
 -- Shorten only a two-segment name whose prefix is one of THIS module's aliases,
 -- and only when the caller's namespace test says the aliased module exports it.
-unqualIfExported : AliasCtx -> String -> Bool -> String
-unqualIfExported ctx n exported = match splitOnChar '.' n
-  [a, base] if exported && contains a ctx.acAliases => base
+unqualIfExported : (String -> OrdMap TyConOrigin -> Bool) ->
+  AliasCtx ->
+  String ->
+  String
+unqualIfExported exported ctx n = match S.indexOf "." n
+  Some at if contains (S.take at n) ctx.acAliases && exported n ctx.acScope =>
+    let base = S.drop (at + 1) n
+    if S.contains "." base then n else base
   _ => n
 
 -- Record update on the `s@`/`r@`/`c@` binding, never re-construction: these
@@ -6690,6 +6692,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
@@ -8066,15 +8069,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "aliasCtx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "AliasCtx"))))
 (DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")) (fa "acReference" (ELam (PWild) (EVar "None"))))))
 (DTypeSig false "unqualCtor" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualCtor" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
+(DFunDef false "unqualCtor" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EVar "scope")))))
 (DTypeSig false "unqualCtorOcc" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
 (DFunDef false "unqualCtorOcc" ((PVar "ctx") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EMatch (EApp (EFieldAccess (EVar "ctx") "acReference") (EVar "n")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "base")) (EVar "r"))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "base"))))))))
 (DTypeSig false "unqualHead" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualHead" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope")))))
+(DFunDef false "unqualHead" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope"))))))
 (DTypeSig false "unqualIfaceName" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualIfaceName" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ifaceKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
-(DTypeSig false "unqualIfExported" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String")))))
-(DFunDef false "unqualIfExported" ((PVar "ctx") (PVar "n") (PVar "exported")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "base")) ((GBool (EBinOp "&&" (EVar "exported") (EApp (EApp (EVar "contains") (EVar "a")) (EFieldAccess (EVar "ctx") "acAliases"))))) (EVar "base")) (arm PWild () (EVar "n"))))
+(DFunDef false "unqualIfaceName" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ifaceKey") (EVar "n"))) (EVar "scope")))))
+(DTypeSig false "unqualIfExported" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "Bool"))) (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "unqualIfExported" ((PVar "exported") (PVar "ctx") (PVar "n")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "."))) (EVar "n")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "contains") (EApp (EApp (EVar "S.take") (EVar "at")) (EVar "n"))) (EFieldAccess (EVar "ctx") "acAliases")) (EApp (EApp (EVar "exported") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope"))))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "at") (ELit (LInt 1)))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "."))) (EVar "base")) (EVar "n") (EVar "base"))))) (arm PWild () (EVar "n"))))
 (DTypeSig false "unqualSuper" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Super") (TyCon "Super"))))
 (DFunDef false "unqualSuper" ((PVar "ctx") (PAs "s" (PRec "Super" ((rf "superHead" (PVar "n"))) false))) (EVariantUpdate "Super" (EVar "s") ((fa "superHead" (EApp (EApp (EVar "unqualIfaceName") (EVar "ctx")) (EVar "n"))))))
 (DTypeSig false "unqualRequire" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Require") (TyCon "Require"))))
@@ -8263,6 +8266,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
+(DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "isHint" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
@@ -9639,15 +9643,15 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "aliasCtx" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "AliasCtx"))))
 (DFunDef false "aliasCtx" ((PVar "aliases") (PVar "scope")) (ERecordCreate "AliasCtx" ((fa "acAliases" (EVar "aliases")) (fa "acScope" (EVar "scope")) (fa "acReference" (ELam (PWild) (EVar "None"))))))
 (DTypeSig false "unqualCtor" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualCtor" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
+(DFunDef false "unqualCtor" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EVar "scope")))))
 (DTypeSig false "unqualCtorOcc" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "Expr"))))
 (DFunDef false "unqualCtorOcc" ((PVar "ctx") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EApp (EVar "EVar") (EVar "n")) (EMatch (EApp (EFieldAccess (EVar "ctx") "acReference") (EVar "n")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "base")) (EVar "r"))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "base"))))))))
 (DTypeSig false "unqualHead" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualHead" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope")))))
+(DFunDef false "unqualHead" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "ctorKey") (EVar "n"))) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "scope"))))))
 (DTypeSig false "unqualIfaceName" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "unqualIfaceName" ((PVar "ctx") (PVar "n")) (EApp (EApp (EApp (EVar "unqualIfExported") (EVar "ctx")) (EVar "n")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ifaceKey") (EVar "n"))) (EFieldAccess (EVar "ctx") "acScope"))))
-(DTypeSig false "unqualIfExported" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String")))))
-(DFunDef false "unqualIfExported" ((PVar "ctx") (PVar "n") (PVar "exported")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "a") (PVar "base")) ((GBool (EBinOp "&&" (EVar "exported") (EApp (EApp (EVar "contains") (EVar "a")) (EFieldAccess (EVar "ctx") "acAliases"))))) (EVar "base")) (arm PWild () (EVar "n"))))
+(DFunDef false "unqualIfaceName" () (EApp (EVar "unqualIfExported") (ELam ((PVar "n") (PVar "scope")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "ifaceKey") (EVar "n"))) (EVar "scope")))))
+(DTypeSig false "unqualIfExported" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin")) (TyCon "Bool"))) (TyFun (TyCon "AliasCtx") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "unqualIfExported" ((PVar "exported") (PVar "ctx") (PVar "n")) (EMatch (EApp (EApp (EVar "S.indexOf") (ELit (LString "."))) (EVar "n")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "contains") (EApp (EApp (EVar "S.take") (EVar "at")) (EVar "n"))) (EFieldAccess (EVar "ctx") "acAliases")) (EApp (EApp (EVar "exported") (EVar "n")) (EFieldAccess (EVar "ctx") "acScope"))))) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "at") (ELit (LInt 1)))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "S.contains") (ELit (LString "."))) (EVar "base")) (EVar "n") (EVar "base"))))) (arm PWild () (EVar "n"))))
 (DTypeSig false "unqualSuper" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Super") (TyCon "Super"))))
 (DFunDef false "unqualSuper" ((PVar "ctx") (PAs "s" (PRec "Super" ((rf "superHead" (PVar "n"))) false))) (EVariantUpdate "Super" (EVar "s") ((fa "superHead" (EApp (EApp (EVar "unqualIfaceName") (EVar "ctx")) (EVar "n"))))))
 (DTypeSig false "unqualRequire" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Require") (TyCon "Require"))))

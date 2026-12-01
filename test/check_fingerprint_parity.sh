@@ -4,7 +4,7 @@
 # still agrees with itself (issue #267).
 #
 # WHY THIS GATE EXISTS. test/build_native_medaka.sh's src_fingerprint_compiler()
-# hashes `find compiler -name '*.mdk' -not -name '*_test.mdk' -print | LC_ALL=C sort`
+# hashes `find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print | LC_ALL=C sort`
 # (names AND contents, via a `while read f; do printf ...; cat "$f"; done` shell
 # loop) and stamps the
 # result into ./medaka through its generated provenance object.
@@ -345,3 +345,32 @@ for route in direct cache reseed; do
   fi
 done
 echo 'checked: interrupted promotion, cache restore and reseed invalidate old provenance — PASS.'
+
+# ── ARM 3: a MEDAKA_ROOT whose compiler/ is a symlink reads fresh (#5474) ──
+#
+# `find` without -H does not descend into a symlinked starting point, so a root whose
+# compiler/ is a symlink hashed zero files and the binary reported itself stale under
+# MEDAKA_STRICT=1. The scratch root below has compiler/ symlinked, stdlib/ copied and
+# every other top-level entry symlinked. A non-comparison is a FAIL.
+echo
+echo "arm 3: MEDAKA_ROOT with a symlinked compiler/ reads fresh under MEDAKA_STRICT=1 ..."
+SLR="$(mktemp -d -p /var/tmp)"
+trap 'rm -rf "$WORK" "$SLR"' EXIT
+mkdir "$SLR/root"
+for e in "$ROOT"/*; do
+  b=$(basename "$e")
+  case "$b" in
+    compiler) ln -s "$ROOT/compiler" "$SLR/root/$b" ;;
+    stdlib) cp -R "$ROOT/stdlib" "$SLR/root/$b" ;;
+    *) ln -s "$e" "$SLR/root/$b" ;;
+  esac
+done
+printf 'main = println "1"\n' > "$SLR/one.mdk"
+ARM3_OUT="$(MEDAKA_STRICT=1 MEDAKA_ROOT="$SLR/root" "$BIN" run "$SLR/one.mdk" 2>"$SLR/err")"
+ARM3_RC=$?
+if [ "$ARM3_RC" -ne 0 ] || [ "$ARM3_OUT" != "1" ]; then
+  echo "FAIL: MEDAKA_ROOT with a symlinked compiler/ did not run fresh (rc=$ARM3_RC, stdout='$ARM3_OUT'):"
+  sed 's/^/      | /' "$SLR/err"
+  exit 1
+fi
+echo "checked: symlinked compiler/ root runs fresh under MEDAKA_STRICT=1 — PASS."

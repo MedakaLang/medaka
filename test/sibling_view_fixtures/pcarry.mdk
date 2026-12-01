@@ -1,0 +1,22 @@
+-- A subject that imports interfaces plainly, core's and `weigh`'s, and re-exports
+-- neither.  Its own private `length` is spelled like `Foldable`'s method.
+import core.{Semigroup, Monoid, Foldable}
+import weigh.{Weighed}
+
+export data Bag = Bag Int
+
+export
+unbag : Bag -> Int
+unbag (Bag n) = n
+
+export impl Semigroup Bag where
+  append (Bag a) (Bag b) = Bag (a + b)
+
+export impl Monoid Bag where
+  empty = Bag 7
+
+export impl Weighed Bag where
+  weight (Bag n) = n * 10
+
+length : Int
+length = 3

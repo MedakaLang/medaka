@@ -198,6 +198,14 @@ Family: a sprint that changes how the loader walks modules, resolves roots or sp
 - **Enumerate every in-tree caller that passes explicit roots before a packet defines "the stdlib root" positionally**: two callers were found only at the refusal moment.
 - **A reader that decodes a value (TOML escapes) guards at the decode, or never prints the decoded text.** The packet greps every consumer of the decoded field (`dlPath`: the `formFaultText` arms, `renamedValue`, `sourceOf`; the profile name in `selectProfile`) instead of fixing the review's one site at a time. Five sightings in `packages-one-manifest-reader`: a NUL passing the existence check, an escaped newline forging a diagnostic line, `renamedValue`, a quoted dependency key, `[target] profile`.
 
+## Editor-server (LSP/MCP) sessions sprints
+
+Family: a sprint that changes what `medaka lsp` or `medaka mcp` remembers between messages (a ledger, an owner table, a cache) or which files it judges and publishes (`compiler/tools/lsp.mdk`, `lsp_publish.mdk`, `mcp.mdk`). First sighting: `packages-every-server` (MedakaLang/medaka#5502, MR !96, 2026-11-30).
+
+- **A slice that changes what the server remembers states its acceptance as a session table.** Rows = one or two open documents of one project x open, change, close, leave a file, restate, fix the manifest on disk; each row is run on the base binary (red) and on the head. S-lsp-publish's single-transition rows passed while review F1, F2, F3 and F5 and the re-read's L1 and L2 sat in the cells no row covered.
+- **A fix to that ledger re-runs the whole table.** FIX-3 attempt 1's retract-on-leave rule fixed L1 and regressed O7 and M2 (the sprint's FIX-3 attempt-1 refusal report); a rule probed on the one cell that motivated it is a prescribed mechanism.
+- **The cost row is taken at many open documents (n = 80 and 160), not the one-document median**, and a resync that touches `lsp.mdk` or `mcp.mdk` runs `stage_counts` and `diff_compiler_lsp` by name: main's editor-session cache collided with the sprint's `Docs` and ledger at resync 5, and the discriminating row was red on `stage_counts` under a mutation that unthreaded the cache.
+
 ## Stdlib surface additions and changes (a new module, new names, a changed extern result or error text)
 
 Family: a sprint that adds a module to `stdlib/`, moves one in, or adds public names. First sighting: `stdlib-owed-additions` (MedakaLang/medaka#3149, MR !26, 2026-11-26).
