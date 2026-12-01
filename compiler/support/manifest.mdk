@@ -276,17 +276,48 @@ export
 controlIn : String -> Option Int
 controlIn value = map charCode (find isControlChar (charsOf value))
 
+{- | [text] with each control character (`controlIn`) spelled as TOML spells it
+   in a string, and every other character as it is, `"` and `\` included, so a
+   line of a manifest prints without a raw control byte.
+
+   > controlsEscaped "a\u{1b}b = \"c\""
+   "a\\u001bb = \"c\""
+
+   > controlsEscaped "k = \"v\""
+   "k = \"v\""
+
+   > controlsEscaped "\t"
+   "\\t" -}
+export
+controlsEscaped : String -> String
+controlsEscaped text = stringConcat (map spelled (charsOf text))
+  where
+    spelled c =
+      if isControlChar c then
+        TString (fromChars [c]) |> display |> unquoted
+      else
+        fromChars [c]
+    -- `display` of a string is its escaped text between two quotes.
+    unquoted quoted =
+      let inner = L.drop 1 (charsOf quoted)
+      fromChars (L.take (length inner - 1) inner)
+
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
 export
 readManifestAt : String -> <IO> Option (List ManifestLine)
-readManifestAt dir =
+readManifestAt dir = resultOr None (tryReadManifestAt dir)
+
+{- | The lines of `<dir>/medaka.toml`, `Ok None` when there is no manifest,
+   and `Err` with the host's reason when one exists and cannot be read. -}
+export
+tryReadManifestAt : String -> <IO> Result String (Option (List ManifestLine))
+tryReadManifestAt dir =
   let path = "\{dir}/medaka.toml"
-  if fileExists path then match readFile path
-    Err _ => None
-    Ok src => Some (readManifestText src)
+  if fileExists path then
+    map (src => Some (readManifestText src)) (readFile path)
   else
-    None
+    Ok None
 
 -- ── the target profile ──────────────────────────────────────────────────────
 
@@ -423,6 +454,20 @@ inTargetKey _ = False
 -- Whether [section] is `[target]` or one of its sub-tables.
 inTarget : String -> Bool
 inTarget section = section == "target" || startsWith "target." section
+
+-- Whether [section] is `[dependencies]`, whose keys are dependency names.
+export
+isDependenciesSection : String -> Bool
+isDependenciesSection section = section == "dependencies"
+
+-- Whether the keys of [section] are names, not settings: `[dependencies]` and
+-- `[foreign-libraries]`.  A key the compiler reads from every other section
+-- (`site-root`, `allow-internal`) is not read here, where a package or a
+-- library may be called by it.
+export
+holdsNames : String -> Bool
+holdsNames section =
+  isDependenciesSection section || section == "foreign-libraries"
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).

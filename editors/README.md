@@ -9,3 +9,7 @@ The language server finds the stdlib beside its own binary, as every `medaka` ve
 and `MEDAKA_ROOT` overrides that for the server and the verbs alike. The VS Code client
 sets `MEDAKA_ROOT` only from its `medaka.root` setting, so a project folder is never taken
 for a stdlib: a `MEDAKA_ROOT` without a `stdlib/` in it makes the server exit at start.
+
+The server refuses an internal-only extern as `medaka check` does, from `allow-internal = true`
+in the project's `medaka.toml`: the stdlib's modules are trusted, the project's own modules when
+it grants, a dependency's never (`docs/spec/MANIFEST.md`, "Codes").

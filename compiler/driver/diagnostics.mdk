@@ -1551,11 +1551,13 @@ public export data ProjectLoad = ProjectLoad {
   plCoreSrc : String,
 }
 
--- A `ProjectLoad` plus the internal-extern trust the resolve pass applies.
+-- A `ProjectLoad` plus the internal-extern trust the resolve pass applies:
+-- `None` trusts every module, `Some stdlibDir` trusts the modules
+-- `projectTrustedMods` derives from the loaded graph, judged against
+-- `stdlibDir`.
 public export data ProjectQuery = ProjectQuery {
   pqLoad : ProjectLoad,
-  pqAllowInternal : Bool,
-  pqTrusted : List String,
+  pqTrustRoot : Option String,
 }
 
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
@@ -1582,21 +1584,36 @@ freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
 -- The query that trusts every module: `allowInternal` set, no trusted-module list.
 export
 openQuery : ProjectLoad -> ProjectQuery
-openQuery load = ProjectQuery {
-  pqLoad = load,
-  pqAllowInternal = True,
-  pqTrusted = [],
-}
+openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
 
--- `pqAllowInternal`/`pqTrusted` gate the internal-extern guard on the RESOLVE
--- pass exactly as `resolveModulesErrorsPairsG` (the human `check`/`run`/`build`
--- multi-module gate) already does: a module is trusted (no internalExterns
--- restriction) when `allowInternal` is set OR its modId is in the trusted set
--- (the stdlib-owned modules, per the loader's owning-root) — see `resolvePass`
--- below.  #1362: previously `analyzeProject` always called the unguarded
--- `resolveModule` (implicit `internalGuard = []`), so `check --json`/MCP
--- silently accepted an internal-extern violation a multi-module project's
--- human `check` correctly rejected via the guarded path.
+-- The query that trusts what `check` trusts without `--allow-internal`: the
+-- modules `projectTrustedMods` derives from the loaded graph, judged against
+-- [stdlibDir].
+export
+checkQuery : ProjectLoad -> String -> ProjectQuery
+checkQuery load stdlibDir =
+  ProjectQuery { pqLoad = load, pqTrustRoot = Some stdlibDir }
+
+-- The `allowInternal` flag and trusted-module list the query's trust root
+-- stands for over the graph [mods] a load read.  They gate the internal-extern
+-- guard on the RESOLVE pass as `resolveModulesErrorsPairsG` (the human
+-- `check`/`run`/`build` multi-module gate) does: a module is trusted (no
+-- internalExterns restriction) when `allowInternal` is set OR its modId is in
+-- the trusted set.
+queryTrust : Option String ->
+  ProjectLoad ->
+  List (String, String, List Decl) ->
+  <IO> (Bool, List String)
+queryTrust None _ _ = (True, [])
+queryTrust (Some stdlibDir) load mods = (
+  False,
+  projectTrustedMods
+    load.plEntry
+    load.plRoots
+    stdlibDir
+    (map dropPathTriple mods),
+)
+
 export
 analyzeProject : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
@@ -1731,6 +1748,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err le) =
 projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
+  let (allowInternal, trusted) = queryTrust query.pqTrustRoot load mods
   let chainKey = chainKeyOf load.plEntry roots
   let (inputs, steps) = match load.plFacts
     None => (driveInputsFor !selectedProfile False [], RecordSteps)
@@ -1741,8 +1759,8 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
     fiInputs = { inputs |
       diSibling = siblingPairsOf roots mods,
     },
-    fiAllowInternal = query.pqAllowInternal,
-    fiTrusted = query.pqTrusted,
+    fiAllowInternal = allowInternal,
+    fiTrusted = trusted,
     fiRuntimeSrc = load.plRuntimeSrc,
     fiCoreSrc = load.plCoreSrc,
     fiPolicy = DriveUnblocked chainKey steps,

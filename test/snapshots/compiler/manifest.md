@@ -1,5 +1,5 @@
 # META
-source_lines=474
+source_lines=519
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -280,17 +280,48 @@ export
 controlIn : String -> Option Int
 controlIn value = map charCode (find isControlChar (charsOf value))
 
+{- | [text] with each control character (`controlIn`) spelled as TOML spells it
+   in a string, and every other character as it is, `"` and `\` included, so a
+   line of a manifest prints without a raw control byte.
+
+   > controlsEscaped "a\u{1b}b = \"c\""
+   "a\\u001bb = \"c\""
+
+   > controlsEscaped "k = \"v\""
+   "k = \"v\""
+
+   > controlsEscaped "\t"
+   "\\t" -}
+export
+controlsEscaped : String -> String
+controlsEscaped text = stringConcat (map spelled (charsOf text))
+  where
+    spelled c =
+      if isControlChar c then
+        TString (fromChars [c]) |> display |> unquoted
+      else
+        fromChars [c]
+    -- `display` of a string is its escaped text between two quotes.
+    unquoted quoted =
+      let inner = L.drop 1 (charsOf quoted)
+      fromChars (L.take (length inner - 1) inner)
+
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
 export
 readManifestAt : String -> <IO> Option (List ManifestLine)
-readManifestAt dir =
+readManifestAt dir = resultOr None (tryReadManifestAt dir)
+
+{- | The lines of `<dir>/medaka.toml`, `Ok None` when there is no manifest,
+   and `Err` with the host's reason when one exists and cannot be read. -}
+export
+tryReadManifestAt : String -> <IO> Result String (Option (List ManifestLine))
+tryReadManifestAt dir =
   let path = "\{dir}/medaka.toml"
-  if fileExists path then match readFile path
-    Err _ => None
-    Ok src => Some (readManifestText src)
+  if fileExists path then
+    map (src => Some (readManifestText src)) (readFile path)
   else
-    None
+    Ok None
 
 -- ── the target profile ──────────────────────────────────────────────────────
 
@@ -428,6 +459,20 @@ inTargetKey _ = False
 inTarget : String -> Bool
 inTarget section = section == "target" || startsWith "target." section
 
+-- Whether [section] is `[dependencies]`, whose keys are dependency names.
+export
+isDependenciesSection : String -> Bool
+isDependenciesSection section = section == "dependencies"
+
+-- Whether the keys of [section] are names, not settings: `[dependencies]` and
+-- `[foreign-libraries]`.  A key the compiler reads from every other section
+-- (`site-root`, `allow-internal`) is not read here, where a package or a
+-- library may be called by it.
+export
+holdsNames : String -> Bool
+holdsNames section =
+  isDependenciesSection section || section == "foreign-libraries"
+
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
 export
@@ -527,8 +572,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EVar "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EVar "map") (EVar "charCode")) (EApp (EApp (EVar "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EVar "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "charsOf") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
-(DFunDef false "readManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EVar "None")))))
+(DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
+(DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))
+(DFunDef false "tryReadManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EApp (EVar "readFile") (EVar "path"))) (EApp (EVar "Ok") (EVar "None"))))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
 (DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -554,6 +603,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
 (DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DTypeSig true "isDependenciesSection" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
@@ -614,8 +667,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EMethodRef "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EApp (EApp (EDictApp "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EMethodRef "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "charsOf") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
-(DFunDef false "readManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EVar "None")))))
+(DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
+(DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))
+(DFunDef false "tryReadManifestAt" ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EApp (EVar "readFile") (EVar "path"))) (EApp (EVar "Ok") (EVar "None"))))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "notAString" ((PVar "key") (PVar "remedy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "` is not a string; write "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))
 (DTypeSig true "controlCharText" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -641,6 +698,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
 (DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DTypeSig true "isDependenciesSection" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))

@@ -1,0 +1,4 @@
+import p.lib.t.{dbl}
+
+main : <IO, FFI "c"> Unit
+main = println (dbl 21)

@@ -255,7 +255,7 @@ runInvocation invocation sourcesMatch argv =
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
-      carryVerbProfile dieMsg False (runTargetFlag argv) stdlibDir target
+      carryVerbProfile dieMsg (runTargetFlag argv) stdlibDir target
       let entryRoots = targetSearchRoots stdlibDir target
       let roots = match invocation
         UserRun => entryRoots
