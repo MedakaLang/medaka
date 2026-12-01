@@ -5,8 +5,8 @@
    with the project's own manifest (the project of the program being built
    supplies the `[foreign-libraries]` search directories). A probe is a
    program, not a test body, because it runs under valgrind (and, for one
-   case, strace), which a test body cannot be wrapped in. A missing tool is a failed row naming
-   the tool, never a skipped one. -}
+   case, strace), which a test body cannot be wrapped in. A missing tool is a
+   failed row naming the tool, never a skipped one. -}
 
 import list.{head, sort}
 import string.{join, lines, split, trim}
