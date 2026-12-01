@@ -80,7 +80,16 @@ prepareInput : ReplSession ->
   String ->
   List Decl ->
   Result (List ResError) ReplInput
-prepareInput = prepare False
+prepareInput state source parsed =
+  let (values, _) = declaredValueSets parsed
+  -- The compiler checks a host entry for every input. Loading declarations
+  -- runs only their initializers, even when the user supplies a program body.
+  let decls =
+    if omHasKey "main" values then
+      parsed
+    else
+      DFunDef False "main" [] (ELit LUnit) noDeclLoc noBinderId :: parsed
+  prepare False state source decls
 
 -- The program body can only run as main. The private function gives its
 -- result an ordinary importable name once the VM has evaluated the input.
