@@ -93,6 +93,9 @@ enginesOf argv = do
 test "--engines takes wasm alone and beside the other engines" = expectAll [
   expectEqual (enginesOf ["--engines", "wasm", "f.mdk"]) (Ok ["wasm"]),
   expectEqual
+    (enginesOf ["--engines", "vm,native,vm", "f.mdk"])
+    (Ok ["vm", "native"]),
+  expectEqual
     (enginesOf ["--engines", "native,wasm", "f.mdk"])
     (Ok ["native", "wasm"]),
   expectEqual
@@ -100,15 +103,14 @@ test "--engines takes wasm alone and beside the other engines" = expectAll [
     (Ok ["eval", "native", "wasm"]),
 ]
 
-test "an unknown or empty engine list names the three known engines" = expectAll
-  [
-    expectEqual
-      (enginesOf ["--engines", "wasmgc", "f.mdk"])
-      (Err "unknown engine `wasmgc` (known: eval, native, wasm)"),
-    expectEqual
-      (enginesOf ["--engines", ",", "f.mdk"])
-      (Err "--engines requires at least one of: eval, native, wasm"),
-  ]
+test "an unknown or empty engine list names the available engines" = expectAll [
+  expectEqual
+    (enginesOf ["--engines", "wasmgc", "f.mdk"])
+    (Err "unknown engine `wasmgc` (known: eval, native, wasm, vm)"),
+  expectEqual
+    (enginesOf ["--engines", ",", "f.mdk"])
+    (Err "--engines requires at least one of: eval, native, wasm, vm"),
+]
 
 test "a repeated engine is dropped, the first occurrence keeping its place" = expectAll
   [
@@ -1504,7 +1506,7 @@ siblingFixtureRun engine file = runVerb (medakaBin ()) [
 -- interpreter through `diSibling` and the facts, the native engine through the
 -- real target the scratch build hands its emitter child.  The `test "…"` decls,
 -- the prop and the doctest are different runners over different scratch builds.
-test "a test sibling's private names resolve under medaka test on both engines" =
+test "a test sibling's private names resolve in doctests, tests and properties" =
   expectAll
     (flatMap
       (engine => [
@@ -1530,7 +1532,33 @@ test "a test sibling's private names resolve under medaka test on both engines" 
               ])
           Err e => fail e,
       ])
-      ["eval", "native"])
+      ["eval", "native", "vm"])
+
+test "the vm test engine builds bytecode with the selected link policy" = withScratchDir
+  (dir =>
+    let report = dir ++ "/report"
+    let probe = do
+      run <- runVerb "env" [
+        "MEDAKA_VM_LINK=closed",
+        "MEDAKA_VM_LINK_REPORT=\{report}",
+        "MEDAKA_EMITTER=\{dir}/absent",
+        medakaBin (),
+        "test",
+        "--engines",
+        "vm",
+        "--filter",
+        "bump goes through step",
+        underRoot "test/sibling_view_fixtures/runners_test.mdk",
+      ]
+      line <- readFile report
+      Ok (run, line)
+    match probe
+      Err reason => fail reason
+      Ok ((code, out, err), line) => expectAll [
+        labelFail err (expectEqual 0 code),
+        expectTrue (contains "1/1 passed" out),
+        expectTrue (startsWith "path=closed " line),
+      ])
 
 injectionProbe : String ->
   List String ->

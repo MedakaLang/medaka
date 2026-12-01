@@ -1,0 +1,166 @@
+import tools.repl_session.{
+  openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
+  inputDecls
+}
+import backend.bc_emit.{emitProgramObjectLinked}
+import backend.bc_native_exports.{linkedNativeSelections}
+import backend.bc_object.{BytecodeObject, FunctionCode}
+import backend.emit_plan.{buildEmitPlan}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain(..)}
+import types.capability_manifest.{
+  ManifestRequirement(..), ManifestSelector(..), InvocationProtocol(..),
+  EntryKey(..)
+}
+import frontend.ast.{Decl(..)}
+import frontend.desugar.{desugarIn}
+import frontend.parser.{parseLocated}
+import frontend.resolve.{
+  ResolveWalk, keyedWalk, resolveGraph, resolvedErrors, ppResError
+}
+import types.tc_types.{DriveInputs(..), DriveOutputs(..), ElabResult(..)}
+import types.serve_policy.{StepKeys(..)}
+import types.typecheck.{defaultDriveInputs, elaborateModulesChainReport, tcMsg}
+import types.private_mangle.{mangleUnitsEv}
+import types.program_facts.{factsOfElab, withSymbolOrigins}
+import types.publish.{PubScheme, TcReport, ppPubScheme}
+import ir.core_ir.{LinkedRows}
+import ir.core_ir_lower.{lowerProgramEmitLinked}
+import ir.core_pass.{defaultPassConfig}
+import support.ordmap.{omEmpty}
+import list.{lookup}
+import string.{join}
+import test.{expectEqual}
+
+entryIndex : Int -> List FunctionCode -> Result String Int
+entryIndex _ [] = Err "missing entry"
+entryIndex i (f :: fs) =
+  if f.name == "main" then Ok i else entryIndex (i + 1) fs
+
+-- Only prior declarations supply mangling scope. The linked lowering receives
+-- exclusively the current module and the typed rows of its session imports.
+phrase : ResolveWalk ->
+  String ->
+  List (String, String, List Decl) ->
+  LinkedRows ->
+  Result String (BytecodeObject, Int, List (String, PubScheme))
+phrase walk owner sources rows = do
+  let syntax = map ((mid, src, ds) => (mid, ds)) sources
+  let end = ("phrase_end", [])
+  let key = EntryKey owner "main"
+  let inputs = { defaultDriveInputs |
+    diManifestRequests = [ExactEntry key HostInvocation],
+  }
+  let resolved = resolveGraph walk (syntax ++ [end])
+  _ <- match resolvedErrors resolved
+    [] => Ok ()
+    es => Err (join "\n" (map ppResError es))
+  let (elab, report, outputs) =
+    elaborateModulesChainReport
+      inputs
+      False
+      "runtime phrases"
+      (RecordingWithFiles
+        (map ((_, src, _) => Some src) sources ++ [None])
+        omEmpty)
+      resolved
+  let errors =
+    flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
+  _ <- match report.trChecked
+    Some _ => Ok ()
+    None =>
+      Err (join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
+  let marked = (elab : ElabResult).erModules
+  let nonempty = map fst (filter ((_, ds) => not (isEmpty ds)) marked)
+  _ <- if nonempty == [owner] then
+    Ok ()
+  else
+    Err ("unexpected emitted modules " ++ debug nonempty)
+  let units =
+    map
+      ((mid, ds) =>
+        if mid == owner then
+          (mid, optionOr [] (lookup mid marked))
+        else
+          (mid, ds))
+      syntax
+  let (coreD, renamed, origins) = mangleUnitsEv elab.erCore units
+  let facts = withSymbolOrigins origins (factsOfElab elab)
+  let cp =
+    lowerProgramEmitLinked
+      rows
+      defaultPassConfig
+      facts
+      (coreD ++ optionOr [] (lookup owner renamed))
+  let selected = linkedNativeSelections rows cp
+  obj <- mapErr
+    display
+    (emitProgramObjectLinked
+      selected
+      (CheckedEntry key HostInvocation)
+      owner
+      cp
+      (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+  let pub = match lookup owner report.trDiagnostics
+    Some (schemes, _, _) => filter ((name, _) => name /= "main") schemes
+    None => []
+  Ok (obj, (outputs : DriveOutputs).doServedModules, pub)
+
+runInputs : Unit -> <IO> Result String (String, List Int, Option String)
+runInputs _ = do
+  let walk = keyedWalk [] [] (85671, 85672)
+  let unit scope owner src =
+    (owner, src, inputDecls scope (desugarIn owner (parseLocated src)))
+  s0 <- openSession []
+  let p = unit s0 "first" "x = 41\nmain = ()\n"
+  (o1, n1, names1) <- phrase walk "first" [p] (sessionRows s0)
+  s1 <- acceptDeclarations s0 o1 names1
+  let q = unit s1 "saved" "old = let bias = x in (n => bias+n)\nmain = ()\n"
+  (o2, n2, names2) <- phrase walk "saved" [p, q] (sessionRows s1)
+  s2 <- acceptDeclarations s1 o2 names2
+  let r = unit s2 "shadow" "x = 100\nmain = ()\n"
+  (o3, n3, names3) <- phrase walk "shadow" [p, q, r] (sessionRows s2)
+  s3 <- acceptDeclarations s2 o3 names3
+  let bad = unit s3 "failed" "main = old \"wrong\"\n"
+  _ <- match phrase walk "failed" [p, q, r, bad] (sessionRows s3)
+    Err _ => Ok ()
+    Ok _ => Err "ill-typed input was accepted"
+  let t = unit s3 "answer" "main = old 1 + x\n"
+  _ <- if map ppPubScheme (bindingScheme "x" s3) == Some "Int" then
+    Ok ()
+  else
+    Err "lost published x scheme"
+  (o4, n4, _) <- phrase walk "answer" [p, q, r, t] (sessionRows s3)
+  program <- loadInput s3 o4
+  index <- entryIndex 0 o4.functions
+  value <- vmRunValue program index
+  rendered <- vmValueScalar value 0
+  Ok (rendered, [n1, n2, n3, n4], map ppPubScheme (bindingScheme "old" s3))
+
+test "later inputs shadow values while earlier closures retain their defining environment" =
+  expectEqual (Ok ("142", [0, 1, 2, 3], Some "Int -> Int")) (runInputs ())
+
+checkPublication : String -> <IO> Result String String
+checkPublication src = do
+  let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
+  let walk = keyedWalk rt [] (85673, 85674)
+  s0 <- openSession []
+  let ds = inputDecls s0 (desugarIn "cell" (parseLocated src))
+  (obj, _, names) <- phrase walk "cell" [("cell", src, ds)] (sessionRows s0)
+  next <- acceptDeclarations s0 obj names
+  match bindingScheme "saved" next
+    None => Err "missing saved binding"
+    Some scheme => Ok (ppPubScheme scheme)
+
+test "a saved mutable cell needs a type that survives the input boundary" =
+  expectEqual
+    (Err "add a type annotation for 'saved' before saving it")
+    (checkPublication "saved = Ref []\nmain = ()\n")
+
+test "a saved cell with a concrete element type retains its scheme" =
+  expectEqual
+    (Ok "Ref (List Int)")
+    (checkPublication "saved : Ref (List Int)\nsaved = Ref []\nmain = ()\n")
+
+test "saving a polymorphic identity function preserves its quantified type" =
+  expectEqual (Ok "a -> a") (checkPublication "saved x = x\nmain = ()\n")

@@ -67,7 +67,9 @@ a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
 Language entry points use an unlimited instruction budget, retaining their word
-and frame guards. Embedded callers can pass a nonzero instruction limit through
+and frame guards. Exhausting either guard reports `E-STACK-OVERFLOW` to a language
+program. An embedding receives a fault with `stack_limit` set and can recover.
+Embedded callers can pass a nonzero instruction limit through
 `mdk_vm_run` or `mdk_vm_apply` when they need a bounded execution.
 
 `test/diff_compiler_eval_scaling.sh` profiles tail recursion, non-tail depth and
@@ -386,6 +388,17 @@ thread, then restore the caller's rows. Native host file ids continue to name
 the binary's own files. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
+
+The compiler can open a `VmSession` with `vmOpenSession arguments`.
+`vmLoadInput` links and initializes one object with the frozen values its
+driver supplies as `(module, name, VmValue)` entries. The load checks the
+source session and module of each entry. `vmRunValue` executes a checked
+entry once and retains its result and source program in a scanned handle.
+`vmReadBinding` takes a reference index in that program. It can read an
+initialized strict global or return an unapplied top-level function as a
+closure. Both keep the defining program alive for later inputs.
+`vmValueScalar` renders that saved result with the driver’s checked scalar
+kind. Rendering and linking a saved value do not repeat its effects.
 
 The compiled `vm_main` and `vm_modules_main` probes use the real prelude and
 require a checked builtin scalar entry type before interpreting the returned

@@ -32,13 +32,15 @@ tools.printer UseMember	3
 tools.prop_helpers DUse	1
 tools.refindex DUse	6
 tools.refindex UseMember	7
+tools.repl_session DUse	2
+tools.repl_session UseMember	2
 tools.syntax_queries DUse	2
 types.annotate DUse	1
 types.annotate UseMember	1
 types.prelude_elab DUse	1
 types.private_mangle DUse	13
 types.private_mangle UseMember	8
-types.tc_decls DUse	7
+types.tc_decls DUse	6
 types.tc_decls UseMember	3
 types.tc_elab DUse	4
 types.tc_env DUse	8

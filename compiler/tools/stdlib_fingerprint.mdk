@@ -4,10 +4,9 @@
 
 import support.path.{hostText}
 import backend.package_identity_sexp.{hash}
-import bytes as B
 import fs.{walkFiles}
 import list.{sort, zipWith}
-import string.{join, endsWith, stripPrefix, stripSuffix, replaceAll}
+import string.{byteLength, join, endsWith, stripPrefix, stripSuffix, replaceAll}
 
 -- Every non-test module under the stdlib root [root] but `runtime`, as module
 -- ids in sorted order.
@@ -34,16 +33,15 @@ moduleIdOf root path = do
 
 -- One module's share of the fingerprint: its id, its byte length and its text,
 -- so no byte can move across a module boundary without changing the hash.
-moduleRow : String -> String -> String
-moduleRow mid text =
-  "\{mid}\n\{intToString (B.length (B.encodeUtf8 text))}\n\{text}\n"
+moduleParts : (String, String) -> List String
+moduleParts (mid, text) =
+  ["\{mid}\n\{intToString (byteLength text)}\n", text, "\n"]
 
 -- The same source snapshot can supply both the package fingerprint and its
 -- per-module identities.
 export
 fingerprintSources : List (String, String) -> String
-fingerprintSources sources =
-  hash (join "" (map ((mid, text) => moduleRow mid text) sources))
+fingerprintSources sources = hash (join "" (flatMap moduleParts sources))
 
 export
 digestSources : List (String, String) -> List (String, String)

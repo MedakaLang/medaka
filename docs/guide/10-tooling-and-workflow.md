@@ -121,9 +121,11 @@ only so the file also runs with `medaka run`.
 uses, and runs the doctests, properties and named tests through that binary,
 which is what the `[native]` on each line records. `--engines eval` runs them in
 the interpreter instead, and `--engines eval,native` runs them under both and
-fails if either engine fails. `--engines wasm` builds them for WebAssembly and
+fails if either engine fails. `--engines vm` runs the same doctests, properties
+and named tests on the bytecode VM. Each test section gets a fresh process.
+`--engines wasm` builds them for WebAssembly and
 runs them under Node; it needs a Wasm emitter (`MEDAKA_WASM_EMITTER`),
-`wasm-tools` and `node`. The interpreter starts faster, but it does not bind
+`wasm-tools` and `node`. The tree evaluator does not bind
 file, environment or process primitives and has no tail-call elimination, so a
 test that passes natively can fail there.
 

@@ -1,5 +1,5 @@
 # META
-source_lines=4290
+source_lines=4308
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -326,11 +326,6 @@ graphAmbigValues gctx mid =
 -- module is reachable from itself only through a genuine cycle (the property the
 -- per-target `fst p /= mid` guard above relied on the old path-pruned DFS for).
 --
--- The direct-import edges are indexed FIRST, for the reason spelled out at
--- `declEnvReachIndex`: this walk visits O(modules) rows per module, so a direct-import
--- lookup that SCANS the module list — and re-runs `flatMap useModuleId` over the
--- scanned module's whole decl list, as the DFS this replaces did — makes the index
--- cubic in the module count.
 export
 importerReachIndex : List (String, List Decl) -> OrdMap (OrdMap Unit)
 importerReachIndex mods =
@@ -345,7 +340,7 @@ importerReachGo edges ((mid, _) :: rest) acc =
   importerReachGo
     edges
     rest
-    (omInsert mid (declEnvReachFrom edges [mid] omEmpty) acc)
+    (omInsert mid (declEnvImportClosure edges acc mid omEmpty) acc)
 
 -- Module id → the ids its `DUse` decls name, mirroring the oracle's path→module-id
 -- mapping (`useModuleId`).  FIRST row wins and an absent id yields `[]` — the two
@@ -699,6 +694,29 @@ declEnvRowVisible cur m
 export
 declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
 declEnvKindEntries gctx decls = declKindEntriesIn gctx [] decls
+
+-- Reuse the largest completed direct dependency, then walk only the edges
+-- outside its closure. Unioning every dependency can repeatedly copy two
+-- large overlapping sets when the imports name successive levels of a chain.
+export
+declEnvImportClosure : OrdMap (List String) ->
+  OrdMap (OrdMap Unit) ->
+  String ->
+  OrdMap Unit ->
+  OrdMap Unit
+declEnvImportClosure edges rows mid seed =
+  let largest best dep =
+    if omHasKey dep seed then
+      best
+    else match (omLookup dep rows, best)
+      (Some known, Some (_, previous)) if ScopeMap.size known
+        <= ScopeMap.size previous => best
+      (Some known, _) => Some (dep, known)
+      _ => best
+  let initial = match fold largest None (declEnvDirectImports edges mid)
+    Some (dep, known) => ScopeMap.union known (omInsert dep () seed)
+    None => seed
+  declEnvReachFrom edges [mid] initial
 
 export
 declEnvReachFrom : OrdMap (List String) ->
@@ -4333,7 +4351,7 @@ methodRowSameNameView rows =
 (DFunDef false "importerReachIndex" ((PVar "mods")) (EApp (EApp (EApp (EVar "importerReachGo") (EApp (EApp (EVar "importerEdgeIndex") (EVar "mods")) (EVar "omEmpty"))) (EVar "mods")) (EVar "omEmpty")))
 (DTypeSig false "importerReachGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "importerReachGo" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "importerReachGo" ((PVar "edges") (PCons (PTuple (PVar "mid") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "importerReachGo") (EVar "edges")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "omEmpty"))) (EVar "acc"))))
+(DFunDef false "importerReachGo" ((PVar "edges") (PCons (PTuple (PVar "mid") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "importerReachGo") (EVar "edges")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "declEnvImportClosure") (EVar "edges")) (EVar "acc")) (EVar "mid")) (EVar "omEmpty"))) (EVar "acc"))))
 (DTypeSig false "importerEdgeIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importerEdgeIndex" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "importerEdgeIndex" ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "acc")) (EApp (EApp (EVar "importerEdgeIndex") (EVar "rest")) (EVar "acc")) (EIf (EVar "otherwise") (EApp (EApp (EVar "importerEdgeIndex") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EVar "flatMap") (EVar "useModuleId")) (EVar "prog"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -4371,6 +4389,8 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvRowVisible" ((PVar "cur") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EFieldAccess (EVar "m") "demDecls") (EIf (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "m") "demPubDecls") (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "declEnvKindEntries" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))
 (DFunDef false "declEnvKindEntries" ((PVar "gctx") (PVar "decls")) (EApp (EApp (EApp (EVar "declKindEntriesIn") (EVar "gctx")) (EListLit)) (EVar "decls")))
+(DTypeSig true "declEnvImportClosure" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "declEnvImportClosure" ((PVar "edges") (PVar "rows") (PVar "mid") (PVar "seed")) (EBlock (DoLet false true (PVar "largest") (ELam ((PVar "best")) (ELam ((PVar "dep")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "dep")) (EVar "seed")) (EVar "best") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "dep")) (EVar "rows")) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) (PCon "Some" (PTuple PWild (PVar "previous")))) ((GBool (EBinOp "<=" (EApp (EVar "ScopeMap.size") (EVar "known")) (EApp (EVar "ScopeMap.size") (EVar "previous"))))) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) PWild) () (EApp (EVar "Some") (ETuple (EVar "dep") (EVar "known")))) (arm PWild () (EVar "best"))))))) (DoLet false false (PVar "initial") (EMatch (EApp (EApp (EApp (EVar "fold") (EVar "largest")) (EVar "None")) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid"))) (arm (PCon "Some" (PTuple (PVar "dep") (PVar "known"))) () (EApp (EApp (EVar "ScopeMap.union") (EVar "known")) (EApp (EApp (EApp (EVar "omInsert") (EVar "dep")) (ELit LUnit)) (EVar "seed")))) (arm (PCon "None") () (EVar "seed")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "initial")))))
 (DTypeSig true "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "declEnvReachFrom" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvReachFrom" ((PVar "edges") (PCons (PVar "mid") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "seen"))))) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EBinOp "++" (EVar "fresh") (EVar "rest"))) (EApp (EApp (EVar "declEnvMarkReached") (EVar "fresh")) (EVar "seen"))))))
@@ -5167,7 +5187,7 @@ methodRowSameNameView rows =
 (DFunDef false "importerReachIndex" ((PVar "mods")) (EApp (EApp (EApp (EVar "importerReachGo") (EApp (EApp (EVar "importerEdgeIndex") (EVar "mods")) (EVar "omEmpty"))) (EVar "mods")) (EVar "omEmpty")))
 (DTypeSig false "importerReachGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "importerReachGo" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "importerReachGo" ((PVar "edges") (PCons (PTuple (PVar "mid") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "importerReachGo") (EVar "edges")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "omEmpty"))) (EVar "acc"))))
+(DFunDef false "importerReachGo" ((PVar "edges") (PCons (PTuple (PVar "mid") PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "importerReachGo") (EVar "edges")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "declEnvImportClosure") (EVar "edges")) (EVar "acc")) (EVar "mid")) (EVar "omEmpty"))) (EVar "acc"))))
 (DTypeSig false "importerEdgeIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importerEdgeIndex" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "importerEdgeIndex" ((PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "acc")) (EApp (EApp (EVar "importerEdgeIndex") (EVar "rest")) (EVar "acc")) (EIf (EVar "otherwise") (EApp (EApp (EVar "importerEdgeIndex") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EDictApp "flatMap") (EVar "useModuleId")) (EVar "prog"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -5205,6 +5225,8 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvRowVisible" ((PVar "cur") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EFieldAccess (EVar "m") "demDecls") (EIf (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "m") "demPubDecls") (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "declEnvKindEntries" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))
 (DFunDef false "declEnvKindEntries" ((PVar "gctx") (PVar "decls")) (EApp (EApp (EApp (EVar "declKindEntriesIn") (EVar "gctx")) (EListLit)) (EVar "decls")))
+(DTypeSig true "declEnvImportClosure" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "declEnvImportClosure" ((PVar "edges") (PVar "rows") (PVar "mid") (PVar "seed")) (EBlock (DoLet false true (PVar "largest") (ELam ((PVar "best")) (ELam ((PVar "dep")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "dep")) (EVar "seed")) (EVar "best") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "dep")) (EVar "rows")) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) (PCon "Some" (PTuple PWild (PVar "previous")))) ((GBool (EBinOp "<=" (EApp (EVar "ScopeMap.size") (EVar "known")) (EApp (EVar "ScopeMap.size") (EVar "previous"))))) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) PWild) () (EApp (EVar "Some") (ETuple (EVar "dep") (EVar "known")))) (arm PWild () (EVar "best"))))))) (DoLet false false (PVar "initial") (EMatch (EApp (EApp (EApp (EMethodRef "fold") (EVar "largest")) (EVar "None")) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid"))) (arm (PCon "Some" (PTuple (PVar "dep") (PVar "known"))) () (EApp (EApp (EVar "ScopeMap.union") (EVar "known")) (EApp (EApp (EApp (EVar "omInsert") (EVar "dep")) (ELit LUnit)) (EVar "seed")))) (arm (PCon "None") () (EVar "seed")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "initial")))))
 (DTypeSig true "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "declEnvReachFrom" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvReachFrom" ((PVar "edges") (PCons (PVar "mid") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "seen"))))) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EBinOp "++" (EVar "fresh") (EVar "rest"))) (EApp (EApp (EVar "declEnvMarkReached") (EVar "fresh")) (EVar "seen"))))))

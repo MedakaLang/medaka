@@ -56,6 +56,7 @@ import frontend.visibility.{
   useBaseName,
   useModId,
   valueDeclsByName,
+  valueOriginRows,
 }
 import support.ordmap.{
   OrdMap,
@@ -160,7 +161,7 @@ export data NameScope = NameScope {
 -- with the module it names.
 data AliasSurface = AliasSurface {
   asModule : String,
-  asDecls : OrdMap (List ValueDecl),
+  asExports : ModuleExports,
 }
 
 -- One name an import binds, with the declarations it denotes there.
@@ -343,7 +344,7 @@ qualifiedImporters scope q = match splitOnChar '.' q
       (map
         (s => s.asModule)
         (filter
-          (s => omHasKey n s.asDecls)
+          (s => omHasKey n (valueDeclsByName s.asExports))
           (optionOr [] (omLookup a scope.scAliases))))
   _ => []
 
@@ -475,6 +476,7 @@ surfaceBinds : ImportedSurface -> List ImportBind
 surfaceBinds (ImportedSurface (DAttrib _ d) exp) =
   surfaceBinds (ImportedSurface d exp)
 surfaceBinds (ImportedSurface (DUse _ (UseAlias _ _) _) _) = []
+surfaceBinds (ImportedSurface (DUse _ (UseName [_]) _) _) = []
 surfaceBinds (ImportedSurface (DUse _ path useLoc) exp) =
   let decls = valueDeclsByName exp
   let mid = useModId path
@@ -884,10 +886,7 @@ insertAlias : OrdMap (List AliasSurface) ->
 insertAlias m (ImportedSurface (DAttrib _ d) exp) =
   insertAlias m (ImportedSurface d exp)
 insertAlias m (ImportedSurface (DUse _ (path@(UseAlias _ a)) _) exp) =
-  let surface = AliasSurface {
-    asModule = useModId path,
-    asDecls = valueDeclsByName exp,
-  }
+  let surface = AliasSurface { asModule = useModId path, asExports = exp }
   omInsert a (optionOr [] (omLookup a m) ++ [surface]) m
 insertAlias m _ = m
 
@@ -902,7 +901,9 @@ qualifiedBrought scope q = match splitOnChar '.' q
         bringNew
           known
           s.asModule
-          (filterMap classify (optionOr [] (omLookup n s.asDecls))))
+          (filterMap
+            classify
+            (optionOr [] (omLookup n (valueDeclsByName s.asExports)))))
       []
       (optionOr [] (omLookup a scope.scAliases))
   _ => []
@@ -922,7 +923,7 @@ preludeCtorBindings prelude =
 -- the separate explicit and wildcard rungs.
 preludeBindings : ModuleExports -> OrdMap NameBinding
 preludeBindings prelude =
-  firstOriginBindings (_ d => classify d) prelude.expValueOrigins
+  firstOriginBindings (_ d => classify d) (valueOriginRows prelude)
 
 -- Each name at the prelude rung, by the first origin of it that [mint] names an
 -- identity for.

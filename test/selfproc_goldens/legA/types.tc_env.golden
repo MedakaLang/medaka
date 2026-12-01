@@ -60,6 +60,7 @@ constraintSlotDispatchVar : List String -> Constraint -> List String
 ctorExportsIndex : GraphCtx -> Unit -> Map String (List (String, String, Ident))
 declEnvDeclsOf : List DeclEnvModule -> List Decl
 declEnvDirectImports : Map String (List String) -> String -> List String
+declEnvImportClosure : Map String (List String) -> Map String (Map String Unit) -> String -> Map String Unit -> Map String Unit
 declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
 declEnvMarkReached : List String -> Map String Unit -> Map String Unit
 declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule

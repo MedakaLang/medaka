@@ -1,0 +1,89 @@
+mode	round	fixture	arm	elapsed_ms	instructions	cycles
+timing	0	four-import	plain	323.841154
+timing	0	four-import	small	314.224224
+timing	0	fib-zero	plain	83.684569
+timing	0	fib-zero	small	129.712371
+timing	1	fib-zero	small	70.205267
+timing	1	fib-zero	plain	86.854081
+timing	1	four-import	small	269.092042
+timing	1	four-import	plain	304.115833
+timing	2	four-import	plain	243.454922
+timing	2	four-import	small	282.270651
+timing	2	fib-zero	plain	90.11581
+timing	2	fib-zero	small	87.979263
+timing	3	fib-zero	small	116.28968
+timing	3	fib-zero	plain	93.377207
+timing	3	four-import	small	286.446782
+timing	3	four-import	plain	308.353229
+timing	4	four-import	plain	274.159068
+timing	4	four-import	small	297.199701
+timing	4	fib-zero	plain	75.90892
+timing	4	fib-zero	small	89.928116
+timing	5	fib-zero	small	105.705836
+timing	5	fib-zero	plain	89.912511
+timing	5	four-import	small	309.971234
+timing	5	four-import	plain	311.886912
+timing	6	four-import	plain	331.938286
+timing	6	four-import	small	341.37288
+timing	6	fib-zero	plain	103.575037
+timing	6	fib-zero	small	76.137168
+timing	7	fib-zero	small	152.29676
+timing	7	fib-zero	plain	154.306478
+timing	7	four-import	small	327.918119
+timing	7	four-import	plain	242.309719
+timing	8	four-import	plain	257.822874
+timing	8	four-import	small	349.255045
+timing	8	fib-zero	plain	83.40486
+timing	8	fib-zero	small	136.237911
+timing	9	fib-zero	small	130.935157
+timing	9	fib-zero	plain	84.486364
+timing	9	four-import	small	328.220543
+timing	9	four-import	plain	305.106334
+timing	10	four-import	plain	301.460293
+timing	10	four-import	small	291.299952
+timing	10	fib-zero	plain	104.179345
+timing	10	fib-zero	small	137.970284
+timing	11	fib-zero	small	135.538766
+timing	11	fib-zero	plain	127.473955
+timing	11	four-import	small	348.894971
+timing	11	four-import	plain	459.358456
+timing	12	four-import	plain	326.071806
+timing	12	four-import	small	376.741781
+timing	12	fib-zero	plain	88.800729
+timing	12	fib-zero	small	137.107443
+timing	13	fib-zero	small	79.891617
+timing	13	fib-zero	plain	70.904594
+timing	13	four-import	small	290.834333
+timing	13	four-import	plain	311.518945
+timing	14	four-import	plain	356.147428
+timing	14	four-import	small	304.998563
+timing	14	fib-zero	plain	151.624767
+timing	14	fib-zero	small	132.540991
+timing	15	fib-zero	small	86.78268
+timing	15	fib-zero	plain	122.231896
+timing	15	four-import	small	320.801502
+timing	15	four-import	plain	330.735591
+counters	0	four-import	plain	334.073748	883676308	565797058
+counters	0	four-import	small	361.208594	937964054	581410074
+counters	0	fib-zero	plain	149.20616	231360710	152569797
+counters	0	fib-zero	small	132.349481	231391061	117785215
+counters	1	fib-zero	small	94.99505	231377194	120969656
+counters	1	fib-zero	plain	145.774897	231382440	130563024
+counters	1	four-import	small	284.35159	938049088	539063731
+counters	1	four-import	plain	415.76243	883887450	562612548
+counters	2	four-import	plain	414.633672	883819781	532895576
+counters	2	four-import	small	355.196538	938017562	595274336
+counters	2	fib-zero	plain	182.040711	231392915	136033975
+counters	2	fib-zero	small	119.136418	231382314	122924077
+counters	3	fib-zero	small	137.082283	231362798	154752149
+counters	3	fib-zero	plain	122.794597	231382670	165347527
+counters	3	four-import	small	373.745557	938026379	618972017
+counters	3	four-import	plain	413.632514	954429741	603624404
+counters	4	four-import	plain	272.642852	883982989	512423377
+counters	4	four-import	small	284.815394	937977336	565357349
+counters	4	fib-zero	plain	120.997422	231375504	127327444
+counters	4	fib-zero	small	159.230539	231381915	141573006
+counters	5	fib-zero	small	151.745097	231383025	142722181
+counters	5	fib-zero	plain	109.944442	231365602	130755355
+counters	5	four-import	small	314.99579	938153403	570058289
+counters	5	four-import	plain	283.949649	883943476	508607260

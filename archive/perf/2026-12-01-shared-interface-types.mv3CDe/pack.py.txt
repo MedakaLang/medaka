@@ -1,0 +1,83 @@
+"""Pack the standard library interfaces in a disposable, built installation."""
+import argparse
+from collections import Counter
+import hashlib
+from pathlib import Path
+import re
+def parse(line):
+    root = []
+    stack = [root]
+    for token in re.findall(rb'"(?:\\.|[^"\\])*"|[()]|[^\s()]+', line):
+        if token == b"(":
+            row = []
+            stack[-1].append(row)
+            stack.append(row)
+        elif token == b")":
+            stack.pop()
+        else:
+            stack[-1].append(token)
+    assert len(stack) == len(root) == 1
+    return root[0]
+
+def emit(n):
+    return b"(" + b" ".join(map(emit, n)) + b")" if isinstance(n, list) else n
+
+def digest(b):
+    return hashlib.sha256(b).hexdigest().encode()
+
+def pack(line):
+    node = parse(line)
+    assert emit(node) + b"\n" == line
+    iface = node[2]
+    assert node[0] == b"section" and iface[0] == b"module-interface"
+    refs = []
+    for bind in iface[1][2]:
+        assert bind[0] == b"binding"
+        refs.append((bind, 2))
+    for _, exp in iface[2]:
+        assert exp[0] == b"export"
+        refs.append((exp, 1))
+        if exp[2][0] == b"some":
+            refs.append((exp[2], 1))
+    counts = Counter(emit(n[i]) for n, i in refs)
+    table, indices = [], {}
+    for n, i in refs:
+        key = emit(n[i])
+        assert n[i][0] == b"pub"
+        if counts[key] > 1:
+            if key not in indices:
+                indices[key] = len(table)
+                table.append(n[i])
+            n[i] = [b"p", str(indices[key]).encode()]
+    ans = emit([b"shared", table, node]) + b"\n"
+    for n, i in refs:
+        if n[i][0] == b"p":
+            n[i] = table[int(n[i][1])]
+    assert emit(node) + b"\n" == line
+    return ans
+
+def pack_file(raw):
+    head, index, *parts = raw.splitlines(keepends=True)
+    h, ix = parse(head), parse(index)
+    assert h[-1] == [b"digest", digest(index)] and int(ix[1]) == len(parts)
+    packed = []
+    for entry, content in zip(ix[3:], parts, strict=True):
+        assert entry[2:] == [str(len(content)).encode(), digest(content)]
+        body = pack(content)
+        entry[2:] = [str(len(body)).encode(), digest(body)]
+        packed.append(body)
+    new_index = emit(ix) + b"\n"
+    h[-1][1] = digest(new_index)
+    return emit(h) + b"\n" + new_index + b"".join(packed), len(parts)
+
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("stdlib", type=Path)
+opts = args.parse_args()
+for path in sorted(opts.stdlib.rglob("*.mdki")):
+    raw = path.read_bytes()
+    if raw.startswith(b"(medaka-module "):
+        packed, _ = pack_file(raw)
+        output = path.with_suffix(".partial")
+        output.write_bytes(packed)
+        output.replace(path)

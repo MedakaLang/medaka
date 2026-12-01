@@ -1,0 +1,29 @@
+from pathlib import Path
+import argparse, collections, struct, subprocess as sp
+opts=argparse.ArgumentParser(description='Extract the largest emitted static-cell descriptor table from a little-endian x86-64 ELF CLI')
+opts.add_argument('binary', type=Path)
+opts.add_argument('destination', type=Path)
+args=opts.parse_args()
+exe=args.binary
+syms=sp.check_output(['nm','-S','--size-sort',exe],text=True).splitlines()
+start,sz=max(((int(l.split()[0],16),int(l.split()[1],16)) for l in syms if ' d mdk.gen.dictcell.' in l),key=lambda p:p[1])
+b=exe.read_bytes()
+phoff=struct.unpack_from('<Q',b,32)[0]
+stride,num=struct.unpack_from('<HH',b,54)
+for i in range(num):
+    kind,flags,off,virt,phys,extent,mem,align=struct.unpack_from('<II6Q',b,phoff+i*stride)
+    if kind==1 and virt<=start and start+sz<=virt+extent:
+        rows=list(struct.iter_unpack('<QQ',b[off+start-virt:off+start-virt+sz])); break
+else: raise RuntimeError('missing image rows')
+rel=sp.check_output(['readelf','-rW',exe],text=True).splitlines()
+for line in rel:
+    parts=line.split()
+    if len(parts)>=4 and parts[2]=='R_X86_64_RELATIVE':
+        offset=int(parts[0],16)-start
+        if 0<=offset<sz and offset%16==0:
+            i=offset//16; rows[i]=(int(parts[3],16),rows[i][1])
+assert all(a and n for a,n in rows)
+print('rows',len(rows),'unique',len(set(a for a,n in rows)),
+      'address decreases',sum(a1>a2 for (a1,_),(a2,_) in zip(rows,rows[1:])),
+      'bytes in image',sz,'size counts',collections.Counter(n for a,n in rows).most_common(10))
+args.destination.write_bytes(b''.join(struct.pack('<QQ',a,n) for a,n in rows))

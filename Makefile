@@ -497,6 +497,7 @@ inlang-tools-doctest-test:
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk
+	./medaka test compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
 	./medaka test compiler/tools/native_probe_printer_test.mdk

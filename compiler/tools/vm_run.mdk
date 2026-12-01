@@ -825,15 +825,6 @@ runPreparedVm arguments prepared = do
   _ <- vmRunScalar program prepared.entry 11
   Ok ()
 
-export
-runExecutedVm : RunProgram ->
-  Option VmReportSpec ->
-  List String ->
-  <IO> Result String Unit
-runExecutedVm checked reporting arguments = do
-  prepared <- prepareExecutedVm checked
-  runPreparedReporting reporting arguments prepared
-
 runPreparedReporting : Option VmReportSpec ->
   List String ->
   PreparedVm ->
@@ -1048,15 +1039,28 @@ runVmProgram : String ->
   List String ->
   <IO, FileRead> Result String Unit
 runVmProgram stdlibRoot link served checked reporting arguments = do
+  prepared <- prepareRunVm stdlibRoot link served checked (isSome reporting)
+  runPreparedReporting reporting arguments prepared
+
+-- A test probe prepares once and executes its sections in separate processes.
+-- Its package selection and link report must agree with an ordinary VM run.
+export
+prepareRunVm : String ->
+  Result String LinkVerdict ->
+  Option ServedStdlib ->
+  RunProgram ->
+  Bool ->
+  <IO, FileRead> Result String PreparedVm
+prepareRunVm stdlibRoot link served checked reporting = do
   verdict <- link
   match (
-    vmPathFor verdict.linkPolicy (isSome reporting) verdict.linkApplicable,
+    vmPathFor verdict.linkPolicy reporting verdict.linkApplicable,
     verdict.linkPackage,
   )
     (Refused reason, _) => refuseWith reason
     (ViaClosed reason, _) => do
       _ <- writeLinkReport (ReportClosed reason)
-      runExecutedVm checked reporting arguments
+      prepareExecutedVm checked
     (ViaPackage, Some (digest, pkg)) =>
       let prepared = match served
         Some stdlib => prepareServedVm digest pkg stdlibRoot stdlib checked
@@ -1065,7 +1069,7 @@ runVmProgram stdlibRoot link served checked reporting arguments = do
         Err reason => refuseWith reason
         Ok (prepared, counts) => do
           _ <- writeLinkReport (ReportLinked counts)
-          runPreparedReporting reporting arguments prepared
+          Ok prepared
     (ViaPackage, None) =>
       Err "internal: the package applies but this binary has none"
 

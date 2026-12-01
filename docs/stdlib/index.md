@@ -339,6 +339,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Process`](core.md#process)
 - [`LaunchTicket`](core.md#launchticket)
 - [`VmProgram`](core.md#vmprogram)
+- [`VmSession`](core.md#vmsession)
+- [`VmValue`](core.md#vmvalue)
 
 ## [`crypto.hmac`](crypto.hmac.md)
 

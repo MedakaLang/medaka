@@ -5227,12 +5227,8 @@ pSleepMsIO _ = panic "sleepMs: expected Int"
 -- runtime/medaka_rt.c — so output printed before the exit call is not lost.)
 pExit : Value e -> <Stderr | e> Value e
 pExit (VInt n) =
-  -- C4: a user program that calls `exit` mid-run is the ONE path to process
-  -- exit that reaches NEITHER envelope emitter (`flushPendingRunDiags` needs
-  -- `evalModulesOutputRunFacts` to return; `runtimePanic` needs a panic).  Flush here so
-  -- a `run --json` staleness/perf notice is RELOCATED into the envelope rather
-  -- than dropped ([W-QUIETER]).  No-op unless `--json` armed it, and no-op when
-  -- there is nothing staged, so every other caller is byte-identical.
+  -- An explicit exit bypasses the return and panic paths. Flush any
+  -- staged JSON diagnostics while the process can still write them.
   let _ = if !runJsonMode then flushRunEnvelope !pendingRunDiags
   exit n
   VUnit

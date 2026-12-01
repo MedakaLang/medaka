@@ -31,6 +31,7 @@ typedef struct {
   size_t frame_limit;
   size_t peak_words;
   size_t peak_frames;
+  int limit_hit;
 } mdk_vm_stack;
 
 int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);
@@ -43,11 +44,15 @@ static inline void mdk_vm_stack_shrink(mdk_vm_stack *stack, size_t words) {
   stack->word_count = words;
 }
 
+static inline void mdk_vm_stack_grow_reserved(mdk_vm_stack *stack, size_t words) {
+  stack->word_count = words;
+  if (words > stack->peak_words) stack->peak_words = words;
+}
+
 /* Growth exposes already-cleared slots, including those in a new GC block. */
 static inline int mdk_vm_stack_grow(mdk_vm_stack *stack, size_t words) {
   if (words > stack->word_capacity && !mdk_vm_stack_reserve(stack, words)) return 0;
-  stack->word_count = words;
-  if (words > stack->peak_words) stack->peak_words = words;
+  mdk_vm_stack_grow_reserved(stack, words);
   return 1;
 }
 
@@ -55,9 +60,13 @@ static inline int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
   size_t at = stack->word_count;
   if (at == stack->word_capacity && !mdk_vm_stack_reserve(stack, at + 1)) return 0;
   stack->words[at] = word;
-  stack->word_count = at + 1;
-  if (stack->word_count > stack->peak_words) stack->peak_words = stack->word_count;
+  mdk_vm_stack_grow_reserved(stack, at + 1);
   return 1;
+}
+static inline void mdk_vm_stack_frame_reserved(mdk_vm_stack *stack, mdk_vm_frame frame) {
+  stack->frames[stack->frame_count++] = frame;
+  if (stack->frame_count > stack->peak_frames)
+    stack->peak_frames = stack->frame_count;
 }
 int mdk_vm_stack_frame(mdk_vm_stack *, mdk_vm_frame);
 

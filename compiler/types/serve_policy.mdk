@@ -80,7 +80,7 @@ export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
   ssRecords : Bool,
-  ssFileTrees : Bool,
+  ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
@@ -108,8 +108,8 @@ serveStateOf : ServeOps ->
   (String, StepKeys) ->
   ServeState
 serveStateOf ops capture gctx modules (chain, keys) =
-  let (records, fileTrees, seeded, steps) = match keys
-    Recording ks => (True, False, omEmpty, ks)
+  let (records, replayTrees, seeded, steps) = match keys
+    Recording ks => (True, True, omEmpty, ks)
     RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
@@ -118,7 +118,7 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssOps = ops,
     ssTrees = False,
     ssRecords = records,
-    ssFileTrees = fileTrees,
+    ssReplayTrees = replayTrees,
     ssSeeded = seeded,
     ssCapture = capture,
     ssKeys = steps,
@@ -163,8 +163,8 @@ diagsServe st = ModuleServe {
   msStep = serveStep st,
 }
 
--- A tree drive replays marked modules from its recordings or the tree files
--- relocated for this graph. A linked VM takes only the facts from its files.
+-- A tree drive can replay dependency bodies or link against modules already
+-- compiled. Both return the marked tree of each module they check.
 export
 treeServe : ServeState -> ModuleServe DiagsPayload
 treeServe st = diagsServe { st | ssTrees = True }
@@ -289,24 +289,22 @@ graphPart st prev
     let graph = joinNl (st.ssGraph :: st.ssIfaces)
     if st.ssTrees then "\{graph}\ntrees" else graph
 
--- A recording tree drive serves only an interface that carries trees.
+-- A drive that replays a body needs its recording to carry the marked tree.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
 servable st (Some mi)
-  | st.ssTrees && (st.ssRecords || st.ssFileTrees) && isNone mi.miTrees = None
+  | st.ssTrees && st.ssReplayTrees && isNone mi.miTrees = None
 servable _ hit = hit
 
--- What a read-only tree drive applies of an interface it serves: every row but
--- the binder rows.  A file's binder ordinals are its writer's, so they would
--- alias this process's in the table the run's lowering reads by ordinal; that
--- lowering reads no library binder row.
+-- A linked dependency contributes no body to lower. Its binder ordinals can
+-- belong to another writer and must stay out of the new input's binder table.
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 fileServed st mi
-  | st.ssTrees && not (st.ssRecords || st.ssFileTrees) = { mi | miBinders = [] }
+  | st.ssTrees && not st.ssReplayTrees = { mi | miBinders = [] }
   | otherwise = mi
 
 servedTrees : ServeState -> ModuleCtx -> ModuleInterface -> List Decl
 servedTrees st prev mi = match mi.miTrees
-  Some trees if st.ssTrees && (st.ssRecords || st.ssFileTrees) =>
+  Some trees if st.ssTrees && st.ssReplayTrees =>
     applyModuleTrees prev.mcGraph trees
   _ => []
 
@@ -428,7 +426,7 @@ recordChecked st key before mctx own private done =
     (mid, payload) :: older =>
       let published = freezeRows payload.dpSchemes
       let trees =
-        if st.ssTrees then
+        if st.ssTrees && st.ssReplayTrees then
           Some (freezeModuleTrees mid payload.dpMarked published before mctx)
         else
           None

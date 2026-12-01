@@ -1,0 +1,127 @@
+import driver.interface_files.{
+  loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine, FileVerdict,
+  checkPreludeElab, loadPreludeElab, preludeDeclsVerdict, reportStaleLine
+}
+import support.util.{joinNl}
+import support.stage_count.{stageExit}
+import support.timer.{emitAbortTotal, flushPerfSinkProse}
+import driver.diagnostics.{
+  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc, diagIsWarn,
+  cohWarnsOfTriple, joinedOrNone, renderTripleErrors, isCoherenceWarn
+}
+
+export
+reportTrees : Option (String -> Unit) ->
+  (String -> <IO> Unit) ->
+  FileVerdict ->
+  <IO> Unit
+reportTrees staging stop verdict =
+  reportStaleLine stop staging (staleLine TreesFile verdict)
+
+export
+reportDecls : Option (String -> Unit) ->
+  (String -> <IO> Unit) ->
+  PreludeInputs ->
+  <IO> Unit
+reportDecls staging stop prelude =
+  reportStaleLine
+    stop
+    staging
+    (staleLine DeclsFile (preludeDeclsVerdict prelude))
+
+export
+deferredInto : Bool -> String -> Option (String -> Unit)
+deferredInto False _ = None
+deferredInto True field = Some (msg =>
+  pendingPreludeNotices := !pendingPreludeNotices ++ [(field, msg)])
+
+export
+takeShippedPrelude : (String -> Option (String -> Unit)) ->
+  PreludeInputs ->
+  <IO> Unit
+takeShippedPrelude stagingFor prelude =
+  let _ = loadPreludeInterface prelude
+  reportTrees
+    (stagingFor "stalePreludeTrees")
+    runAbort
+    (loadPreludeElab prelude)
+  reportDecls (stagingFor "stalePreludeDecls") runAbort prelude
+
+export
+reportShippedHeaders : (String -> Option (String -> Unit)) ->
+  PreludeInputs ->
+  <IO> Unit
+reportShippedHeaders stagingFor prelude =
+  reportTrees
+    (stagingFor "stalePreludeTrees")
+    runAbort
+    (checkPreludeElab prelude)
+  reportDecls (stagingFor "stalePreludeDecls") runAbort prelude
+
+export
+flushStaleNoticeProse : Unit -> <IO> Unit
+flushStaleNoticeProse _ =
+  let _ = match !pendingStaleNotice
+    None => ()
+    Some msg =>
+      pendingStaleNotice := None
+      setAbortReport "" ""
+      ePutStrLn msg
+  let notices = !pendingPreludeNotices
+  pendingPreludeNotices := []
+  emitWarningLines (map snd notices)
+
+export
+dieMsg : String -> <IO> Unit
+-- The shipped CLI cannot depend on the entry probe that also prints and exits.
+-- lint-disable-next-line rule-duplicate-body
+dieMsg msg =
+  emitAbortTotal ()
+  ePutStrLn msg
+  stageExit 1
+
+export
+runAbort : String -> <IO> Unit
+-- Flush deferred warnings before timing and the final diagnostic on prose exits.
+runAbort msg =
+  flushStaleNoticeProse ()
+  emitAbortTotal ()
+  flushPerfSinkProse ()
+  dieMsg msg
+
+export
+orExit : Result String a -> <IO> a
+orExit (Ok v) = v
+orExit (Err msg) =
+  runAbort msg
+  panic msg
+
+export
+emitWarningLines : List String -> <IO> Unit
+emitWarningLines [] = ()
+emitWarningLines ls = ePutStrLn (joinNl ls)
+
+-- The loader puts the entry last. Only imported warnings hidden by the
+-- coherence filter contribute to the additional-diagnostics count.
+export
+locatedProjectDiags : List (String, List Diag) ->
+  <IO> (Option String, List (String, String, List Diag), Int)
+locatedProjectDiags results =
+  let triples = map readDiagSrc results
+  (
+    joinedOrNone (flatMap renderTripleErrors triples),
+    map cohWarnsOfTriple triples,
+    length (flatMap hiddenWarnsOfTriple (dropEntryTriple triples)),
+  )
+
+hiddenWarnsOfTriple : (String, String, List Diag) -> List Diag
+hiddenWarnsOfTriple (_, _, diags) = filter isHiddenNonEntryWarn diags
+
+isHiddenNonEntryWarn : Diag -> Bool
+isHiddenNonEntryWarn d = diagIsWarn d && not (isCoherenceWarn d)
+
+dropEntryTriple : List (String, String, List Diag) ->
+  List (String, String, List Diag)
+dropEntryTriple [] = []
+dropEntryTriple [_] = []
+dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
