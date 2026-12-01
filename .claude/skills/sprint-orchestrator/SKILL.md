@@ -146,7 +146,10 @@ in doubt, serial.
 
    b. **The full-suite run before the queue.** On GitLab the MR pipeline and
       the merge train are the full-suite run: read the MR pipeline's reds and
-      fold them into step 2's triage. On GitHub, where PR runs are narrowed,
+      fold them into step 2's triage. The train runs gates no local preflight
+      derives, so until MedakaLang/medaka#5529 lands run
+      `sh test/run_gates.sh arch_boundaries diff_compiler_test_native` and
+      `make preflight` on the sprint head before `mr.sh land`. On GitHub, where PR runs are narrowed,
       trigger the unnarrowed run instead (`.claude/dossier/sprint.md`,
       "The unnarrowed CI run on GitHub").
 
