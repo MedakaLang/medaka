@@ -3400,20 +3400,32 @@ rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
 -- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (medaka_rt.c) EXACTLY:
--- `lo > hi` answers `lo`, and every other span, up to the full range's 2^63,
--- draws `lo + next % span`.  The span and the sum are computed in `U64`, so no
--- 63-bit Int op is ever asked to hold a value it cannot (issues #98, #3451).
+-- `lo > hi` answers `lo` without drawing, and every other span, up to the full
+-- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
+-- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
+-- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
+-- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
+-- a value it cannot (issues #98, #3451).
 pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
-pRandomInt draw (VInt lo) (VInt hi) =
-  let loU = U64.truncate lo
-  let rangeU = U64.truncate hi - loU + 1
-  if hi < lo then
-    VInt lo
-  else
-    let rem = draw () % rangeU
-    -- `lo + rem` lies in [lo, hi], so its signed 64-bit reading fits `Int` and
-    -- bits 63 and 62 agree: the low 63 bits are the number.
-    VInt (U64.toIntTruncating (loU + rem))
+pRandomInt draw (VInt lo) (VInt hi)
+  | hi < lo = VInt lo
+  -- `lo + below span` lies in [lo, hi], so its signed 64-bit reading fits `Int`
+  -- and bits 63 and 62 agree: the low 63 bits are the number.
+  | otherwise =
+    VInt (U64.toIntTruncating (loU + below (U64.truncate hi - loU + 1)))
+  where
+    loU = U64.truncate lo
+
+    below span =
+      let mask =
+        fold
+          (m s => U64.bitOr m (U64.shiftRight m s))
+          (span - 1)
+          [1, 2, 4, 8, 16, 32]
+      let go _ =
+        let v = U64.bitAnd (draw ()) mask
+        if v < span then v else go ()
+      go ()
 pRandomInt _ _ _ = panic "randomInt: expected Int Int"
 
 pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
@@ -3426,10 +3438,11 @@ pRandomFloat draw _ =
   let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
   VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
 
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32.
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
-pRandomChar draw _ =
-  VChar
-    (charToStr (charFromCodeUnsafe (32 + U64.toIntTruncating (draw () % 95))))
+pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
+  VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
+  _ => panic "randomChar: expected Int"
 
 charFromCodeUnsafe : Int -> Char
 -- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).

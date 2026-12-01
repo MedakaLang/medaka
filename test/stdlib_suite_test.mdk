@@ -247,7 +247,7 @@ suites = [
   -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
-  ("random_state_test", (3, EvalAndNative)),
+  ("random_state_test", (4, EvalAndNative)),
   ("random_test", (26, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
@@ -700,7 +700,7 @@ test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
 test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
   floorExpectation "random_secure_test"
 
-test "stdlib/random_state_test.mdk executed >= 3 assertions" =
+test "stdlib/random_state_test.mdk executed >= 4 assertions" =
   floorExpectation "random_state_test"
 
 test "stdlib/random_test.mdk executed >= 26 assertions" =
