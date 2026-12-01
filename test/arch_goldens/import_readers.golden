@@ -38,7 +38,7 @@ types.annotate UseMember	1
 types.prelude_elab DUse	1
 types.private_mangle DUse	13
 types.private_mangle UseMember	8
-types.tc_decls DUse	7
+types.tc_decls DUse	6
 types.tc_decls UseMember	3
 types.tc_elab DUse	4
 types.tc_env DUse	8
