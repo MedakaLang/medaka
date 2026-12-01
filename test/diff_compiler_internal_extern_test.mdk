@@ -852,6 +852,114 @@ test "internal-extern 35-36: a doctest example calling an internal extern passes
     ),
   ])
 
+-- 37-41. The remedy of the refusal is the one that works where it is printed: a
+-- module of the entry's project is told the manifest key, a dependency's module
+-- that none applies, a file in no project that it needs a manifest.  Each of the
+-- three lives under one scratch root with no manifest above it.
+unsafeMain : String
+unsafeMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
+
+setupRemedies : String -> <FileRead, FileWrite> Result String Unit
+setupRemedies tmp = do
+  mkdirAll "\{tmp}/own"
+  mkdirAll "\{tmp}/loose"
+  mkdirAll "\{tmp}/app"
+  mkdirAll "\{tmp}/dep"
+  writeFile "\{tmp}/own/medaka.toml" noGrant
+  writeFile "\{tmp}/own/main.mdk" unsafeMain
+  writeFile "\{tmp}/loose/main.mdk" unsafeMain
+  writeFile
+    "\{tmp}/app/medaka.toml"
+    "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n"
+  writeFile
+    "\{tmp}/app/main.mdk"
+    "import dep.m.{first}\n\nmain = println (debug first)\n"
+  writeFile
+    "\{tmp}/dep/medaka.toml"
+    "[package]\nname = \"dep\"\nallow-internal = true\n"
+  writeFile
+    "\{tmp}/dep/m.mdk"
+    "export\nfirst : Int\nfirst = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])\n"
+
+-- `check` on `<dir>/main.mdk`: its output when the wall refused it.
+refusedText : String -> <Exec, IO, FileRead> Result String String
+refusedText dir = match spawn ["check", "\{dir}/main.mdk"]
+  Err e => Err "could not spawn check in \{dir}: \{e}"
+  Ok (1, out) => Ok out
+  Ok (code, out) =>
+    Err "check in \{dir} exited \{intToString code}, want 1: [\{out}]"
+
+remedyTexts : String ->
+  <Exec, IO, FileRead> Result String (String, String, String)
+remedyTexts tmp = do
+  own <- refusedText "\{tmp}/own"
+  dep <- refusedText "\{tmp}/app"
+  loose <- refusedText "\{tmp}/loose"
+  Ok (own, dep, loose)
+
+test "internal-extern 37-39: the remedy names what works where the refusal stands" = withScratchDir
+  (tmp => match setupRemedies tmp
+    Err e => fail "could not write the remedy trees: \{e}"
+    Ok _ => match remedyTexts tmp
+      Err e => fail e
+      Ok (own, dep, loose) => expectEach [
+        (
+          "37 own project: the manifest key",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "add `allow-internal = true` to the project's `medaka.toml`",
+            ]
+            own,
+        ),
+        (
+          "38 dependency: none applies, whatever its manifest says",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "a dependency's module is never allowed an internal primitive",
+            ]
+            dep,
+        ),
+        (
+          "39 no project: a manifest is needed",
+          expectTextContainsAll
+            [
+              "`arrayGetUnsafe` is an internal-only primitive",
+              "add a `medaka.toml` with `allow-internal = true`",
+            ]
+            loose,
+        ),
+        (
+          "no text names the flag",
+          expectEqual 0 (count (contains "--allow-internal") [own, dep, loose]),
+        ),
+      ])
+
+-- The two remedies that apply, applied: the refusal is gone.  The dependency's
+-- stays, its own manifest granting notwithstanding (38).
+cleanCheck : String -> <Exec, IO, FileRead> Expectation
+cleanCheck dir = match spawn ["check", "\{dir}/main.mdk"]
+  Err e => fail "could not spawn check in \{dir}: \{e}"
+  Ok (code, out) =>
+    if contains "internal-only primitive" out then
+      fail "still refused in \{dir}: [\{out}]"
+    else
+      expectEqual 0 code
+
+test "internal-extern 40-41: applying the remedy lifts the refusal" = withScratchDir
+  (tmp => match setupRemedies tmp
+    Err e => fail "could not write the remedy trees: \{e}"
+    Ok _ => match (
+      writeFile "\{tmp}/own/medaka.toml" grant,
+      writeFile "\{tmp}/loose/medaka.toml" grant,
+    )
+      (Ok _, Ok _) => expectEach [
+        ("40 own project granted", cleanCheck "\{tmp}/own"),
+        ("41 loose file given a manifest", cleanCheck "\{tmp}/loose"),
+      ]
+      _ => fail "could not write the granting manifests")
+
 test "internal-extern 25-26: a nested stdlib module is trusted by its file, not its root" = withNested
   (tmp => expectEach [
     ("25 nested-stdlib-entry", nestedEntry tmp),

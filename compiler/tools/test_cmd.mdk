@@ -63,6 +63,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
   ResError,
   ResolvedProgram,
+  TrustClasses(..),
   internalGuardFor,
   openWalk,
   ppResError,
@@ -91,8 +92,9 @@ import driver.loader.{
   findProjectRoot,
   findProjectRootOrSelf,
   readSource,
-  projectTrustedMods,
+  projectTrust,
   entryTrusted,
+  entryClass,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.package_graph.{entryDirOfRoots}
@@ -755,7 +757,8 @@ singleFileGateParts : Bool ->
   List Decl ->
   <IO> (Option TestReportError, Option TestPair)
 singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
-  let guard = internalGuardFor (entryTrusted target stdlibDir)
+  let guard =
+    internalGuardFor (entryTrusted target stdlibDir) (entryClass target)
   match resolveProgramG2 guard runtimeDecls coreDecls (targetDesugared tsrc)
     [] => (None, None)
     errs => (
@@ -788,6 +791,7 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
         fiInputs = testDriveInputs [] coreDecls,
         fiAllowInternal = entryTrusted target stdlibDir,
         fiTrusted = [],
+        fiClasses = TrustClasses (entryClass target) [],
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
@@ -908,6 +912,7 @@ singleDoctestPhase phase =
 -- the internal-extern guard lifted for the modules [trusted] names.
 gatedDrive : List SiblingPair ->
   List String ->
+  TrustClasses ->
   String ->
   String ->
   String ->
@@ -916,7 +921,7 @@ gatedDrive : List SiblingPair ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
-gatedDrive sibling trusted rsrc csrc chainKey sources mods written drive =
+gatedDrive sibling trusted classes rsrc csrc chainKey sources mods written drive =
   let front =
     frontEnd
       noStdlibExports
@@ -927,6 +932,7 @@ gatedDrive sibling trusted rsrc csrc chainKey sources mods written drive =
         },
         fiAllowInternal = False,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = DriveUnblockedOf chainKey NoSteps written,
@@ -1062,6 +1068,7 @@ singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls e
   let synthResults = buildSynthResults userDecls examples
   let walk = { openWalk runtimeDecls livePrelude |
     rwAllowInternal = entryTrusted target stdlibDir,
+    rwClasses = TrustClasses (entryClass target) [],
   }
   examplesJudged stdlibDir examples synthResults (synthDecls =>
     resolveFile walk (singleRootId roots target) (userDecls ++ synthDecls))
@@ -1335,9 +1342,9 @@ prepareMultiParts request =
       -- The graph as written is resolved once, and every reader of it (the gate,
       -- the exempt gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
-      let trusted =
-        projectTrustedMods target roots stdlibDir (map dropPathTriple mods)
-      let walk = guardedFrontWalk False trusted sibling rsrc csrc
+      let (trusted, classes) =
+        projectTrust target roots stdlibDir (map dropPathTriple mods)
+      let walk = guardedFrontWalk False trusted classes sibling rsrc csrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =
         examplesResolved
@@ -1401,6 +1408,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
           (gatedDrive
             sibling
             walk.rwTrusted
+            walk.rwClasses
             rsrc
             csrc
             chainKey
@@ -1441,6 +1449,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
         gatedDrive
           sibling
           walk.rwTrusted
+          walk.rwClasses
           rsrc
           csrc
           (chainKeyOf target roots)

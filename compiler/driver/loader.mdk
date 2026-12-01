@@ -42,6 +42,7 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import frontend.visibility.{useModId}
+import frontend.resolve.{TrustClass(..), TrustClasses(..)}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),
@@ -1683,8 +1684,10 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 --
 -- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
 -- that wrote down that it wants unsafe array kernels.  A third-party dep may
--- not, and a LOOSE single file with no `medaka.toml` may not (pass
--- `--allow-internal` to override either).
+-- not, and a LOOSE single file with no `medaka.toml` may not.  The error a
+-- module outside the boundary gets names the remedy of where it stands
+-- (`TrustClass`): the manifest key, a dependency's never-allowed, a manifest to
+-- write.  `--allow-internal` lifts the guard on the verbs that take it.
 --
 -- [#42] Trusting ONLY `stdlibRoot` is not available: checking or building a
 -- compiler-project file would flag its own sibling modules' legitimate kernel
@@ -1711,23 +1714,57 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 -- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
 -- RELATIVE while the physical dir is absolute) so the comparison is
 -- spelling-independent.
+--
+-- Also the class of each module that is not trusted, from the same judgement of
+-- its home root: a module of the entry's own roots is the entry's class, a
+-- module of any other root is a dependency's.
 export
-projectTrustedMods : String ->
+projectTrust : String ->
   List String ->
   String ->
   List (String, List Decl) ->
-  <IO> List String
-projectTrustedMods entry roots stdlibRoot mods =
+  <IO> (List String, TrustClasses)
+projectTrust entry roots stdlibRoot mods =
   match findProjectRoot (parentDir (entryFileOf roots entry))
     Some projectRoot =>
-      let deps = readDeps projectRoot
       let trustedRoots =
         internalTrustedRoots
           (manifestAllowsInternal projectRoot)
           roots
           stdlibRoot
-      trustedModsGo deps roots stdlibRoot trustedRoots (map fst mods)
-    None => stdlibTrustedMods [] roots stdlibRoot mods
+      trustAndClasses
+        TrustOwnProject
+        (judgedModsGo
+          (readDeps projectRoot)
+          roots
+          stdlibRoot
+          trustedRoots
+          (map fst mods))
+    None =>
+      trustAndClasses
+        TrustNoProject
+        (judgedModsGo
+          []
+          roots
+          stdlibRoot
+          [canonicalOrSelf stdlibRoot]
+          (map fst mods))
+
+trustAndClasses : TrustClass ->
+  List ModuleJudgement ->
+  (List String, TrustClasses)
+trustAndClasses own judged = (
+  map (j => j.mjMod) (filter (j => j.mjTrusted) judged),
+  TrustClasses own (map (j => j.mjMod) (filter (j => j.mjForeign) judged)),
+)
+
+-- The class of the single file [file], read by no load: its project's, or no
+-- project's.  The one-module twin of the classes `projectTrust` derives.
+export
+entryClass : String -> <IO> TrustClass
+entryClass file = match findProjectRoot (parentDir file)
+  Some _ => TrustOwnProject
+  None => TrustNoProject
 
 -- The roots whose modules may reference internal-only externs: `stdlibRoot`
 -- always, and the entry's own search `roots` when its project granted
@@ -1743,7 +1780,7 @@ internalTrustedRoots granted roots stdlibRoot =
 -- Is the single file [file], read by no load, a module that may reference
 -- internal-only externs?  It is when it lies under `stdlibRoot`, or when the
 -- project holding it grants `allow-internal` (a loose file with no
--- `medaka.toml` is not granted).  The judgement `projectTrustedMods` makes for
+-- `medaka.toml` is not granted).  The judgement `projectTrust` makes for
 -- the entry of a one-module graph.
 export
 entryTrusted : String -> String -> <IO> Bool
@@ -1759,10 +1796,10 @@ entryTrusted file stdlibRoot =
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
--- 🚨 THIS IS NOT `projectTrustedMods` AND MUST NOT BE MERGED WITH IT, even though
--- both walk `trustedModsGo`.  They answer different questions and have different
--- opt-out surfaces:
---   `projectTrustedMods` — "may module M REFERENCE an internal-only extern?"
+-- This is not `projectTrust` and must not be merged with it, even though both
+-- walk the same home-root judgement.  They answer different questions and have
+-- different opt-out surfaces:
+--   `projectTrust` — "may module M REFERENCE an internal-only extern?"
 --     Trusts `stdlibRoot` AND, when the entry project's manifest says
 --     `allow-internal = true`, the entry project's own roots (#1713/#42).
 --   `stdlibOwnedMods`    — "did the STDLIB write this module's `extern`
@@ -1777,7 +1814,7 @@ entryTrusted file stdlibRoot =
 -- checking, building, or opening the compiler.
 --
 -- Same re-resolution and both-sides realpath canonicalization as
--- `projectTrustedMods` above, for the same "two spellings, one physical dir" reason.
+-- `projectTrust` above, for the same "two spellings, one physical dir" reason.
 export
 stdlibOwnedMods : String ->
   List String ->
@@ -1861,6 +1898,14 @@ manifestLintInternal : String -> <IO> Bool
 manifestLintInternal root =
   resultOr False (lintInternalOf (manifestLinesAt root))
 
+-- One module's verdict from `judgedModsGo`: whether it is trusted, and whether
+-- its home is a root of neither the entry nor the stdlib (a dependency's).
+data ModuleJudgement = ModuleJudgement {
+  mjMod : String,
+  mjTrusted : Bool,
+  mjForeign : Bool,
+}
+
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
 -- trusts a nested stdlib module (`stdlib/crypto/hmac.mdk`) checked as the
@@ -1872,18 +1917,39 @@ trustedModsGo : List (String, String) ->
   List String ->
   List String ->
   <IO> List String
-trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
+trustedModsGo deps roots stdlibRoot trustedRoots xs0 =
+  map
+    (j => j.mjMod)
+    (filter
+      (j => j.mjTrusted)
+      (judgedModsGo deps roots stdlibRoot trustedRoots xs0))
+
+-- `trustedModsGo`'s walk, keeping each module's home judged against the entry's
+-- own `roots` as well, in the same pass.  A module whose home is none of
+-- `roots`, `stdlibRoot` or under it belongs to another package.
+judgedModsGo : List (String, String) ->
+  List String ->
+  String ->
+  List String ->
+  List String ->
+  <IO> List ModuleJudgement
+judgedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
   where
+    ownRoots = map canonicalOrSelf (stdlibRoot :: roots)
     go [] = []
     go (m :: ms) =
       let rest = go ms
       match moduleHomeOf deps roots m
         Some (path, homeRoot) =>
-          if contains (canonicalOrSelf homeRoot) trustedRoots
-            || underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf path) then
-            m :: rest
-          else
-            rest
+          let home = canonicalOrSelf homeRoot
+          let inStdlib =
+            underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf path)
+          ModuleJudgement {
+              mjMod = m,
+              mjTrusted = contains home trustedRoots || inStdlib,
+              mjForeign = not (contains home ownRoots || inStdlib),
+            }
+            :: rest
         None => rest
 
 -- The file the module keyed `key` was read from and the root of its home, as
