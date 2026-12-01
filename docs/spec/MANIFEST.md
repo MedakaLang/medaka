@@ -1672,7 +1672,7 @@ which reads the section, before anything is compiled:
 
 <!-- fixture: libraries/not-a-string 1 -->
 ```
-error: cannot read `[foreign-libraries]` in ./medaka.toml: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+./medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
 ```
 
 Every package's section is read the same way, so a dependency's value that is not a
@@ -1685,7 +1685,7 @@ control character itself. Here `dep` holds
 
 <!-- fixture: libraries/dep-not-a-string 1 -->
 ```
-error: cannot read `[foreign-libraries]` in ./../dep/medaka.toml: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
+./../dep/medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
 ```
 
 ### Order, and two limits

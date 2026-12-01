@@ -24,18 +24,10 @@
 import driver.package_graph.{
   PackageGraph, graphPackages, joinPathL, packageCacheRoot
 }
-import support.manifest.{
-  ManifestLine(..),
-  controlCharText,
-  controlIn,
-  controlNameText,
-  keyValueLine,
-  notAString,
-  readManifestAt,
-}
+import driver.manifest_keys.{Declared(..), foreignLibrariesOf, keyFaultText}
+import support.manifest.{keyValueLine, readManifestAt}
 import support.path.{canonicalOrSelf, relativeBetween}
 import support.util.{startsWith}
-import toml.{TomlValue(..)}
 import set as Set
 
 -- What to tell the user to write in the root's line for a library a
@@ -75,17 +67,11 @@ export
 emptyLinkPlan : LinkPlan
 emptyLinkPlan = LinkPlan { lpLibs = [], lpNotes = [] }
 
--- One `[foreign-libraries]` line: the library, its value and its number.
-data Declared = Declared {
-  dcName : String,
-  dcValue : String,
-  dcLine : Int,
-} deriving (Eq, Debug)
-
 -- The libraries a native link of the build whose packages are [g] carries,
--- or the fault of the first value that cannot name a directory, naming the
--- manifest that holds it.  The order is the root's lines, then each
--- dependency's in reach order, each name at its first place.
+-- or the fault of the first line that cannot be read, at its line in the
+-- manifest that holds it, which the package graph has already reported.  The
+-- order is the root's lines, then each dependency's in reach order, each name
+-- at its first place.
 export
 linkPlanOf : PackageGraph -> <IO> Result String LinkPlan
 linkPlanOf g = match graphPackages g
@@ -116,40 +102,14 @@ declaredIn (dir :: rest) = do
   more <- declaredIn rest
   Ok ((dir, ds) :: more)
 
--- The `[foreign-libraries]` lines of `<dir>/medaka.toml`, none when there is no
--- manifest, or the fault of a value that cannot name a directory, naming the
--- manifest.
+-- The `[foreign-libraries]` lines of `<dir>/medaka.toml` (`foreignLibrariesOf`),
+-- none when there is no manifest, or the fault of the first line that cannot be
+-- read, at its line.
 readForeignLibs : String -> <IO> Result String (List Declared)
 readForeignLibs dir =
   mapErr
-    (why => "cannot read `[foreign-libraries]` in \{dir}/medaka.toml: \{why}")
-    (collectLibs (optionOr [] (readManifestAt dir)))
-
--- The `[foreign-libraries]` lines of a manifest's lines.  A name or a value
--- that holds a control character, or a value that is not a string, is an
--- `Err`: the name is an argument of the linker and the value names a
--- directory, and nothing else can stand for either.
-collectLibs : List ManifestLine -> Result String (List Declared)
-collectLibs [] = Ok []
-collectLibs ((KeyLine n "foreign-libraries" k v _) :: rest) = do
-  d <- declaredAs n k v
-  more <- collectLibs rest
-  Ok (d :: more)
-collectLibs (_ :: rest) = collectLibs rest
-
--- The library line [n] declares: the name is judged before the value, since
--- the value's fault prints the name.
-declaredAs : Int -> String -> TomlValue -> Result String Declared
-declaredAs n k v = match (controlIn k, v)
-  (Some code, _) => Err (controlNameText k code)
-  (None, TString dir) => match controlIn dir
-    Some code => Err (controlCharText k code)
-    None => Ok Declared { dcName = k, dcValue = dir, dcLine = n }
-  (None, _) =>
-    Err
-      (notAString
-        k
-        "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none")
+    (keyFaultText "\{dir}/medaka.toml")
+    (foreignLibrariesOf (optionOr [] (readManifestAt dir)))
 
 -- A library the root package at [root] declares.
 rootLib : String -> Declared -> ForeignLib

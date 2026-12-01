@@ -2644,38 +2644,17 @@ test "reader: a header with a trailing comment is read" =
 test "reader: a spaced [ lint ] header is read and accepts the file" =
   acceptedAt (readerEntry "spaced-lint") "ok"
 
--- `check` and `run` do not read `site-root` or `[foreign-libraries]`: `build`
--- alone reads them, so a value it cannot read is refused there and accepted
--- on the other two verbs. `build` says `cannot read `[what]` in <the probe's
--- manifest>: [said]`, and each of [also] besides.
-buildOnlyRefused : String ->
-  String ->
-  String ->
-  List String ->
-  <Exec, IO> Expectation
-buildOnlyRefused probe what said also =
-  let entry = readerEntry probe
-  let manifest = "\{readerDir ()}/\{probe}/app/medaka.toml"
-  let wrapped = "cannot read `\{what}` in \{manifest}: \{said}"
-  expectAll [
-    labelFail "check" (expectSpawnOk (medakaBin ()) ["check", entry]),
-    labelFail "run" (runPrints [] entry "ok"),
-    rejectsOn [] (wrapped :: also) entry "build",
-  ]
-
-test "reader: an integer site-root is refused by build and not read by check or run" =
-  buildOnlyRefused
+test "reader: an integer site-root is refused at its line by every verb" =
+  readerRefused
     "site-root-int"
-    "site-root"
+    3
     "`site-root` is not a string; write a directory, such as `site-root = \"..\"`"
-    []
 
-test "reader: an integer foreign-library value is refused by build and not read by check or run" =
-  buildOnlyRefused
+test "reader: an integer foreign-library value is refused at its line by every verb" =
+  readerRefused
     "ffi-int"
-    "[foreign-libraries]"
+    4
     "`m` is not a string; write a search directory, such as `m = \"vendor/lib\"`, or `\"\"` for none"
-    []
 
 -- # docs: the messages `docs/spec/MANIFEST.md` quotes
 --

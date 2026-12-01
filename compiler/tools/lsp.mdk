@@ -1944,24 +1944,19 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is the manifest's fault, published
--- at its line and owned by its project; the document is given the same fault
--- at the start of its first line, as a package fault is.  The file is analyzed
--- under no profile.
+-- A manifest whose `[target]` cannot be read leaves the file under no profile;
+-- the fault is the package graph's, which the analysis publishes on the
+-- manifest and the document, so this owner states its manifest clean.
 targetJudgement : String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
 targetJudgement stdlibDir file =
-  let selected = carryManifestProfile stdlibDir file
+  bestEffort
+    "the package graph states the fault the profile could not be read for"
+    (carryManifestProfile stdlibDir file)
   match manifestPathOf stdlibDir file
     None => ([], [])
-    Some path =>
-      let owner = OwnerTarget (dirOf path)
-      match selected
-        Ok _ => ([(owner, [])], [])
-        Err le =>
-          let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
-          ([(owner, faultFiles le path d)], atEntry file False d)
+    Some path => ([(OwnerTarget (dirOf path), [])], [])
 
 -- Each fault of a failed load's packages as the diagnostic of the manifest it
 -- is in, at the start of the line it is at (a `Loc` line counts from 1), or of

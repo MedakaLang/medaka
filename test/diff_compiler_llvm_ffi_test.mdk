@@ -1468,7 +1468,7 @@ graphControlName w obj escaped =
       [
         "control character",
         "which a library name cannot hold",
-        "in \{rootTree}/app/medaka.toml",
+        "\{rootTree}/app/medaka.toml:5:",
       ]
       (graphBuild
         ["MEDAKA_PERF=1"]

@@ -1,5 +1,5 @@
 # META
-source_lines=2652
+source_lines=2612
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -67,7 +67,6 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
-  isDependenciesSection,
   packageCacheRoot,
   packageGraphOf,
   readDepLines,
@@ -81,17 +80,15 @@ import driver.package_graph.{
 import string as Str
 import list.{head, last, take}
 import support.manifest.{
-  ManifestLine(..),
-  Opener(..),
-  codePointText,
-  controlCharText,
-  controlIn,
-  firstKey,
-  firstKeyWhere,
-  notAString,
-  readManifestAt,
+  ManifestLine(..), Opener(..), codePointText, readManifestAt
 }
-import toml.{TomlValue(..)}
+import driver.manifest_keys.{
+  KeyFault(..),
+  allowsInternalOf,
+  keyFaultText,
+  lintInternalOf,
+  siteRootOf,
+}
 import support.util.{
   contains,
   reverseL,
@@ -616,9 +613,8 @@ packageErrorText _ (UnreadLine u) =
       "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
-packageErrorText _ (TargetUnread manifest (Some line) why) =
-  "\{manifest}:\{intToString line}: \{why}"
-packageErrorText _ (TargetUnread manifest None why) = "\{manifest}: \{why}"
+packageErrorText _ (ManifestUnread manifest line why) =
+  keyFaultText manifest KeyFault { kfLine = line, kfReason = why }
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -1799,72 +1795,36 @@ entryModIdOf (_ :: rest) = entryModIdOf rest
 manifestLinesAt : String -> <IO> List ManifestLine
 manifestLinesAt root = optionOr [] (readManifestAt root)
 
--- Does the project rooted at `root` OPT IN to internal-only externs?  Reads
--- `<root>/medaka.toml`; False when the file is missing or unreadable, so the
--- absent-manifest and unreadable-manifest cases both fail CLOSED.
+-- Does the project rooted at `root` OPT IN to internal-only externs
+-- (`allowsInternalOf`)?  False when the manifest is missing or unreadable, or
+-- its `allow-internal` is a fault the package graph reports, so each of those
+-- fails CLOSED.
 manifestAllowsInternal : String -> <IO> Bool
-manifestAllowsInternal root = scanAllowInternal (manifestLinesAt root)
-
--- Does a manifest's lines say `allow-internal = true`?  The grant requires the
--- boolean `true`: a string, a number or any other value declines the
--- privilege, and the first `allow-internal` outside `[dependencies]` decides,
--- a line of it the reader refused declining too.  `[dependencies]` entries are skipped,
--- because a dependency line is `name = "path"` and a package may be named
--- `allow-internal`.  Every OTHER section is accepted rather than one named
--- header, because the tree is inconsistent about which one a manifest uses --
--- `compiler/medaka.toml` writes `[project]` while `medaka new` and every other
--- in-tree manifest write `[package]` -- and keying on either would silently
--- ignore the key in the other.
-scanAllowInternal : List ManifestLine -> Bool
-scanAllowInternal ls = isTrueKey (firstOutsideDeps "allow-internal" ls)
-
--- Whether a key's value is the boolean `true`: a missing key, a string, a
--- number or a line the reader refused is not.
-isTrueKey : Option TomlValue -> Bool
-isTrueKey (Some (TBool True)) = True
-isTrueKey _ = False
-
--- The value of the first line of [key] in a section other than
--- `[dependencies]`, none when the reader refused that line.
-firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
-firstOutsideDeps key =
-  firstKeyWhere (section => not (isDependenciesSection section)) key
+manifestAllowsInternal root =
+  resultOr False (allowsInternalOf (manifestLinesAt root))
 
 -- The directory a native build of the project at [root] writes its trap-site
--- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`, read
--- relative to [root].  A project that names none gets the loader's spelling of
--- each path, the one `medaka run` prints.  The compiler's manifest names the
--- repository root, so a compiler binary and the seed name `compiler/...` and
--- `stdlib/...` whichever directory built them.  Read like `allow-internal`,
--- except that a value that is not a string, or holds a control character
--- (`controlIn`), is an `Err`.
+-- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`
+-- (`siteRootOf`), read relative to [root].  A project that names none gets the
+-- loader's spelling of each path, the one `medaka run` prints.  The compiler's
+-- manifest names the repository root, so a compiler binary and the seed name
+-- `compiler/...` and `stdlib/...` whichever directory built them.  A value the
+-- reader refuses is an `Err` with the fault at its line, which the package
+-- graph has already reported on any verb that loaded the project.
 export
 manifestSiteRoot : String -> <IO> Result String (Option String)
 manifestSiteRoot root =
   mapErr
-    (why => "cannot read `site-root` in \{root}/medaka.toml: \{why}")
-    (scanSiteRoot (manifestLinesAt root))
-
-scanSiteRoot : List ManifestLine -> Result String (Option String)
-scanSiteRoot ls = match firstOutsideDeps "site-root" ls
-  Some (TString dir) => match controlIn dir
-    Some code => Err (controlCharText "site-root" code)
-    None => Ok (Some dir)
-  Some _ =>
-    Err (notAString "site-root" "a directory, such as `site-root = \"..\"`")
-  None => Ok None
+    (keyFaultText "\{root}/medaka.toml")
+    (siteRootOf (manifestLinesAt root))
 
 -- Does the project rooted at `root` switch on the linter's internal-scope rules
--- (`[lint]` section, `internal = true`)?  Read like `allow-internal`: False when
--- the manifest is missing, unreadable or states anything but the boolean
--- `true`.  The key is only honoured inside `[lint]`, since `internal` is too
--- common a word to claim in every section.
+-- (`lintInternalOf`)?  Read like `allow-internal`: False when the manifest is
+-- missing or unreadable, or its `[lint] internal` is a fault.
 export
 manifestLintInternal : String -> <IO> Bool
-manifestLintInternal root = scanLintInternal (manifestLinesAt root)
-
-scanLintInternal : List ManifestLine -> Bool
-scanLintInternal ls = isTrueKey (firstKey "lint" "internal" ls)
+manifestLintInternal root =
+  resultOr False (lintInternalOf (manifestLinesAt root))
 
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
@@ -2665,11 +2625,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isDependenciesSection" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "firstKey" false) (mem "firstKeyWhere" false) (mem "notAString" false) (mem "readManifestAt" false))))
-(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
@@ -2772,8 +2732,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
 (DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString "). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
-(DFunDef false "packageErrorText" (PWild (PCon "TargetUnread" (PVar "manifest") (PCon "Some" (PVar "line")) (PVar "why"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
-(DFunDef false "packageErrorText" (PWild (PCon "TargetUnread" (PVar "manifest") (PCon "None") (PVar "why"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DFunDef false "packageErrorText" (PWild (PCon "ManifestUnread" (PVar "manifest") (PVar "line") (PVar "why"))) (EApp (EApp (EVar "keyFaultText") (EVar "manifest")) (ERecordCreate "KeyFault" ((fa "kfLine" (EVar "line")) (fa "kfReason" (EVar "why"))))))
 (DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
 (DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
 (DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
@@ -3026,22 +2985,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "manifestLinesAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ManifestLine")))))
 (DFunDef false "manifestLinesAt" ((PVar "root")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "root"))))
 (DTypeSig false "manifestAllowsInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EVar "scanAllowInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
-(DTypeSig false "scanAllowInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
-(DFunDef false "scanAllowInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "allow-internal"))) (EVar "ls"))))
-(DTypeSig false "isTrueKey" (TyFun (TyApp (TyCon "Option") (TyCon "TomlValue")) (TyCon "Bool")))
-(DFunDef false "isTrueKey" ((PCon "Some" (PCon "TBool" (PCon "True")))) (EVar "True"))
-(DFunDef false "isTrueKey" (PWild) (EVar "False"))
-(DTypeSig false "firstOutsideDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
-(DFunDef false "firstOutsideDeps" ((PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "section")) (EApp (EVar "not") (EApp (EVar "isDependenciesSection") (EVar "section"))))) (EVar "key")))
+(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "allowsInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `site-root` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EVar "scanSiteRoot") (EApp (EVar "manifestLinesAt") (EVar "root")))))
-(DTypeSig false "scanSiteRoot" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "scanSiteRoot" ((PVar "ls")) (EMatch (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PCon "TString" (PVar "dir"))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "siteRootOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EVar "scanLintInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
-(DTypeSig false "scanLintInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
-(DFunDef false "scanLintInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "lint"))) (ELit (LString "internal"))) (EVar "ls"))))
+(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "lintInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
@@ -3172,11 +3120,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isDependenciesSection" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "firstKey" false) (mem "firstKeyWhere" false) (mem "notAString" false) (mem "readManifestAt" false))))
-(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
 (DTypeSig false "lastOr" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))
 (DFunDef false "lastOr" ((PVar "d") (PList)) (EVar "d"))
@@ -3279,8 +3227,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "packageErrorText" (PWild (PCon "NoCacheDirectory" (PVar "l"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` (`"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "`) is a git source, and no cache directory applies to look for it in: set `MEDAKA_CACHE_DIR`, `XDG_CACHE_HOME` or `HOME`."))))
 (DFunDef false "packageErrorText" (PWild (PCon "LeavesEntry" (PVar "l") (PVar "entry"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lineRef") (EVar "l")))) (ELit (LString ": dependency `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlName"))) (ELit (LString "` names `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlPath"))) (ELit (LString "` (as written), `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "l") "dlRoot"))) (ELit (LString "` (resolved), outside the fetched repository `"))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "` that declares it. A path dependency of a fetched package stays inside its repository."))))
 (DFunDef false "packageErrorText" (PWild (PCon "UnreadLine" (PVar "u"))) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "urLine")))) (ELit (LString "")))) (DoExpr (EMatch (EFieldAccess (EVar "u") "urOpens") (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": the line `"))) (EApp (EVar "$core.display") (EApp (EVar "Str.trimAscii") (EFieldAccess (EVar "u") "urText")))) (ELit (LString "` is not read ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "urReason"))) (ELit (LString "). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.")))) (arm (PCon "Some" (PVar "opens")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EApp (EVar "openedKey") (EVar "opens")))) (ELit (LString "` opens a multi-line "))) (EApp (EVar "$core.display") (EApp (EVar "openedWhat") (EVar "opens")))) (ELit (LString ", which medaka.toml does not read; write it on one line. The lines after it are not read."))))))))
-(DFunDef false "packageErrorText" (PWild (PCon "TargetUnread" (PVar "manifest") (PCon "Some" (PVar "line")) (PVar "why"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
-(DFunDef false "packageErrorText" (PWild (PCon "TargetUnread" (PVar "manifest") (PCon "None") (PVar "why"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "manifest"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DFunDef false "packageErrorText" (PWild (PCon "ManifestUnread" (PVar "manifest") (PVar "line") (PVar "why"))) (EApp (EApp (EVar "keyFaultText") (EVar "manifest")) (ERecordCreate "KeyFault" ((fa "kfLine" (EVar "line")) (fa "kfReason" (EVar "why"))))))
 (DTypeSig false "openedKey" (TyFun (TyCon "Opener") (TyCon "String")))
 (DFunDef false "openedKey" ((PCon "OpensString" (PVar "key"))) (EVar "key"))
 (DFunDef false "openedKey" ((PCon "OpensArray" (PVar "key"))) (EVar "key"))
@@ -3533,22 +3480,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "manifestLinesAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ManifestLine")))))
 (DFunDef false "manifestLinesAt" ((PVar "root")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "root"))))
 (DTypeSig false "manifestAllowsInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EVar "scanAllowInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
-(DTypeSig false "scanAllowInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
-(DFunDef false "scanAllowInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "allow-internal"))) (EVar "ls"))))
-(DTypeSig false "isTrueKey" (TyFun (TyApp (TyCon "Option") (TyCon "TomlValue")) (TyCon "Bool")))
-(DFunDef false "isTrueKey" ((PCon "Some" (PCon "TBool" (PCon "True")))) (EVar "True"))
-(DFunDef false "isTrueKey" (PWild) (EVar "False"))
-(DTypeSig false "firstOutsideDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
-(DFunDef false "firstOutsideDeps" ((PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "section")) (EApp (EVar "not") (EApp (EVar "isDependenciesSection") (EVar "section"))))) (EVar "key")))
+(DFunDef false "manifestAllowsInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "allowsInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestSiteRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read `site-root` in ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EApp (EVar "scanSiteRoot") (EApp (EVar "manifestLinesAt") (EVar "root")))))
-(DTypeSig false "scanSiteRoot" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "scanSiteRoot" ((PVar "ls")) (EMatch (EApp (EApp (EVar "firstOutsideDeps") (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PCon "TString" (PVar "dir"))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code")))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "siteRootOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EVar "scanLintInternal") (EApp (EVar "manifestLinesAt") (EVar "root"))))
-(DTypeSig false "scanLintInternal" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyCon "Bool")))
-(DFunDef false "scanLintInternal" ((PVar "ls")) (EApp (EVar "isTrueKey") (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "lint"))) (ELit (LString "internal"))) (EVar "ls"))))
+(DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "lintInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))

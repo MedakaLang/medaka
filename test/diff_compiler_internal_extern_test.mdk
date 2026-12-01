@@ -375,10 +375,10 @@ manifestMatrix tmp = expectEach [
   ),
   (
     "16 quoted-true-reject",
-    manifestCase
+    manifestFaultCase
       tmp
       "quoted-true-reject"
-      False
+      "is not a boolean"
       "[package]\nname = \"probe\"\nallow-internal = \"true\"\n",
   ),
   (

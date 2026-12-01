@@ -280,13 +280,18 @@ controlIn value = map charCode (find isControlChar (charsOf value))
    it cannot be read. -}
 export
 readManifestAt : String -> <IO> Option (List ManifestLine)
-readManifestAt dir =
+readManifestAt dir = resultOr None (tryReadManifestAt dir)
+
+{- | The lines of `<dir>/medaka.toml`, `Ok None` when there is no manifest,
+   and `Err` with the host's reason when one exists and cannot be read. -}
+export
+tryReadManifestAt : String -> <IO> Result String (Option (List ManifestLine))
+tryReadManifestAt dir =
   let path = "\{dir}/medaka.toml"
-  if fileExists path then match readFile path
-    Err _ => None
-    Ok src => Some (readManifestText src)
+  if fileExists path then
+    map (src => Some (readManifestText src)) (readFile path)
   else
-    None
+    Ok None
 
 -- ── the target profile ──────────────────────────────────────────────────────
 
