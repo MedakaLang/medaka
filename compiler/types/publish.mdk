@@ -23,8 +23,8 @@ import types.runtime_types.{BinderTypeTable}
 import types.evidence_coverage.{EvidenceFault, evidenceFaults}
 import map as IdMap
 import map.{Map(..)}
-import list.{nub, reverse, mapAccumL, last}
-import support.ordmap.{OrdMap, omLookup}
+import list.{nub, reverse, mapAccumL, last, lookup}
+import support.ordmap.{OrdMap, omLookup, omEmpty, omInsert}
 import types.capability_manifest.{
   EntryKey(..),
   ManifestRequest(..),
@@ -316,6 +316,41 @@ public export data CheckedProgram = CheckedProgram {
   cpWeak : List LiveCell,
   cpManifests : List CapabilityManifest,
 }
+
+-- Types of evaluated entries available to a later drive. An entry is recorded
+-- under the module that the checker published it for.
+export data CompletedMains = CompletedMains (OrdMap (String, PubScheme))
+
+export
+emptyCompletedMains : CompletedMains
+emptyCompletedMains = CompletedMains omEmpty
+
+export
+completedMain : String -> CompletedMains -> Option (String, PubScheme)
+completedMain owner (CompletedMains values) = omLookup owner values
+
+export
+saveMainType : String ->
+  String ->
+  CheckedProgram ->
+  CompletedMains ->
+  Result String (PubScheme, CompletedMains)
+saveMainType owner name checked (CompletedMains values) = do
+  let published = do
+    row <- lookup owner checked.cpSchemes
+    lookup "main" row
+  scheme <- match published
+    Some result => Ok result
+    None => Err "missing checked expression type"
+  let (Forall qs es auths residual _ ty) = scheme.psScheme
+  let stored =
+    { scheme | psScheme = Forall qs es auths residual (EffRow [] None) ty }
+  if not (isEmpty (liveCells "it" stored)) then
+    Err "add a type annotation before saving this expression"
+  else if not (isEmpty stored.psContext) then
+    Err "add a concrete type for this expression's constraints"
+  else
+    Ok (stored, CompletedMains (omInsert owner (name, stored) values))
 
 public export data EntryOutcome = EntryOutcome {
   eoMainIsUnit : Bool,

@@ -1,4 +1,7 @@
-import frontend.ast.{Decl(..), UsePath(..), UseMember(..), noDeclLoc}
+import frontend.ast.{
+  Decl(..), Expr(..), Lit(..), Pat(..), Loc, UsePath(..), UseMember(..),
+  noDeclLoc, noBinderId
+}
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
   ResolveWalk, ResError, ResolvedModule, ResolvedProgram, assembleResolved,
@@ -16,12 +19,17 @@ import list.{indexed, reverse}
 import ir.core_ir.{LinkedBinding(..), LinkedRows, linkedRowsOf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import types.private_mangle.{mangledName}
-import types.publish.{PubScheme, liveCells}
+import types.publish.{
+  PubScheme, CheckedProgram, CompletedMains, emptyCompletedMains, saveMainType,
+  liveCells
+}
+import types.serve_policy.{StepKeys(..)}
 import map as M
 
 data Binding = Binding {
   owner : String,
-  name : String,
+  symbol : String,
+  declaredAs : String,
   scheme : PubScheme,
   savedValue : VmValue,
 }
@@ -39,6 +47,7 @@ export data ReplSession = ReplSession {
   symbols : OrdMap Binding,
   scope : OrdMap Binding,
   history : History,
+  completed : CompletedMains,
 }
 
 export
@@ -46,12 +55,19 @@ openSession : ResolveWalk -> List String -> <IO> Result String ReplSession
 openSession walk args = do
   machine <- vmOpenSession args
   let end = resolveModuleIn walk None omEmpty "@repl-check" []
-  Ok (ReplSession machine omEmpty omEmpty (History walk end omEmpty [] []))
+  Ok
+    (ReplSession
+      machine
+      omEmpty
+      omEmpty
+      (History walk end omEmpty [] [])
+      emptyCompletedMains)
 
 export data ReplInput = ReplInput {
   prior : ReplSession,
   owner : String,
   resolved : History,
+  expressionOnly : Bool,
 }
 
 export
@@ -59,7 +75,31 @@ prepareInput : ReplSession ->
   String ->
   List Decl ->
   Result (List ResError) ReplInput
-prepareInput state source parsed =
+prepareInput = prepare False
+
+-- The program body can only run as main. The private function gives its
+-- result an ordinary importable name once the VM has evaluated the input.
+resultName : String
+resultName = "$replValue"
+
+export
+prepareExpression : ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  Result (List ResError) ReplInput
+prepareExpression state source site body =
+  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  let enter =
+    DFunDef True "main" [] (EApp (EVar resultName) (ELit LUnit)) site noBinderId
+  prepare True state source [compute, enter]
+
+prepare : Bool ->
+  ReplSession ->
+  String ->
+  List Decl ->
+  Result (List ResError) ReplInput
+prepare expressionOnly state source parsed =
   let h = state.history
   let owner = "@repl" ++ intToString (freshModuleSerial ())
   let local = inputDecls state (desugarIn owner parsed)
@@ -71,7 +111,7 @@ prepareInput state source parsed =
         None => h.known
       let next =
         { h | known = known, past = m :: h.past, keys = source :: h.keys }
-      Ok (ReplInput state owner next)
+      Ok (ReplInput state owner next expressionOnly)
     errors => Err errors
 
 export
@@ -87,8 +127,11 @@ inputProgram input =
   assembleResolved h.walk (reverse (h.terminal :: h.past))
 
 export
-inputKeys : ReplInput -> List (Option String)
-inputKeys input = reverse (None :: map Some input.resolved.keys)
+inputSteps : ReplInput -> StepKeys
+inputSteps input =
+  RecordingWithValues
+    (reverse (None :: map Some input.resolved.keys))
+    input.prior.completed
 
 export
 bindingScheme : String -> ReplSession -> Option PubScheme
@@ -101,7 +144,7 @@ sessionRows : ReplSession -> LinkedRows
 sessionRows state =
   linkedRowsOf
     (map
-      (b => LinkedBinding (b : Binding).name b.owner 0 0)
+      (b => LinkedBinding (b : Binding).symbol b.owner 0 0)
       (M.values state.symbols))
     []
     []
@@ -121,6 +164,13 @@ inputBinding state (GlobalImport owner name) = match omLookup name state.symbols
   _ => None
 inputBinding _ _ = None
 
+checkInputOwner : ReplInput -> BytecodeObject -> Result String Unit
+checkInputOwner input object =
+  if object.moduleName == input.owner then
+    Ok ()
+  else
+    Err "compiled object belongs to a different REPL input"
+
 -- The two tables change together only after every requested value is available.
 export
 acceptDeclarations : ReplInput ->
@@ -129,10 +179,8 @@ acceptDeclarations : ReplInput ->
   <IO> Result String ReplSession
 acceptDeclarations input object names = do
   let state = input.prior
-  _ <- if object.moduleName == input.owner then
-    Ok ()
-  else
-    Err "compiled object belongs to a different REPL input"
+  _ <- checkInputOwner input object
+  _ <- if input.expressionOnly then Err "expected REPL declarations" else Ok ()
   let functions = arrayFromList object.functions
   let index acc (i, ref) = match ref
     GlobalDefinition name => omInsert name i acc
@@ -155,13 +203,47 @@ acceptDeclarations input object names = do
   program <- loadInput state object
   let read (name, symbol, scheme, i) = do
     value <- vmReadBinding program i
-    Ok (name, Binding owner symbol scheme value)
+    Ok (name, Binding owner symbol name scheme value)
   saved <- traverse read exports
   Ok (fold install { state | history = input.resolved } saved)
 
+-- A completed expression exports the value of its checked main. Later inputs
+-- import that value as it. Effects inside a returned function stay on the arrow.
+export
+acceptExpression : ReplInput ->
+  BytecodeObject ->
+  CheckedProgram ->
+  <IO> Result String (ReplSession, VmValue)
+acceptExpression input object checked = do
+  let owner = input.owner
+  _ <- checkInputOwner input object
+  _ <- if input.expressionOnly then
+    Ok ()
+  else
+    Err "expected a single REPL expression"
+  let state = input.prior
+  (stored, completed) <- saveMainType owner resultName checked state.completed
+  entry <- match (filter
+    ((_, f) =>
+      (f : FunctionCode).name == "main"
+        && f.argumentCount == 0
+        && f.captureCount == 0)
+    (indexed object.functions))
+    [(i, _)] => Ok i
+    _ => Err "missing unique nullary expression entry"
+  program <- loadInput state object
+  value <- vmRunValue program entry
+  let binding =
+    Binding owner (mangledName owner resultName) resultName stored value
+  let next = { state |
+    history = input.resolved,
+    completed = completed,
+  }
+  Ok (install next ("it", binding), value)
+
 install : ReplSession -> (String, Binding) -> ReplSession
 install current (name, b) = { current |
-  symbols = omInsert b.name b current.symbols,
+  symbols = omInsert b.symbol b current.symbols,
   scope = omInsert name b current.scope,
 }
 
@@ -175,10 +257,12 @@ inputDecls state local =
     if omHasKey name values || omHasKey name methods then
       grouped
     else
+      let origin = (binding : Binding).declaredAs
+      let alias = if name == origin then None else Some name
       M.insertWith
         (++)
-        (binding : Binding).owner
-        [UseMember name False noDeclLoc None]
+        binding.owner
+        [UseMember origin False noDeclLoc alias]
         grouped
   let grouped =
     M.foldrWithKey (name b acc => add acc name b) omEmpty state.scope
