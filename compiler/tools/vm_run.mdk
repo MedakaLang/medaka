@@ -49,7 +49,8 @@ import ir.core_ir_lower.{
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts(..), originModule,
-  isModuleMain, implOwner, entryKey, LinkedRows(..), LinkedInstance(..)
+  isModuleMain, implOwner, entryKey, LinkedRows(..), LinkedInstance(..),
+  linkedRowsOf
 }
 import support.ordmap.{omKeys, omFromNames, omEmpty, omHasKey, omLookup}
 import ir.dce.{dceFilter, valueRoots}
@@ -57,7 +58,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub}
+import list.{partitionResults, nub, lookup}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -75,34 +76,34 @@ entryIndex owner facts functions = go 0 functions None
       else
         go (index + 1) rest found
 
--- A checked program as the closed object is compiled from it: the manifest
+-- The checked inputs to bytecode compilation: the manifest
 -- requirement and the id of its entry module, the desugared prelude, the
 -- program's facts, and its core and module trees.
-public export data ClosedVmInput = ClosedVmInput {
-  closedRequirement : ManifestRequirement,
-  closedOwner : String,
-  closedRuntime : List Decl,
-  closedFacts : ProgramFacts,
-  closedCore : List Decl,
-  closedModules : List (String, List Decl),
+public export data VmCompileInput = VmCompileInput {
+  inputRequirement : ManifestRequirement,
+  inputOwner : String,
+  inputRuntime : List Decl,
+  inputFacts : ProgramFacts,
+  inputCore : List Decl,
+  inputModules : List (String, List Decl),
 }
 
 export
-compilePreparedVm : ClosedVmInput -> Result String (BytecodeObject, Int)
+compilePreparedVm : VmCompileInput -> Result String (BytecodeObject, Int)
 compilePreparedVm input = do
-  let owner = input.closedOwner
+  let owner = input.inputOwner
   let program =
     lowerPreparedVm
       wholeProgramConfig
       owner
-      input.closedFacts
-      input.closedCore
-      input.closedModules
-  let domain = runtimeDomain (externDecls input.closedRuntime)
+      input.inputFacts
+      input.inputCore
+      input.inputModules
+  let domain = runtimeDomain (externDecls input.inputRuntime)
   object <- mapErr
     display
     (emitProgramObject
-      input.closedRequirement
+      input.inputRequirement
       owner
       program
       (buildEmitPlan VmBackend domain program))
@@ -278,13 +279,13 @@ prepareExecutedVm checked = do
       checked.facts
       checked.core
       checked.modules
-  (object, entry) <- compilePreparedVm ClosedVmInput {
-    closedRequirement = executedMainRequirement modules,
-    closedOwner = owner,
-    closedRuntime = checked.runtime,
-    closedFacts = executedFacts,
-    closedCore = checked.core,
-    closedModules = modules,
+  (object, entry) <- compilePreparedVm VmCompileInput {
+    inputRequirement = executedMainRequirement modules,
+    inputOwner = owner,
+    inputRuntime = checked.runtime,
+    inputFacts = executedFacts,
+    inputCore = checked.core,
+    inputModules = modules,
   }
   bytes <- runtimeObjectBytes object
   Ok (PreparedVm object entry bytes)
@@ -555,6 +556,73 @@ wholeLoweringClass pkg pins units origins program =
   else
     None
 
+-- A session object keeps every definition of its current input, including a
+-- function that no expression has called yet. Earlier session modules supply
+-- names to the mangle and values to the VM through their linked rows.
+export
+compileSessionObject : String ->
+  LinkVerdict ->
+  LinkedRows ->
+  VmCompileInput ->
+  Result String BytecodeObject
+compileSessionObject root link session input = do
+  _ <- link.linkApplicable
+  (digest, pkg) <- match link.linkPackage
+    Some package => Ok package
+    None => Err "the VM session requires its standard library package"
+  let libs = omFromNames pkg.modules omEmpty
+  let lib = linkedRowsOfPackage pkg
+  let rows =
+    linkedRowsOf
+      (lib.linkedBindings ++ session.linkedBindings)
+      lib.linkedInstances
+      lib.linkedUnfoldings
+  let (coreD, renamed, origins) =
+    mangleUnitsEvFor
+      input.inputFacts.pfSibling
+      (map bodiless input.inputCore)
+      (map
+        ((mid, decls) =>
+          (mid, if mid == input.inputOwner then decls else map bodiless decls))
+        input.inputModules)
+  current <- match lookup input.inputOwner renamed
+    Some decls => Ok decls
+    None => Err "the checked session input has no module"
+  let libraryHeads =
+    flatMap
+      ((mid, decls) =>
+        if omHasKey mid libs then filter (libraryDeclaration []) decls else [])
+      (("core", coreD) :: renamed)
+  let declarations = libraryHeads ++ current
+  let program =
+    withNamedInstances
+      (lowerProgramEmitLinked
+        rows
+        linkedConfig
+        (withSymbolOrigins origins input.inputFacts)
+        declarations)
+  let (CProgram _ _ _ _ _ facts) = program
+  let domain = runtimeDomain (externDecls input.inputRuntime)
+  let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
+  identity <- linkedIdentity [] pkg plan program
+  emitted <- mapErr
+    display
+    (emitProgramObjectLinked
+      (linkedNativeSelections facts.factLinked program)
+      input.inputRequirement
+      input.inputOwner
+      program
+      plan)
+  _ <- checkRuntimeExterns emitted.references
+  linkedObject
+    digest
+    pkg
+    root
+    (map fst input.inputModules)
+    plan
+    identity
+    emitted
+
 -- The object of the user-only [program]: each library function and value it
 -- names is a native reference to its package row, each library instance it
 -- names is imported, and the driver pins in [pins] are its only library
@@ -736,20 +804,39 @@ finishLinked : String ->
   BytecodeObject ->
   Result String PreparedVm
 finishLinked digest pkg stdlibRoot unit plan identity program emitted = do
+  object <- linkedObject
+    digest
+    pkg
+    stdlibRoot
+    (map fst unit.unitModules)
+    plan
+    identity
+    emitted
+  let (CProgram _ _ _ _ _ declared) = program
+  entry <- entryIndex unit.unitOwner declared object.functions
+  bytes <- runtimeObjectBytes object
+  Ok (PreparedVm object entry bytes)
+
+linkedObject : String ->
+  PackageInterface ->
+  String ->
+  List String ->
+  EmitPlan ->
+  IdentityPlan ->
+  BytecodeObject ->
+  Result String BytecodeObject
+linkedObject digest pkg stdlibRoot modules plan identity emitted = do
   let object = { emitted |
     package = Some digest,
     needs =
       needsInProgramOrder
         pkg.modules
         (map (row => row.module) plan.globalInit.moduleOrder)
-        ("core" :: map fst unit.unitModules),
+        ("core" :: modules),
     siteFiles = linkedSiteFiles stdlibRoot pkg.identity identity,
   }
   _ <- mapErr display (validateObject object)
-  let (CProgram _ _ _ _ _ declared) = program
-  entry <- entryIndex unit.unitOwner declared object.functions
-  bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  Ok object
 
 -- The file table a loader joins to its binary's own: each file of the package
 -- under the root the program was lowered against (the path `medaka build`
