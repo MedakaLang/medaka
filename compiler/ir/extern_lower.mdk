@@ -1,8 +1,8 @@
 import support.symbol_encoding.{encodePair}
-import frontend.ast.{Addr(..), Pat}
-import ir.core_walk.{bindPats, patBinders}
+import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId}
+import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite,
   CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
   MethodEvidence(..), DeclFacts(..)
 }
@@ -19,6 +19,7 @@ import support.ordmap.{
   omKeys
 }
 import support.util.{listLen, fallthroughName}
+import list.{range, reverse, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
 
@@ -53,9 +54,27 @@ implicitRuntimeFacts =
     })
     runtimeAbiRows
 
-export
-lowerExterns : ProgramFacts -> List Decl -> CProgram -> CProgram
-lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
+-- What a head name denotes at one occurrence: a source name that is an extern
+-- there (`BareHead`), a name already rewritten to an extern symbol
+-- (`SymbolHead`), or an ordinary local, global or core shadow.
+data ExternHead =
+  | NotExtern
+  | SymbolHead ExternDeclFact
+  | BareHead ExternDeclFact
+
+headFact : ExternHead -> Option ExternDeclFact
+headFact (SymbolHead fact) = Some fact
+headFact (BareHead fact) = Some fact
+headFact NotExtern = None
+
+-- The extern inventory of a program and the rule that says what a head name
+-- denotes at an occurrence.  `supplied` is the occurrence's argument count, or
+-- negative for a bare name.
+externSelector : ProgramFacts ->
+  List Decl ->
+  List CBind ->
+  (OrdMap ExternDeclFact, OrdMap Unit -> Int -> String -> ExternHead)
+externSelector input decls groups =
   let sources =
     optionOrElse
       (_ => sourceExterns RawSource "<raw>" [] decls)
@@ -71,21 +90,31 @@ lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
           map (s => ((s : ExternSource).sourceName, externFact s)) sources))
       omEmpty
   let globals = omFromNames (map ((CBind n _ _ _) => n) groups) omEmpty
-  let selected =
-    walkExternVars
-      (scope supplied name addr =>
-        if name == fallthroughName
-          || omHasKey name scope
-          || omHasKey name inventory then
-          CVar name addr
-        else match omLookup name names
+  let pick =
+    scope supplied name =>
+      if name == fallthroughName || omHasKey name scope then
+        NotExtern
+      else match omLookup name inventory
+        Some fact => SymbolHead fact
+        None => match omLookup name names
           Some fact =>
             if omHasKey (encodePair "core" name) globals
               || omHasKey name globals && (supplied < 0 || isConstant fact) then
-              CVar name addr
+              NotExtern
             else
-              externVar fact
-          None => CVar name addr)
+              BareHead fact
+          None => NotExtern
+  (inventory, pick)
+
+export
+lowerExterns : ProgramFacts -> List Decl -> CProgram -> CProgram
+lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
+  let (inventory, pick) = externSelector input decls groups
+  let selected =
+    walkExternVars
+      (scope supplied name addr => match pick scope supplied name
+        BareHead fact => externVar fact
+        _ => CVar name addr)
       prog
   let (CProgram bs ca ct impls mc _) = selected
   CProgram bs ca ct impls mc { facts | factExterns = inventory }
@@ -280,3 +309,55 @@ externFactIndex =
       else
         omInsert fact.symbol fact index)
     omEmpty
+
+-- An extern applied to fewer arguments than its lowered arity becomes a lambda
+-- over the missing ones, the supplied non-atomic arguments let-bound first so
+-- each is evaluated once, at the partial application (the shape
+-- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
+-- `binder-stamps`, which stamps the binders it adds, and while the call heads
+-- are still bare source names.
+export
+saturateExternCalls : ProgramFacts -> List Decl -> CProgram -> CProgram
+saturateExternCalls input decls prog =
+  let (CProgram groups _ _ _ _ _) = prog
+  let (_, pick) = externSelector input decls groups
+  rewriteProgramScoped
+    (scope e => match e
+      CApp (CVar name addr) args site =>
+        match headFact (pick scope (listLen args) name)
+          Some fact => match fact.callableShape
+            Some shape =>
+              if listLen args < shape.loweredCoreArity then
+                saturateCall name addr args shape.loweredCoreArity site
+              else
+                e
+            None => e
+          None => e
+      _ => e)
+    prog
+
+isAtomicArg : CExpr -> Bool
+isAtomicArg (CLit _) = True
+isAtomicArg (CVar _ _) = True
+isAtomicArg _ = False
+
+saturateCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
+saturateCall name addr args arity site =
+  let given = listLen args
+  let bound = zip (map (k => "$sat_a\{intToString k}") (range 0 given)) args
+  let missing = map (k => "$sat_m\{intToString k}") (range given arity)
+  let argOf = b => if isAtomicArg (snd b) then snd b else CVar (fst b) AGlobal
+  let call =
+    CApp
+      (CVar name addr)
+      (map argOf bound ++ map (m => CVar m AGlobal) missing)
+      site
+  let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
+  fold
+    (body b =>
+      if isAtomicArg (snd b) then
+        body
+      else
+        CLet False (PVar (fst b) (Loc "" 0 0 0 0) noBinderId) (snd b) body)
+    lam
+    (reverse bound)

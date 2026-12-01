@@ -15,7 +15,7 @@ import types.symbol_origins.{
 -- map (the IR deliberately stays close to the core AST so the equivalence gate
 -- is a clean diff, not a rewrite).
 
-import ir.extern_lower.{lowerExterns}
+import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
 import ir.core_opt_inline.{inlineSmallCalls}
 import ir.core_opt_devirt.{directSoleImpl}
@@ -1726,10 +1726,11 @@ emitPassesWith specialize =
           p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
+      namedPass "refold-lets" (_ p =>
+        refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
       namedPass
-        "refold-lets"
-        (_ p =>
-          refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
+        "saturate-extern-calls"
+        (c p => saturateExternCalls c.pcFacts c.pcDecls p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
       -- typed lowering only: the untyped lowering takes a value's representation
