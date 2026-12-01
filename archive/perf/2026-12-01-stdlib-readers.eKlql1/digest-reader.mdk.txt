@@ -1,0 +1,16 @@
+import tools.stdlib_fingerprint.{stdlibFingerprint, fingerprintSources}
+import support.timer.{allocSnap}
+
+main : <IO> Unit
+main = match args ()
+  [root] =>
+    let before = allocSnap ()
+    let result = do
+      r <- mapErr (_ => "runtime") (readFile (root ++ "/runtime.mdk"))
+      c <- mapErr (_ => "core") (readFile (root ++ "/core.mdk"))
+      stdlibFingerprint root r c
+    let after = allocSnap ()
+    match result
+      Err e => panic e
+      Ok h => println (h ++ " " ++ floatToString (after - before))
+  _ => println (fingerprintSources [("hé", "a\u{00}b\n"), ("", "🐟")])
