@@ -152,7 +152,7 @@ freezeInterface cross run externs core standalone invocation = PreludeInterface 
   piInitOrder = preludeOrderOf cross,
 }
 
--- The prelude's initialisation order, which the core pass records before any freeze.
+-- The prelude's initialisation order, which core's drain records before any freeze.
 preludeOrderOf : CrossRun -> List String
 preludeOrderOf cross =
   optionOrPanic

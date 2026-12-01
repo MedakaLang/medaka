@@ -13,7 +13,7 @@ checkGraphFinish : ModuleCtx -> List DrainFinding
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkModuleFull : ModuleCtx -> List (String, Scheme) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 checkModuleFullDiags : GraphCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, List Decl, List TcDiag, List TcDiag, ModuleCtx)
-checkModuleFullImpl : GraphCtx -> CheckRunSeed -> String -> ModuleSeed -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+checkModuleFullImpl : GraphCtx -> CheckRunSeed -> String -> ModuleSeed -> List Decl -> List Decl -> (ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))) -> (ModuleBindings, List Decl, ModuleCtx)
 checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map String Unit) -> CeRow -> Unit
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
 containsRowKey : String -> List CeRow -> Bool
@@ -45,6 +45,8 @@ inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) 
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferPropBodiesGo : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
+initStepOf : Bool -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
+initViolationDiag : Option Loc -> InitViolation -> TcDiag
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
 liveGoalsOf : ModuleCtx -> List Mono -> List LiveGoal
 liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
@@ -70,6 +72,8 @@ overlayHitVisible : Int -> OverlayHit -> Bool
 overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
 overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
 overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+placeOrderRow : Int -> (String, List String) -> List (String, List String) -> List (String, List String)
+preludeStepOf : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))
 processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List (String, Scheme), Map String (List (List Pat, Expr)))
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> Map String Unit -> (List (String, Scheme), Map String (List (List Pat, Expr)))
@@ -105,4 +109,3 @@ useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List De
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
-withPreludeOrder : String -> ModuleSeed -> (ModuleBindings, List Decl, ModuleCtx) -> (ModuleBindings, List Decl, ModuleCtx)

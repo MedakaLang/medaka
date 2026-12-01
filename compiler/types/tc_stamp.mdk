@@ -1,5 +1,6 @@
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
--- graph, and report what the drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`,
+-- graph, run each module's initialisation step after its stamp steps, and report what the
+-- drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`, `runInitStep`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
 -- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
 -- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
@@ -14,9 +15,9 @@
 
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
-  BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvVal(..), Expr(..),
-  ExternDecl(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
-  Pat(..), PropParam(..), Route(..), Super(..), Ty(..), TyConOrigin(..),
+  BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvId(..), EvVal(..),
+  Expr(..), ExternDecl(..), FunClause(..), Ident(..), LetBind(..), Loc(..),
+  Ns(..), Pat(..), PropParam(..), Route(..), Super(..), Ty(..), TyConOrigin(..),
   UseMember(..), UsePath(..), Variant(..), EvTable
 }
 import types.runtime_types.{
@@ -48,6 +49,7 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
+import types.tc_diag.{recordTypeError}
 import types.tc_mono.{monoUnboundIds, resultAfterArrows}
 import support.util.{
   anyList, dedupBy, filterList, isEmptyL, joinWith, lenKey, listLen, reverseL
@@ -359,15 +361,19 @@ numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
 numlitSince gctx mark =
   moduleWindow gctx.graphRun.numlitN.value mark gctx.graphRun.numlitRefs.value
 
+-- A module's initialisation step (`StampCtx.scInit`).
+export type InitStep = (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
+
 -- The stamp context of the module [mid] whose record is [mctx]: the module's run
 -- fields, and its tables dropped (`moduleCtxFrom`).
 stampCtxOf : ModuleCtx ->
   String ->
   List Decl ->
+  Option InitStep ->
   List Obligation ->
   List (Mono, Ref (Option Float), Int, Ref Route) ->
   StampCtx
-stampCtxOf mctx mid implDecls goals numlits =
+stampCtxOf mctx mid implDecls init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   dropped.mcCells.superDeclsRef := filterList isInterfaceDecl implDecls
   StampCtx {
@@ -377,6 +383,7 @@ stampCtxOf mctx mid implDecls goals numlits =
     scGoals = goals,
     scNumlits = numlits,
     scLiveLocs = liveLocsOf mctx goals,
+    scInit = init,
   }
 
 -- The spans of [goals] and of the module's admitted-set occurrences whose types
@@ -410,16 +417,17 @@ isInterfaceDecl (DInterface {}) = True
 isInterfaceDecl _ = False
 
 -- This module's windows, cut now — see `goalsOfKindIn`.  [mctx] is the record the
--- module was checked in.
+-- module was checked in, and [init] the initialisation step the drain runs for it.
 export
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Unit
-enqueueStampCtx mctx mid implDecls =
+enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option InitStep -> Unit
+enqueueStampCtx mctx mid implDecls init =
   let mk = currentModuleMarks mctx.mcGraph ()
   let ctx =
     stampCtxOf
       mctx
       mid
       implDecls
+      init
       (goalsSince mctx.mcGraph mk.mGoals)
       (numlitSince mctx.mcGraph mk.mNumlit)
   mctx.mcGraph.graphRun.stampCtxs :=
@@ -504,17 +512,19 @@ captureTypeErrors mctx act =
   reverseL added
 
 -- Runs every queued stamping context, then judges the evidence they finished.
--- Returns the verdicts the drain decides (held live-root goals, admitted-set
--- occurrences) and one `T-UNROUTED-DISPATCH` per hole, each under its module.
--- [saved] is the record the drain begins with; each stamp context's walk runs in the
--- record the drain enters for it (`enterStampCtx`).
+-- Returns the verdicts the drain decides (each module's I2 and I3, held live-root
+-- goals, admitted-set occurrences) and one `T-UNROUTED-DISPATCH` per hole, each under
+-- its module.  The I2 and I3 verdicts come first: a module's check reported them
+-- before any finding of the drain's.  [saved] is the record the drain begins with;
+-- each stamp context's walk runs in the record the drain enters for it
+-- (`enterStampCtx`).
 export
 drainStampQueue : ModuleCtx -> List DrainFinding
 drainStampQueue saved =
   let ctxs = reverseL saved.mcGraph.graphRun.stampCtxs.value
   defaultLiveNumRoots saved
   let held = judgeLiveGoals saved ctxs
-  let verdicts = runStampCtxs saved ctxs
+  let (inits, verdicts) = runStampCtxs saved ctxs
   let liveLocs = omFromNames (flatMap (c => c.scLiveLocs) ctxs) omEmpty
   let holes =
     map
@@ -527,7 +537,14 @@ drainStampQueue saved =
       (judgeEvidence saved.mcGraph ctxs)
   materializeBinderTypes saved.mcGraph ()
   saved.mcGraph.graphRun.stampCtxs := []
-  held ++ verdicts ++ holes
+  inits ++ withoutLiveBeside inits (held ++ verdicts ++ holes)
+
+-- [found] less its live findings when [inits] holds an I2 or I3 verdict: that is an
+-- error of its module, and a live finding is dropped beside any module's error
+-- (`attachDrainFindings`, which sees only the errors a module's check reported).
+withoutLiveBeside : List DrainFinding -> List DrainFinding -> List DrainFinding
+withoutLiveBeside [] found = found
+withoutLiveBeside _ found = filterList (f => not f.dfLive) found
 
 -- The completeness judgment (`types/evidence_complete.mdk`) over the evidence this
 -- drain finished: every method cell minted since the last drain, and the goals of
@@ -660,23 +677,51 @@ cellHeadKey n OriginBuiltin = "builtin|\{n}"
 cellHeadKey n OriginUnresolved = "unresolved|\{n}"
 cellHeadKey n (OriginModule m) = "module \{m}|\{n}"
 
--- Stamps each context in turn and decides its admitted-set occurrences
--- (`checkAdmittedOccObls`), with the selector their routes commit through, against
--- the same final solution.
-runStampCtxs : ModuleCtx -> List StampCtx -> List DrainFinding
+-- Stamps each context in turn, runs its initialisation step (`runInitStep`) and
+-- decides its admitted-set occurrences (`checkAdmittedOccObls`), with the selector
+-- their routes commit through, against the same final solution.  The step's verdicts
+-- and the occurrences' come back apart, each in context order.
+runStampCtxs : ModuleCtx ->
+  List StampCtx ->
+  (List DrainFinding, List DrainFinding)
 runStampCtxs saved ctxs =
-  reverseL (fold (acc ctx => reverseL (runStampCtx saved ctx) ++ acc) [] ctxs)
+  let (inits, verdicts) =
+    fold
+      (acc ctx => match runStampCtx saved ctx
+        (i, v) => (reverseL i ++ fst acc, reverseL v ++ snd acc))
+      ([], [])
+      ctxs
+  (reverseL inits, reverseL verdicts)
 
-runStampCtx : ModuleCtx -> StampCtx -> List DrainFinding
+runStampCtx : ModuleCtx -> StampCtx -> (List DrainFinding, List DrainFinding)
 runStampCtx saved ctx =
   let stamp = enterStampCtx saved ctx
   refileDeterminedRows stamp ()
   runStampSteps stamp ctx moduleStampOrder
   recordEvidence saved.mcGraph ctx.scGoals
+  let inits = runInitStep stamp ctx
   let liveSpans = omFromNames ctx.scLiveLocs omEmpty
-  map
-    (d => verdictFinding ctx.scModule (isLiveSpan liveSpans (tcLoc d)) d)
-    (captureTypeErrors stamp (_ => checkAdmittedOccObls stamp ()))
+  (
+    inits,
+    map
+      (d => verdictFinding ctx.scModule (isLiveSpan liveSpans (tcLoc d)) d)
+      (captureTypeErrors stamp (_ => checkAdmittedOccObls stamp ())),
+  )
+
+-- The module's initialisation step, after its stamp steps: each I2 and I3 diagnostic
+-- a verdict of the module's, never a live one, and its order row placed.  [stamp] is
+-- the record the drain entered for [ctx].  Every site answers unsolved, so the
+-- graph keeps the edges the module's check gave it.
+runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
+runInitStep stamp ctx = match ctx.scInit
+  None => []
+  Some step =>
+    let (diags, place) = step (_ => None)
+    let cross = stamp.mcGraph.crossRun
+    cross.initOrdersRef := place cross.initOrdersRef.value
+    map
+      (verdictFinding ctx.scModule False)
+      (captureTypeErrors stamp (_ => each (recordTypeError stamp) diags))
 
 -- Publish this module's solved evidence, AFTER its stampers have run and
 -- read back out of the cells they wrote.  Deriving the table any other way would make

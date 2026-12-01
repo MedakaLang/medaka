@@ -1,7 +1,8 @@
 -- Tests of `types.tc_init`: the initialisation graph and order of one module's top-level
 -- values.  Each program is checked module by module in one graph with no prelude, the way
--- `checkModuleFullDiags` ends a module's check, and the last module's marked tree is
--- projected with `initInputsAt` exactly as `tc_module` projects it.  A program uses no
+-- `checkModuleFullDiags` ends a module's check, the graph is drained as a drive's end
+-- drains it (`drainStampQueue`), and the last module's marked tree is projected with
+-- `initInputsAt` exactly as `tc_module` projects it.  A program uses no
 -- prelude interface: it declares what it dispatches on, and a prelude function it calls
 -- is unbound here, which the graph treats as any other foreign value.
 --
@@ -43,6 +44,7 @@ import types.tc_init.{
 }
 import types.tc_mark_test.{installMarkSets}
 import types.tc_module.{checkModuleFullDiags}
+import types.tc_stamp.{drainStampQueue}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
@@ -97,6 +99,7 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
         checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest
         [] =>
+          let _ = drainStampQueue mctx
           initInputsAt
             mid
             ms
