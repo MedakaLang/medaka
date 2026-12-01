@@ -100,8 +100,12 @@ recognize a zero native entry.
 
 `mdk_vm_apply` accepts VM closures and private native bridge closures for exact, partial and over-application;
 callers retain roots for the closure and arguments for the duration of the call.
-Dynamic calls within a program require a closure belonging to that same program,
-or an ordinary native closure, which belongs to no program.
+A standalone program accepts its own closures and ordinary native closures.
+Programs loaded through the same `mdk_vm_session_open` handle can also call
+each other's initialized VM closures and private native bridges. The callee
+uses its own bytecode, constants, globals and source files. A non-tail call
+restores the caller at return. A tail transfer reuses its frame even across
+inputs. Both count against the same instruction, frame and word limits.
 
 `mdk_vm_callable` recognizes three closure kinds, alone or as the inner closure
 of a PAP: VM closures, private native bridges, and ordinary native closures built
@@ -297,6 +301,13 @@ an existing bound reuse the current frame. Grants must be finite proper lists of
 validated Strings before entering the native authority machinery. These scope
 instructions do not themselves admit file-operation externs or select host grants.
 
+`mdk_vm_session_load` copies and validates each input independently. It uses
+the session's prepared native export index when an input names the package,
+and the closed loader otherwise. As with native calls, the host compiler
+must give values exchanged between inputs compatible types and constructor
+identities. The C host releases the index with `mdk_vm_session_close`. Values
+that retain their defining programs can still call each other after close.
+
 Module globals live in scanned program-owned cells. Loading validates their names,
 references and initializer without executing it. `mdk_vm_initialize` runs the
 closed initializer under its own caller-supplied limits, in the emitted dependency
@@ -370,7 +381,11 @@ disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. The handle also owns its validated program-argument
 list; initialization and each entry call install that list in a thread-local
-scope and restore the previous scope on return. Dropping the handle permits collection; no global
+scope and restore the previous scope on return. A linked object retains its
+packed native source-file ids as sorted rows pointing into its own image.
+Initialization, entry calls and callbacks select those rows for the executing
+thread, then restore the caller's rows. Native host file ids continue to name
+the binary's own files. Dropping the handle permits collection; no global
 handle registry or manual language-level disposal is required. Loading copies
 and validates the ByteBlock, then initializes the program before publishing it.
 

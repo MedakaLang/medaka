@@ -1,4 +1,5 @@
 #include "exports.h"
+#include <gc.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,8 +9,8 @@ static int compare_exports(const void *left, const void *right) {
   return module ? module : strcmp(a->name, b->name);
 }
 
-const char *mdk_vm_exports_init(mdk_vm_export_index *index,
-                                const mdk_vm_native_export *exports, size_t count) {
+static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_export *exports,
+                           size_t count, int managed) {
   *index = (mdk_vm_export_index){0};
   if ((count && !exports) || count > SIZE_MAX / sizeof(*exports))
     return "invalid native export table";
@@ -30,17 +31,26 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
   }
-  index->entries = malloc(count * sizeof(*exports));
+  index->entries = managed ? GC_malloc(count * sizeof(*exports)) : malloc(count * sizeof(*exports));
   if (!index->entries) return "could not allocate native export index";
   index->count = count;
   memcpy(index->entries, exports, count * sizeof(*exports));
   qsort(index->entries, count, sizeof(*exports), compare_exports);
   for (size_t i = 1; i < count; ++i)
     if (!compare_exports(index->entries + i - 1, index->entries + i)) {
-      mdk_vm_exports_destroy(index);
+      if (!managed) mdk_vm_exports_destroy(index);
+      else *index = (mdk_vm_export_index){0};
       return "duplicate native export identity";
     }
   return NULL;
+}
+
+const char *mdk_vm_exports_init(mdk_vm_export_index *index, const mdk_vm_native_export *exports, size_t count) {
+  return prepare(index, exports, count, 0);
+}
+
+const char *mdk_vm_exports_managed(mdk_vm_export_index *index, const mdk_vm_native_export *exports, size_t count) {
+  return prepare(index, exports, count, 1);
 }
 
 void mdk_vm_exports_destroy(mdk_vm_export_index *index) {

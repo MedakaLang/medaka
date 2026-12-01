@@ -1,6 +1,6 @@
 #include "object.h"
 #include "exports.h"
-#include "package.h"
+#include "session.h"
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
@@ -205,7 +205,8 @@ static int constants(reader *r, mdk_vm_program *p) {
   return !r->failed;
 }
 
-static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports) {
+static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *exports,
+                      const mdk_vm_export_index *inputs) {
   p->reference_count = count(r, 5);
   p->references = heap_table(r, p->reference_count, sizeof(*p->references), 0);
   for (uint32_t i = 0; i < p->reference_count && !r->failed; ++i) {
@@ -307,11 +308,21 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       ref->global = global;
       global->name = identity(r, &global->name_size);
       ++p->global_count;
-    } else if (ref->kind == 7 && exports) {
+    } else if (ref->kind == 7 && (exports || inputs)) {
       uint32_t module_size, name_size;
       const unsigned char *module = identity(r, &module_size);
       const unsigned char *name = identity(r, &name_size);
       if (r->failed) break;
+      const mdk_vm_native_export *binding = inputs
+        ? mdk_vm_exports_find(inputs, module, module_size, name, name_size) : NULL;
+      if (binding) {
+        /* The caller lends its import rows for this load only. The scanned
+           reference holds the frozen value for the entire program lifetime. */
+        ref->native = *binding->global;
+        ref->cell = &ref->native;
+        continue;
+      }
+      if (!exports) return reject_row(r, "unresolved session global", module, module_size, name, name_size);
       const mdk_vm_native_export *entry = mdk_vm_exports_find(exports, module, module_size, name, name_size);
       if (!entry)
         return reject_row(r, "unresolved native global", module, module_size, name, name_size);
@@ -498,7 +509,7 @@ static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_inde
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_NATIVE_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_RESUME_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -774,6 +785,11 @@ void mdk_vm_program_destroy(mdk_vm_program *p) {
   GC_free(root);
 }
 
+static int site_file_order(const void *a, const void *b) {
+  const struct mdk_site_file *left = a, *right = b;
+  return (left->id > right->id) - (left->id < right->id);
+}
+
 /* The two header checks run before any reference is resolved, so an object of
    the wrong package is refused by its digest and not by a missing symbol. */
 static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *library) {
@@ -801,22 +817,27 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
   p->needed_count = n;
   if (!digest || r->failed) return;
-  /* The files the program's native traps name. Their ids sit above the binary's
-     own table, which only the install can check. */
   uint32_t files = count(r, 8);
-  p->site_files = heap_table(r, files, sizeof(*p->site_files), 0);
+  if (!files) return;
+  size_t binary_files = mdk_binary_site_file_count();
+  struct mdk_site_file *rows = heap_table(r, files, sizeof(*rows), 0);
   for (uint32_t i = 0; i < files && !r->failed; ++i) {
-    p->site_files[i].id = word(r);
-    p->site_files[i].path = identity(r, &p->site_files[i].size);
-    if (!r->failed && (!p->site_files[i].id || p->site_files[i].id >= 1u << 16))
-      reject(r, "site file id out of range");
+    rows[i].id = word(r);
+    rows[i].path = identity(r, &rows[i].size);
+    if (r->failed) return;
+    if (!rows[i].id || rows[i].id >= 1u << 16) reject(r, "site file id out of range");
+    else if (rows[i].id <= binary_files) reject(r, "site file id is at or below the binary's own files");
   }
-  p->site_file_count = files;
+  if (r->failed) return;
+  qsort(rows, files, sizeof(*rows), site_file_order);
+  for (uint32_t i = 1; i < files; ++i)
+    if (rows[i - 1].id == rows[i].id) { reject(r, "site file id repeated"); return; }
+  p->site_files = (struct mdk_site_file_table){files, rows};
 }
 
-static mdk_vm_program *load_object(const void *bytes, size_t length,
-                                    const mdk_vm_export_index *exports,
-                                    const mdk_vm_package *library, mdk_vm_fault *fault) {
+mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
+                                   const mdk_vm_export_index *exports, const mdk_vm_package *library,
+                                   const mdk_vm_export_index *inputs, mdk_vm_fault *fault) {
   if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0, 0};
   if (!bytes || length < 16 || !GC_is_init_called()) {
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
@@ -847,7 +868,7 @@ static mdk_vm_program *load_object(const void *bytes, size_t length,
   p->module = identity(&r, &p->module_size);
   if (!r.failed) package_header(&r, p, library);
   if (!r.failed) constants(&r, p);
-  if (!r.failed) references(&r, p, exports);
+  if (!r.failed) references(&r, p, exports, inputs);
   if (!r.failed) functions(&r, p);
   if (!r.failed) {
     p->site_count = count(&r, 1);
@@ -915,7 +936,7 @@ int mdk_vm_object_names_package(const void *bytes, size_t length) {
 }
 
 mdk_vm_program *mdk_vm_load(const void *bytes, size_t length, mdk_vm_fault *fault) {
-  return load_object(bytes, length, NULL, NULL, fault);
+  return mdk_vm_link_object(bytes, length, NULL, NULL, NULL, fault);
 }
 
 static mdk_vm_program *load_with_index(const void *bytes, size_t length,
@@ -924,7 +945,7 @@ static mdk_vm_program *load_with_index(const void *bytes, size_t length,
   mdk_vm_export_index index;
   const char *reason = mdk_vm_exports_init(&index, exports, count);
   if (reason) { mdk_vm_error(fault, UINT32_MAX, 0, reason); return NULL; }
-  mdk_vm_program *program = load_object(bytes, length, &index, package, fault);
+  mdk_vm_program *program = mdk_vm_link_object(bytes, length, &index, package, NULL, fault);
   mdk_vm_exports_destroy(&index);
   return program;
 }
@@ -941,16 +962,5 @@ mdk_vm_program *mdk_vm_load_with_package(const void *bytes, size_t length,
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid package");
     return NULL;
   }
-  mdk_vm_program *program =
-    load_with_index(bytes, length, package->exports, package->export_count, package, fault);
-  if (!program) return NULL;
-  /* After the digest and needs checks and before any initialiser can trap. */
-  const char *reason =
-    mdk_vm_package_install_site_files(program->site_files, program->site_file_count);
-  if (reason) {
-    mdk_vm_error(fault, UINT32_MAX, 0, reason);
-    mdk_vm_program_destroy(program);
-    return NULL;
-  }
-  return program;
+  return load_with_index(bytes, length, package->exports, package->export_count, package, fault);
 }

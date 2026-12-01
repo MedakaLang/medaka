@@ -630,7 +630,24 @@ static void mdk_flush_run_stdout_on_abort(void);
  * program that defines none (the cold seed bootstrap among them), the same
  * weak-default scheme as the build stamps below.  A file number past the table, or
  * no table, prints the unlocated line. */
-__attribute__((weak)) const char *const *const mdk_site_files = 0;
+/* A bytecode host may supply a writable definition. A separately compiled
+   runtime must read the linked pointer even when its weak default is null. */
+__attribute__((weak)) const char *const *mdk_site_files = NULL;
+
+static _Thread_local const struct mdk_site_file_table *active_site_files;
+
+size_t mdk_binary_site_file_count(void) {
+  const char *const *table = mdk_site_files;
+  size_t count = 0;
+  while (table && table[count]) ++count;
+  return count;
+}
+
+const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *next) {
+  const struct mdk_site_file_table *previous = active_site_files;
+  active_site_files = next;
+  return previous;
+}
 
 /* The abort report `setAbortReport` registers (mdk_set_abort_report below), held
  * in malloc memory because the abort path reads it from a signal handler after
@@ -730,19 +747,42 @@ static void mdk_abort_put_source(const struct mdk_source_location *source) {
   mdk_abort_write(a.b, a.n);
 }
 
-static void mdk_abort_put_site(unsigned long long site) {
+int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
-  const char *const *table = mdk_site_files;
-  if (file == 0 || table == 0) return;
-  for (unsigned long long i = 0; i + 1 < file; i++)
-    if (table[i] == 0) return;
-  if (table[file - 1] == 0) return;
-  const struct mdk_source_location source = {
-    .file = table[file - 1], .file_size = strlen(table[file - 1]),
+  if (!file) return 0;
+  struct mdk_source_location source = {
     .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
     .column = site & MDK_SITE_COLUMN_MASK
   };
-  mdk_abort_put_source(&source);
+  const struct mdk_site_file_table *object = active_site_files;
+  if (object) {
+    size_t lo = 0, hi = object->count;
+    while (lo < hi) {
+      size_t mid = lo + (hi - lo) / 2;
+      const struct mdk_site_file *row = &object->rows[mid];
+      if (row->id < file) lo = mid + 1;
+      else if (row->id > file) hi = mid;
+      else {
+        source.file = (const char *)row->path;
+        source.file_size = row->size;
+        *result = source;
+        return 1;
+      }
+    }
+  }
+  const char *const *table = mdk_site_files;
+  if (!table) return 0;
+  for (size_t i = 0; i < file; ++i)
+    if (!table[i]) return 0;
+  source.file = table[file - 1];
+  source.file_size = strlen(source.file);
+  *result = source;
+  return 1;
+}
+
+static void mdk_abort_put_site(unsigned long long site) {
+  struct mdk_source_location source;
+  if (mdk_packed_site_source(site, &source)) mdk_abort_put_source(&source);
 }
 
 static void mdk_abort_write_note(const char *note) {

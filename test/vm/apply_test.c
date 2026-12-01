@@ -4,6 +4,7 @@
 #include "medaka_abi.h"
 #include "vm/apply.h"
 #include "vm/opcodes.h"
+#include "vm/package.h"
 #include "vm/value.h"
 #include "vm/vm.h"
 #include <gc.h>
@@ -28,13 +29,13 @@ static void captured_function(object *o, char name, unsigned arity, unsigned cap
 static void function(object *o, char name, unsigned arity, const unsigned char *code, size_t n) {
   captured_function(o, name, arity, 0, code, n);
 }
-static object make_object(void) {
+static object make_object(unsigned constant) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
   word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
-  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, constant); word(&o, 0);
   word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
-  word(&o, 8);
+  word(&o, 9);
   const unsigned char entry[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char tuple[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
     MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_LOAD_SLOT, 2, 0, 0, 0,
@@ -53,6 +54,11 @@ static object make_object(void) {
   const unsigned char identity[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
   captured_function(&o, 'n', 0, 1, next, sizeof(next));
   function(&o, 'i', 1, identity, sizeof(identity));
+  const unsigned char both[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN
+  };
+  function(&o, 'b', 1, both, sizeof(both));
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
   return o;
 }
@@ -80,7 +86,7 @@ static void *create_escaped(void *arg) {
   lifetime *test = arg;
   int registered = register_worker();
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) return NULL;
-  object o = make_object(); mdk_vm_fault fault;
+  object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   if (program) {
     mdk_vm_word closure = mdk_vm_closure_new(program, 1, NULL);
@@ -253,8 +259,93 @@ static int native_chain_depth(mdk_vm_program *program) {
   return !created && pthread_join(thread, NULL) == 0 && test.ok;
 }
 
+/* The second module reads the first input's scalar and calls its saved
+   closure through ordinary global imports. */
+static object importing_object(void) {
+  object o = {{'M', 'D', 'K', 'B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  word(&o, 1); o.data[o.n++] = 'n'; o.data[o.n++] = 0; word(&o, 0);
+  word(&o, 0); word(&o, 2);
+  for (unsigned i = 0; i < 2; ++i) {
+    o.data[o.n++] = 7; word(&o, 1); o.data[o.n++] = 'm';
+    word(&o, 1); o.data[o.n++] = i ? 'x' : 'f';
+  }
+  word(&o, 1);
+  const unsigned char code[] = {MDK_BC_GLOBAL_GET, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
+    MDK_BC_GLOBAL_GET, 1, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN};
+  function(&o, 'e', 0, code, sizeof(code));
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  return o;
+}
+
+static int frozen_input_imports(mdk_vm_session *session, const mdk_vm_program *earlier,
+                                mdk_vm_word saved, mdk_vm_limits limits) {
+  object input = importing_object();
+  mdk_vm_fault fault = {0};
+  mdk_vm_input_binding bindings[] = {{earlier, "m", "f", saved}, {earlier, "m", "x", 43}};
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 1, &fault) ||
+      !fault.reason || !strstr(fault.reason, "unresolved session global: m.x")) return 0;
+  mdk_vm_session *other = mdk_vm_session_open(NULL, &fault);
+  if (!other) return 0;
+  mdk_vm_program *foreign = mdk_vm_session_load(other, input.data, input.n, bindings, 2, &fault);
+  mdk_vm_session_close(other);
+  if (foreign || !fault.reason || strcmp(fault.reason, "invalid session input binding")) return 0;
+  bindings[1].module = "n";
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault) ||
+      !fault.reason || strcmp(fault.reason, "invalid session input binding")) return 0;
+  bindings[1].module = "m";
+  bindings[1].name = "f";
+  if (mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault) ||
+      !fault.reason || strcmp(fault.reason, "duplicate native export identity")) return 0;
+  bindings[1].name = "x";
+  mdk_vm_program *linked = mdk_vm_session_load(session, input.data, input.n, bindings, 2, &fault);
+  if (!linked) return 0;
+  bindings[1].value = 1;
+  bindings[0].value = 1;
+  GC_gcollect();
+  mdk_vm_result out = {0};
+  int ok = mdk_vm_run(linked, 0, limits, &out, &fault);
+  mdk_vm_word *pair = ok ? mdk_vm_cell(out.value, 3) : NULL;
+  ok = pair && pair[0] == MDK_TUPLE_TAG && pair[1] == 23 && pair[2] == 43;
+  mdk_vm_result_destroy(&out);
+  mdk_vm_program_destroy(linked);
+  return ok;
+}
+
+static int input_constants(void) {
+  mdk_vm_fault fault = {0};
+  mdk_vm_limits limits = {32, 4, 100};
+  mdk_vm_session *session = mdk_vm_session_open(NULL, &fault);
+  if (!session) return 0;
+  object first = make_object(11);
+  mdk_vm_program *earlier = mdk_vm_session_load(session, first.data, first.n, NULL, 0, &fault);
+  if (!earlier) return 0;
+  mdk_vm_word saved = mdk_vm_closure_new(earlier, 0, NULL);
+  mdk_vm_program_destroy(earlier);
+  if (!frozen_input_imports(session, earlier, saved, limits)) return 0;
+  for (unsigned i = 0; i < 200; ++i) {
+    object next = make_object(i);
+    mdk_vm_program *later = mdk_vm_session_load(session, next.data, next.n, NULL, 0, &fault);
+    if (!later) return 0;
+    mdk_vm_word caller = mdk_vm_closure_new(later, 8, NULL);
+    mdk_vm_program_destroy(later);
+    if (!(i % 16)) GC_gcollect();
+    mdk_vm_result out = {0};
+    if (!mdk_vm_apply(caller, &saved, 1, limits, &out, &fault)) return 0;
+    mdk_vm_word *pair = mdk_vm_cell(out.value, 3);
+    int ok = pair && pair[0] == MDK_TUPLE_TAG && pair[1] == 23 && pair[2] == 2*i+1;
+    mdk_vm_result_destroy(&out);
+    if (!ok) return 0;
+  }
+  mdk_vm_session_close(session);
+  mdk_vm_result value = {0};
+  int ok = mdk_vm_apply(saved, NULL, 0, limits, &value, &fault) && value.value == 23;
+  mdk_vm_result_destroy(&value);
+  return ok;
+}
+
 int vm_apply_tests(void) {
-  object o = make_object(); mdk_vm_fault fault;
+  object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};
   if (!program) goto fail;
@@ -340,7 +431,7 @@ int vm_apply_tests(void) {
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);
   mdk_vm_result_destroy(&r3); mdk_vm_result_destroy(&r4);
   mdk_vm_program_destroy(program);
-  if (!escaped_lifetime()) goto fail;
+  if (!escaped_lifetime() || !input_constants()) goto fail;
   return 0;
 fail:
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);

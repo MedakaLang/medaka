@@ -856,9 +856,8 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   siteTraps : Ref (List String),
-  -- whether the program calls `vmLoadObject` or `vmExecuteReported`: both load
-  -- an object, and a binary that loads bytecode objects installs their file
-  -- tables into its `mdk_site_files`.
+  -- A bytecode host reserves the package's file-id range and keeps the
+  -- writable site-table symbol expected by earlier ABI-compatible runtimes.
   loadsObjects : Ref Bool,
   -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
   -- registering them, latest first, and the binding whose emission is running
@@ -5420,11 +5419,9 @@ siteTrapDeclares e =
 -- The site file table, a NULL-terminated array of the files' paths behind the
 -- `mdk_site_files` pointer the runtime reads (a weak null there when a program
 -- defines none). The prelude half never defines a table, and neither does a
--- library package: its files are named by its interface and the loader joins
--- them to the table of the binary that links it. A program that loads bytecode
--- objects gets a writable pointer, which the loader replaces with the joined
--- table; a read-only pointer is folded into its readers at link time, so a store
--- to it would change nothing.
+-- library package: its interface supplies the additional paths for each
+-- linked bytecode object. Keep writable linkage for bytecode hosts built
+-- against runtimes that install those paths in the host table.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match if libraryHalf e.input then [] else (identityOf e).orderedFiles
