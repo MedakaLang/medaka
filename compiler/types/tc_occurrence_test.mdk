@@ -123,6 +123,7 @@ import types.tc_test_support.{
   intTy,
   scoped,
   snd3,
+  stamped,
   varM,
 }
 import types.tc_unify.{
@@ -271,7 +272,7 @@ markedAs : ModuleCtx ->
   String ->
   OrdMap (List (List Pat, Expr))
 markedAs m mm members src =
-  markGroupClauses mm (envFor m) members (groupedOf src)
+  markGroupClauses mm (envFor m) members (groupedOfDecls (stamped (parse src)))
 
 -- The bodies of [name]'s clauses in [grouped], in source order.
 export
@@ -286,8 +287,8 @@ nodesOf (EBinOp _ l r ev) = minted "op" ev ++ nodesOf l ++ nodesOf r
 nodesOf (EUnOp _ x ev) = minted "op" ev ++ nodesOf x
 nodesOf (EFieldAccess e _ ev) = minted "head" ev ++ nodesOf e
 nodesOf (ENumLit _ ev _) = minted "lit" ev
-nodesOf (EMethodAt _ ev) = minted "method" ev
-nodesOf (EDictAt _ ev) = minted "dict" ev
+nodesOf (EMethodAt _ _ ev) = minted "method" ev
+nodesOf (EDictAt _ _ ev) = minted "dict" ev
 nodesOf (EApp f x) = nodesOf f ++ nodesOf x
 nodesOf (ELoc _ e) = nodesOf e
 nodesOf (ELam _ e) = nodesOf e

@@ -86,6 +86,7 @@ import types.tc_test_support.{
   nthInt,
   messagesOf,
   pvar,
+  stamped,
   scoped,
   scopedWith,
   varM,
@@ -162,7 +163,7 @@ mainOf m src =
         (d => match d
           DFunDef _ name pats body _ _ => [(name, (pats, body))]
           _ => [])
-        (desugar (parse src)))
+        (stamped (desugar (parse src))))
   let marked = markGroupClauses plainMarking (envFor m) ["main"] grouped
   match clausesOf "main" marked
     (_, body) :: _ => Some body
@@ -2023,9 +2024,12 @@ test "a chain is deferred exactly when its callee is deferThen, unmarked or mark
     [
       doChainIsDeferred (loweredChain (EVar "deferThen")),
       doChainIsDeferred (loweredChain (ERef "deferThen" (Local noBinderId))),
-      doChainIsDeferred (loweredChain (EMethodAt "deferThen" ev)),
-      doChainIsDeferred (loweredChain (EDictAt "deferThen" ev)),
+      doChainIsDeferred
+        (loweredChain (EMethodAt "deferThen" (Local noBinderId) ev)),
+      doChainIsDeferred
+        (loweredChain (EDictAt "deferThen" (Local noBinderId) ev)),
       doChainIsDeferred (loweredChain (EVar "andThen")),
-      doChainIsDeferred (loweredChain (EMethodAt "andThen" ev)),
-      doChainIsDeferred (loweredChain (EDictAt "andThen" ev)),
+      doChainIsDeferred
+        (loweredChain (EMethodAt "andThen" (Local noBinderId) ev)),
+      doChainIsDeferred (loweredChain (EDictAt "andThen" (Local noBinderId) ev)),
     ]

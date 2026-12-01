@@ -90,6 +90,7 @@ import support.ordmap.{
   omInsert,
   omKeys,
   omLookup,
+  omMapValues,
   OrdMap,
   omSize,
 }
@@ -186,12 +187,12 @@ freshLocalAbsName gctx x =
 
 -- Mint a use node for a name that takes no dictionary, so its grants have an
 -- identity to be recorded under.
-mintGrantOnly : ModuleCtx -> String -> Expr
-mintGrantOnly mctx n =
+mintGrantOnly : ModuleCtx -> String -> NameRef -> Expr
+mintGrantOnly mctx n r =
   let ev = freshEvId mctx ()
   let st = mctx.mcGraph.graphRun.grants
   st.gsGrantOnly := IdMap.set (evOrdinal ev) () st.gsGrantOnly.value
-  EDictAt n ev
+  EDictAt n r ev
 
 -- A grant-only use that became a dictionary application (a recursive use of a
 -- member its group just promoted).
@@ -213,11 +214,11 @@ noDictHook : String -> EvId -> Unit
 noDictHook _ _ = ()
 
 -- Mint one dict-application node and tell the hook about it.
-mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> Expr
-mintDictAt mctx onDict n =
+mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> NameRef -> Expr
+mintDictAt mctx onDict n r =
   let ev = freshEvId mctx ()
   onDict n ev
-  EDictAt n ev
+  EDictAt n r ev
 
 -- rewrite a decl body with its own parameters seeded into the bound set.  Mirrors
 -- desugar's mapDecl coverage exactly (DFunDef / DInterface / DImpl / DProp /
@@ -305,8 +306,8 @@ localAbsCandidate (EHeadAnnot e _) = localAbsCandidate e
 localAbsCandidate (ELit _) = True
 localAbsCandidate (EVar _) = True
 localAbsCandidate (ERef _ _) = True
-localAbsCandidate (EMethodAt _ _) = True
-localAbsCandidate (EDictAt _ _) = True
+localAbsCandidate (EMethodAt _ _ _) = True
+localAbsCandidate (EDictAt _ _ _) = True
 localAbsCandidate (EMethodRef _) = True
 localAbsCandidate (ELam _ _) = True
 localAbsCandidate (ETuple es) = allList localAbsCandidate es
@@ -326,7 +327,7 @@ localAbsCtorSpine (EDoOrigin _ e) = localAbsCtorSpine e
 localAbsCtorSpine (EApp f x) = localAbsCtorSpine f && localAbsCandidate x
 localAbsCtorSpine (EVar name) = ctorHeadShaped name
 localAbsCtorSpine (ERef name _) = ctorHeadShaped name
-localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 localAbsCandidateBind : LetBind -> Bool
@@ -368,8 +369,8 @@ boundOfList : List String -> OrdMap String
 boundOfList ns = boundInsert ns omEmpty
 
 -- the core scope-threaded rewrite.  `bound` is the set of names in scope as
--- locals at this node.  An `ERef n _` (the module is stamped before it is marked) is
--- marked as `EVar n` is.  At that occurrence: the rp arm is scope-blind (unchanged); the
+-- locals at this node.  An `ERef n r` (the module is stamped before it is marked) is
+-- marked, and the mark carries `r`.  At that occurrence: the rp arm is scope-blind; the
 -- arg-position (`an`) and constrained-fn (`dn`) arms fire only when the name is
 -- NOT shadowed by a local.  Binders
 -- (ELam/ELet/ELetGroup/EMatch arms/EBlock/EDo + the where/do/guard
@@ -380,23 +381,26 @@ rewriteArgScoped : ModuleCtx -> ArgRw -> OrdMap String -> Expr -> Expr
 -- application, and this function visits children through `map (rewriteArgScoped mctx rw bound)`,
 -- so the where-go form allocates a closure over `mctx` and `rw` on every entry.
 -- lint-disable-next-line rule-threaded-invariant
-rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(EVar n | ERef n _))
+rewriteArgScoped mctx (ArgRw rp dn an onDict granted) bound (e@(ERef n r))
   | omHasKey n bound = match omLookup n bound
     Some "" => e
-    Some renamed => EDictAt renamed (freshEvId mctx ())
+    Some renamed => EDictAt renamed r (freshEvId mctx ())
     None => e
-  | omHasKey n rp || omHasKey n an = EMethodAt n (mintMethodCell mctx)
-  | omHasKey n dn = mintDictAt mctx onDict n
-  | granted n = mintGrantOnly mctx n
+  | omHasKey n rp || omHasKey n an = EMethodAt n r (mintMethodCell mctx)
+  | omHasKey n dn = mintDictAt mctx onDict n r
+  | granted n = mintGrantOnly mctx n r
   | otherwise = e
+-- A plain `EVar` is a name resolve left unresolved, which only a module it rejected
+-- keeps; it carries no reference to mark, so it stays as written.
+rewriteArgScoped _mctx _ _ (e@(EVar _)) = e
 -- A grant-only use of a member its group has just promoted becomes that member's
 -- dictionary application, under the same id.
-rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
+rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n r ev)
   | isGrantOnlyEv mctx.mcGraph ev && omHasKey n dn =
     unmarkGrantOnly mctx.mcGraph ev
     onDict n ev
-    EDictAt n ev
-  | otherwise = EDictAt n ev
+    EDictAt n r ev
+  | otherwise = EDictAt n r ev
 -- binders
 rewriteArgScoped mctx rw bound (ELam ps body) =
   ELam ps (rewriteArgScoped mctx rw (boundInsert (patVarsListTc ps) bound) body)
@@ -515,7 +519,7 @@ rewriteArgScoped mctx _ _ (ENumLit n ev lx) =
 rewriteArgScoped mctx _ _ (EWideLit hi lo ev lx) =
   EWideLit hi lo (mintedOr (mintOpSite mctx) ev) lx
 -- leaves (ELit / EMethodRef / EDictApp / EVarAt / EMethodAt / EDictAt / SecBare)
-rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _)) =
+rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _)) =
   e
 
 rewriteArgField : ModuleCtx ->
@@ -703,13 +707,17 @@ unitDeclsOf prog =
     udCtors = omFromNames (declaredNames NsCtor prog) omEmpty,
   }
 
+-- [prog] added to the declarations the units of one module id already hold: the prelude
+-- and a program module that carries the id `core` declare the one module's names.
+unitInto : OrdMap (List Decl) -> (String, List Decl) -> OrdMap (List Decl)
+unitInto m (k, prog) = omInsert k (prog ++ optionOr [] (omLookup k m)) m
+
 -- Whether some unit declares [i] in the namespace it says.  The tables are
 -- built once, when the closure is.  A builtin constructor belongs to no unit:
 -- the language provides it (`primitiveConstructors`).
 declaredIn : List (String, List Decl) -> Ident -> Bool
 declaredIn units =
-  let tables =
-    fold (m (k, prog) => omInsert k (unitDeclsOf prog) m) omEmpty units
+  let tables = omMapValues unitDeclsOf (fold unitInto omEmpty units)
   (i@(Ident ns o n)) =>
     if ns == NsCtor && o == identOriginBuiltin then
       contains n primitiveConstructors

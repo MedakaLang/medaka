@@ -1207,17 +1207,17 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(ERef x _)) = match lookupAssoc x qualified
-  Some origin => EVar origin
+renameMethodVar qualified _ (e@(ERef x r)) = match lookupAssoc x qualified
+  Some origin => ERef origin r
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree
 -- the schedule has already marked.  Only the NAME moves — the route cell carries the
 -- dispatch decision inference reached under the alias spelling.
-renameMethodVar qualified members (e@(EMethodAt x ev)) =
+renameMethodVar qualified members (e@(EMethodAt x r ev)) =
   match lookupAssoc x qualified
-    Some origin => EMethodAt origin ev
+    Some origin => EMethodAt origin r ev
     None => match lookupAssoc x members
-      Some origin => EMethodAt origin ev
+      Some origin => EMethodAt origin r ev
       None => e
 renameMethodVar _ _ e = e
 
@@ -3577,8 +3577,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "methodMembersOf" ((PVar "methods") (PVar "loc")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "False")) (EVar "loc")) (EVar "None")))) (EVar "methods")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EVar "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))
@@ -3983,8 +3983,8 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DFunDef false "methodMembersOf" ((PVar "methods") (PVar "loc")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "n")) (EVar "False")) (EVar "loc")) (EVar "None")))) (EVar "methods")))
 (DTypeSig false "renameMethodVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "EVar" (PVar "x")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EVar "EVar") (EVar "origin"))) (arm (PCon "None") () (EVar "e"))))
-(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") PWild (PAs "e" (PCon "ERef" (PVar "x") (PVar "r")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EVar "ERef") (EVar "origin")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
+(DFunDef false "renameMethodVar" ((PVar "qualified") (PVar "members") (PAs "e" (PCon "EMethodAt" (PVar "x") (PVar "r") (PVar "ev")))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "qualified")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "members")) (arm (PCon "Some" (PVar "origin")) () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "origin")) (EVar "r")) (EVar "ev"))) (arm (PCon "None") () (EVar "e"))))))
 (DFunDef false "renameMethodVar" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "resolveAliasMethodSpellings" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "resolveAliasMethodSpellings" ((PVar "gctx") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "qualified") (EApp (EApp (EApp (EVar "qualifiedAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EVar "memberAliasSpellings") (EVar "gctx")) (EVar "mid")) (EVar "prog"))) (DoExpr (EMatch (ETuple (EVar "qualified") (EVar "members")) (arm (PTuple (PList) (PList)) () (ETuple (EVar "mid") (EVar "prog"))) (arm PWild () (ETuple (EVar "mid") (EApp (EApp (EVar "mapProg") (EApp (EApp (EVar "renameMethodVar") (EVar "qualified")) (EVar "members"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "deAliasMethodMembers") (EVar "members"))) (EVar "prog")))))))))

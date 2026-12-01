@@ -958,8 +958,8 @@ walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n acc
 walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (ERef n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EMethodAt m _) acc = methodRef w ctx bound m acc
-walk w ctx bound (EDictAt n _) acc = dictRef w ctx bound n acc
+walk w ctx bound (EMethodAt m _ _) acc = methodRef w ctx bound m acc
+walk w ctx bound (EDictAt n _ _) acc = dictRef w ctx bound n acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
 walk w ctx bound (EDoOrigin _ e0) acc = walk w ctx bound e0 acc
 walk w ctx _ (ENumLit _ _ _) acc = operatorRef w ctx (Some "fromInt") acc
@@ -1150,8 +1150,8 @@ appShape : InitWalk -> WalkCtx -> OrdMap Unit -> Expr -> Int -> AppShape
 appShape w ctx bound (EVar n) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (ERef n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EVarAt n _) nargs = nameShape w ctx bound n nargs
-appShape w ctx bound (EDictAt n _) nargs = nameShape w ctx bound n nargs
-appShape w ctx bound (EMethodAt m _) _ =
+appShape w ctx bound (EDictAt n _ _) nargs = nameShape w ctx bound n nargs
+appShape w ctx bound (EMethodAt m _ _) _ =
   if isGuarded ctx && isPreludeDefer w bound m then ShapeDefer else ShapeCall
 appShape _ _ _ _ _ = ShapeCall
 

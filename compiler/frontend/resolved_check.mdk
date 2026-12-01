@@ -146,10 +146,13 @@ globalFaults : (Ident -> Bool) ->
   List RefFault
 globalFaults declared loc0 e0 acc0 = go loc0 e0 acc0
   where
-    go loc (ERef n (Global i)) acc =
-      if declared i then acc else UndeclaredGlobal n i loc :: acc
+    go loc (ERef n (Global i)) acc = checkDeclared loc n i acc
+    go loc (EMethodAt n (Global i) _) acc = checkDeclared loc n i acc
+    go loc (EDictAt n (Global i) _) acc = checkDeclared loc n i acc
     go _ (ELoc l e) acc = go (Some l) e acc
     go loc e acc = goAll loc (childExprs e) acc
+    checkDeclared loc n i acc =
+      if declared i then acc else UndeclaredGlobal n i loc :: acc
     goAll _ [] acc = acc
     goAll loc (x :: rest) acc = goAll loc rest (go loc x acc)
 

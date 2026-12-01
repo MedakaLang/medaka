@@ -23,16 +23,20 @@ import test.{
 }
 import frontend.ast.{
   Decl(..),
+  DoStmt(..),
   EvId(..),
   Expr(..),
   Ident(..),
   NameRef(..),
   Ns(..),
-  Pat,
+  BinderId,
+  Pat(..),
   Route(..),
   TyConOrigin(..),
   identOriginBuiltin,
   mkIdent,
+  noBinderId,
+  noDeclLoc,
 }
 import frontend.ast_walk.{
   childExprs,
@@ -106,6 +110,7 @@ import types.tc_types.{
 import types.tc_grants.{clausesOf}
 import support.util.{
   joinNl,
+  lookupAssoc,
 }
 import types.tc_occurrence_test.{
   ordinalOf,
@@ -234,7 +239,7 @@ refsIn (ERef _ (Local _)) = ["local"]
 refsIn (ERef _ (Global _)) = ["global"]
 refsIn e = flatMap refsIn (childExprs e)
 
-test "a stamped occurrence of a method name is marked as its EVar spelling is" =
+test "a stamped occurrence of a method name is marked, and an EVar spelling of it is left as written" =
   let src = """
 make y = y
 f x = make x"""
@@ -242,15 +247,13 @@ f x = make x"""
   let stamped = stampedAs (scoped ()) (marking ["make"] [] []) ["f"] src
   expectAll [
     labelFail
-      "the same nodes"
-      (expectEqual
-        (kindsOf (flatMap nodesOf (bodiesOf "f" spelled)))
-        (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
-    labelFail
       "a method occurrence"
       (expectEqual
         ["method"]
         (kindsOf (flatMap nodesOf (bodiesOf "f" stamped)))),
+    labelFail
+      "no marked node for the unresolved spelling"
+      (expectEqual [] (kindsOf (flatMap nodesOf (bodiesOf "f" spelled)))),
   ]
 
 test "a stamped occurrence of a local that shadows a method stays a variable" =
@@ -271,7 +274,7 @@ test "a stamped occurrence of a local that shadows a method stays a variable" =
 
 -- The names the dictionary applications [e] holds carry.
 dictsIn : Expr -> List String
-dictsIn (EDictAt n _) = [n]
+dictsIn (EDictAt n _ _) = [n]
 dictsIn e = flatMap dictsIn (childExprs e)
 
 -- For each dictionary application in [f]'s clauses, whether its name is not the
@@ -279,7 +282,7 @@ dictsIn e = flatMap dictsIn (childExprs e)
 renamedIn : OrdMap (List (List Pat, Expr)) -> List Bool
 renamedIn clauses = bodiesOf "f" clauses |> flatMap dictsIn |> map (/= "g")
 
-test "a stamped occurrence of a dictionary-renamed local is a dictionary application" =
+test "a stamped occurrence of a dictionary-renamed local is a dictionary application, and an EVar spelling of it is left as written" =
   let src = """
 f y =
   let g = y
@@ -288,12 +291,121 @@ f y =
   let stamped = stampedAs (scoped ()) (marking [] [] []) ["f"] src
   expectAll [
     labelFail
-      "the same renamed local, as for the EVar spelling"
-      (expectEqual (renamedIn spelled) (renamedIn stamped)),
+      "no dictionary occurrence for the unresolved spelling"
+      (expectEqual [] (renamedIn spelled)),
     labelFail
       "one dictionary occurrence, of a name the source does not spell"
       (expectEqual [True] (renamedIn stamped)),
   ]
+
+-- ── a marked node keeps the reference of the occurrence it marks ─────────
+
+-- The identity of the method [n] of module [origin], as a module's scope answers it.
+methodIdent : String -> String -> NameRef
+methodIdent origin n = match mkIdent NsMethod (OriginModule origin) n
+  Some i => Global i
+  None => Local noBinderId
+
+-- Each spelling a scope answers a method by, with the function of the fixture below that uses it
+-- and the identity the stamp gives it: an explicit import, a wildcard import, the prelude, an
+-- alias-qualified spelling and the module's own method.
+methodSpellings : List (String, (String, NameRef))
+methodSpellings = [
+  ("make", ("f1", methodIdent "ma" "make")),
+  ("wild", ("f2", methodIdent "mb" "wild")),
+  ("pmeth", ("f3", methodIdent "core" "pmeth")),
+  ("A.amth", ("f4", methodIdent "mc" "amth")),
+  ("own", ("f5", methodIdent "m" "own")),
+]
+
+-- [src]'s clauses and the function `f4`, which applies the alias-qualified spelling `A.amth` as
+-- resolve spells it, with each spelling of `methodSpellings` stamped as its row says, then marked.
+stampedWithRefs : ModuleCtx ->
+  ModuleMarking ->
+  List String ->
+  String ->
+  OrdMap (List (List Pat, Expr))
+stampedWithRefs m mm members src =
+  let reference = n => map snd (lookupAssoc n methodSpellings)
+  let qualified =
+    DFunDef
+      False
+      "f4"
+      [PVar "x" noDeclLoc noBinderId]
+      (EApp (EVar "A.amth") (EVar "x"))
+      noDeclLoc
+      noBinderId
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (groupedOfDecls
+      (map
+        (stampDeclWith reference omEmpty)
+        (desugar (parse src) ++ [qualified])))
+
+-- The references the method occurrences [e] holds carry.
+methodRefsOf : Expr -> List NameRef
+methodRefsOf (EMethodAt _ r _) = [r]
+methodRefsOf e = flatMap methodRefsOf (childExprs e)
+
+test "a marked method occurrence carries the reference the stamp gave it, whichever scope answered the spelling" =
+  let src = """
+f1 x = make x
+f2 x = wild x
+f3 x = pmeth x
+f5 x = own x"""
+  let marked =
+    stampedWithRefs
+      (scoped ())
+      (marking (map fst methodSpellings) [] [])
+      ["f1", "f2", "f3", "f4", "f5"]
+      src
+  expectEach
+    (map
+      (row => (
+        fst row,
+        expectEqual
+          [snd (snd row)]
+          (flatMap methodRefsOf (bodiesOf (fst (snd row)) marked)),
+      ))
+      methodSpellings)
+
+-- The binders the `let`s of [e] introduce, in reading order.
+letBinders : Expr -> List BinderId
+letBinders (EBlock stmts) = flatMap stmtBinders stmts
+letBinders e = flatMap letBinders (childExprs e)
+
+stmtBinders : DoStmt -> List BinderId
+stmtBinders (DoLet _ _ (PVar _ _ b) _ _) = [b]
+stmtBinders _ = []
+
+-- The references the dictionary applications [e] holds carry.
+dictRefsOf : Expr -> List NameRef
+dictRefsOf (EDictAt _ r _) = [r]
+dictRefsOf e = flatMap dictRefsOf (childExprs e)
+
+test "a dictionary application of a renamed local keeps the reference to the local's binder" =
+  let src = """
+f y =
+  let g = y
+  g"""
+  let marked = stampedAs (scoped ()) (marking [] [] []) ["f"] src
+  expectEqual
+    (map Local (flatMap letBinders (bodiesOf "f" marked)))
+    (flatMap dictRefsOf (bodiesOf "f" marked))
+
+test "an unresolved spelling of a method name stays a variable through the mark pass" =
+  let src = """
+make y = y
+f x = make x"""
+  let marked = spelledAs (scoped ()) (marking ["make"] [] []) ["f"] src
+  expectEqual [["make", "x"]] (map varsIn (bodiesOf "f" marked))
+
+-- The names of the plain variables [e] holds.
+varsIn : Expr -> List String
+varsIn (EVar n) = [n]
+varsIn e = flatMap varsIn (childExprs e)
 
 test "a name in the dictionary set becomes a dictionary application unless a parameter binds it" =
   let m = scoped ()
@@ -1016,6 +1128,22 @@ test "the clause-3 predicate declares a catalog extern under runtime and a built
       "a builtin value",
       expectFalse (ms.msDeclared (Ident NsValue identOriginBuiltin "True")),
     ),
+  ]
+
+test "two units under one module id declare the names of both" =
+  let ms =
+    markSetsOf
+      (probeGraphCtx ())
+      noPreludeFacts
+      (parse "interface Display a where\n  display : a -> String\n")
+      [("core", parse "main : Int\nmain = 1\n")]
+      (parse "main : Int\nmain = 1\n")
+      (Some (answersOf [] declaredUnits))
+  let declares = expectDeclared ms
+  expectEach [
+    ("the prelude's method", declares True NsMethod "core" "display"),
+    ("the program's value", declares True NsValue "core" "main"),
+    ("a name neither declares", declares False NsValue "core" "absent"),
   ]
 
 test "with no catalog the predicate declares no extern" =

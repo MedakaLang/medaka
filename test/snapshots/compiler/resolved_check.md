@@ -1,5 +1,5 @@
 # META
-source_lines=380
+source_lines=383
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -150,10 +150,13 @@ globalFaults : (Ident -> Bool) ->
   List RefFault
 globalFaults declared loc0 e0 acc0 = go loc0 e0 acc0
   where
-    go loc (ERef n (Global i)) acc =
-      if declared i then acc else UndeclaredGlobal n i loc :: acc
+    go loc (ERef n (Global i)) acc = checkDeclared loc n i acc
+    go loc (EMethodAt n (Global i) _) acc = checkDeclared loc n i acc
+    go loc (EDictAt n (Global i) _) acc = checkDeclared loc n i acc
     go _ (ELoc l e) acc = go (Some l) e acc
     go loc e acc = goAll loc (childExprs e) acc
+    checkDeclared loc n i acc =
+      if declared i then acc else UndeclaredGlobal n i loc :: acc
     goAll _ [] acc = acc
     goAll loc (x :: rest) acc = goAll loc rest (go loc x acc)
 
@@ -428,7 +431,7 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DFunDef false "bodiesGlobalFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesGlobalFaults" ((PVar "declared") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EVar "acc"))))
 (DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
-(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc")))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
+(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkDeclared" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
 (DTypeAlias false "Scope" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))
 (DTypeSig false "holdsName" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyCon "Bool"))))
 (DFunDef false "holdsName" (PWild (PList)) (EVar "False"))
@@ -551,7 +554,7 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DFunDef false "bodiesGlobalFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesGlobalFaults" ((PVar "declared") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EVar "acc"))))
 (DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
-(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc")))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
+(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkDeclared" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
 (DTypeAlias false "Scope" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))
 (DTypeSig false "holdsName" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyCon "Bool"))))
 (DFunDef false "holdsName" (PWild (PList)) (EVar "False"))

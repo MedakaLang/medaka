@@ -8,6 +8,7 @@ import frontend.ast.{
   BinderId(..),
   Decl(..),
   DoStmt(..),
+  EvId(..),
   Expr(..),
   Ident(..),
   ImplMethod(..),
@@ -277,6 +278,47 @@ test "a Global naming a constructor another module does not declare is a fault" 
       "internal error: the stamped reference `C` names the constructor `C` of module `other`, which no declaration of the module graph provides",
     ]
     (globalMessages NsCtor "other" "C")
+
+-- The faults of the marked node [mark] builds over the identity of the `ns` declaration [n] of module [m].
+markedMessages : (NameRef -> Expr) -> Ns -> String -> String -> List String
+markedMessages mark ns m n =
+  map
+    refFaultMessage
+    (localGlobalFaults graphDeclares (fn [] (mark (Global (declId ns m n)))))
+
+methodNode : NameRef -> Expr
+methodNode r = EMethodAt "mth" r (EvId "m" 0)
+
+dictNode : NameRef -> Expr
+dictNode r = EDictAt "v" r (EvId "m" 0)
+
+test "a marked node naming a declaration of the graph is no fault, and one naming an undeclared declaration is" = expectEach
+  [
+    (
+      "a marked method",
+      expectEqual [] (markedMessages methodNode NsMethod "lib" "mth"),
+    ),
+    (
+      "a marked dictionary application",
+      expectEqual [] (markedMessages dictNode NsValue "lib" "v"),
+    ),
+    (
+      "a marked method no declaration provides",
+      expectEqual
+        [
+          "internal error: the stamped reference `mth` names the interface method `nope` of module `lib`, which no declaration of the module graph provides",
+        ]
+        (markedMessages methodNode NsMethod "lib" "nope"),
+    ),
+    (
+      "a marked dictionary application no declaration provides",
+      expectEqual
+        [
+          "internal error: the stamped reference `v` names the value `w` of module `lib`, which no declaration of the module graph provides",
+        ]
+        (markedMessages dictNode NsValue "lib" "w"),
+    ),
+  ]
 
 test "a Global is checked wherever it stands, under its enclosing span" =
   let at = Loc "t.mdk" 3 4 3 5

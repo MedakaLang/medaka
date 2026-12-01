@@ -339,7 +339,7 @@ recordRecursiveGrants : GraphCtx ->
 recordRecursiveGrants gctx mid m taking body =
   let visit =
     e => match e
-      EDictAt n ev => match (lookupAssoc n taking, grantOccOf gctx ev)
+      EDictAt n _ ev => match (lookupAssoc n taking, grantOccOf gctx ev)
         (Some ids, None) =>
           setGrantOcc gctx ev GrantOcc {
             goCallee = n,

@@ -1048,10 +1048,10 @@ checkExpr _ _ _ (EDictApp _) = []
 -- these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
-checkExpr _ _ _ (EMethodAt _ _) =
+checkExpr _ _ _ (EMethodAt _ _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
-checkExpr _ _ _ (EDictAt _ _) =
+checkExpr _ _ _ (EDictAt _ _ _) =
   panic
     "unreachable: EDictAt is introduced by typecheck elaboration after resolve"
 checkExpr cur env scope (EVar n) = checkVar cur env scope n
@@ -2787,7 +2787,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -4994,7 +4994,7 @@ topBinderNames (_ :: rest) = topBinderNames rest
 
 -- ── the walk ────────────────────────────────────────────────────────────────
 stampExpr : StampEnv -> Expr -> Expr
-stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ | EDictAt _ _ | EVarAt _ _ | ERef _ _)) =
+stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | EDictAt _ _ _ | EVarAt _ _ | ERef _ _)) =
   e
 stampExpr env (e@(EVar n)) = match stampLookup n env
   Some r => ERef n r
@@ -6022,8 +6022,8 @@ unqualExpr _ (ENumLit n d lx) = ENumLit n d lx
 unqualExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 unqualExpr _ (EMethodRef m) = EMethodRef m
 unqualExpr _ (EDictApp d) = EDictApp d
-unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
-unqualExpr _ (EDictAt name r) = EDictAt name r
+unqualExpr _ (EMethodAt name r ev) = EMethodAt name r ev
+unqualExpr _ (EDictAt name r ev) = EDictAt name r ev
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (ERef n r) = ERef (unqualCtor ctx n) r
 unqualExpr ctx (EVar n) = unqualCtorOcc ctx n
@@ -6890,8 +6890,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EVarAt is introduced by annotateProgram after resolve"))))
-(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
-(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EApp (EVar "checkVar") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "f")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "x"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "cur")) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patsBindings") (EVar "pats"))) (EVar "scope"))) (EVar "body"))))
@@ -7354,7 +7354,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstLocList" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EApp (EVar "firstLocList") (EVar "rest"))))
@@ -7873,7 +7873,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "topBinderNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "topBinderNames") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "topBinderNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "topBinderNames") (EVar "rest")))
 (DTypeSig false "stampExpr" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "stampExpr" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild)))) (EVar "e"))
+(DFunDef false "stampExpr" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild)))) (EVar "e"))
 (DFunDef false "stampExpr" ((PVar "env") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stampLookup") (EVar "n")) (EVar "env")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "f"))) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "x"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "env"))) (EVar "body"))))
@@ -8141,8 +8141,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "unqualExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "unqualExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "unqualExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "unqualExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "a")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERef" (PVar "n") (PVar "r"))) (EApp (EApp (EVar "ERef") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "r")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "unqualCtorOcc") (EVar "ctx")) (EVar "n")))
@@ -8462,8 +8462,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EVarAt is introduced by annotateProgram after resolve"))))
-(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
-(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EApp (EVar "checkVar") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "f")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "x"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "cur")) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patsBindings") (EVar "pats"))) (EVar "scope"))) (EVar "body"))))
@@ -8926,7 +8926,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstLocList" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EApp (EVar "firstLocList") (EVar "rest"))))
@@ -9445,7 +9445,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "topBinderNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "topBinderNames") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "topBinderNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "topBinderNames") (EVar "rest")))
 (DTypeSig false "stampExpr" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "stampExpr" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild)))) (EVar "e"))
+(DFunDef false "stampExpr" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild)))) (EVar "e"))
 (DFunDef false "stampExpr" ((PVar "env") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stampLookup") (EVar "n")) (EVar "env")) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "r"))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "f"))) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "x"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "env"))) (EVar "body"))))
@@ -9713,8 +9713,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "unqualExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "unqualExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "unqualExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "unqualExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "unqualExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "a")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERef" (PVar "n") (PVar "r"))) (EApp (EApp (EVar "ERef") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "n"))) (EVar "r")))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "unqualCtorOcc") (EVar "ctx")) (EVar "n")))

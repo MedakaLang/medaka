@@ -126,8 +126,8 @@ exprKind (EMethodRef _) = KMethodRef
 exprKind (EDictApp _) = KDictApp
 exprKind (EVarAt _ _) = KVarAt
 exprKind (ERef _ _) = KRef
-exprKind (EMethodAt _ _) = KMethodAt
-exprKind (EDictAt _ _) = KDictAt
+exprKind (EMethodAt _ _ _) = KMethodAt
+exprKind (EDictAt _ _ _) = KDictAt
 exprKind (ELoc _ _) = KLoc
 exprKind (EDoOrigin _ _) = KDoOrigin
 exprKind (ENumLit _ _ _) = KNumLit
@@ -173,8 +173,8 @@ childExprs (EMethodRef _) = []
 childExprs (EDictApp _) = []
 childExprs (EVarAt _ _) = []
 childExprs (ERef _ _) = []
-childExprs (EMethodAt _ _) = []
-childExprs (EDictAt _ _) = []
+childExprs (EMethodAt _ _ _) = []
+childExprs (EDictAt _ _ _) = []
 childExprs (ELoc _ e) = [e]
 childExprs (EDoOrigin _ e) = [e]
 childExprs (ENumLit _ _ _) = []
@@ -261,8 +261,8 @@ mapChildExprs _ (EMethodRef n) = EMethodRef n
 mapChildExprs _ (EDictApp n) = EDictApp n
 mapChildExprs _ (EVarAt n a) = EVarAt n a
 mapChildExprs _ (ERef n i) = ERef n i
-mapChildExprs _ (EMethodAt n ev) = EMethodAt n ev
-mapChildExprs _ (EDictAt n ev) = EDictAt n ev
+mapChildExprs _ (EMethodAt n r ev) = EMethodAt n r ev
+mapChildExprs _ (EDictAt n r ev) = EDictAt n r ev
 mapChildExprs g (ELoc l e) = ELoc l (g e)
 mapChildExprs g (EDoOrigin l e) = EDoOrigin l (g e)
 mapChildExprs _ (ENumLit n ev lexeme) = ENumLit n ev lexeme
@@ -393,8 +393,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDictApp" PWild)) (EVar "KDictApp"))
 (DFunDef false "exprKind" ((PCon "EVarAt" PWild PWild)) (EVar "KVarAt"))
 (DFunDef false "exprKind" ((PCon "ERef" PWild PWild)) (EVar "KRef"))
-(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild)) (EVar "KMethodAt"))
-(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild)) (EVar "KDictAt"))
+(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "KMethodAt"))
+(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild PWild)) (EVar "KDictAt"))
 (DFunDef false "exprKind" ((PCon "ELoc" PWild PWild)) (EVar "KLoc"))
 (DFunDef false "exprKind" ((PCon "EDoOrigin" PWild PWild)) (EVar "KDoOrigin"))
 (DFunDef false "exprKind" ((PCon "ENumLit" PWild PWild PWild)) (EVar "KNumLit"))
@@ -437,8 +437,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EVarAt" PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ERef" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ELoc" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "ENumLit" PWild PWild PWild)) (EListLit))
@@ -507,8 +507,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))
@@ -604,8 +604,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDictApp" PWild)) (EVar "KDictApp"))
 (DFunDef false "exprKind" ((PCon "EVarAt" PWild PWild)) (EVar "KVarAt"))
 (DFunDef false "exprKind" ((PCon "ERef" PWild PWild)) (EVar "KRef"))
-(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild)) (EVar "KMethodAt"))
-(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild)) (EVar "KDictAt"))
+(DFunDef false "exprKind" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "KMethodAt"))
+(DFunDef false "exprKind" ((PCon "EDictAt" PWild PWild PWild)) (EVar "KDictAt"))
 (DFunDef false "exprKind" ((PCon "ELoc" PWild PWild)) (EVar "KLoc"))
 (DFunDef false "exprKind" ((PCon "EDoOrigin" PWild PWild)) (EVar "KDoOrigin"))
 (DFunDef false "exprKind" ((PCon "ENumLit" PWild PWild PWild)) (EVar "KNumLit"))
@@ -648,8 +648,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "EVarAt" PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ERef" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild)) (EListLit))
-(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EMethodAt" PWild PWild PWild)) (EListLit))
+(DFunDef false "childExprs" ((PCon "EDictAt" PWild PWild PWild)) (EListLit))
 (DFunDef false "childExprs" ((PCon "ELoc" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "childExprs" ((PCon "ENumLit" PWild PWild PWild)) (EListLit))
@@ -718,8 +718,8 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
 (DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "ev"))) (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
+(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))

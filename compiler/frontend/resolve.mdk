@@ -1044,10 +1044,10 @@ checkExpr _ _ _ (EDictApp _) = []
 -- these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
-checkExpr _ _ _ (EMethodAt _ _) =
+checkExpr _ _ _ (EMethodAt _ _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
-checkExpr _ _ _ (EDictAt _ _) =
+checkExpr _ _ _ (EDictAt _ _ _) =
   panic
     "unreachable: EDictAt is introduced by typecheck elaboration after resolve"
 checkExpr cur env scope (EVar n) = checkVar cur env scope n
@@ -2783,7 +2783,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -4990,7 +4990,7 @@ topBinderNames (_ :: rest) = topBinderNames rest
 
 -- ── the walk ────────────────────────────────────────────────────────────────
 stampExpr : StampEnv -> Expr -> Expr
-stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ | EDictAt _ _ | EVarAt _ _ | ERef _ _)) =
+stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | EDictAt _ _ _ | EVarAt _ _ | ERef _ _)) =
   e
 stampExpr env (e@(EVar n)) = match stampLookup n env
   Some r => ERef n r
@@ -6018,8 +6018,8 @@ unqualExpr _ (ENumLit n d lx) = ENumLit n d lx
 unqualExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 unqualExpr _ (EMethodRef m) = EMethodRef m
 unqualExpr _ (EDictApp d) = EDictApp d
-unqualExpr _ (EMethodAt name ev) = EMethodAt name ev
-unqualExpr _ (EDictAt name r) = EDictAt name r
+unqualExpr _ (EMethodAt name r ev) = EMethodAt name r ev
+unqualExpr _ (EDictAt name r ev) = EDictAt name r ev
 unqualExpr ctx (EVarAt n a) = EVarAt (unqualCtor ctx n) a
 unqualExpr ctx (ERef n r) = ERef (unqualCtor ctx n) r
 unqualExpr ctx (EVar n) = unqualCtorOcc ctx n

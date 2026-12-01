@@ -225,8 +225,8 @@ foldExprSites _ (EMethodRef _) acc = acc
 foldExprSites _ (EDictApp _) acc = acc
 foldExprSites _ (EVarAt _ _) acc = acc
 foldExprSites _ (ERef _ _) acc = acc
-foldExprSites visit (EMethodAt _ ev) acc = visit ev ShapeMethod "" acc
-foldExprSites visit (EDictAt name ev) acc = visit ev ShapeMany name acc
+foldExprSites visit (EMethodAt _ _ ev) acc = visit ev ShapeMethod "" acc
+foldExprSites visit (EDictAt name _ ev) acc = visit ev ShapeMany name acc
 foldExprSites visit (ELoc _ e0) acc = foldExprSites visit e0 acc
 foldExprSites visit (EDoOrigin _ e0) acc = foldExprSites visit e0 acc
 foldExprSites visit (ENumLit _ ev _) acc = visit ev ShapeLit "" acc
@@ -371,8 +371,8 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" (PWild (PCon "EDictApp" PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldExprSites" (PWild (PCon "EVarAt" PWild PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldExprSites" (PWild (PCon "ERef" PWild PWild) (PVar "acc")) (EVar "acc"))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMethodAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMethod")) (ELit (LString ""))) (EVar "acc")))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDictAt" (PVar "name") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMany")) (EVar "name")) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMethodAt" PWild PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMethod")) (ELit (LString ""))) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDictAt" (PVar "name") PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMany")) (EVar "name")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDoOrigin" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ENumLit" PWild (PVar "ev") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeLit")) (ELit (LString ""))) (EVar "acc")))
@@ -494,8 +494,8 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" (PWild (PCon "EDictApp" PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldExprSites" (PWild (PCon "EVarAt" PWild PWild) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldExprSites" (PWild (PCon "ERef" PWild PWild) (PVar "acc")) (EVar "acc"))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMethodAt" PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMethod")) (ELit (LString ""))) (EVar "acc")))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDictAt" (PVar "name") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMany")) (EVar "name")) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMethodAt" PWild PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMethod")) (ELit (LString ""))) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDictAt" (PVar "name") PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeMany")) (EVar "name")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EDoOrigin" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ENumLit" PWild (PVar "ev") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeLit")) (ELit (LString ""))) (EVar "acc")))

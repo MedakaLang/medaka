@@ -822,7 +822,8 @@ test "a served module's grant-taking method occurrences publish the cold drive's
         ("the program runs", expectEqual "Ok (echo x)\n" coldOut),
         (
           "the served reader of an opened existential passes the whole domain",
-          expectTrue (any (S.contains "(1 readIt) (12 ())") warm),
+          expectTrue
+            (any (S.contains "(35 readIt (1 5 1 gt_any readIt)) (12 ())") warm),
         ),
       ]
     None => fail "could not read the prelude pair"

@@ -5,6 +5,8 @@ import frontend.ast.{
   Decl(..),
   Expr(..),
   EvId(..),
+  NameRef(..),
+  noBinderId,
   EvVal(..),
   EvEntry(..),
   EvTable,
@@ -23,12 +25,15 @@ import types.runtime_types.{emptyBinderTypes}
 ev : Int -> EvId
 ev i = EvId "m" i
 
+someRef : NameRef
+someRef = Local noBinderId
+
 -- One site of every kind the readers look up, plus an unminted operator, which
 -- needs no entry.
 body : Expr
 body =
   EApp
-    (EApp (EMethodAt "show" (ev 0)) (EDictAt "f" (ev 1)))
+    (EApp (EMethodAt "show" someRef (ev 0)) (EDictAt "f" someRef (ev 1)))
     (EBinOp
       "+"
       (ENumLit 1 (ev 2) "1")

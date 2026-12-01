@@ -98,8 +98,8 @@ annotateExpr _ (ENumLit n d lx) = ENumLit n d lx  -- PLAN.md #11: leaf, passthro
 annotateExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
 annotateExpr _ (EMethodRef m) = EMethodRef m
 annotateExpr _ (EDictApp d) = EDictApp d
-annotateExpr _ (EMethodAt name ev) = EMethodAt name ev
-annotateExpr _ (EDictAt name r) = EDictAt name r
+annotateExpr _ (EMethodAt name r ev) = EMethodAt name r ev
+annotateExpr _ (EDictAt name r ev) = EDictAt name r ev
 annotateExpr _ (EVarAt n a) = EVarAt n a
 annotateExpr fr (EVar n) = EVarAt n (addrOf fr n)
 annotateExpr fr (EApp f x) = EApp (annotateExpr fr f) (annotateExpr fr x)
@@ -314,8 +314,8 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "annotateExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "annotateExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))
@@ -421,8 +421,8 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "d") (PVar "lx"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "d")) (EVar "lx")))
 (DFunDef false "annotateExpr" (PWild (PCon "EMethodRef" (PVar "m"))) (EApp (EVar "EMethodRef") (EVar "m")))
 (DFunDef false "annotateExpr" (PWild (PCon "EDictApp" (PVar "d"))) (EApp (EVar "EDictApp") (EVar "d")))
-(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "ev"))) (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "ev")))
-(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r"))) (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")))
+(DFunDef false "annotateExpr" (PWild (PCon "EMethodAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "name")) (EVar "r")) (EVar "ev")))
+(DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))

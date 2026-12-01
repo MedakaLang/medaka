@@ -1559,10 +1559,10 @@ eval env (EVarAt x addr) =
 -- #2705: the occurrence's answer comes from the evidence of the program facts
 -- the environment carries, not from cells on the node — the same seam
 -- `EDictAt` crosses below.
-eval (env@(EvalEnv facts _)) (EMethodAt name ev) =
+eval (env@(EvalEnv facts _)) (EMethodAt name _ ev) =
   evalMethodAtEv env name (evMethodRoutesIn facts.pfEvidence ev)
 
-eval (env@(EvalEnv facts _)) (EDictAt name ev) =
+eval (env@(EvalEnv facts _)) (EDictAt name _ ev) =
   applyDicts env (lookupEnv env name) (evDictRoutesIn facts.pfEvidence ev)
 eval env (app@(EApp _ _)) = evalApp env app
 eval env (ELam pats body) = VClosure env pats body noTrapLoc
