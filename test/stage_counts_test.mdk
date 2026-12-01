@@ -473,10 +473,11 @@ pinRows path rows = match getEnv "ARCH_PINS_WRITE"
     Err e => fail "could not write \{path}: \{e}"
   _ => expectGolden path (unlines rows)
 
--- Structural pin: no code line of the two drivers calls `exit` directly, so
--- every process exit prints the stage dump through `stageExit`.
+-- Each command exit prints the stage dump through `stageExit`.
 test "stage_counts: no raw exit in the drivers" = expectAll [
   rawExitsIn "compiler/driver/medaka_cli.mdk",
+  rawExitsIn "compiler/driver/cli_diagnostics.mdk",
+  rawExitsIn "compiler/tools/run_cmd.mdk",
   rawExitsIn "compiler/entries/entry_support.mdk",
 ]
 

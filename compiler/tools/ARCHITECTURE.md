@@ -38,6 +38,7 @@ set of entries (#4141).
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
+| `run_cmd.mdk` | Loads and checks the program for `run`, applies the target profile and hands the checked entry to the selected engine | `runRunCmd`, `runHelpText` |
 | `run_args.mdk` | Run prefix flags, engine selection, and program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
 | `run_drive.mdk` | Selects the interface files required by the run engine and elaborates the entry with the keys loaded for its graph | `runDriveFor`, `seedRun`, `elaborateRun` |
 | `run_finish.mdk` | Assembles the executable program from its checked report, and completes execution and diagnostics for the selected engine. | `finishRun`, `checkedRunProgram` |
