@@ -317,11 +317,6 @@ graphAmbigValues gctx mid =
 -- module is reachable from itself only through a genuine cycle (the property the
 -- per-target `fst p /= mid` guard above relied on the old path-pruned DFS for).
 --
--- The direct-import edges are indexed FIRST, for the reason spelled out at
--- `declEnvReachIndex`: this walk visits O(modules) rows per module, so a direct-import
--- lookup that SCANS the module list — and re-runs `flatMap useModuleId` over the
--- scanned module's whole decl list, as the DFS this replaces did — makes the index
--- cubic in the module count.
 export
 importerReachIndex : List (String, List Decl) -> OrdMap (OrdMap Unit)
 importerReachIndex mods =
@@ -336,7 +331,7 @@ importerReachGo edges ((mid, _) :: rest) acc =
   importerReachGo
     edges
     rest
-    (omInsert mid (declEnvReachFrom edges [mid] omEmpty) acc)
+    (omInsert mid (declEnvImportClosure edges acc mid omEmpty) acc)
 
 -- Module id → the ids its `DUse` decls name, mirroring the oracle's path→module-id
 -- mapping (`useModuleId`).  FIRST row wins and an absent id yields `[]` — the two
@@ -690,6 +685,29 @@ declEnvRowVisible cur m
 export
 declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
 declEnvKindEntries gctx decls = declKindEntriesIn gctx [] decls
+
+-- Reuse the largest completed direct dependency, then walk only the edges
+-- outside its closure. Unioning every dependency can repeatedly copy two
+-- large overlapping sets when the imports name successive levels of a chain.
+export
+declEnvImportClosure : OrdMap (List String) ->
+  OrdMap (OrdMap Unit) ->
+  String ->
+  OrdMap Unit ->
+  OrdMap Unit
+declEnvImportClosure edges rows mid seed =
+  let largest best dep =
+    if omHasKey dep seed then
+      best
+    else match (omLookup dep rows, best)
+      (Some known, Some (_, previous)) if ScopeMap.size known
+        <= ScopeMap.size previous => best
+      (Some known, _) => Some (dep, known)
+      _ => best
+  let initial = match fold largest None (declEnvDirectImports edges mid)
+    Some (dep, known) => ScopeMap.union known (omInsert dep () seed)
+    None => seed
+  declEnvReachFrom edges [mid] initial
 
 export
 declEnvReachFrom : OrdMap (List String) ->
