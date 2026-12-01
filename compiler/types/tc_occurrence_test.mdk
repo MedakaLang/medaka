@@ -272,7 +272,11 @@ markedAs : ModuleCtx ->
   String ->
   OrdMap (List (List Pat, Expr))
 markedAs m mm members src =
-  markGroupClauses mm (envFor m) members (groupedOfDecls (stamped (parse src)))
+  markGroupClauses
+    mm
+    (envFor m)
+    members
+    (parse src |> stamped |> groupedOfDecls)
 
 -- The bodies of [name]'s clauses in [grouped], in source order.
 export

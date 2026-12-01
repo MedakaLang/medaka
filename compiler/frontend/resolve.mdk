@@ -2468,12 +2468,8 @@ filterOutNamesIn : List String ->
   (ResError -> String) ->
   List ResError ->
   List ResError
-filterOutNamesIn names nameOf errs0 = go errs0
-  where
-    go [] = []
-    go (e :: rest)
-      | contains (nameOf e) names = go rest
-      | otherwise = e :: go rest
+filterOutNamesIn names nameOf errs =
+  filterList (e => not (contains (nameOf e) names)) errs
 
 -- S-2 root check: a top-level name with >=2 of its OWN `DTypeSig` entries
 -- (anywhere in the file, contiguous or not) is unambiguously two definitions,
@@ -2735,12 +2731,8 @@ deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
 -- a bound name that is in the closed set is a non-contiguous re-appearance.
 -- Stage B: carry the offending decl's source span (first ELoc in its body).
 newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
-newlyDuplicated loc closed ns0 = go ns0
-  where
-    go [] = []
-    go (n :: ns)
-      | omHasKey n closed = DuplicateBinding n loc :: go ns
-      | otherwise = go ns
+newlyDuplicated loc closed ns =
+  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -3194,6 +3186,9 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
     flatMap
       (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
       prog
+  -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
+  -- which a single file never reads and the record would build eagerly; a change
+  -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs primitiveConstructors coreExp
   let scope = nameScopeWith name prelude prog surfaces
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard

@@ -8,9 +8,9 @@
 -- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
--- `recordShapes`), and a source with an interface and its impl at `Int` (`sizeable`).  Test
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
 -- siblings import it and no production module does.
--- `stamped` gives a fixture's declarations the stamp the module driver gives a module before it is marked.
 -- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
 -- one through it; the fixtures that run a source through the mark pass and `infer`
 -- (`mainOf`, `withMain`) live in `tc_infer_test`.
@@ -456,9 +456,15 @@ oblOver iface args = UObligation {
 -- occurrence is marked in a fixture only when it is stamped.
 export
 stamped : List Decl -> List Decl
-stamped decls =
-  let (top, _) = stampTopScope "m" decls
-  map (stampDeclWith libValue top) decls
+stamped = stampedUnder libValue "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith reference top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)

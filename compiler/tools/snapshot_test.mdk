@@ -53,12 +53,10 @@ f = S 1
 test "the prelude-free TYPES section of a core-shaped file or a plain file reports no internal error" =
   expectEach
     (map
-      (c => (
-        fst c,
+      ((label, src) => (
+        label,
         expectFalse
-          (S.contains
-            "internal error"
-            (fst (typesOf [] (desugar (parse (snd c)))))),
+          (S.contains "internal error" (fst (typesOf [] (desugar (parse src))))),
       ))
       [("core-shaped", coreShaped), ("plain", plainShaped)])
 

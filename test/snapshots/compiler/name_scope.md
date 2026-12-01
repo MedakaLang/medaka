@@ -1,5 +1,5 @@
 # META
-source_lines=994
+source_lines=991
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -147,9 +147,9 @@ public export data NameCollision = NameCollision {
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
 -- for this scope and `scPreludeCtors` the prelude's constructors; `scExterns`
 -- holds the names of the runtime catalog, which the prelude rung answers as
--- values of the module `runtime`.  `scImporters`
--- holds, for a name an import answers, the importing module of each declaration
--- that rung binds it to, in import order.
+-- values of the module `runtime`.  `scImporters` holds, for a name an import
+-- answers, the importing module of each declaration that rung binds it to, in
+-- import order.
 -- `scAliases` holds, for each module alias, the surface of every import under
 -- it, in import order; a dotted spelling is answered from it when asked, so a
 -- scope whose consumer asks for none pays only for the table.  `scSpaces` holds,
@@ -278,9 +278,8 @@ bareBinding scope n = match omLookup n scope.scBound
 -- The binding of [n] at the prelude rung: core's declaration, else the runtime
 -- catalog's extern.
 preludeBinding : NameScope -> String -> Option NameBinding
-preludeBinding scope n = match omLookup n scope.scPrelude
-  Some b => Some b
-  None => catalogBinding scope n
+preludeBinding scope n =
+  orElseWith (omLookup n scope.scPrelude) (_ => catalogBinding scope n)
 
 -- The binding of [n] as a name of the runtime catalog, at the prelude rung, when
 -- the catalog declares it.
@@ -320,13 +319,11 @@ namespaceBinding scope NsValue spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsMethod spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsCtor spelling = match spaceRow scope NsCtor spelling
   Some row => Some (rungBinding row.srRung row.srBrought)
-  None => match omLookup spelling scope.scPreludeCtors
-    Some b => Some b
-    None =>
-      if initialNs spelling == NsCtor then
-        valueReadAsCtor (occurrenceBinding scope spelling)
-      else
-        None
+  None => orElseWith (omLookup spelling scope.scPreludeCtors) (_ =>
+    if initialNs spelling == NsCtor then
+      valueReadAsCtor (occurrenceBinding scope spelling)
+    else
+      None)
 namespaceBinding scope ns spelling =
   map (row => rungBinding row.srRung row.srBrought) (spaceRow scope ns spelling)
 
@@ -1034,7 +1031,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "bareBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "preludeBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "preludeBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
-(DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
+(DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude"))) (ELam (PWild) (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "catalogBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "catalogBinding" ((PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "scope") "scExterns")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "Bound") (EVar "RungPrelude")) (EVar "i")))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "runtime")))) (EVar "n"))) (EVar "None")))
 (DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
@@ -1044,7 +1041,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "namespaceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding"))))))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsValue") (PVar "spelling")) (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling")))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsMethod") (PVar "spelling")) (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling")))
-(DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsCtor") (PVar "spelling")) (EMatch (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "NsCtor")) (EVar "spelling")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EFieldAccess (EVar "scope") "scPreludeCtors")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EIf (EBinOp "==" (EApp (EVar "initialNs") (EVar "spelling")) (EVar "NsCtor")) (EApp (EVar "valueReadAsCtor") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling"))) (EVar "None")))))))
+(DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsCtor") (PVar "spelling")) (EMatch (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "NsCtor")) (EVar "spelling")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (arm (PCon "None") () (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EFieldAccess (EVar "scope") "scPreludeCtors"))) (ELam (PWild) (EIf (EBinOp "==" (EApp (EVar "initialNs") (EVar "spelling")) (EVar "NsCtor")) (EApp (EVar "valueReadAsCtor") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling"))) (EVar "None")))))))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PVar "ns") (PVar "spelling")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "ns")) (EVar "spelling"))))
 (DTypeSig false "valueReadAsCtor" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameBinding"))))
 (DFunDef false "valueReadAsCtor" ((PCon "Some" (PAs "b" (PCon "Bound" PWild (PCon "Ident" (PCon "NsValue") PWild PWild))))) (EApp (EVar "Some") (EVar "b")))
@@ -1247,7 +1244,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "bareBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "bareBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scBound")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "preludeBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "preludeBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
-(DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
+(DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude"))) (ELam (PWild) (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "catalogBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "catalogBinding" ((PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "scope") "scExterns")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "Bound") (EVar "RungPrelude")) (EVar "i")))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "runtime")))) (EVar "n"))) (EVar "None")))
 (DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
@@ -1257,7 +1254,7 @@ firstOriginBindings mint origins =
 (DTypeSig true "namespaceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding"))))))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsValue") (PVar "spelling")) (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling")))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsMethod") (PVar "spelling")) (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling")))
-(DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsCtor") (PVar "spelling")) (EMatch (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "NsCtor")) (EVar "spelling")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EFieldAccess (EVar "scope") "scPreludeCtors")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EIf (EBinOp "==" (EApp (EVar "initialNs") (EVar "spelling")) (EVar "NsCtor")) (EApp (EVar "valueReadAsCtor") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling"))) (EVar "None")))))))
+(DFunDef false "namespaceBinding" ((PVar "scope") (PCon "NsCtor") (PVar "spelling")) (EMatch (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "NsCtor")) (EVar "spelling")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EFieldAccess (EVar "scope") "scPreludeCtors"))) (ELam (PWild) (EIf (EBinOp "==" (EApp (EVar "initialNs") (EVar "spelling")) (EVar "NsCtor")) (EApp (EVar "valueReadAsCtor") (EApp (EApp (EVar "occurrenceBinding") (EVar "scope")) (EVar "spelling"))) (EVar "None")))))))
 (DFunDef false "namespaceBinding" ((PVar "scope") (PVar "ns") (PVar "spelling")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EApp (EVar "rungBinding") (EFieldAccess (EVar "row") "srRung")) (EFieldAccess (EVar "row") "srBrought")))) (EApp (EApp (EApp (EVar "spaceRow") (EVar "scope")) (EVar "ns")) (EVar "spelling"))))
 (DTypeSig false "valueReadAsCtor" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameBinding"))))
 (DFunDef false "valueReadAsCtor" ((PCon "Some" (PAs "b" (PCon "Bound" PWild (PCon "Ident" (PCon "NsValue") PWild PWild))))) (EApp (EVar "Some") (EVar "b")))

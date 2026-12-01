@@ -54,7 +54,7 @@ public export data RefFault =
   | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
   | UndeclaredGlobal String Ident (Option Loc)
-  | UnresolvedName String String (Option Loc)
+  | UnresolvedName String (Option String) (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
@@ -73,10 +73,12 @@ refFaultMessage (UndeclaredGlobal n (i@(Ident ns _ m)) _) =
 refFaultMessage (UnresolvedName n m _) =
   "internal error: the variable `\{n}` was left unresolved in module `\{moduleLabel m}`, which resolve accepted"
 
--- The module id `""` is core (the prelude pass and its test drivers).
-moduleLabel : String -> String
-moduleLabel "" = "core"
-moduleLabel m = m
+-- The module a fault reports under: the one `clauseOneIn` named, else core, which
+-- the prelude pass and the test drivers never name; the id `""` is core's too.
+moduleLabel : Option String -> String
+moduleLabel (Some m)
+  | m /= "" = m
+moduleLabel _ = "core"
 
 nsLabel : Ns -> String
 nsLabel NsValue = "value"
@@ -95,8 +97,8 @@ refFaultLoc (UndeclaredGlobal _ _ l) = l
 refFaultLoc (UnresolvedName _ _ l) = l
 
 -- [faults] as module [m] reports them.  Clause 1 holds for a module resolve
--- accepted: when [accepted] is `False` its faults are dropped, otherwise they
--- name [m].
+-- accepted: when [accepted] is `False` its clause-1 faults are dropped, otherwise
+-- they name [m].
 export
 clauseOneIn : String -> Bool -> List RefFault -> List RefFault
 clauseOneIn _ _ [] = []
@@ -104,7 +106,7 @@ clauseOneIn m accepted faults = flatMap (clauseOneFault m accepted) faults
 
 clauseOneFault : String -> Bool -> RefFault -> List RefFault
 clauseOneFault m accepted (UnresolvedName n _ l) =
-  if accepted then [UnresolvedName n m l] else []
+  if accepted then [UnresolvedName n (Some m) l] else []
 clauseOneFault _ _ f = [f]
 
 -- The faults of every expression body a declaration holds.
@@ -236,7 +238,7 @@ sharedGo ((n, b) :: rest) seen loc acc =
 walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault
 walk sc loc (EVar n) acc
   | holdsName n sc = UnstampedLocal n loc :: acc
-  | otherwise = UnresolvedName n "" loc :: acc
+  | otherwise = UnresolvedName n None loc :: acc
 walk sc loc (ERef n (Local b)) acc =
   if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
 walk sc loc (ERef n (Global _)) acc =

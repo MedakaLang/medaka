@@ -54,7 +54,6 @@ import frontend.resolve.{
   resolveFile,
   resolveGraph,
   stampDeclWith,
-  stampTopScope,
   userModuleId,
 }
 import support.ordmap.{
@@ -95,6 +94,7 @@ import types.tc_test_support.{
   noPreludeFacts,
   placeholderMarkSets,
   scoped,
+  stampedUnder,
 }
 import types.tc_types.{
   ModuleCtx(..),
@@ -217,12 +217,11 @@ stampedAs : ModuleCtx ->
   OrdMap (List (List Pat, Expr))
 stampedAs m mm members src =
   let decls = desugar (parse src)
-  let (top, _) = stampTopScope "m" decls
   markGroupClauses
     mm
     (envFor m)
     members
-    (groupedOfDecls (map (stampDeclWith (_ => None) top) decls))
+    (groupedOfDecls (stampedUnder (_ => None) "m" decls))
 
 -- The same clauses, left spelled with `EVar`.
 spelledAs : ModuleCtx ->
@@ -300,22 +299,16 @@ f y =
 
 -- ── a marked node keeps the reference of the occurrence it marks ─────────
 
--- The identity of the method [n] of module [origin], as a module's scope answers it.
-methodIdent : String -> String -> NameRef
-methodIdent origin n = match mkIdent NsMethod (OriginModule origin) n
-  Some i => Global i
-  None => Local noBinderId
-
 -- Each spelling a scope answers a method by, with the function of the fixture below that uses it
 -- and the identity the stamp gives it: an explicit import, a wildcard import, the prelude, an
 -- alias-qualified spelling and the module's own method.
 methodSpellings : List (String, (String, NameRef))
 methodSpellings = [
-  ("make", ("f1", methodIdent "ma" "make")),
-  ("wild", ("f2", methodIdent "mb" "wild")),
-  ("pmeth", ("f3", methodIdent "core" "pmeth")),
-  ("A.amth", ("f4", methodIdent "mc" "amth")),
-  ("own", ("f5", methodIdent "m" "own")),
+  ("make", ("f1", declRef NsMethod "ma" "make")),
+  ("wild", ("f2", declRef NsMethod "mb" "wild")),
+  ("pmeth", ("f3", declRef NsMethod "core" "pmeth")),
+  ("A.amth", ("f4", declRef NsMethod "mc" "amth")),
+  ("own", ("f5", declRef NsMethod "m" "own")),
 ]
 
 -- [src]'s clauses and the function `f4`, which applies the alias-qualified spelling `A.amth` as
@@ -901,14 +894,31 @@ test "a spelling names the declaration the scope of the module id asked binds it
 -- `ext` exports `map`, which `m` imports; the prelude declares `map` and `Option` too.
 coreKeyUnits : List (String, List Decl)
 coreKeyUnits = [
-  ("ext", parse "export\nmap : Int -> Int\nmap x = x\n"),
-  ("m", parse "import ext.{map}\nuse = map 1\n"),
+  (
+    "ext",
+    parse """
+export
+map : Int -> Int
+map x = x
+""",
+  ),
+  (
+    "m",
+    parse """
+import ext.{map}
+use = map 1
+""",
+  ),
 ]
 
 coreKeyPrelude : List Decl
 coreKeyPrelude =
   parse
-    "map : Int -> Int\nmap x = x\npublic export data Option a = Some a | None\n"
+    """
+map : Int -> Int
+map x = x
+public export data Option a = Some a | None
+"""
 
 test "core's scope answers the prelude pass's id and core's alike, and a module under its own id keeps its own answer" =
   let reference = (answersOf coreKeyPrelude coreKeyUnits).saReference
@@ -1103,7 +1113,10 @@ declaredSets runtime =
 test "the clause-3 predicate declares a catalog extern under runtime and a builtin constructor, and refuses a misspelled extern" =
   let ms =
     declaredSets
-      (parse "extern intToString : Int -> String\nextern Ref : a -> Ref a\n")
+      (parse """
+extern intToString : Int -> String
+extern Ref : a -> Ref a
+""")
   let declares = expectDeclared ms
   let builtin = Ident NsCtor identOriginBuiltin
   expectEach [
@@ -1135,9 +1148,18 @@ test "two units under one module id declare the names of both" =
     markSetsOf
       (probeGraphCtx ())
       noPreludeFacts
-      (parse "interface Display a where\n  display : a -> String\n")
-      [("core", parse "main : Int\nmain = 1\n")]
-      (parse "main : Int\nmain = 1\n")
+      (parse """
+interface Display a where
+  display : a -> String
+""")
+      [("core", parse """
+main : Int
+main = 1
+""")]
+      (parse """
+main : Int
+main = 1
+""")
       (Some (answersOf [] declaredUnits))
   let declares = expectDeclared ms
   expectEach [

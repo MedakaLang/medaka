@@ -163,7 +163,7 @@ mainOf m src =
         (d => match d
           DFunDef _ name pats body _ _ => [(name, (pats, body))]
           _ => [])
-        (stamped (desugar (parse src))))
+        (parse src |> desugar |> stamped))
   let marked = markGroupClauses plainMarking (envFor m) ["main"] grouped
   match clausesOf "main" marked
     (_, body) :: _ => Some body

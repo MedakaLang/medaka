@@ -101,15 +101,20 @@ refsOf n decls =
       _ => [])
     (flatMap declExprs decls)
 
+-- The plain `EVar` occurrences in the bodies of [decls] whose name [named] holds.
+export
+varsNamed : (String -> Bool) -> List Decl -> Int
+varsNamed named decls =
+  count
+    (e => match e
+      EVar m => named m
+      _ => False)
+    (flatMap declExprs decls)
+
 -- The plain `EVar` occurrences of [n] in the bodies of [decls].
 export
 bareVarsOf : String -> List Decl -> Int
-bareVarsOf n decls =
-  count
-    (e => match e
-      EVar m => m == n
-      _ => False)
-    (flatMap declExprs decls)
+bareVarsOf n = varsNamed (== n)
 
 preludeSrc : String
 preludeSrc =
@@ -220,10 +225,19 @@ intToString _ = "m"
 
 test "L2: a catalog extern answers at the prelude rung, below every rung the module binds" =
   let bare = catalogScopeOf [] "main = intToString\n"
-  let own = catalogScopeOf [] "intToString _ = 1\nmain = 0\n"
+  let own = catalogScopeOf [] """
+intToString _ = 1
+main = 0
+"""
   let explicit =
-    catalogScopeOf [("m", valueM)] "import m.{intToString}\nmain = 0\n"
-  let wild = catalogScopeOf [("m", valueM)] "import m.*\nmain = 0\n"
+    catalogScopeOf [("m", valueM)] """
+import m.{intToString}
+main = 0
+"""
+  let wild = catalogScopeOf [("m", valueM)] """
+import m.*
+main = 0
+"""
   expectEach [
     (
       "prelude",
@@ -1674,7 +1688,10 @@ public export data Box = Box Int
 
 test "an alias-qualified catalog spelling answers from the surfaces aliased, whether or not it reads as a constructor" =
   let scope =
-    catalogScopeOf [("rt", runtimeModule)] "import rt as R\nmain = 0\n"
+    catalogScopeOf [("rt", runtimeModule)] """
+import rt as R
+main = 0
+"""
   expectEach [
     (
       "a capitalised extern",
@@ -1705,9 +1722,15 @@ test "an alias-qualified catalog spelling answers from the surfaces aliased, whe
   ]
 
 test "a capitalised extern the module declares or imports answers as the value it is, over the catalog's" =
-  let own = catalogScopeOf [] "extern Ref : a -> Ref a\nmain = 0\n"
+  let own = catalogScopeOf [] """
+extern Ref : a -> Ref a
+main = 0
+"""
   let explicit =
-    catalogScopeOf [("rt", runtimeModule)] "import rt.{Ref}\nmain = 0\n"
+    catalogScopeOf [("rt", runtimeModule)] """
+import rt.{Ref}
+main = 0
+"""
   expectEach [
     (
       "declared by the module",

@@ -1,5 +1,5 @@
 # META
-source_lines=6713
+source_lines=6708
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2472,12 +2472,8 @@ filterOutNamesIn : List String ->
   (ResError -> String) ->
   List ResError ->
   List ResError
-filterOutNamesIn names nameOf errs0 = go errs0
-  where
-    go [] = []
-    go (e :: rest)
-      | contains (nameOf e) names = go rest
-      | otherwise = e :: go rest
+filterOutNamesIn names nameOf errs =
+  filterList (e => not (contains (nameOf e) names)) errs
 
 -- S-2 root check: a top-level name with >=2 of its OWN `DTypeSig` entries
 -- (anywhere in the file, contiguous or not) is unambiguously two definitions,
@@ -2739,12 +2735,8 @@ deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
 -- a bound name that is in the closed set is a non-contiguous re-appearance.
 -- Stage B: carry the offending decl's source span (first ELoc in its body).
 newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
-newlyDuplicated loc closed ns0 = go ns0
-  where
-    go [] = []
-    go (n :: ns)
-      | omHasKey n closed = DuplicateBinding n loc :: go ns
-      | otherwise = go ns
+newlyDuplicated loc closed ns =
+  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -3198,6 +3190,9 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
     flatMap
       (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
       prog
+  -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
+  -- which a single file never reads and the record would build eagerly; a change
+  -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs primitiveConstructors coreExp
   let scope = nameScopeWith name prelude prog surfaces
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
@@ -7245,7 +7240,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "dbName" ((PCon "DuplicateBinding" (PVar "n") PWild)) (EVar "n"))
 (DFunDef false "dbName" (PWild) (ELit (LString "")))
 (DTypeSig false "filterOutNamesIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "ResError") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "filterOutNamesIn" ((PVar "names") (PVar "nameOf") (PVar "errs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "nameOf") (EVar "e"))) (EVar "names")) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "e") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "errs0"))))
+(DFunDef false "filterOutNamesIn" ((PVar "names") (PVar "nameOf") (PVar "errs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EApp (EVar "nameOf") (EVar "e"))) (EVar "names"))))) (EVar "errs")))
 (DTypeSig false "dupSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "dupSignatureErrors" ((PVar "prog")) (EApp (EApp (EVar "dupSigGo") (EVar "prog")) (EVar "omEmpty")))
 (DTypeSig false "dupSigGo" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -7329,7 +7324,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "deleteAllStr" ((PList) (PVar "closed")) (EVar "closed"))
 (DFunDef false "deleteAllStr" ((PCons (PVar "n") (PVar "ns")) (PVar "closed")) (EApp (EApp (EVar "deleteAllStr") (EVar "ns")) (EApp (EApp (EVar "omDelete") (EVar "n")) (EVar "closed"))))
 (DTypeSig false "newlyDuplicated" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "newlyDuplicated" ((PVar "loc") (PVar "closed") (PVar "ns0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "n") (PVar "ns"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "closed")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EVar "go") (EVar "ns"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "ns")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "ns0"))))
+(DFunDef false "newlyDuplicated" ((PVar "loc") (PVar "closed") (PVar "ns")) (EBinOp "|>" (EBinOp "|>" (EVar "ns") (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "closed"))))) (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc"))))))
 (DTypeSig false "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
@@ -8818,7 +8813,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "dbName" ((PCon "DuplicateBinding" (PVar "n") PWild)) (EVar "n"))
 (DFunDef false "dbName" (PWild) (ELit (LString "")))
 (DTypeSig false "filterOutNamesIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "ResError") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "filterOutNamesIn" ((PVar "names") (PVar "nameOf") (PVar "errs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "nameOf") (EVar "e"))) (EVar "names")) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "e") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "errs0"))))
+(DFunDef false "filterOutNamesIn" ((PVar "names") (PVar "nameOf") (PVar "errs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EApp (EVar "nameOf") (EVar "e"))) (EVar "names"))))) (EVar "errs")))
 (DTypeSig false "dupSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "dupSignatureErrors" ((PVar "prog")) (EApp (EApp (EVar "dupSigGo") (EVar "prog")) (EVar "omEmpty")))
 (DTypeSig false "dupSigGo" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8902,7 +8897,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "deleteAllStr" ((PList) (PVar "closed")) (EVar "closed"))
 (DFunDef false "deleteAllStr" ((PCons (PVar "n") (PVar "ns")) (PVar "closed")) (EApp (EApp (EVar "deleteAllStr") (EVar "ns")) (EApp (EApp (EVar "omDelete") (EVar "n")) (EVar "closed"))))
 (DTypeSig false "newlyDuplicated" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "newlyDuplicated" ((PVar "loc") (PVar "closed") (PVar "ns0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "n") (PVar "ns"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "closed")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EVar "go") (EVar "ns"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "ns")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "ns0"))))
+(DFunDef false "newlyDuplicated" ((PVar "loc") (PVar "closed") (PVar "ns")) (EBinOp "|>" (EBinOp "|>" (EVar "ns") (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "closed"))))) (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc"))))))
 (DTypeSig false "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))

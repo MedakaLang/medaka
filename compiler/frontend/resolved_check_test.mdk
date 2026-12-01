@@ -245,11 +245,16 @@ graphDeclares i = any (== i) [
   declId NsCtor "lib" "C",
 ]
 
-globalMessages : Ns -> String -> String -> List String
-globalMessages ns m n =
+-- The faults of the node [mark] builds over the identity of the `ns` declaration [n] of
+-- module [m].
+markedMessages : (NameRef -> Expr) -> Ns -> String -> String -> List String
+markedMessages mark ns m n =
   map
     refFaultMessage
-    (localGlobalFaults graphDeclares (fn [] (ERef n (Global (declId ns m n)))))
+    (localGlobalFaults graphDeclares (fn [] (mark (Global (declId ns m n)))))
+
+globalMessages : Ns -> String -> String -> List String
+globalMessages ns m n = markedMessages (ERef n) ns m n
 
 test "a Global naming a declaration of the graph in its namespace is no fault" = expectEach
   [
@@ -278,13 +283,6 @@ test "a Global naming a constructor another module does not declare is a fault" 
       "internal error: the stamped reference `C` names the constructor `C` of module `other`, which no declaration of the module graph provides",
     ]
     (globalMessages NsCtor "other" "C")
-
--- The faults of the marked node [mark] builds over the identity of the `ns` declaration [n] of module [m].
-markedMessages : (NameRef -> Expr) -> Ns -> String -> String -> List String
-markedMessages mark ns m n =
-  map
-    refFaultMessage
-    (localGlobalFaults graphDeclares (fn [] (mark (Global (declId ns m n)))))
 
 methodNode : NameRef -> Expr
 methodNode r = EMethodAt "mth" r (EvId "m" 0)

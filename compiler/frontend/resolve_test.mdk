@@ -28,13 +28,14 @@ import test.{
 import list.{last, replicate, sort}
 import frontend.name_scope_test.{
   bareVarsOf,
-  declExprs,
   declId,
   declRef,
   exprsOf,
   refsOf,
+  varsNamed,
 }
 import types.tc_mark.{scopeAnswersOf}
+import types.tc_test_support.{stampedUnder}
 import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -75,7 +76,6 @@ import frontend.resolve.{
   restrictResolved,
   openWalk,
   sugQueryOf,
-  stampDeclWith,
   stampGraphTyOrigins,
   stampTopScope,
   unqualIfExported,
@@ -815,10 +815,7 @@ test "equal arities, an eta-reduced single clause and a nullary value are accept
 
 -- [src] desugared and stamped as typecheck's module driver does, under module [mid].
 stampedWith : String -> String -> List Decl
-stampedWith mid src =
-  let decls = desugar (parseLocated src)
-  let (top, _) = stampTopScope mid decls
-  map (stampDeclWith (_ => None) top) decls
+stampedWith mid src = stampedUnder (_ => None) mid (desugar (parseLocated src))
 
 -- Every local binder a declaration introduces, with the BinderId it carries.
 declBinders : Decl -> List (String, BinderId)
@@ -1101,18 +1098,25 @@ answersOfGraph : List (String, List Decl) -> ScopeAnswers
 answersOfGraph graph =
   scopeAnswersOf (resolveGraph (openWalk [] scopeCore) graph)
 
--- The runtime catalog the spelling cells run against: one extern.
+-- The runtime catalog the spelling cells run against: two externs.
 catalogDecls : List Decl
 catalogDecls =
   desugar
-    (parse "extern intToString : Int -> String\nextern Ref : a -> Ref a\n")
+    (parse """
+extern intToString : Int -> String
+extern Ref : a -> Ref a
+""")
 
 -- A module that exports the catalog's spelling as a value of its own.
 catalogShadow : String -> List Decl
 catalogShadow body =
   desugar
     (parse
-      ("export\nintToString : Int -> String\nintToString _ = \"m\"\n" ++ body))
+      ("""
+export
+intToString : Int -> String
+intToString _ = "m"
+""" ++ body))
 
 -- `main` over each rung that can answer the catalog spelling `intToString`: the
 -- prelude alone (`bare`), an own declaration (`own`), an explicit import
@@ -1120,10 +1124,35 @@ catalogShadow body =
 catalogGraph : List (String, List Decl)
 catalogGraph = [
   ("m", catalogShadow ""),
-  ("bare", desugar (parse "f = intToString 1\ng = True\nh = Ref 1\n")),
-  ("own", desugar (parse "intToString _ = \"own\"\nf = intToString 1\n")),
-  ("expl", desugar (parse "import m.{intToString}\nf = intToString 1\n")),
-  ("wild", desugar (parse "import m.*\nf = intToString 1\n")),
+  (
+    "bare",
+    desugar (parse """
+f = intToString 1
+g = True
+h = Ref 1
+"""),
+  ),
+  (
+    "own",
+    desugar (parse """
+intToString _ = "own"
+f = intToString 1
+"""),
+  ),
+  (
+    "expl",
+    desugar (parse """
+import m.{intToString}
+f = intToString 1
+"""),
+  ),
+  (
+    "wild",
+    desugar (parse """
+import m.*
+f = intToString 1
+"""),
+  ),
 ]
 
 -- [mid] of [catalogGraph] stamped as typecheck's module driver stamps it.
@@ -1131,9 +1160,10 @@ stampedCatalog : String -> List Decl
 stampedCatalog mid =
   let answers =
     scopeAnswersOf (resolveGraph (openWalk catalogDecls scopeCore) catalogGraph)
-  let decls = optionOr [] (lookupAssoc mid catalogGraph)
-  let (top, _) = stampTopScope mid decls
-  map (stampDeclWith (answers.saReference mid) top) decls
+  stampedUnder
+    (answers.saReference mid)
+    mid
+    (optionOr [] (lookupAssoc mid catalogGraph))
 
 test "a bare runtime catalog extern holds its runtime identity unless an own, explicit or wildcard rung answers it" = expectEach
   [
@@ -1211,17 +1241,11 @@ stampedCore : String -> List Decl
 stampedCore mid =
   let answers =
     scopeAnswersOf (resolveGraph (openWalk catalogDecls stampCore) [])
-  let (top, _) = stampTopScope mid stampCore
-  map (stampDeclWith (answers.saReference mid) top) stampCore
+  stampedUnder (answers.saReference mid) mid stampCore
 
 -- The `EVar`s left in the bodies of [decls].
 varsLeft : List Decl -> Int
-varsLeft decls =
-  count
-    (e => match e
-      EVar _ => True
-      _ => False)
-    (flatMap declExprs decls)
+varsLeft = varsNamed (_ => True)
 
 test "core's own method, constructor, catalog extern and True hold the identity core's scope binds, under the prelude pass's id and core's alike" = expectEach
   [
@@ -1268,15 +1292,18 @@ stampCoreNames = ["same", "Some", "None", "intToString", "True", "x"]
 -- under the generated `$core`.
 aliasFile : List Decl
 aliasFile =
-  desugar (parse "import core as C\nf = C.optionOr 0 None\ng = \"\\{1}\"\n")
+  desugar (parse """
+import core as C
+f = C.optionOr 0 None
+g = "\\{1}"
+""")
 
 -- The file stamped as a drive of a single file stamps it.
 stampedFile : List Decl
 stampedFile =
   let rp = resolveFile (openWalk [] scopeCore) "main" aliasFile
   let answers = scopeAnswersOf rp
-  let (top, _) = stampTopScope "main" aliasFile
-  map (stampDeclWith (answers.saReference "main") top) aliasFile
+  stampedUnder (answers.saReference "main") "main" aliasFile
 
 test "in a single file an alias-qualified core spelling, the generated one included, holds core's declaration" = expectEach
   [
@@ -1308,9 +1335,10 @@ test "in a single file an alias-qualified core spelling, the generated one inclu
 stampedOver : String -> List Decl
 stampedOver mid =
   let answers = answersOfGraph scopeGraph
-  let decls = optionOr [] (lookupAssoc mid scopeGraph)
-  let (top, _) = stampTopScope mid decls
-  map (stampDeclWith (answers.saReference mid) top) decls
+  stampedUnder
+    (answers.saReference mid)
+    mid
+    (optionOr [] (lookupAssoc mid scopeGraph))
 
 test "an imported, wildcard-imported, prelude, generated and qualified occurrence holds the identity the module's scope binds, its spelling unchanged" =
   let decls = stampedOver "main"

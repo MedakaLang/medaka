@@ -1873,11 +1873,10 @@ public export data Expr =
   -- Method occurrence (return-position `pure`/`empty`/… or arg-position dispatch)
   -- rewritten by the self-hosted typecheck's pre-pass:
   -- the method name, the `NameRef` of the `ERef` it marks (a method the module's scope
-  -- binds is `Global`; a local abstraction's rename keeps its binder's `Local`), and the
-  -- identity under which the solver
-  -- publishes this occurrence's answer (`EvMethod`, read through `evMethodRoutesIn`
-  -- in `compiler/types/route_key.mdk`).  Only appears in the typed eval pipeline,
-  -- never in parse/mark output.
+  -- binds is `Global`; a local abstraction's rename keeps its binder's `Local`), and
+  -- the identity under which the solver publishes this occurrence's answer (`EvMethod`,
+  -- read through `evMethodRoutesIn` in `compiler/types/route_key.mdk`).  Only appears
+  -- in the typed eval pipeline, never in parse/mark output.
   --
   -- The published answer has three parts, in this order.  The dispatch route:
   -- RKey = the concrete impl's head type — or, when two impls share that head type
@@ -1906,9 +1905,10 @@ public export data Expr =
   -- caller-supplied dict.  Empty for every ordinary site — eval's fold is a no-op.
   | EMethodAt String NameRef EvId
   -- Constrained-function occurrence (`f` where `f : C a => …`) rewritten by the
-  -- same pre-pass: the function name + the `NameRef` of the `ERef` it marks + the identity under which the solver
-  -- publishes this occurrence's routes, one per `=>` constraint.  Eval applies the
-  -- matching dictionaries as leading args, lining up with the dict params
+  -- same pre-pass: the function name + the `NameRef` of the `ERef` it marks + the
+  -- identity under which the solver publishes this occurrence's routes, one per `=>`
+  -- constraint.  Eval applies the matching dictionaries as leading args, lining up
+  -- with the dict params
   -- dict_pass prepended to f's definition; it resolves the id through the table
   -- `elaborateModules` publishes (`evDictRoutesIn`,
   -- `compiler/types/route_key.mdk`) rather than through a cell, because the

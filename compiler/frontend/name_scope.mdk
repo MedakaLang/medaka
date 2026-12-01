@@ -143,9 +143,9 @@ public export data NameCollision = NameCollision {
 -- `scBound` holds rungs 2 to 4; `scPrelude` holds the prelude bindings prepared
 -- for this scope and `scPreludeCtors` the prelude's constructors; `scExterns`
 -- holds the names of the runtime catalog, which the prelude rung answers as
--- values of the module `runtime`.  `scImporters`
--- holds, for a name an import answers, the importing module of each declaration
--- that rung binds it to, in import order.
+-- values of the module `runtime`.  `scImporters` holds, for a name an import
+-- answers, the importing module of each declaration that rung binds it to, in
+-- import order.
 -- `scAliases` holds, for each module alias, the surface of every import under
 -- it, in import order; a dotted spelling is answered from it when asked, so a
 -- scope whose consumer asks for none pays only for the table.  `scSpaces` holds,
@@ -274,9 +274,8 @@ bareBinding scope n = match omLookup n scope.scBound
 -- The binding of [n] at the prelude rung: core's declaration, else the runtime
 -- catalog's extern.
 preludeBinding : NameScope -> String -> Option NameBinding
-preludeBinding scope n = match omLookup n scope.scPrelude
-  Some b => Some b
-  None => catalogBinding scope n
+preludeBinding scope n =
+  orElseWith (omLookup n scope.scPrelude) (_ => catalogBinding scope n)
 
 -- The binding of [n] as a name of the runtime catalog, at the prelude rung, when
 -- the catalog declares it.
@@ -316,13 +315,11 @@ namespaceBinding scope NsValue spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsMethod spelling = occurrenceBinding scope spelling
 namespaceBinding scope NsCtor spelling = match spaceRow scope NsCtor spelling
   Some row => Some (rungBinding row.srRung row.srBrought)
-  None => match omLookup spelling scope.scPreludeCtors
-    Some b => Some b
-    None =>
-      if initialNs spelling == NsCtor then
-        valueReadAsCtor (occurrenceBinding scope spelling)
-      else
-        None
+  None => orElseWith (omLookup spelling scope.scPreludeCtors) (_ =>
+    if initialNs spelling == NsCtor then
+      valueReadAsCtor (occurrenceBinding scope spelling)
+    else
+      None)
 namespaceBinding scope ns spelling =
   map (row => rungBinding row.srRung row.srBrought) (spaceRow scope ns spelling)
 

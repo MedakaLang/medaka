@@ -755,11 +755,12 @@ scopeAnswersOf rp =
 
 -- Core's scope, built on the first question and kept in [built] for the drive:
 -- the program's own `core` module when it has one (core's text under test,
--- resolved against no prelude), else the scope of the program's prelude.  A
--- drive that takes core from its interface stamps none of core's text and never
--- asks.  The module of a single file whose text is core's is scoped as
--- `__user__`, whose own rung names core's constructors and methods as that
--- module's, so it never answers here.
+-- resolved against no prelude), else the scope of the program's prelude, which
+-- a prelude-free resolve answers too, with no declaration of core's.  A drive
+-- that takes core from its interface stamps none of core's text and never asks.
+-- A single file whose text is core's is scoped as `__user__`; that row is never
+-- read here, because its own rung names core's constructors and methods as the
+-- module's.
 coreScopeIn : Ref (Option NameScope) ->
   OrdMap NameScope ->
   ResolvedProgram ->

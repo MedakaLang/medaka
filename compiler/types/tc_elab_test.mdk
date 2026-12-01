@@ -22,6 +22,7 @@ import test.{
   labelFail,
 }
 import frontend.ast_walk.{childExprs}
+import frontend.name_scope_test.{declRef}
 import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
@@ -47,7 +48,6 @@ import frontend.ast.{
   Route(..),
   Ty(..),
   TyConOrigin(..),
-  mkIdent,
   noBinderId,
   noDeclLoc,
   tyConBuiltin,
@@ -572,9 +572,7 @@ methodRefsIn e = flatMap methodRefsIn (childExprs e)
 
 -- The identity of core's method [n], as an operator's class declares it.
 coreMethod : String -> NameRef
-coreMethod n = match mkIdent NsMethod (OriginModule "core") n
-  Some i => Global i
-  None => Local noBinderId
+coreMethod = declRef NsMethod "core"
 
 test "a method application an operator or literal becomes carries core's method identity" = expectAll
   [
