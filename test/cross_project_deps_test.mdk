@@ -57,11 +57,11 @@ import compiler_cli_test_support.{
   resultTo, runMedaka, uriOf
 }
 import json.{Json(..), get, parse}
-import list.{break, drop, dropWhile, lookup, takeWhile}
+import list.{break, drop, dropWhile, head, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
-  contains, lines, replaceAll, startsWith, stripPrefix, stripSuffix, toInt,
-  trim, unlines, unwords, words
+  contains, lines, replaceAll, split, startsWith, stripPrefix, stripSuffix,
+  toInt, trim, unlines, unwords, words
 }
 import test.{
   Expectation(..), expectAll, expectEqual, expectEqualText, expectFalse,
@@ -3802,6 +3802,69 @@ test "key pins: an unknown target is faulted by lint and MCP medaka_lint" = with
           "\{app}/medaka.toml"
           said),
     ]))
+
+-- A manifest with a fault on four lines, the last its `[target]`.
+svFaultsManifest : String
+svFaultsManifest =
+  "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n[dependencies]\nnope = \"../nope\"\n[target]\nprofile = \"nope\"\n"
+
+-- The faults of `svFaultsManifest` in [app], in line order, each as
+-- `svFaultLines` keeps it.
+svFaultsSaid : String -> List String
+svFaultsSaid app = [
+  "\{app}/medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = \"..\"`",
+  "\{app}/medaka.toml:4: the line `x = junk` is not read (unsupported value for key 'x': junk (expected a quoted string, a string array, an integer, or true/false)). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line.",
+  "\{app}/medaka.toml:6: dependency `nope` names a directory that does not exist: `../nope` (as written), `\{app}/../nope` (resolved).",
+  "\{app}/medaka.toml:8: unknown target `nope`",
+]
+
+-- The lines of [text] that state a fault of [app]'s manifest, in order, each
+-- cut before the list of known profiles an unknown target's fault ends with,
+-- which grows with the profile table.
+svFaultLines : String -> String -> List String
+svFaultLines app text =
+  lines text
+    |> filter (startsWith "\{app}/medaka.toml")
+    |> map (l => optionOr l (head (split " (known: " l)))
+
+-- `medaka [verb]` of [app]'s entry exits 1 stating the faults of
+-- `svFaultsManifest`, each once, in line order.
+svVerbStatesFaults : String -> String -> <Exec, IO> Expectation
+svVerbStatesFaults app verb = match verbArgs verb "\{app}/main.mdk"
+  Err e => fail "could not make a scratch directory: \{e}"
+  Ok args => exitsOne [] verb args (out =>
+    labelFail verb (expectEqual (svFaultsSaid app) (svFaultLines app out)))
+
+-- `check --json` of [app]'s entry: one document, the faults of
+-- `svFaultsManifest` filed under the manifest without a range, in line order.
+svJsonStatesFaults : String -> <Exec, IO> Expectation
+svJsonStatesFaults app =
+  let args = ["check", "--json", "\{app}/main.mdk"]
+  exitsWith 1 (runMedakaWith []) (unwords args) args (out => match parse out
+    Err e => fail "check --json printed no document (\{e}): \{debug out}"
+    Ok doc =>
+      let diags = svDocDiags doc
+      expectAll [
+        labelFail
+          "on the manifest, unlocated"
+          (expectEqual
+            [("\{app}/medaka.toml", "null", "R-PACKAGE-MANIFEST")]
+            (map svDocShape diags)),
+        labelFail
+          "the faults, in line order"
+          (expectEqual
+            (svFaultsSaid app)
+            (svFaultLines app (unlines (map svDocMessage diags)))),
+      ])
+
+test "key pins: a [target] fault does not hide the manifest's other faults on any verb that loads" = withScratchDir
+  (dir => needs (svApp dir svFaultsManifest svNoImportMain) (app => expectAll [
+    svVerbStatesFaults app "check",
+    svJsonStatesFaults app,
+    svVerbStatesFaults app "run",
+    svVerbStatesFaults app "build",
+    svVerbStatesFaults app "doc",
+  ]))
 
 -- A verb's exit code, or why it could not be run.
 exitText : Result String (Int, String) -> String

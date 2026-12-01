@@ -5,14 +5,16 @@
    memoized entry the language server uses: one whose manifest selects
    `wasmgc/edge`, one with no `[target]`, one whose `[target]` is unreadable.
    The same program is clean under no profile and refused under `wasmgc/edge`,
-   and the refusal is the one `medaka check` prints. -}
+   and the refusal is the one `medaka check` prints.  The unreadable `[target]`
+   selects no profile, and the analysis reports it as the manifest's fault. -}
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.diagnostics.{
   analyzeProject, stdlibExportsReader, Diag(..), freshLoad, openQuery
 }
+import driver.loader.{loadErrorMessage}
 import driver.profile_select.{
-  carryProjectProfile, profileFaultText, selectProjectProfile
+  carryProjectProfile, manifestProfileOf, selectProjectProfile
 }
 import fs.{mkdirAll}
 import string.{contains, endsWith, replaceAll}
@@ -38,7 +40,8 @@ diagMessage : Diag -> String
 diagMessage (Diag _ _ msg _ _ _) = msg
 
 -- The messages `analyzeProject` reports for a project holding `program`, after
--- selecting that project's profile the way the language server does.
+-- selecting that project's profile the way a verb does, with the project's
+-- directory spelled `<dir>`.
 analyzedIn : String -> String -> String -> <IO> Result String (List String)
 analyzedIn rsrc csrc manifestText = do
   dir <- makeTempDir ()
@@ -46,15 +49,15 @@ analyzedIn rsrc csrc manifestText = do
   let written = andThen (writeFile (dir ++ "/medaka.toml") manifestText) (_ =>
     writeFile entry program)
   let stdlibDir = "stdlib"
-  let selected =
-    mapErr profileFaultText (carryProjectProfile None stdlibDir entry)
+  let selected = carryProjectProfile None stdlibDir entry
   let results =
     analyzeProject
       (stdlibExportsReader stdlibDir)
       (openQuery (freshLoad (_ => None) entry [dir, stdlibDir] rsrc csrc))
   let msgs = flatMap (r => map diagMessage (snd r)) results
   let _ = cleanupTempDir dir
-  andThen written (_ => map (_ => msgs) selected)
+  let spelled = map (replaceAll dir "<dir>") msgs
+  andThen written (_ => map (_ => spelled) selected)
 
 edgeRefusal : String
 edgeRefusal =
@@ -74,10 +77,10 @@ check () = match readFile "stdlib/runtime.mdk"
           (analyzedIn rsrc csrc (manifest edgeTarget)),
         expectEqual (Ok []) (analyzedIn rsrc csrc (manifest "")),
         expectEqual
-          (Err "unreadable")
-          (mapErr
-            (_ => "unreadable")
-            (analyzedIn rsrc csrc (manifest badTarget))),
+          (Ok [
+            "<dir>/medaka.toml:6: `profile` is not a string; write a profile name, such as `profile = \"wasmgc/node\"`",
+          ])
+          (analyzedIn rsrc csrc (manifest badTarget)),
         expectEqual (Ok []) (analyzedIn rsrc csrc (manifest "")),
         expectEqual
           (Ok [edgeRefusal])
@@ -86,9 +89,9 @@ check () = match readFile "stdlib/runtime.mdk"
 
 test "the memoized project check follows each project's own [target]" = check ()
 
--- What the profile of a project whose manifest is [manifestText] selects, by
--- name, `none` when it selects nothing, or the text printed for why it cannot
--- be selected, with the project's directory spelled `<dir>`.
+-- What the manifest [manifestText] selects as its project's profile, by name,
+-- `none` when it selects nothing, or the text of the fault that keeps it from
+-- selecting one, with the project's directory spelled `<dir>`.
 selectionIn : String -> <IO> Result String String
 selectionIn manifestText = do
   dir <- makeTempDir ()
@@ -106,8 +109,8 @@ selectionUnreadable () = do
 -- The selection for [entry] in the scratch project [dir], which is removed.
 selectedIn : String -> Result String String -> <IO> Result String String
 selectedIn dir entry =
-  let selected = andThen entry (e =>
-    mapErr profileFaultText (selectProjectProfile None "stdlib" e))
+  let selected =
+    andThen entry (e => mapErr loadErrorMessage (manifestProfileOf "stdlib" e))
   bestEffort
     "only the unreadable row's manifest is a directory; a manifest file is removed with the scratch directory"
     (removeDir (dir ++ "/medaka.toml"))
@@ -177,4 +180,26 @@ test "a [target] that cannot be read is the manifest's fault at its line" = expe
     expectEqual
       (Err "<dir>/medaka.toml: cannot read the manifest: Is a directory")
       (selectionUnreadable ()),
+  ]
+
+-- What a verb selects for a project whose manifest is [manifestText], by
+-- name, `none` when it selects nothing.
+verbSelectionIn : String -> <IO> Result String String
+verbSelectionIn manifestText = do
+  dir <- makeTempDir ()
+  let written = writeFile (dir ++ "/medaka.toml") manifestText
+  let selected = andThen written (_ =>
+    selectProjectProfile None "stdlib" (dir ++ "/main.mdk"))
+  let _ = cleanupTempDir dir
+  map (p => optionOr "none" (map profileName p)) selected
+
+-- A verb does not stop at a `[target]` that cannot be read: it selects no
+-- profile, and its load reports the manifest with every other fault.
+test "a verb selects no profile for a [target] that cannot be read" = expectAll
+  [
+    expectEqual
+      (Ok "wasmgc/edge")
+      (verbSelectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+    expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = \"nope\"\n"),
+    expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = 5\n"),
   ]
