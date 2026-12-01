@@ -29,7 +29,7 @@ and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates |
-| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint` |
+| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint` |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
@@ -210,8 +210,8 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Area | Medaka today | Reference norm | Verdict |
 |---|---|---|---|
 | Prelude types and interfaces | `Option`, `Result`, `Ordering`, the functor family, `Foldable`, `Traversable`, `Hashable`, `Generic` | same | solid; the instance matrix is closed, `MedakaLang/medaka#83` (Enum for ranges) is open |
-| Lists | 77 names | Haskell `Data.List`, Elixir `Enum` | solid; `unsnoc`, `isSorted` and `isSortedBy` are approved and being built; sliding windows and `zipLongest` are held |
-| Arrays and `vector` | construction, sort, in-place writes; `Vector` is `Ord` and `Hashable` | Rust slices and `Vec` | solid; `array.partitionPoint` (the bound search) is approved and being built; `retain`, `truncate`, `chunks` are held |
+| Lists | 77 names | Haskell `Data.List`, Elixir `Enum` | solid; `unsnoc`, `isSorted` and `isSortedBy` are built; sliding windows and `zipLongest` are held |
+| Arrays and `vector` | construction, sort, in-place writes; `Vector` is `Ord` and `Hashable` | Rust slices and `Vec` | solid; `array.partitionPoint` (the bound search) is built; `retain`, `truncate`, `chunks` are held |
 | Ordered `map` and `set` | weight-balanced trees, 35 and 19 names, with `map.unions` and `set.filter` | Haskell `containers` | solid for what the tree calls; held: `alter`/`update`, `mapKeys`, `partition`, `fromListWith`, and for `set` `partition`, `isDisjoint` and a mapping function |
 | `hash_map` and `hash_set` | 22 and 12 names | Rust `HashMap` (entry API), Python `dict` | solid; no entry-style `getOrInsertWith`, no `clear` |
 | Queue, deque, priority queue | `deque` and `heap` | Rust `VecDeque`/`BinaryHeap`, Python `deque`/`heapq`, Go `container/heap`, OCaml `Queue` | solid; no keyed heap |
@@ -297,16 +297,16 @@ Approved or already filed. No placement question remains; only signatures. State
 ### Phase B: finish the thin modules
 
 State as of 2026-11-29: B1 to B4 went through the surface review. What the tree has
-callers for is built or being built; the rest of each row is held (section 0). B5 to B8
-are untouched except the JSON depth ceiling.
+callers for is built or being built; the rest of each row is held (section 0). B5 has
+its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON depth ceiling.
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
 | B1 | `hash_map`: `update`, `getOrInsertWith`, `union`, `unionWith`, `filterWithKey`, `mapWithKey`, `foldWithKey`, `clear`. `hash_set`: `union`, `intersection`, `difference`, `isSubsetOf`, `clear` | Rust `HashMap`, convention 5 | **Built** as the parity list in section 0. Not built: `update`, `getOrInsertWith`, `foldWithKey`, `clear` |
 | B2 | `map`: `alter`, `update`, `mapKeys`, `partition`, `filterMap`, `unions`, `fromListWith`, `split` at a key. `set`: `filter`, `partition`, `isDisjoint`, `unions`, an element map under a non-clashing name | Haskell `containers` | **Built:** `map.unions`, `set.filter` (`map.filterMap` already existed through `Filterable`). Held: the rest |
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** `last`, `tail`, `reduce`. Held: the rest. Total peers are licensed by convention 1 |
-| B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Approved and being built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
-| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
+| B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
+| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2, full Unicode case mapping behind `toUpper`/`toLower`, waits for its own surface review. Callers left on the old names, for step 2 to move (all ASCII-intent; each compiler source carries a snapshot, so the landing kept it off the hot path): `compiler/backend/bc_emit_prim.mdk` 9, 135; `compiler/driver/package_graph_test.mdk` 118, 121; `compiler/support/manifest.mdk` 27, 352; `compiler/tools/check_policy.mdk` 83, 596; `compiler/tools/doc.mdk` 76, 1589, 1690; `compiler/tools/lint_rule_internal_directive_reason.mdk` 13, 220; `compiler/tools/snapshot.mdk` 233, 317, 1281; `compiler/tools/vm_run_test.mdk` 1547; `compiler/types/ffi_bindings.mdk` 32, 228, 229. Left on the old names on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`, `stdlib/regex.mdk` 12. Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
 | B8 | `seq`: `drop`, `takeWhile`, `dropWhile`, `zip`, `append`, `flatMap`, `iterate`, `repeat`, `cycle`, `range`, `chunks`, `indexed`, `scan` | OCaml `Seq`, Elixir `Stream` | After D2 rules on the protocol, so the names are written once |
@@ -393,7 +393,7 @@ waits for 0.1.0.
 4. **D1 and D2 as design notes**, in parallel with the above. They gate B8, the
    ring 2 protocol packages, and D3.
 5. **B1 to B4**, the container fill. Done as far as the tree has callers for; the
-   last four names are in the running sprint.
+   last four names are built.
 6. **B5 and B6**, Unicode and time. Larger, table-driven, self-contained.
 7. **C3 to C10** as their consumers appear; C4 (`log`) first, because it is the one
    whose absence compounds.

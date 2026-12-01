@@ -13,7 +13,7 @@ import set as S
 import fs.{walkDir}
 import string.{
   take, drop, split, lines, join, replaceAll, startsWith, endsWith, stripSuffix,
-  words, toUpper
+  words, toUpperAscii
 }
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir
@@ -94,7 +94,7 @@ identParts [] = True
 identParts (p :: ps) = isIdent p && identParts ps
 
 hasLower : String -> Bool
-hasLower s = toUpper s /= s
+hasLower s = toUpperAscii s /= s
 
 hashCount : String -> Int
 hashCount s = if startsWith "#" s then 1 + hashCount (drop 1 s) else 0
@@ -474,13 +474,18 @@ generatedRows entriesOf scratch = match checkedRels ()
     Err e => fail e
     Ok _ => expectEach (entriesOf scratch rels)
 
-test "regenerated stdlib pages match docs/stdlib" = withScratchDir (generatedRows driftEntries)
+test "regenerated stdlib pages match docs/stdlib" =
+  withScratchDir (generatedRows driftEntries)
 
 test "every prose name on a regenerated stdlib page is visible" =
   withScratchDir (generatedRows proseEntries)
 
-driftEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
+driftEntries : String ->
+  List String ->
+  <FileRead, IO> List (String, Expectation)
 driftEntries scratch rels = fileEntries scratch (namesOf (map moduleIdOf rels))
 
-proseEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
+proseEntries : String ->
+  List String ->
+  <FileRead, IO> List (String, Expectation)
 proseEntries scratch rels = visibilityEntries scratch (map moduleIdOf rels)

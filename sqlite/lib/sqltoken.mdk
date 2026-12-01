@@ -21,7 +21,7 @@ import parsec.lib.parser.{
   attempt,
   label,
 }
-import string.{toUpper, fromChars, isAlpha, isAlphaNum}
+import string.{toUpperAscii, fromChars, isAlpha, isAlphaNum}
 
 -- ---------------------------------------------------------------------------
 -- Token helpers (a `lexeme` discipline: every token eats its TRAILING space,
@@ -149,7 +149,7 @@ reservedWords = [
 -- False
 export
 isReserved : String -> Bool
-isReserved w = elem (toUpper w) reservedWords
+isReserved w = elem (toUpperAscii w) reservedWords
 
 -- | Match the given keyword (which MUST be written uppercase) case-insensitively
 --   at WORD granularity, then trailing space.
@@ -174,7 +174,7 @@ keyword kw =
 
 keywordCheck : String -> String -> Parser Unit
 keywordCheck kw w =
-  deferUnless (toUpper w == kw) (failWith "expected keyword '\{kw}'")
+  deferUnless (toUpperAscii w == kw) (failWith "expected keyword '\{kw}'")
 
 -- ---------------------------------------------------------------------------
 -- Identifiers
