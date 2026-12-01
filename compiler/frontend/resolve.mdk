@@ -87,7 +87,6 @@ import support.ordmap.{
   omEmpty,
   omInsert,
   omHasKey,
-  omDelete,
   omLookup,
   omFromNames,
   omFromPairs,
@@ -181,7 +180,6 @@ import frontend.name_scope.{
   nameScopeWith,
   namespaceBinding,
   occurrenceBinding,
-  ownCollisions,
   preludeNamesOf,
   scopeCollisions,
 }
@@ -2402,8 +2400,12 @@ whenL False _ = []
 --   - a name flagged by dupSignatureErrors is excluded from contiguityErrors'
 --     findings — the accurate "already defined at line NNN" message replaces
 --     the "must be contiguous" one for that name.
-buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
-buildErrors preludeDecls coreExp prog =
+buildErrors : NameScope ->
+  List Decl ->
+  ModuleExports ->
+  List Decl ->
+  List ResError
+buildErrors scope preludeDecls coreExp prog =
   let dupValErrs = dupValueBindingErrors prog
   let nullaryDupNames = map dvbName dupValErrs
   let sigDups =
@@ -2412,7 +2414,7 @@ buildErrors preludeDecls coreExp prog =
   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
   externWithBodyErrors (externNames prog) prog
     ++ duplicateErrors preludeDecls prog
-    ++ methodValueCollisions prog
+    ++ methodValueCollisions scope prog
     ++ coreUseErrors coreExp prog
     ++ sigDups
     ++ orphanSignatureErrors prog
@@ -2674,66 +2676,29 @@ ifaceDefaultArityErrors _ = []
 -- Phase 148: the clauses of a top-level value binding must be contiguous.  Two
 -- same-named DFunDef/DLetGroup clause-runs separated by an intervening clause-body
 -- decl are silently coalesced into one multi-clause function; flag the gap.
--- Walk decls tracking opened
--- (names in their current contiguous run of clause bodies) and closed (a run that
--- ended); reaching a closed name re-opens it AND is the error.  A clause-body decl
--- closes every open name it does not itself bind.  Type signatures (DTypeSig) are
--- TRANSPARENT — they neither open nor close a run, so the "all sigs, then all
--- defs" grouping of a mutually-recursive pair is accepted.
+-- Type signatures between clauses do not interrupt a run.
 contiguityErrors : List Decl -> List ResError
-contiguityErrors prog = contigGo omEmpty [] prog
+contiguityErrors prog = contigGo 0 omEmpty prog
 
--- closed = names whose run ended; opened = names in their current run.
---
--- `closed` is an OrdMap-backed SET, not a list: it accumulates every top-level
--- name in the file and is only ever probed for membership (order is irrelevant —
--- error order comes from `ns`).  As a list it made this walk O(N²) in both time
--- and allocation, since every decl rebuilt the whole accumulator (`unionStr`'s
--- `acc ++ [x]`, then a remove-all full copy).  That was ~100% of the resolve
--- stage's cost on a large file.  `opened` stays a list — by construction it never
--- holds more than a single decl's binders (opened2 ⊆ ns), so it is O(1)-sized.
-contigGo : OrdMap Unit -> List String -> List Decl -> List ResError
+-- The previous non-signature declaration is the only one whose clauses can
+-- continue here. Compare every member of a group against the same prior map.
+contigGo : Int -> OrdMap Int -> List Decl -> List ResError
 contigGo _ _ [] = []
-contigGo closed opened (d :: rest)
-  | isTransparentDecl d = contigGo closed opened rest
+contigGo position seen (d :: rest)
+  | isTransparentDecl d = contigGo position seen rest
   | otherwise =
-    let ns = declBinderNames d
-    -- close every open name not bound by this decl
-    let stillOpen = filterKeepOpen ns opened
-    let nowClosed = closeMissing opened stillOpen closed
-    -- process this decl's bound names against the closed set
-    let errs = newlyDuplicated (declLoc d) nowClosed ns
-    -- re-open the names this decl binds (whether fresh or re-opened)
-    let opened2 = unionStr stillOpen ns
-    -- a re-opened (previously closed) name leaves the closed set; harmless to keep,
-    -- but removing it avoids a second spurious flag on a third occurrence
-    let closed2 = deleteAllStr ns nowClosed
-    errs ++ contigGo closed2 opened2 rest
-
--- names from `opened` that are still bound by the current decl (stay open)
-filterKeepOpen : List String -> List String -> List String
-filterKeepOpen _ [] = []
-filterKeepOpen ns (o :: os)
-  | contains o ns = o :: filterKeepOpen ns os
-  | otherwise = filterKeepOpen ns os
-
--- add every `opened` name NOT in `stillOpen` to the closed set
-closeMissing : List String -> List String -> OrdMap Unit -> OrdMap Unit
-closeMissing [] _ closed = closed
-closeMissing (o :: os) stillOpen closed
-  | contains o stillOpen = closeMissing os stillOpen closed
-  | otherwise = closeMissing os stillOpen (omInsert o () closed)
-
--- drop every name in `ns` from the closed set
-deleteAllStr : List String -> OrdMap Unit -> OrdMap Unit
-deleteAllStr [] closed = closed
-deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
-
--- a bound name that is in the closed set is a non-contiguous re-appearance.
--- Stage B: carry the offending decl's source span (first ELoc in its body).
-newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
-newlyDuplicated loc closed ns =
-  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
+    let names = declBinderNames d
+    let reopened n = match omLookup n seen
+      None => False
+      Some previous => previous + 1 /= position
+    let repeated = filterList reopened names
+    let errs = match repeated
+      [] => []
+      ns =>
+        let loc = declLoc d
+        map (n => DuplicateBinding n loc) ns
+    let updated = fold (m n => omInsert n position m) seen names
+    errs ++ contigGo (position + 1) updated rest
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -2813,18 +2778,6 @@ stmtLoc (DoBind _ e) = firstExprLoc e
 stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
 stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
-
-unionStr : List String -> List String -> List String
-unionStr acc xs = unionStrGo acc [] xs
-
--- `fresh` holds the new names newest-first; `acc` is copied once, at the end.
-unionStrGo : List String -> List String -> List String -> List String
-unionStrGo acc fresh [] = acc ++ reverseL fresh
-unionStrGo acc fresh (x :: xs)
-  -- Bound: `fresh` holds names from one declaration's binders (see `contigGo`).
-  -- lint-disable-next-line rule-list-as-set
-  | contains x acc || contains x fresh = unionStrGo acc fresh xs
-  | otherwise = unionStrGo acc (x :: fresh) xs
 
 externWithBodyErrors : List String -> List Decl -> List ResError
 externWithBodyErrors _ [] = []
@@ -2971,14 +2924,18 @@ addIfaceMethods iname (m :: rest) seen
 -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
 -- module's own rung).  Imports never enter, so the single-file path reports it
 -- too.  The interface named is the first in source order to declare the method.
-methodValueCollisions : List Decl -> List ResError
-methodValueCollisions prog =
-  let ifaces = ownInterfaceMethods prog
-  flatMap
-    (c => match (c.ncRungs, firstDeclaringIface c.ncName ifaces)
-      ((RungOwn, RungOwn), Some i) => [DuplicateMethodValue c.ncName i c.ncLoc]
-      _ => [])
-    (ownCollisions prog)
+methodValueCollisions : NameScope -> List Decl -> List ResError
+methodValueCollisions scope prog = match scopeCollisions scope
+  [] => []
+  collisions =>
+    let ifaces = ownInterfaceMethods prog
+    let methodClash c = match c.ncRungs
+      (RungOwn, RungOwn) =>
+        map
+          (i => DuplicateMethodValue c.ncName i c.ncLoc)
+          (firstDeclaringIface c.ncName ifaces)
+      _ => None
+    filterMap methodClash collisions
 
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
@@ -3195,7 +3152,8 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors preludeDecls coreExp prog ++ flatMap (checkDecl env) prog)
+      (buildErrors scope preludeDecls coreExp prog
+        ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
@@ -4482,7 +4440,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
     dedupResErrors
       (map
         (privateAmbiguity known subject)
-        (buildErrors preludeDecls ps.psCoreExports prog
+        (buildErrors scope preludeDecls ps.psCoreExports prog
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
           ++ flatMap (checkDecl env) prog))
