@@ -45,10 +45,16 @@
      STDLIB_SUITE_ONLY=set,set_test medaka test --native \
        test/stdlib_suite_test.mdk --filter 'stdlib/set' -}
 
-import compiler_cli_test_support.{stdlibEntries}
-import io.{getEnvOr, readLines}
+import compiler_cli_test_support.{
+  Selection(..),
+  notSelected,
+  selection,
+  stdlibEntries,
+  underSelection,
+  unknownStems,
+}
+import io.{readLines}
 import list.{lookup, zipWith}
-import string.{split, trim}
 import test.{Expectation(..)}
 import test_process.{
   disagreeingFloorBlocks,
@@ -447,50 +453,28 @@ moduleRows =
       ((name, engine) => (ZeroPinRow, name, 0, engine))
       zeroAssertionModules
 
-{- | The rows `STDLIB_SUITE_ONLY` names: `Everything` when it is unset or
-   blank, else `Only value stems` with each comma-separated stem trimmed.
-   An empty stem (`set,`) is kept, so it is an unknown stem and fails loudly
-   rather than quietly selecting less than was typed. -}
-data Selection = Everything | Only String (List String)
-
-selection : Unit -> <Env "STDLIB_SUITE_ONLY"> Selection
-selection () =
-  let raw = getEnvOr "STDLIB_SUITE_ONLY" ""
-  if trim raw == "" then Everything else Only raw (map trim (split "," raw))
-
--- The stems of a selection that are neither a `suites` nor a
+-- The stems `STDLIB_SUITE_ONLY` may name: every `suites` and
 -- `zeroAssertionModules` row.
-unknownStems : List String -> List String
-unknownStems stems =
-  filter (s => not (elem s (rosterNames ++ zeroAssertionNames))) stems
+stemRoster : List String
+stemRoster = rosterNames ++ zeroAssertionNames
 
 selectedRow : Selection -> (RowKind, String, Int, Engine) -> Bool
 selectedRow Everything _ = True
 selectedRow (Only _ stems) (_, name, _, _) = elem name stems
 
-notSelected : String -> String
-notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
-
-unknownSelection : String -> List String -> Expectation
-unknownSelection raw bad =
-  Fail
-    "STDLIB_SUITE_ONLY=\{raw} names no `suites` or `zeroAssertionModules` row: \{debug bad}"
-    "every stem a roster row"
-    "unknown stem(s) \{debug bad}"
-
 {- | The verdict a row takes without reading the batch: `Some` a failure
    under an unknown stem, `Some` a pass when `name` is unselected, `None`
    when the row is graded from the batch. -}
 selectionVerdict : String -> <Env "STDLIB_SUITE_ONLY"> Option Expectation
-selectionVerdict name = match selection ()
-  Everything => None
-  Only raw stems => match unknownStems stems
-    [] =>
-      if elem name stems then
-        None
-      else
-        Some (Pass (notSelected raw) (notSelected raw))
-    bad => Some (unknownSelection raw bad)
+selectionVerdict name =
+  underSelection stemRoster None Some (unselectedVerdict name)
+
+unselectedVerdict : String -> String -> List String -> Option Expectation
+unselectedVerdict name raw stems =
+  if elem name stems then
+    None
+  else
+    Some (Pass (notSelected raw) (notSelected raw))
 
 {- | Every module run exactly once, all of them in one batch of spawns,
    shared by every assertion below — `graded` memoizes the batch in a
@@ -508,7 +492,7 @@ graded () = match !gradedCell
     let rows = match sel
       Everything => moduleRows
       Only _ stems =>
-        if isEmpty (unknownStems stems) then
+        if isEmpty (unknownStems stemRoster stems) then
           filter (selectedRow sel) moduleRows
         else
           []
@@ -837,15 +821,18 @@ anythingRan () =
 -- Under a selection the count is over the selected `suites` rows only, and a
 -- selection holding no `suites` row (a zero-assertion pin alone) has nothing
 -- to count.
-test "stdlib in-language suite ran at least one assertion" = match selection ()
-  Everything => anythingRan ()
-  Only raw stems => match unknownStems stems
-    [] =>
-      if any (s => elem s rosterNames) stems then
-        anythingRan ()
-      else
-        Pass (notSelected raw) (notSelected raw)
-    bad => unknownSelection raw bad
+test "stdlib in-language suite ran at least one assertion" =
+  let ran = anythingRan ()
+  underSelection stemRoster ran identity (unlessNoSuites ran)
+
+-- The bar of a selection of known stems: the count when it names a `suites`
+-- row, else a pass.
+unlessNoSuites : Expectation -> String -> List String -> Expectation
+unlessNoSuites ran raw stems =
+  if any (s => elem s rosterNames) stems then
+    ran
+  else
+    Pass (notSelected raw) (notSelected raw)
 
 {- # Roster closure
 

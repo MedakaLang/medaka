@@ -1403,10 +1403,10 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 
 -- # The ASCII case forms
 
-prop "toUpperAscii agrees with toUpper (step 1 of MedakaLang/medaka#417)" (s : String) =
+prop "toUpperAscii agrees with toUpper while toUpper is ASCII-only" (s : String) =
   toUpperAscii s == toUpper s
 
-prop "toLowerAscii agrees with toLower (step 1 of MedakaLang/medaka#417)" (s : String) =
+prop "toLowerAscii agrees with toLower while toLower is ASCII-only" (s : String) =
   toLowerAscii s == toLower s
 
 prop "toUpperAscii is idempotent" (s : String) =
