@@ -67,6 +67,9 @@ test "a compiled engine's rows name the engine that ran them" = expectAll [
   expectEqual
     (skipEngineClause [EngInterp, EngWasm])
     "`medaka test` runs it untyped under `--engines eval`, and the wasm build typechecks it strictly, so a runtime error below may be an uncaught type error",
+  expectEqual
+    (skipEngineClause [EngInterp])
+    "`medaka test` runs it untyped and a runtime error below may be an uncaught type error",
 ]
 
 test "a native-only run with no props leaves the trees unread" =
@@ -378,6 +381,111 @@ test "a directory run still names an unparseable file beside a filter miss" = fi
     expectFalse (contains "a_miss_test.mdk: test runner died" e),
     expectFalse (contains "c_hit_test.mdk: test runner died" e),
   ])
+
+dirIllTypedTestSrc : String
+dirIllTypedTestSrc =
+  "import test.{expectEqual}\n\ntest \"zzte\" = expectEqual 1 \"s\"\n"
+
+dirIllTypedHelperSrc : String
+dirIllTypedHelperSrc =
+  "import test.{expectEqual}\n\nhelper : Int\nhelper = \"s\"\n\ntest \"zzhelper\" = expectEqual helper 1\n"
+
+dirWithIllTyped : String -> <FileWrite> Result String Unit
+dirWithIllTyped dir = do
+  _ <- writeFile "\{dir}/a_typeerror_test.mdk" dirIllTypedTestSrc
+  _ <- writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
+  writeFile "\{dir}/c_badhelper_test.mdk" dirIllTypedHelperSrc
+
+dirDoctestIllTypedSrc : String
+dirDoctestIllTypedSrc =
+  "import test.{expectEqual}\n\n-- > 1 + 1\n-- 2\nbad : Int\nbad = \"s\"\n\ntest \"fine doc\" = expectEqual 1 1\n"
+
+dirWithIllTypedDoctest : String -> <FileWrite> Result String Unit
+dirWithIllTypedDoctest dir = do
+  _ <- writeFile "\{dir}/a_doct_test.mdk" dirDoctestIllTypedSrc
+  writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
+
+-- Under `--filter` on a compiled engine an exempt file is typechecked whole
+-- before tests are selected, so an ill-typed file fails whatever the filter
+-- matched, with `medaka check`'s located message.  The typecheck refusal is a
+-- failed file, not a dead runner, and the skip note is not printed for a file
+-- that was typechecked.
+test "a filtered native directory run reports a test-only file's type errors" = filteredDirRows
+  dirWithIllTyped
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      [
+        "a_typeerror_test.mdk:3:26: type mismatch: Int literal vs String",
+        "c_badhelper_test.mdk:4:9: type mismatch: Int vs String",
+      ]
+      e,
+    expectFalse (contains "--filter matched no doctests" e),
+    expectFalse (contains "test runner died" e),
+    expectFalse (contains "typechecking was skipped" e),
+  ])
+
+test "a filtered native directory run reports a doctest-bearing file's type error as a failed file" = filteredDirRows
+  dirWithIllTypedDoctest
+  "fine"
+  (c o e => expectAll [
+    expectEqual c 1,
+    expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+    expectTextContainsAll
+      [
+        "type error in",
+        "a_doct_test.mdk:6:6: type mismatch: Int vs String",
+      ]
+      e,
+    expectFalse (contains "test runner died" e),
+  ])
+
+nativeJsonFilteredRun : String -> <Exec, IO> Result String (Int, String, String)
+nativeJsonFilteredRun file = runVerb (medakaBin ()) [
+  "test", file, "--json", "--engines", "native", "--filter", "zzte"
+]
+
+-- The `--json` arm decides as the printing arm does: the ill-typed file is
+-- typechecked first and its error is the report's `typeError`, whatever the
+-- filter matched.
+test "a filtered native --json run reports a test-only file's type error" = withScratchDir
+  (dir => match writeFile "\{dir}/t_test.mdk" dirIllTypedTestSrc
+    Err e => fail e
+    Ok () => match nativeJsonFilteredRun "\{dir}/t_test.mdk"
+      Err _ => fail "could not spawn medaka test"
+      Ok (c, o, _) => expectAll [
+        expectEqual c 1,
+        expectTextContainsAll
+          ["\"typeError\":\"error: ", "type mismatch: Int literal vs String"]
+          o,
+        expectFalse (contains "typecheckSkipped" o),
+      ])
+
+evalFilteredDirRun : String -> <Exec, IO> Result String (Int, String, String)
+evalFilteredDirRun dir =
+  runVerb (medakaBin ()) ["test", dir, "--engines", "eval", "--filter", "fine"]
+
+-- The interpreter keeps the exemption: the same directory under `--engines
+-- eval` still reads each ill-typed file as a filter miss.
+test "a filtered eval directory run still reads an ill-typed test-only file as a miss" = withScratchDir
+  (dir => match dirWithIllTyped dir
+    Err e => fail e
+    Ok () => match evalFilteredDirRun dir
+      Err _ => fail "could not spawn medaka test"
+      Ok (c, o, e) => expectAll [
+        expectEqual c 0,
+        expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
+        expectTextContainsAll
+          [
+            "a_typeerror_test.mdk: --filter matched no doctests, props, or `test",
+            "c_badhelper_test.mdk: --filter matched no doctests, props, or `test",
+          ]
+          e,
+        expectFalse (contains "type mismatch" e),
+        expectTextContainsAll ["note: typechecking was skipped for"] e,
+      ])
 
 -- A directory target prints each file's output in input order and names only
 -- the children that did not finish their report, whatever MEDAKA_TEST_JOBS is.
@@ -1523,6 +1631,9 @@ siblingCases = [
   ("pchain", "2\n"),
   ("pduo", "200\n"),
   ("pshadow", "6\n"),
+  ("pcarry", "7\n5\n40\n[]\n3\n"),
+  ("pdup", "40\n"),
+  ("pladder", "30\n"),
 ]
 
 siblingVerb : String -> String -> <Exec, IO> Result String (Int, String, String)
@@ -1610,7 +1721,8 @@ test "a test sibling's rows pass under medaka test eval and native" =
 -- subject's sibling: check, run and build reject it alike.  `other_5` is the
 -- one acceptance: an impl is not a name, so importing the type is enough.
 -- `xduo_test` is another subject's sibling, and `rename_test` names a renamed
--- import its subject's full view does not carry.
+-- import its subject's full view does not carry.  `other_9` names, through an
+-- alias, an interface method its subject only imports.
 siblingTwins : List (String, String)
 siblingTwins = [
   ("other_1", "has no export `step`"),
@@ -1622,6 +1734,7 @@ siblingTwins = [
   ("other_8", "has no export `last`"),
   ("xduo_test", "has no export `step`"),
   ("rename_test", "has no export `lst`"),
+  ("other_9", "does not define `empty`"),
 ]
 
 test "the non-sibling twin of each case is rejected alike by check, run and build" = withScratchDir

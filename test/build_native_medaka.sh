@@ -480,11 +480,12 @@ promote_binary() {
 # and peers) is never linked into the emitter or the CLI, so hashing one would make
 # editing a test rebuild the compiler and — because the baked FP_COMPILER is recomputed
 # at runtime — make every ./medaka invocation warn stale. medaka_cli.mdk's
-# `liveSourceFingerprint` carries the identical exclusion; the two must move together.
+# `liveSourceFingerprint` carries the identical exclusion and the same `find -H` walk (a symlinked
+# `compiler/` or `stdlib/` is followed); the exclusion, `-H` and the sort must move together.
 # FORCE_EMITTER_REBUILD=1 overrides the FP_FULL skip regardless.
 src_fingerprint_compiler() {
-  ( cd "$ROOT" && { find compiler -name '*.mdk' -not -name '*_test.mdk' -print
-      find stdlib -name '*.mdk' -not -name '*_test.mdk' -print
+  ( cd "$ROOT" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print
+      find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
     } | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
@@ -505,11 +506,11 @@ fp_full_file_list() {
   fi
   if [ -z "$_closure" ]; then
     echo "note: emitter import-closure walk unavailable — hashing all of compiler/ for FP_FULL." >&2
-    _closure="$(find compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
+    _closure="$(find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
   fi
   { printf '%s\n' "$_closure"
-    find stdlib -name '*.mdk' -not -name '*_test.mdk' -print
-    find runtime \( -name '*.c' -o -name '*.h' \) -print
+    find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
+    find -H runtime \( -name '*.c' -o -name '*.h' \) -print
   } | LC_ALL=C sort -u
 }
 
@@ -528,7 +529,7 @@ src_fingerprint_full() {
 # Keying the CLI on $FP_FULL instead would be correct but over-broad: the CLI cache
 # would then miss on every compiler edit outside the emitter's own closure.
 src_fingerprint_runtime() {
-  ( cd "$ROOT" && find runtime \( -name '*.c' -o -name '*.h' \) -print | LC_ALL=C sort | while IFS= read -r f; do
+  ( cd "$ROOT" && find -H runtime \( -name '*.c' -o -name '*.h' \) -print | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
     done ) | hash_stream | cut -d' ' -f1
