@@ -41,7 +41,20 @@ and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
 
 ### Approved, being built
 
-Nothing approved is waiting to be built.
+Approved by Val on 2026-12-01 and not yet built (step 2 of B5; the record is on
+`MedakaLang/medaka#417`). No signature changes and no new exports:
+
+- `string.toUpper` performs full Unicode uppercase mapping: locale-independent, with the
+  one-to-many mappings (`toUpper "straße"` is `"STRASSE"`).
+- `string.toLower` performs full Unicode lowercase mapping, with the Greek final-sigma
+  rule (`toLower "ΟΔΥΣΣΕΥΣ"` is `"οδυσσευς"`), so it does not distribute over `++`.
+- `string.capitalize` maps its first character through Unicode's titlecase mapping and
+  leaves the rest unchanged (`capitalize "ßa"` is `"Ssa"`).
+- `string.isUpper` and `string.isLower` stay ASCII in this step.
+
+The compiler callers still on `toUpper`/`toLower` (the B5 row lists them) move to the
+`Ascii` names first. Expected values in tests come from the Unicode data, not from the
+new binary's output.
 
 ### Declined
 
@@ -306,7 +319,7 @@ its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON dep
 | B2 | `map`: `alter`, `update`, `mapKeys`, `partition`, `filterMap`, `unions`, `fromListWith`, `split` at a key. `set`: `filter`, `partition`, `isDisjoint`, `unions`, an element map under a non-clashing name | Haskell `containers` | **Built:** `map.unions`, `set.filter` (`map.filterMap` already existed through `Filterable`). Held: the rest |
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** `last`, `tail`, `reduce`. Held: the rest. Total peers are licensed by convention 1 |
 | B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
-| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2, full Unicode case mapping behind `toUpper`/`toLower`, waits for its own surface review. Callers left on the old names, for step 2 to move (all ASCII-intent): `compiler/backend/bc_emit_prim.mdk`, `compiler/driver/package_graph_test.mdk`, `compiler/support/manifest.mdk`, `compiler/tools/check_policy.mdk`, `compiler/tools/doc.mdk`, `compiler/tools/lint_rule_internal_directive_reason.mdk`, `compiler/tools/snapshot.mdk`, `compiler/tools/vm_run_test.mdk`, `compiler/types/ffi_bindings.mdk`; `git grep -n -w -E 'toUpper|toLower' -- '*.mdk'` finds them. Left on the old names on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`, `stdlib/regex.mdk`. Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
+| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2, full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize`, is **approved** and not built (section 0). Not reviewed yet, as one unit: whether the `Char` predicates and mappings (`isAlpha`, `isAlphaNum`, `isUpper`, `isLower`, the runtime's `charToUpper` and `charToLower`), all ASCII today, become Unicode or take `Ascii` in the name. Callers left on the old names, for step 2 to move (all ASCII-intent): `compiler/backend/bc_emit_prim.mdk`, `compiler/driver/package_graph_test.mdk`, `compiler/support/manifest.mdk`, `compiler/tools/check_policy.mdk`, `compiler/tools/doc.mdk`, `compiler/tools/lint_rule_internal_directive_reason.mdk`, `compiler/tools/snapshot.mdk`, `compiler/tools/vm_run_test.mdk`, `compiler/types/ffi_bindings.mdk`; `git grep -n -w -E 'toUpper|toLower' -- '*.mdk'` finds them. Left on the old names on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`, `stdlib/regex.mdk`. Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
 | B8 | `seq`: `drop`, `takeWhile`, `dropWhile`, `zip`, `append`, `flatMap`, `iterate`, `repeat`, `cycle`, `range`, `chunks`, `indexed`, `scan` | OCaml `Seq`, Elixir `Stream` | After D2 rules on the protocol, so the names are written once |
@@ -410,7 +423,7 @@ Adopted under decision triage. Each can be overturned in one line.
 | # | Decision | Settled by |
 |---|---|---|
 | R | The three rings and the tests in section 3 | Restates the rulings of 2026-09-16, 2026-09-24 and 2026-11-17; Go (`golang.org/x`), Elm (`elm/*`) and Haskell's boot packages all run a first-party ring |
-| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
+| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name (confirmed by Val, 2026-11-30 and 2026-12-01) | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
 | Z | The standard library carries UTC and fixed offsets; named time zones are a package | Elixir ships exactly this split and does not regret it; Rust ships less |
 | N | Arbitrary-precision integers are not planned for ring 1 | Rust and OCaml leave them to a package without regret; no consumer in the tree |
 | M | `Reader`, `Writer` and `State` monads are declined | One mechanism: the effect system |
