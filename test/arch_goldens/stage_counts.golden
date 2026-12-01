@@ -294,7 +294,6 @@ repl_one_line.exit	0
 repl_one_line.desugar	1
 repl_one_line.exhaust.oracle	2
 repl_one_line.lex.pairs	1
-repl_one_line.lex.tokenize	1
 repl_one_line.parse.prescan	1
 repl_one_line.resolve	1
 repl_one_line.typecheck.drive	1
