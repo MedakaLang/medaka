@@ -1,0 +1,62 @@
+import csv
+import os
+from pathlib import Path
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+install, scratch = map(Path, sys.argv[1:])
+work = Path(tempfile.mkdtemp(prefix="vm-application-bytecode-", dir=scratch))
+print(work, flush=True)
+cli = install / "medaka"
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require")
+cases = {}
+for count in [1,128]:
+    directory = work / str(count)
+    directory.mkdir()
+    modules = ["bench_" + ch for ch in "abcd"]
+    for module in modules:
+        (directory / (module + ".mdk")).write_text("".join(
+            "export\nf" + str(i) + " : Int -> Int\nf" + str(i) + " x = x + 1\n" for i in range(count)))
+    entry = directory / "main.mdk"
+    imports = "".join(f"import {m} as {m[-1].upper()}\n" for m in modules)
+    entry.write_text(imports + "main = println (D.f0 (C.f0 (B.f0 (A.f0 0))))\n")
+    obj = directory / "program"
+    start = time.monotonic_ns()
+    result = subprocess.run([cli,"test","--vm-probe","build",entry,obj,entry],
+        cwd=directory, env=env, capture_output=True)
+    assert result.returncode == 0 and not result.stdout and not result.stderr, result
+    print("preparation", count, round((time.monotonic_ns()-start)/1e6,2),
+          "ms", obj.with_suffix(".bco").stat().st_size, "bytes", flush=True)
+    cases[count,"source"] = [cli,"run","--engine=vm",entry]
+    cases[count,"prebuilt"] = [cli,"test","--vm-probe","run",obj]
+
+rng = random.Random(4792)
+with (work / "samples.tsv").open("w") as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["mode","lap","functions_per_library","arm","ms","instructions"])
+    for mode,reps in [("wall",15),("instructions",7)]:
+        observed = {key:[] for key in cases}
+        for lap in range(-1,reps):
+            order = list(cases)
+            rng.shuffle(order)
+            for key in order:
+                cmd = cases[key]
+                counter = work / "counter"
+                if mode == "instructions":
+                    cmd = ["perf","stat","-x,","-o",counter,"-e","instructions:u","--",*cmd]
+                start = time.monotonic_ns()
+                run = subprocess.run(cmd, cwd=work/str(key[0]), env=env, capture_output=True)
+                ms = (time.monotonic_ns()-start)/1e6
+                assert (run.returncode,run.stdout,run.stderr) == (0,b"4\n",b""), (key,run)
+                instructions = int(next(row.split(",")[0] for row in counter.read_text().splitlines() if ",instructions:u," in row)) if mode == "instructions" else None
+                if lap>=0:
+                    observed[key].append(instructions if instructions is not None else ms)
+                    writer.writerow([mode,lap,*key,ms,instructions if instructions is not None else "NA"])
+        stream.flush()
+        for key,data in observed.items():
+            print(mode, key, round(statistics.median(data),2), flush=True)
