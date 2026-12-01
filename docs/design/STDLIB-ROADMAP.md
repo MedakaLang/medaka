@@ -14,37 +14,34 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Eleven sprints landed between 2026-11-26 and 2026-11-29. Their tracking issues hold the
+Twelve sprints landed between 2026-11-26 and 2026-11-29. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
-`MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`, and the two
-earliest, which landed as GitLab merge requests 26 and 32. A twelfth is running
-(`MedakaLang/medaka#5477`).
+`MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
+`MedakaLang/medaka#5477`, and the two earliest, which landed as GitLab merge requests 26
+and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
 
 ### Built
 
 | Area | What exists now |
 |---|---|
 | New modules | `deque`, `heap`, `random`, `crypto.sha1` |
-| `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version |
+| `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates |
 | Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint` |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
-| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet` |
+| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
 | Instances | `Traversable Array`; `Semigroup` and `Monoid (Option a)`; `Arbitrary` for `Result`, tuples of arity 2 to 5 and `Array`; `Ord` and `Hashable (Vector a)`. The instance matrix of `MedakaLang/medaka#425` is closed |
 | JSON | A nesting ceiling of 2048 that holds at any width on every engine |
 | Generated code | `core.derivedDebugWrap`, so `deriving (Debug)` renders a field as the prelude's own types do |
+| Builtins | a builtin applied to fewer arguments than it takes builds and runs on every engine (`MedakaLang/medaka#5371`) |
 | Testing the library | `medaka test --engines wasm` is an opt-in third engine, and a gate runs every stdlib unit on it. `medaka test` counts each row once per engine in its text, its JSON and its exit code |
 
 ### Approved, being built
 
-`MedakaLang/medaka#5464` is the approval record. In the running sprint:
-`array.partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int` (the first index where the
-predicate is false), `list.unsnoc : List a -> Option (List a, a)`,
-`list.isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` and
-`list.isSorted : Ord a => List a -> Bool`.
+Nothing approved is waiting to be built.
 
 ### Declined
 
@@ -68,11 +65,12 @@ add when a caller appears.
 ### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): after 0.1.0, by Val's ruling.
-- The `randomInt` builtin becomes exactly uniform on every engine, and the seeded stream
-  changes once, before 0.1.0 (`MedakaLang/medaka#5441`, ruled 2026-11-29).
 - A dispatch site whose instance is statically resolved depends only on the impl it
   resolved to, so a literal constant is no longer rejected as an initialisation cycle
   (`MedakaLang/medaka#5413`; adopted under decision triage, a specification amendment).
+  Building it needs the check moved to where instance resolution is final, and the edge
+  set must cover every local impl a resolved dictionary is built from, including
+  `requires` arguments and superclasses.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -101,6 +99,8 @@ add when a caller appears.
   `tail` or `reduce` ambiguous.
 - `fs.mkdirAll` needs `FileRead` in its caller's effect row.
 - `findWithDefault` is `getOr` in `map` and `hash_map`.
+- A seed from before this change gives different `randomInt` and `randomChar` draws for a
+  span that is not a power of two; a power-of-two span draws as before.
 
 ## 1. Summary
 
