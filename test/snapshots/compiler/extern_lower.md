@@ -1,12 +1,12 @@
 # META
-source_lines=282
+source_lines=363
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
-import frontend.ast.{Addr(..), Pat}
-import ir.core_walk.{bindPats, patBinders}
+import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId}
+import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite,
   CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
   MethodEvidence(..), DeclFacts(..)
 }
@@ -23,6 +23,7 @@ import support.ordmap.{
   omKeys
 }
 import support.util.{listLen, fallthroughName}
+import list.{range, reverse, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
 
@@ -57,9 +58,27 @@ implicitRuntimeFacts =
     })
     runtimeAbiRows
 
-export
-lowerExterns : ProgramFacts -> List Decl -> CProgram -> CProgram
-lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
+-- What a head name denotes at one occurrence: a source name that is an extern
+-- there (`BareHead`), a name already rewritten to an extern symbol
+-- (`SymbolHead`), or an ordinary local, global or core shadow.
+data ExternHead =
+  | NotExtern
+  | SymbolHead ExternDeclFact
+  | BareHead ExternDeclFact
+
+headFact : ExternHead -> Option ExternDeclFact
+headFact (SymbolHead fact) = Some fact
+headFact (BareHead fact) = Some fact
+headFact NotExtern = None
+
+-- The extern inventory of a program and the rule that says what a head name
+-- denotes at an occurrence.  `supplied` is the occurrence's argument count, or
+-- negative for a bare name.
+externSelector : ProgramFacts ->
+  List Decl ->
+  List CBind ->
+  (OrdMap ExternDeclFact, OrdMap Unit -> Int -> String -> ExternHead)
+externSelector input decls groups =
   let sources =
     optionOrElse
       (_ => sourceExterns RawSource "<raw>" [] decls)
@@ -75,21 +94,31 @@ lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
           map (s => ((s : ExternSource).sourceName, externFact s)) sources))
       omEmpty
   let globals = omFromNames (map ((CBind n _ _ _) => n) groups) omEmpty
-  let selected =
-    walkExternVars
-      (scope supplied name addr =>
-        if name == fallthroughName
-          || omHasKey name scope
-          || omHasKey name inventory then
-          CVar name addr
-        else match omLookup name names
+  let pick =
+    scope supplied name =>
+      if name == fallthroughName || omHasKey name scope then
+        NotExtern
+      else match omLookup name inventory
+        Some fact => SymbolHead fact
+        None => match omLookup name names
           Some fact =>
             if omHasKey (encodePair "core" name) globals
               || omHasKey name globals && (supplied < 0 || isConstant fact) then
-              CVar name addr
+              NotExtern
             else
-              externVar fact
-          None => CVar name addr)
+              BareHead fact
+          None => NotExtern
+  (inventory, pick)
+
+export
+lowerExterns : ProgramFacts -> List Decl -> CProgram -> CProgram
+lowerExterns input decls (prog@(CProgram groups _ _ _ _ facts)) =
+  let (inventory, pick) = externSelector input decls groups
+  let selected =
+    walkExternVars
+      (scope supplied name addr => match pick scope supplied name
+        BareHead fact => externVar fact
+        _ => CVar name addr)
       prog
   let (CProgram bs ca ct impls mc _) = selected
   CProgram bs ca ct impls mc { facts | factExterns = inventory }
@@ -284,12 +313,64 @@ externFactIndex =
       else
         omInsert fact.symbol fact index)
     omEmpty
+
+-- An extern applied to fewer arguments than its lowered arity becomes a lambda
+-- over the missing ones, the supplied non-atomic arguments let-bound first so
+-- each is evaluated once, at the partial application (the shape
+-- `tc_elab.saturateGrants` gives a grant-carrying extern).  It must run before
+-- `binder-stamps`, which stamps the binders it adds, and while the call heads
+-- are still bare source names.
+export
+saturateExternCalls : ProgramFacts -> List Decl -> CProgram -> CProgram
+saturateExternCalls input decls prog =
+  let (CProgram groups _ _ _ _ _) = prog
+  let (_, pick) = externSelector input decls groups
+  rewriteProgramScoped
+    (scope e => match e
+      CApp (CVar name addr) args site =>
+        match headFact (pick scope (listLen args) name)
+          Some fact => match fact.callableShape
+            Some shape =>
+              if listLen args < shape.loweredCoreArity then
+                saturateCall name addr args shape.loweredCoreArity site
+              else
+                e
+            None => e
+          None => e
+      _ => e)
+    prog
+
+isAtomicArg : CExpr -> Bool
+isAtomicArg (CLit _) = True
+isAtomicArg (CVar _ _) = True
+isAtomicArg _ = False
+
+saturateCall : String -> Addr -> List CExpr -> Int -> CallSite -> CExpr
+saturateCall name addr args arity site =
+  let given = listLen args
+  let bound = zip (map (k => "$sat_a\{intToString k}") (range 0 given)) args
+  let missing = map (k => "$sat_m\{intToString k}") (range given arity)
+  let argOf = b => if isAtomicArg (snd b) then snd b else CVar (fst b) AGlobal
+  let call =
+    CApp
+      (CVar name addr)
+      (map argOf bound ++ map (m => CVar m AGlobal) missing)
+      site
+  let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
+  fold
+    (body b =>
+      if isAtomicArg (snd b) then
+        body
+      else
+        CLet False (PVar (fst b) (Loc "" 0 0 0 0) noBinderId) (snd b) body)
+    lam
+    (reverse bound)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Loc" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" true) (mem "ExternProvenance" true) (mem "ExternBindingKind" true) (mem "runtimeExternSymbol" false) (mem "sourceExterns" false) (mem "ExternHeadRows" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
@@ -297,6 +378,7 @@ externFactIndex =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
 (DFunDef false "externVar" ((PVar "fact")) (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "fact") "symbol")) (EVar "AGlobal")))
@@ -304,8 +386,15 @@ externFactIndex =
 (DFunDef false "externFact" ((PVar "s")) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EFieldAccess (EVar "s") "sourceSymbol")) (fa "originModule" (EFieldAccess (EVar "s") "sourceModule")) (fa "declaredName" (EFieldAccess (EVar "s") "sourceName")) (fa "bindingKind" (EFieldAccess (EVar "s") "sourceBinding")) (fa "hostBindings" (EFieldAccess (EVar "s") "sourceHosts")) (fa "callableShape" (EFieldAccess (EVar "s") "sourceAbi")) (fa "provenance" (EFieldAccess (EVar "s") "sourceProvenance")))))
 (DTypeSig true "implicitRuntimeFacts" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))
 (DFunDef false "implicitRuntimeFacts" () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "shape"))) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (fa "originModule" (ELit (LString "runtime"))) (fa "declaredName" (EVar "name")) (fa "bindingKind" (EApp (EVar "RuntimeBinding") (EVar "name"))) (fa "hostBindings" (EListLit)) (fa "callableShape" (EApp (EVar "Some") (EVar "shape"))) (fa "provenance" (EVar "NoSourceSignature")))))) (EVar "runtimeAbiRows")))
+(DData Private "ExternHead" () ((variant "NotExtern" (ConPos)) (variant "SymbolHead" (ConPos (TyCon "ExternDeclFact"))) (variant "BareHead" (ConPos (TyCon "ExternDeclFact")))) ())
+(DTypeSig false "headFact" (TyFun (TyCon "ExternHead") (TyApp (TyCon "Option") (TyCon "ExternDeclFact"))))
+(DFunDef false "headFact" ((PCon "SymbolHead" (PVar "fact"))) (EApp (EVar "Some") (EVar "fact")))
+(DFunDef false "headFact" ((PCon "BareHead" (PVar "fact"))) (EApp (EVar "Some") (EVar "fact")))
+(DFunDef false "headFact" ((PCon "NotExtern")) (EVar "None"))
+(DTypeSig false "externSelector" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "ExternHead")))))))))
+(DFunDef false "externSelector" ((PVar "input") (PVar "decls") (PVar "groups")) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sourceExterns") (EVar "RawSource")) (ELit (LString "<raw>"))) (EListLit)) (EVar "decls")))) (EFieldAccess (EVar "input") "pfExternSources"))) (DoLet false false (PVar "rows") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "externFact")) (EVar "sources")) (EVar "implicitRuntimeFacts"))) (DoLet false false (PVar "inventory") (EApp (EVar "externFactIndex") (EVar "rows"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EFieldAccess (EVar "f") "declaredName") (EVar "f")))) (EVar "implicitRuntimeFacts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "input") "pfExternSources")) (EListLit) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EAnnot (EVar "s") (TyCon "ExternSource")) "sourceName") (EApp (EVar "externFact") (EVar "s"))))) (EVar "sources"))))) (EVar "omEmpty"))) (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "groups"))) (EVar "omEmpty"))) (DoLet false false (PVar "pick") (ELam ((PVar "scope") (PVar "supplied") (PVar "name")) (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "fallthroughName")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope"))) (EVar "NotExtern") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "inventory")) (arm (PCon "Some" (PVar "fact")) () (EApp (EVar "SymbolHead") (EVar "fact"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "names")) (arm (PCon "Some" (PVar "fact")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (EVar "globals")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "globals")) (EBinOp "||" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EVar "isConstant") (EVar "fact"))))) (EVar "NotExtern") (EApp (EVar "BareHead") (EVar "fact")))) (arm (PCon "None") () (EVar "NotExtern")))))))) (DoExpr (ETuple (EVar "inventory") (EVar "pick")))))
 (DTypeSig true "lowerExterns" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "lowerExterns" ((PVar "input") (PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sourceExterns") (EVar "RawSource")) (ELit (LString "<raw>"))) (EListLit)) (EVar "decls")))) (EFieldAccess (EVar "input") "pfExternSources"))) (DoLet false false (PVar "rows") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "externFact")) (EVar "sources")) (EVar "implicitRuntimeFacts"))) (DoLet false false (PVar "inventory") (EApp (EVar "externFactIndex") (EVar "rows"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EFieldAccess (EVar "f") "declaredName") (EVar "f")))) (EVar "implicitRuntimeFacts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "input") "pfExternSources")) (EListLit) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EAnnot (EVar "s") (TyCon "ExternSource")) "sourceName") (EApp (EVar "externFact") (EVar "s"))))) (EVar "sources"))))) (EVar "omEmpty"))) (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "groups"))) (EVar "omEmpty"))) (DoLet false false (PVar "selected") (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "fallthroughName")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "inventory"))) (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "names")) (arm (PCon "Some" (PVar "fact")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (EVar "globals")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "globals")) (EBinOp "||" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EVar "isConstant") (EVar "fact"))))) (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")) (EApp (EVar "externVar") (EVar "fact")))) (arm (PCon "None") () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))))))) (EVar "prog"))) (DoLet false false (PCon "CProgram" (PVar "bs") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") PWild) (EVar "selected")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "bs")) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factExterns" (EVar "inventory"))))))))
+(DFunDef false "lowerExterns" ((PVar "input") (PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PTuple (PVar "inventory") (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoLet false false (PVar "selected") (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EMatch (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EVar "supplied")) (EVar "name")) (arm (PCon "BareHead" (PVar "fact")) () (EApp (EVar "externVar") (EVar "fact"))) (arm PWild () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")))))) (EVar "prog"))) (DoLet false false (PCon "CProgram" (PVar "bs") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") PWild) (EVar "selected")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "bs")) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factExterns" (EVar "inventory"))))))))
 (DTypeSig false "isConstant" (TyFun (TyCon "ExternDeclFact") (TyCon "Bool")))
 (DFunDef false "isConstant" ((PVar "fact")) (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EBinOp "==" (EFieldAccess (EVar "shape") "writtenValueArity") (ELit (LInt 0)))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "walkExternVars" (TyFun (TyCon "ExternVisitor") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
@@ -369,12 +458,20 @@ externFactIndex =
 (DFunDef false "walkField" ((PVar "env") (PVar "scope") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "env")) (EVar "scope")) (EVar "e"))))
 (DTypeSig true "externFactIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternDeclFact")) (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))))
 (DFunDef false "externFactIndex" () (EApp (EApp (EVar "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EVar "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EVar "index"))))) (EVar "omEmpty")))
+(DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
+(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
+(DTypeSig false "saturateCall" (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyCon "CallSite") (TyCon "CExpr")))))))
+(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Loc" true) (mem "noBinderId" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" true) (mem "ExternProvenance" true) (mem "ExternBindingKind" true) (mem "runtimeExternSymbol" false) (mem "sourceExterns" false) (mem "ExternHeadRows" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
@@ -382,6 +479,7 @@ externFactIndex =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
 (DFunDef false "externVar" ((PVar "fact")) (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "fact") "symbol")) (EVar "AGlobal")))
@@ -389,8 +487,15 @@ externFactIndex =
 (DFunDef false "externFact" ((PVar "s")) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EFieldAccess (EVar "s") "sourceSymbol")) (fa "originModule" (EFieldAccess (EVar "s") "sourceModule")) (fa "declaredName" (EFieldAccess (EVar "s") "sourceName")) (fa "bindingKind" (EFieldAccess (EVar "s") "sourceBinding")) (fa "hostBindings" (EFieldAccess (EVar "s") "sourceHosts")) (fa "callableShape" (EFieldAccess (EVar "s") "sourceAbi")) (fa "provenance" (EFieldAccess (EVar "s") "sourceProvenance")))))
 (DTypeSig true "implicitRuntimeFacts" (TyApp (TyCon "List") (TyCon "ExternDeclFact")))
 (DFunDef false "implicitRuntimeFacts" () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "shape"))) (ERecordCreate "ExternDeclFact" ((fa "symbol" (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (fa "originModule" (ELit (LString "runtime"))) (fa "declaredName" (EVar "name")) (fa "bindingKind" (EApp (EVar "RuntimeBinding") (EVar "name"))) (fa "hostBindings" (EListLit)) (fa "callableShape" (EApp (EVar "Some") (EVar "shape"))) (fa "provenance" (EVar "NoSourceSignature")))))) (EVar "runtimeAbiRows")))
+(DData Private "ExternHead" () ((variant "NotExtern" (ConPos)) (variant "SymbolHead" (ConPos (TyCon "ExternDeclFact"))) (variant "BareHead" (ConPos (TyCon "ExternDeclFact")))) ())
+(DTypeSig false "headFact" (TyFun (TyCon "ExternHead") (TyApp (TyCon "Option") (TyCon "ExternDeclFact"))))
+(DFunDef false "headFact" ((PCon "SymbolHead" (PVar "fact"))) (EApp (EVar "Some") (EVar "fact")))
+(DFunDef false "headFact" ((PCon "BareHead" (PVar "fact"))) (EApp (EVar "Some") (EVar "fact")))
+(DFunDef false "headFact" ((PCon "NotExtern")) (EVar "None"))
+(DTypeSig false "externSelector" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "ExternHead")))))))))
+(DFunDef false "externSelector" ((PVar "input") (PVar "decls") (PVar "groups")) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sourceExterns") (EVar "RawSource")) (ELit (LString "<raw>"))) (EListLit)) (EVar "decls")))) (EFieldAccess (EVar "input") "pfExternSources"))) (DoLet false false (PVar "rows") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "externFact")) (EVar "sources")) (EVar "implicitRuntimeFacts"))) (DoLet false false (PVar "inventory") (EApp (EVar "externFactIndex") (EVar "rows"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EFieldAccess (EVar "f") "declaredName") (EVar "f")))) (EVar "implicitRuntimeFacts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "input") "pfExternSources")) (EListLit) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EAnnot (EVar "s") (TyCon "ExternSource")) "sourceName") (EApp (EVar "externFact") (EVar "s"))))) (EVar "sources"))))) (EVar "omEmpty"))) (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "groups"))) (EVar "omEmpty"))) (DoLet false false (PVar "pick") (ELam ((PVar "scope") (PVar "supplied") (PVar "name")) (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "fallthroughName")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope"))) (EVar "NotExtern") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "inventory")) (arm (PCon "Some" (PVar "fact")) () (EApp (EVar "SymbolHead") (EVar "fact"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "names")) (arm (PCon "Some" (PVar "fact")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (EVar "globals")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "globals")) (EBinOp "||" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EVar "isConstant") (EVar "fact"))))) (EVar "NotExtern") (EApp (EVar "BareHead") (EVar "fact")))) (arm (PCon "None") () (EVar "NotExtern")))))))) (DoExpr (ETuple (EVar "inventory") (EVar "pick")))))
 (DTypeSig true "lowerExterns" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "lowerExterns" ((PVar "input") (PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sourceExterns") (EVar "RawSource")) (ELit (LString "<raw>"))) (EListLit)) (EVar "decls")))) (EFieldAccess (EVar "input") "pfExternSources"))) (DoLet false false (PVar "rows") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "externFact")) (EVar "sources")) (EVar "implicitRuntimeFacts"))) (DoLet false false (PVar "inventory") (EApp (EVar "externFactIndex") (EVar "rows"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "omFromPairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EFieldAccess (EVar "f") "declaredName") (EVar "f")))) (EVar "implicitRuntimeFacts")) (EIf (EApp (EVar "isSome") (EFieldAccess (EVar "input") "pfExternSources")) (EListLit) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EAnnot (EVar "s") (TyCon "ExternSource")) "sourceName") (EApp (EVar "externFact") (EVar "s"))))) (EVar "sources"))))) (EVar "omEmpty"))) (DoLet false false (PVar "globals") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "groups"))) (EVar "omEmpty"))) (DoLet false false (PVar "selected") (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "fallthroughName")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "scope"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "inventory"))) (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "names")) (arm (PCon "Some" (PVar "fact")) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (EVar "globals")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "globals")) (EBinOp "||" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EVar "isConstant") (EVar "fact"))))) (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")) (EApp (EVar "externVar") (EVar "fact")))) (arm (PCon "None") () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))))))) (EVar "prog"))) (DoLet false false (PCon "CProgram" (PVar "bs") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") PWild) (EVar "selected")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "bs")) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factExterns" (EVar "inventory"))))))))
+(DFunDef false "lowerExterns" ((PVar "input") (PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PTuple (PVar "inventory") (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoLet false false (PVar "selected") (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EMatch (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EVar "supplied")) (EVar "name")) (arm (PCon "BareHead" (PVar "fact")) () (EApp (EVar "externVar") (EVar "fact"))) (arm PWild () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")))))) (EVar "prog"))) (DoLet false false (PCon "CProgram" (PVar "bs") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") PWild) (EVar "selected")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "bs")) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (ERecordUpdate (EVar "facts") ((fa "factExterns" (EVar "inventory"))))))))
 (DTypeSig false "isConstant" (TyFun (TyCon "ExternDeclFact") (TyCon "Bool")))
 (DFunDef false "isConstant" ((PVar "fact")) (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EBinOp "==" (EFieldAccess (EVar "shape") "writtenValueArity") (ELit (LInt 0)))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "walkExternVars" (TyFun (TyCon "ExternVisitor") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
@@ -454,3 +559,11 @@ externFactIndex =
 (DFunDef false "walkField" ((PVar "env") (PVar "scope") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "env")) (EVar "scope")) (EVar "e"))))
 (DTypeSig true "externFactIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternDeclFact")) (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))))
 (DFunDef false "externFactIndex" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EMethodRef "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EMethodRef "index"))))) (EVar "omEmpty")))
+(DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
+(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
+(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
+(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
+(DTypeSig false "saturateCall" (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyCon "CallSite") (TyCon "CExpr")))))))
+(DFunDef false "saturateCall" ((PVar "name") (PVar "addr") (PVar "args") (PVar "arity") (PVar "site")) (EBlock (DoLet false false (PVar "given") (EApp (EVar "listLen") (EVar "args"))) (DoLet false false (PVar "bound") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_a")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "given")))) (EVar "args"))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "$sat_m")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))) (EApp (EApp (EVar "range") (EVar "given")) (EVar "arity")))) (DoLet false false (PVar "argOf") (ELam ((PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EApp (EVar "snd") (EVar "b")) (EApp (EApp (EVar "CVar") (EApp (EVar "fst") (EVar "b"))) (EVar "AGlobal"))))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "argOf")) (EVar "bound")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "CVar") (EVar "m")) (EVar "AGlobal")))) (EVar "missing")))) (EVar "site"))) (DoLet false false (PVar "lam") (EApp (EApp (EVar "CLam") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "missing"))) (EVar "call"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "body") (PVar "b")) (EIf (EApp (EVar "isAtomicArg") (EApp (EVar "snd") (EVar "b"))) (EVar "body") (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "fst") (EVar "b"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EVar "snd") (EVar "b"))) (EVar "body"))))) (EVar "lam")) (EApp (EVar "reverse") (EVar "bound"))))))

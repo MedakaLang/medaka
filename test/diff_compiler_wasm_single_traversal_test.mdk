@@ -749,46 +749,23 @@ primitiveControl dir name source =
 
 primitiveWitness : String -> <IO, Exec, FileWrite> Expectation
 primitiveWitness dir =
-  let source = dir ++ "/primitive-partial.mdk"
-  let binary = dir ++ "/primitive-partial"
-  let src = """
-main =
-  let fixed = floatToFixed 2
-  println (fixed 0.125)
-"""
-  match writeFile source src
-    Err e => fail e
-    Ok _ =>
-      let built = buildEntry dir "wasm_emit_modules_main"
-      if expectationTag built == "Fail" then
-        built
-      else
-        expectAll [
-          expectSpawnOk "env" (strictArgs (medakaBin ()) ["check", source]),
-          expectSpawnOkLine
-            "env"
-            (strictArgs (medakaBin ()) ["run", source])
-            "0.12",
-          expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-            "build", source, "-o", binary
-          ]) [
-            "E-PANIC", "native call arity mismatch for floatToFixed"
-          ],
-          expectFalse (fileExists binary),
-          refusalRow
-            dir
-            "modules"
-            "primitive-partial"
-            src
-            "wasm: floatToFixed takes exactly two arguments",
-          primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
-          primitiveControl
-            dir
-            "bare"
-            "main = let fixed = floatToFixed in println (fixed 2 0.125)",
-        ]
+  let built = buildEntry dir "wasm_emit_modules_main"
+  if expectationTag built == "Fail" then
+    built
+  else
+    expectAll [
+      primitiveControl
+        dir
+        "partial"
+        "main =\n  let fixed = floatToFixed 2\n  println (fixed 0.125)\n",
+      primitiveControl dir "full" "main = println (floatToFixed 2 0.125)",
+      primitiveControl
+        dir
+        "bare"
+        "main = let fixed = floatToFixed in println (fixed 2 0.125)",
+    ]
 
-test "#4683 partial primitive applications currently panic in both emitters" =
+test "#4683 partial primitive applications build and print the value in both emitters" =
   withScratchDir primitiveWitness
 
 -- Links emitted LLVM IR against the C runtime, with Boehm GC found through
