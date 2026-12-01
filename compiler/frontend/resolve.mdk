@@ -179,7 +179,7 @@ import frontend.name_scope.{
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
-  namespaceBinding,
+  ambiguousSpaceImporters,
   occurrenceBinding,
   ownCollisions,
   preludeNamesOf,
@@ -804,7 +804,7 @@ builtInEffects = [
 ]
 
 checkEffect : Option Loc -> Env -> String -> List ResError
-checkEffect cur env e = match importAmbiguity env NsEffect e
+checkEffect cur env e = match ambiguousSpaceImporters env.bareScope NsEffect e
   Some mods => [AmbiguousEffect e mods cur]
   None =>
     if contains e builtInEffects || contains e env.effects then
@@ -818,9 +818,10 @@ checkEffect cur env e = match importAmbiguity env NsEffect e
 -- diagnostic visibility is a SET over the positions a name can be written in, and
 -- three copies of a guard is how one of them silently loses it.
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
-ambiguousTypeErrors env n loc = match importAmbiguity env NsType n
-  Some mods => [AmbiguousType n mods loc]
-  None => []
+ambiguousTypeErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsType n
+    Some mods => [AmbiguousType n mods loc]
+    None => []
 
 -- The CONSTRUCTOR peer, shared by the three constructor-occurrence positions
 -- (`checkPat`'s `PCon` arm, `recPatHead`, `recCreateHead`) for exactly the reason stated
@@ -894,9 +895,10 @@ ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
 -- The `Require` / `DImpl.iface` locators are a strict IMPROVEMENT on their
 -- co-located `UnknownInterface`, which passes a literal `None`.
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
-ambiguousIfaceErrors env n loc = match importAmbiguity env NsIface n
-  Some mods => [AmbiguousInterface n mods loc]
-  None => []
+ambiguousIfaceErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsIface n
+    Some mods => [AmbiguousInterface n mods loc]
+    None => []
 
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
@@ -1166,16 +1168,13 @@ checkVar cur env scope n
   -- unbound path below is never reached for it — the alias and the type both
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
-  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | (Some mid) <- aliasAbstractCtorMod env n =
+    [NoExportedConstructors (dottedBare n) mid cur]
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
   | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
-  -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
-  -- modules under one name (#674), or alias-qualified onto a name this module
-  -- declares — the expression peer of checkPat's PCon arm.
-  | ctorOccurrenceContested env n = ambiguousCtorErrors env n cur
-  | otherwise = []
+  | otherwise = ambiguousCtorErrors env n cur
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
 -- already-imported module (audit #5 — the user needs a selective import, not
@@ -1305,21 +1304,11 @@ ambigDecl env t =
 ambigMods : Env -> String -> List String
 ambigMods env n = bindingImporters env.bareScope NsValue n
 
--- The modules that brought the two or more declarations the imports bind [n]
--- to in [ns], a constructor, type, interface or effect-label namespace, when
--- they bind it ambiguously.  Each namespace is answered apart, so an interface
--- and a type of one spelling, which one file may declare, never contest each
--- other (`test/references_fixtures/iface_ty_collide`).
-importAmbiguity : Env -> Ns -> String -> Option (List String)
-importAmbiguity env ns n = match namespaceBinding env.bareScope ns n
-  Some (Ambiguous _ _) => Some (bindingImporters env.bareScope ns n)
-  _ => None
-
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
 -- onto, a table apart from the scope until it keys on `Ident` (#1319).
 ctorAmbiguity : Env -> String -> Option (List String)
-ctorAmbiguity env n = match importAmbiguity env NsCtor n
+ctorAmbiguity env n = match ambiguousSpaceImporters env.bareScope NsCtor n
   Some mods => Some mods
   None => lookupAssoc n env.strippedCtorAmbiguous
 
@@ -1339,16 +1328,6 @@ aliasShadowedCtorMod env n = lookupAssoc n env.ctorAliasShadow
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
 
--- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
--- own wording (`(..)` import path, #1311) rather than minting a second
--- message for the same underlying fact — the type is exported abstractly, and
--- `public export data` at the definition is the fix, however the occurrence
--- was spelled.
-aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
-aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [NoExportedConstructors (dottedBare n) mid cur]
-  None => []
-
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
 -- is no dot (never reached in practice — this is only called once
 -- `aliasAbstractCtorMod` has already matched a dotted key it minted itself).
@@ -1361,15 +1340,6 @@ splitDotted : String -> (String, String)
 splitDotted n = match splitOnChar '.' n
   [a, bare] => (a, bare)
   _ => ("", n)
-
--- Every way an occurrence of constructor `n` can be contested.  `checkVar` needs
--- this as a GUARD — its clause ladder decides whether to consult the sets at all,
--- and a guard naming only one of them silently drops the other's diagnostic —
--- while `checkPat`'s `PCon` arm and the record heads call `ambiguousCtorErrors`
--- outright.  Both must agree on the disjunction, so it is written once.
-ctorOccurrenceContested : Env -> String -> Bool
-ctorOccurrenceContested env n =
-  isSome (ctorAmbiguity env n) || isSome (aliasShadowedCtorMod env n)
 
 lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
@@ -3723,7 +3693,7 @@ keepAmbiguous sameMod ((n, mids) :: rest)
 -- constructor at exit 0.
 --
 -- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope (`importAmbiguity`), where
+-- A bare occurrence is decided by the module's scope, where
 -- an alias import binds no bare spelling: `import mb as B` alongside
 -- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
 -- strips mb's into the table unless `B.Node` is written -- and if it is

@@ -4,7 +4,6 @@ addDeclProvenance : (Map String (List String), Map String Unit) -> String -> Lis
 addIfaceMethods : String -> List String -> Map String String -> Map String String
 addMergedOrigins : (String -> String) -> (Map String (List String), Map String Unit) -> List (String, String, List String) -> (Map String (List String), Map String Unit)
 addOriginsProvenance : (Map String (List String), Map String Unit) -> String -> String -> List String -> (Map String (List String), Map String Unit)
-aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
 aliasAbstractCtorsFrom : Map String ModuleExports -> UsePath -> List (String, String)
@@ -112,7 +111,6 @@ ctorDeclaredIn : String -> String -> (String, String)
 ctorDeclsBoundBy : Map String (List Decl) -> Map String ModuleExports -> List UsePath -> List Decl
 ctorKey : String -> String
 ctorNamesByDeclarer : List (String, String, List String) -> Map String (Map String Unit) -> Map String (Map String Unit)
-ctorOccurrenceContested : Env -> String -> Bool
 ctorOwnedBy : (String, List String) -> List (String, String)
 ctorOwnerKey : String -> String
 dbName : ResError -> String
@@ -188,7 +186,6 @@ ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> Li
 implArityErrors : List ImplMethod -> List ResError
 implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
 implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
-importAmbiguity : Env -> Ns -> String -> Option (List String)
 importChoices : String -> List String -> String
 importNameErrors : UsePath -> ModuleExports -> List ResError
 importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
