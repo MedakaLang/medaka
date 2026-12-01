@@ -888,11 +888,22 @@ test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = 
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "partial runtime applications retain their dynamic closure path" = withObject
+test "partial runtime applications become closures that make the exact runtime call" = withObject
   "main = arrayGetUnsafe 0\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 7 [1, 0]) (instructions object 0)),
-    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectEqual
+      [Instruction 7 [1, 0], Instruction 35 []]
+      (instructions object 0),
+    expectEqual 1 (getAt 1 object.functions).argumentCount,
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 1 [0],
+        Instruction 33 [2, 2],
+        Instruction 35 [],
+      ]
+      (instructions object 1),
+    expectEqual "<runtime:arrayGetUnsafe>" (getAt 2 object.functions).name,
     expectEqual (Ok ()) (validateObject object),
   ])
 
