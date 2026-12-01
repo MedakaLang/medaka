@@ -1,0 +1,16 @@
+-- Shows: c = eqViaOrd (A 1) (A 2) reaches a local impl Eq T through an imported Ord-constrained helper.
+-- Expected: rejected with the init-cycle message through c -> impl Eq T -> c.
+import lib.init_solved_two_super.{eqViaOrd}
+
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+impl Ord T where
+  compare _ _ = Eq
+
+c : Bool
+c = eqViaOrd (A 1) (A 2)
+
+main = println (debug c)

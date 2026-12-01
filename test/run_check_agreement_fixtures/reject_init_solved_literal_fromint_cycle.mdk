@@ -1,0 +1,19 @@
+-- Shows: a literal at a user type whose local impl Num reads c, which is being initialised.
+-- Expected: rejected with the init-cycle message through c -> impl Num N -> c.
+data N = N Int deriving (Eq, Debug)
+
+impl Num N where
+  fromInt n = if n == 0 then c else N n
+  add (N a) (N b) = N (a + b)
+  sub (N a) (N b) = N (a - b)
+  mul (N a) (N b) = N (a * b)
+  div (N a) (N b) = N (a / b)
+  rem (N a) (N b) = N (a % b)
+  negate (N a) = N (0 - a)
+  abs (N a) = N a
+  signum (N a) = N 1
+
+c : N
+c = 3
+
+main = println (debug c)
