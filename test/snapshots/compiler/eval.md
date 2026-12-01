@@ -1,5 +1,5 @@
 # META
-source_lines=5732
+source_lines=5735
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3403,13 +3403,14 @@ rngStep ref =
 rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
--- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (medaka_rt.c) EXACTLY:
+-- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
+-- $mdk_random_int (compiler/backend/wasm_preamble.mdk) EXACTLY:
 -- `lo > hi` answers `lo` without drawing, and every other span, up to the full
 -- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
 -- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
 -- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
 -- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
--- a value it cannot (issues #98, #3451).
+-- a value it cannot.
 pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
 pRandomInt draw (VInt lo) (VInt hi)
   | hi < lo = VInt lo
@@ -3442,7 +3443,9 @@ pRandomFloat draw _ =
   let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
   VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
 
--- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32.
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
+-- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
+-- (compiler/backend/wasm_preamble.mdk).
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
 pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
   VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))

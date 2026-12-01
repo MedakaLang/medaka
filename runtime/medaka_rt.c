@@ -4894,10 +4894,10 @@ static unsigned long long mdk_bounded_draw(unsigned long long span) {
 }
 /* randomInt : Int -> Int -> Int (INCLUSIVE).  Returns a RAW int — the emitter tags it. */
 /* The span hi - lo + 1 is computed unsigned: for the full Int range it is
-   2^63, which a signed subtraction overflows (#3451).  lo > hi answers lo
+   2^63, which a signed subtraction overflows.  lo > hi answers lo
    without drawing; every other span up to 2^63 draws lo + mdk_bounded_draw(span)
-   (mask-and-reject, #5441).  The interpreter's pRandomInt and the Wasm
-   preamble's $mdk_random_int are the same rule. */
+   (mask-and-reject).  pRandomInt (compiler/eval/eval.mdk) and $mdk_random_int
+   (compiler/backend/wasm_preamble.mdk) are the same rule. */
 long long mdk_random_int(long long lo_t, long long hi_t) {
   long long lo = lo_t >> 1, hi = hi_t >> 1;
   if (hi < lo) return lo;
