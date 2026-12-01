@@ -1,6 +1,6 @@
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
-  inputDecls
+  ReplInput, ReplSession, prepareInput, inputProgram, inputKeys, inputOwner
 }
 import backend.bc_emit.{emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -12,12 +12,8 @@ import types.capability_manifest.{
   ManifestRequirement(..), ManifestSelector(..), InvocationProtocol(..),
   EntryKey(..)
 }
-import frontend.ast.{Decl(..)}
-import frontend.desugar.{desugarIn}
 import frontend.parser.{parseLocated}
-import frontend.resolve.{
-  ResolveWalk, keyedWalk, resolveGraph, resolvedErrors, ppResError
-}
+import frontend.resolve.{keyedWalk, resolvedModules, ppResError}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), ElabResult(..)}
 import types.serve_policy.{StepKeys(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesChainReport, tcMsg}
@@ -28,7 +24,7 @@ import ir.core_ir.{LinkedRows}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
 import support.ordmap.{omEmpty}
-import list.{lookup}
+import list.{lookup, init}
 import string.{join}
 import test.{expectEqual}
 
@@ -39,31 +35,24 @@ entryIndex i (f :: fs) =
 
 -- Only prior declarations supply mangling scope. The linked lowering receives
 -- exclusively the current module and the typed rows of its session imports.
-phrase : ResolveWalk ->
-  String ->
-  List (String, String, List Decl) ->
+phrase : ReplInput ->
   LinkedRows ->
   Result String (BytecodeObject, Int, List (String, PubScheme))
-phrase walk owner sources rows = do
-  let syntax = map ((mid, src, ds) => (mid, ds)) sources
-  let end = ("phrase_end", [])
+phrase input rows = do
+  let owner = inputOwner input
+  let graph = inputProgram input
+  let syntax = optionOr [] (init (resolvedModules graph))
   let key = EntryKey owner "main"
   let inputs = { defaultDriveInputs |
     diManifestRequests = [ExactEntry key HostInvocation],
   }
-  let resolved = resolveGraph walk (syntax ++ [end])
-  _ <- match resolvedErrors resolved
-    [] => Ok ()
-    es => Err (join "\n" (map ppResError es))
   let (elab, report, outputs) =
     elaborateModulesChainReport
       inputs
       False
       "runtime phrases"
-      (RecordingWithFiles
-        (map ((_, src, _) => Some src) sources ++ [None])
-        omEmpty)
-      resolved
+      (RecordingWithFiles (inputKeys input) omEmpty)
+      graph
   let errors =
     flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
   _ <- match report.trChecked
@@ -106,31 +95,42 @@ phrase walk owner sources rows = do
     None => []
   Ok (obj, (outputs : DriveOutputs).doServedModules, pub)
 
+unit : ReplSession -> String -> Result String ReplInput
+unit scope source =
+  mapErr
+    (errors => join "\n" (map ppResError errors))
+    (prepareInput scope source (parseLocated source))
+
 runInputs : Unit -> <IO> Result String (String, List Int, Option String)
 runInputs _ = do
   let walk = keyedWalk [] [] (85671, 85672)
-  let unit scope owner src =
-    (owner, src, inputDecls scope (desugarIn owner (parseLocated src)))
-  s0 <- openSession []
-  let p = unit s0 "first" "x = 41\nmain = ()\n"
-  (o1, n1, names1) <- phrase walk "first" [p] (sessionRows s0)
-  s1 <- acceptDeclarations s0 o1 names1
-  let q = unit s1 "saved" "old = let bias = x in (n => bias+n)\nmain = ()\n"
-  (o2, n2, names2) <- phrase walk "saved" [p, q] (sessionRows s1)
-  s2 <- acceptDeclarations s1 o2 names2
-  let r = unit s2 "shadow" "x = 100\nmain = ()\n"
-  (o3, n3, names3) <- phrase walk "shadow" [p, q, r] (sessionRows s2)
-  s3 <- acceptDeclarations s2 o3 names3
-  let bad = unit s3 "failed" "main = old \"wrong\"\n"
-  _ <- match phrase walk "failed" [p, q, r, bad] (sessionRows s3)
+  s0 <- openSession walk []
+  p <- unit s0 "x = 41\nmain = ()\n"
+  (o1, n1, names1) <- phrase p (sessionRows s0)
+  other <- unit s0 "x = 0\nmain = ()\n"
+  _ <- match acceptDeclarations other o1 names1
+    Err "compiled object belongs to a different REPL input" => Ok ()
+    _ => Err "a different input accepted the object"
+  s1 <- acceptDeclarations p o1 names1
+  q <- unit s1 "old = let bias = x in (n => bias+n)\nmain = ()\n"
+  (o2, n2, names2) <- phrase q (sessionRows s1)
+  s2 <- acceptDeclarations q o2 names2
+  r <- unit s2 "x = 100\nmain = ()\n"
+  (o3, n3, names3) <- phrase r (sessionRows s2)
+  s3 <- acceptDeclarations r o3 names3
+  _ <- match unit s3 "main = missingName\n"
+    Err _ => Ok ()
+    Ok _ => Err "resolve accepted an unknown name"
+  bad <- unit s3 "main = old \"wrong\"\n"
+  _ <- match phrase bad (sessionRows s3)
     Err _ => Ok ()
     Ok _ => Err "ill-typed input was accepted"
-  let t = unit s3 "answer" "main = old 1 + x\n"
+  t <- unit s3 "main = old 1 + x\n"
   _ <- if map ppPubScheme (bindingScheme "x" s3) == Some "Int" then
     Ok ()
   else
     Err "lost published x scheme"
-  (o4, n4, _) <- phrase walk "answer" [p, q, r, t] (sessionRows s3)
+  (o4, n4, _) <- phrase t (sessionRows s3)
   program <- loadInput s3 o4
   index <- entryIndex 0 o4.functions
   value <- vmRunValue program index
@@ -144,10 +144,10 @@ checkPublication : String -> <IO> Result String String
 checkPublication src = do
   let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
   let walk = keyedWalk rt [] (85673, 85674)
-  s0 <- openSession []
-  let ds = inputDecls s0 (desugarIn "cell" (parseLocated src))
-  (obj, _, names) <- phrase walk "cell" [("cell", src, ds)] (sessionRows s0)
-  next <- acceptDeclarations s0 obj names
+  s0 <- openSession walk []
+  pending <- unit s0 src
+  (obj, _, names) <- phrase pending (sessionRows s0)
+  next <- acceptDeclarations pending obj names
   match bindingScheme "saved" next
     None => Err "missing saved binding"
     Some scheme => Ok (ppPubScheme scheme)
