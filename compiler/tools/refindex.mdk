@@ -270,14 +270,14 @@ patBinders : Loc -> Pat -> List (String, Loc)
 patBinders _ (PVar x l _) = [(x, l)]
 patBinders _ PWild = []
 patBinders _ (PLit _) = []
-patBinders fb (PCon _ ps) = flatMap (patBinders fb) ps
+patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps
 patBinders fb (PCons a b) = patBinders fb a ++ patBinders fb b
 patBinders fb (PTuple ps) = flatMap (patBinders fb) ps
 patBinders fb (PList ps) = flatMap (patBinders fb) ps
 patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
 patBinders fb (POr ps) = flatMap (patBinders fb) ps
 patBinders _ (PRng _ _ _) = []
-patBinders fb (PRec _ fields _) = flatMap (recFieldBinders fb) fields
+patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
 patBinders fb (PAnn p _) = patBinders fb p
 
 recFieldBinders : Loc -> RecPatField -> List (String, Loc)
@@ -588,13 +588,13 @@ walkExpr w scope curLoc (EBlock stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EDo _ stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EStringInterp parts) = walkInterp w scope curLoc parts
 walkExpr w scope curLoc (EGuards arms) = walkGuardArms w scope curLoc arms
-walkExpr w scope curLoc (ERecordCreate name fs) =
+walkExpr w scope curLoc (ERecordCreate name _ fs) =
   recordRef (ctxOf w) (resolveCtor w name) (uriOf w) curLoc
   walkFields w scope curLoc fs
 walkExpr w scope curLoc (ERecordUpdate e0 fs _) =
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
-walkExpr w scope curLoc (EVariantUpdate con e0 fs) =
+walkExpr w scope curLoc (EVariantUpdate con _ e0 fs) =
   recordRef (ctxOf w) (resolveCtor w con) (uriOf w) curLoc
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs

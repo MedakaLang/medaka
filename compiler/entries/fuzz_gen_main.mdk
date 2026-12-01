@@ -42,6 +42,7 @@
 --   (30/30 seeds build crash-free).
 
 import frontend.ast.{
+  TyConOrigin(..),
   noBinderId,
   unminted,
   Lit(..),
@@ -426,7 +427,7 @@ freshPVars ctx (_ :: rest) = freshName ctx "p" :: freshPVars ctx rest
 genArm : Ctx -> Gty -> Int -> (String, List Gty) -> <Rand> Arm
 genArm ctx t depth (con, ftys) =
   let vars = freshPVars ctx ftys
-  let pat = PCon con (map pvarOf vars)
+  let pat = PCon con OriginUnresolved (map pvarOf vars)
   let saved = ctxScope ctx
   setScope ctx (zipScope vars ftys ++ saved)
   let body = genExpr ctx t (depth - 1)

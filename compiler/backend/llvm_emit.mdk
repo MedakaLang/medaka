@@ -6402,7 +6402,7 @@ bindFieldList e env (p :: ps) (v :: vs) =
 -- the head ctor (name, arity, field patterns) of a refutable let-else pattern, if
 -- it is a constructor-like pattern (named ctor, cons, or non-empty list literal).
 letElseHead : Pat -> Option (String, Int, List Pat)
-letElseHead (PCon c args) = Some (c, listLen args, args)
+letElseHead (PCon c _ args) = Some (c, listLen args, args)
 letElseHead (PCons h t) = Some ("Cons", 2, [h, t])
 letElseHead (PList (p :: ps)) = Some ("Cons", 2, [p, PList ps])
 letElseHead _ = None
@@ -6416,7 +6416,7 @@ letElseHead _ = None
 -- emitRefutableCsLet's single-level-check limitation.
 refutableCsLet : Emit -> Pat -> Bool
 refutableCsLet e (PAs _ _ _ p) = refutableCsLet e p
-refutableCsLet e (PCon c _) = ctorHasSiblings e c
+refutableCsLet e (PCon c _ _) = ctorHasSiblings e c
 refutableCsLet _ (PCons _ _) = True
 refutableCsLet _ (PList (_ :: _)) = True
 refutableCsLet _ _ = False
@@ -10644,7 +10644,7 @@ bindPattern e env0 p0 v body = go env0 p0
     go env PWild = env
     go env (PLit _) = env
     go env (PVar x _ bid) = bindVarTy e env x bid v
-    go env (PCon _ args) = bindFields e env args v body 0
+    go env (PCon _ _ args) = bindFields e env args v body 0
     go env (PTuple ps) = bindFields e env ps v body 0
     -- built-in list patterns: a cons cell is a 2-field "Cons" constructor
     -- (head = field 0, tail = field 1); the empty-list pattern (a "Nil" cell) binds
@@ -10754,9 +10754,9 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
       env
     -- constructor: test the discriminant against the ctor's composite tag; on
     -- mismatch branch to failL, on match load fields and recurse element-wise.
-    go env (PCon "True" []) = go env (PLit (LBool True))
-    go env (PCon "False" []) = go env (PLit (LBool False))
-    go env (PCon c args) =
+    go env (PCon "True" _ []) = go env (PLit (LBool True))
+    go env (PCon "False" _ []) = go env (PLit (LBool False))
+    go env (PCon c _ args) =
       let rep = discRepOfHead e c (lengthS args) [c]
       emitWordEqTest e (discReg e rep v) (discExpected e rep c) failL
       emitRefutFields e env args v body failL 0
@@ -11322,7 +11322,7 @@ ptag (PCons _ _) = "PCons"
 ptag (PList _) = "PList"
 ptag (PAs _ _ _ _) = "PAs"
 ptag (PRng _ _ _) = "PRng"
-ptag (PRec _ _ _) = "PRec"
+ptag (PRec _ _ _ _) = "PRec"
 ptag _ = "?"
 
 -- ── top-level function definitions ────────────────────────────────
@@ -13394,11 +13394,11 @@ bindPatStamps : Emit -> OrdMap (String, LTy) -> Pat -> OrdMap (String, LTy)
 bindPatStamps e env (PVar x _ bid) = omInsert x ("", binderLTy e bid) env
 bindPatStamps e env (PAs x _ bid p) =
   bindPatStamps e (omInsert x ("", binderLTy e bid) env) p
-bindPatStamps e env (PCon _ ps) = bindPatsStamps e env ps
+bindPatStamps e env (PCon _ _ ps) = bindPatsStamps e env ps
 bindPatStamps e env (PTuple ps) = bindPatsStamps e env ps
 bindPatStamps e env (PList ps) = bindPatsStamps e env ps
 bindPatStamps e env (PCons h t) = bindPatsStamps e env [h, t]
-bindPatStamps e env (PRec _ fields _) =
+bindPatStamps e env (PRec _ _ fields _) =
   fold (acc f => bindFieldStamps e acc f) env fields
 bindPatStamps _ env (PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _) = env
 

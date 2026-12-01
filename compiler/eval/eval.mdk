@@ -878,9 +878,9 @@ matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
 matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
 matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
 matchPat (PLit LUnit) VUnit = Some []
-matchPat (PCon "True" []) (VBool True) = Some []
-matchPat (PCon "False" []) (VBool False) = Some []
-matchPat (PCon name pats) (VCon name2 vals)
+matchPat (PCon "True" _ []) (VBool True) = Some []
+matchPat (PCon "False" _ []) (VBool False) = Some []
+matchPat (PCon name _ pats) (VCon name2 vals)
   | name == name2 = matchPats pats vals
   | otherwise = None
 matchPat (PCons h t) (VList (x :: xs)) = matchCons h t x xs
@@ -894,10 +894,10 @@ matchPat (PAs x _ _ p) v = matchAs x p v
 -- by label set second.  Binding the ctor to `_` here made an arm naming only
 -- labels a sibling constructor also declares fire on that sibling, diverging
 -- from the native binary (which compares the tag).
-matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
+matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
   | ctor == ctor2 = matchRecFields fields recFields
   | otherwise = None
-matchPat (PRec ctor fields _) (VCon ctor2 vals)
+matchPat (PRec ctor _ fields _) (VCon ctor2 vals)
   | ctor == ctor2 = do
     recFields <- namedCtorFields ctor vals
     matchRecFields fields recFields
@@ -1594,11 +1594,11 @@ eval env (EUnOp op e _) = evalUnop op (eval env e)
 eval env (ETuple es) = VTuple (map (eval env) es)
 eval env (EListLit es) = VList (map (eval env) es)
 eval env (EArrayLit es) = VArray (arrayFromList (map (eval env) es))
-eval env (ERecordCreate name fields) =
+eval env (ERecordCreate name _ fields) =
   recordCreateValue name (map (evalFieldAssign env) fields)
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
-eval env (EVariantUpdate con base fields) =
+eval env (EVariantUpdate con _ base fields) =
   let receiver = variantReceiver (exprStartLoc base) con (eval env base)
   evalVariantUpdate con receiver (map (evalFieldAssign env) fields)
 eval env (EFieldAccess e "value" _) = evalValueField (eval env e)

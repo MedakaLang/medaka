@@ -3297,7 +3297,7 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
     -- discriminant test, else its struct cast runs unconditionally and traps `illegal
     -- cast` on the sibling shape.  bindConFields only binds (no tests), so it is unsound
     -- for refutable nested ctors — mirror PCons/PTuple/PList, which recurse via go
-    go (PCon c args) occ env =
+    go (PCon c _ args) occ env =
       let ctest =
         discrimReadOf prog occ (ctorTypeName prog c)
           ++ [
@@ -10163,7 +10163,7 @@ bindPatRef _prog env PWild _v = ([], env)
 bindPatRef _prog env (PLit _) _v = ([], env)
 bindPatRef _prog env (PVar x _ bid) v =
   (v ++ ["local.set $" ++ gname x], envBind x bid env)
-bindPatRef prog env (PCon c args) v = bindConFields prog env c args v
+bindPatRef prog env (PCon c _ args) v = bindConFields prog env c args v
 -- W7: a cons cell — field 1 = head, field 2 = tail (struct $C_Cons).
 bindPatRef prog env (PCons h t) v =
   let hSnip = v ++ ["ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
@@ -11052,7 +11052,7 @@ ptag (PLit (LString _)) = "PLit-LString"
 ptag (PLit (LChar _)) = "PLit-LChar"
 ptag (PLit (LBool _)) = "PLit-LBool"
 ptag (PLit LUnit) = "PLit-LUnit"
-ptag (PCon _ _) = "PCon"
+ptag (PCon _ _ _) = "PCon"
 ptag (PTuple _) = "PTuple (W7)"
 ptag (PCons _ _) = "PCons (list — W7)"
 ptag (PList _) = "PList (list — W7)"

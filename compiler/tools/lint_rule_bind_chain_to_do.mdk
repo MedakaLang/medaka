@@ -121,7 +121,8 @@ bindChainFailPassthru isResult (Arm p gs body) =
       isNilPCon "None" p && isEVarNamed "None" body)
 
 bindChainOkPat : Bool -> Pat -> Bool
-bindChainOkPat isResult (PCon c [_]) = c == (if isResult then "Ok" else "Some")
+bindChainOkPat isResult (PCon c _ [_]) =
+  c == (if isResult then "Ok" else "Some")
 bindChainOkPat _ _ = False
 
 -- success arm re-wraps with the SAME ctor (`Ok x => Ok (f x)`) — that's a `map`,

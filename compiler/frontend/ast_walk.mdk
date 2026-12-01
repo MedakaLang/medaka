@@ -111,9 +111,9 @@ exprKind (EBlock _) = KBlock
 exprKind (EDo _ _) = KDo
 exprKind (EStringInterp _) = KStringInterp
 exprKind (EGuards _) = KGuards
-exprKind (ERecordCreate _ _) = KRecordCreate
+exprKind (ERecordCreate _ _ _) = KRecordCreate
 exprKind (ERecordUpdate _ _ _) = KRecordUpdate
-exprKind (EVariantUpdate _ _ _) = KVariantUpdate
+exprKind (EVariantUpdate _ _ _ _) = KVariantUpdate
 exprKind (EMapLit _ _) = KMapLit
 exprKind (ESetLit _ _) = KSetLit
 exprKind (EAsPat _ _) = KAsPat
@@ -158,9 +158,9 @@ childExprs (EBlock stmts) = flatMap stmtExprs stmts
 childExprs (EDo _ stmts) = flatMap stmtExprs stmts
 childExprs (EStringInterp parts) = flatMap interpPartExprs parts
 childExprs (EGuards arms) = flatMap guardArmExprs arms
-childExprs (ERecordCreate _ fs) = map fieldAssignExpr fs
+childExprs (ERecordCreate _ _ fs) = map fieldAssignExpr fs
 childExprs (ERecordUpdate e fs _) = e :: map fieldAssignExpr fs
-childExprs (EVariantUpdate _ e fs) = e :: map fieldAssignExpr fs
+childExprs (EVariantUpdate _ _ e fs) = e :: map fieldAssignExpr fs
 childExprs (EMapLit _ kvs) = flatMap kvExprs kvs
 childExprs (ESetLit _ es) = es
 childExprs (EAsPat _ e) = [e]
@@ -242,12 +242,12 @@ mapChildExprs g (EBlock stmts) = EBlock (map (mapDoStmt g) stmts)
 mapChildExprs g (EDo d stmts) = EDo d (map (mapDoStmt g) stmts)
 mapChildExprs g (EStringInterp parts) = EStringInterp (map (mapInterp g) parts)
 mapChildExprs g (EGuards arms) = EGuards (map (mapGuardArm g) arms)
-mapChildExprs g (ERecordCreate n fs) =
-  ERecordCreate n (map (mapFieldAssign g) fs)
+mapChildExprs g (ERecordCreate n org fs) =
+  ERecordCreate n org (map (mapFieldAssign g) fs)
 mapChildExprs g (ERecordUpdate e0 fs r) =
   ERecordUpdate (g e0) (map (mapFieldAssign g) fs) r
-mapChildExprs g (EVariantUpdate c e0 fs) =
-  EVariantUpdate c (g e0) (map (mapFieldAssign g) fs)
+mapChildExprs g (EVariantUpdate c org e0 fs) =
+  EVariantUpdate c org (g e0) (map (mapFieldAssign g) fs)
 mapChildExprs g (EMapLit n kvs) =
   EMapLit n (map (kv => (g (fst kv), g (snd kv))) kvs)
 mapChildExprs g (ESetLit n es) = ESetLit n (map g es)

@@ -1,6 +1,7 @@
 import backend.wasm_fn_values.{fnValueUses}
 import frontend.ast.{
-  Pat(..), RecPatField(..), Addr(..), Route(..), Lit(..), noBinderId, noDeclLoc
+  TyConOrigin(..), Pat(..), RecPatField(..), Addr(..), Route(..), Lit(..),
+  noBinderId, noDeclLoc
 }
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CArm(..), CGuard(..),
@@ -107,7 +108,7 @@ test "ordinary call modes" =
 test "sequential lexical scopes" =
   let nested = PTuple [
     PAs "a" noDeclLoc noBinderId (PList [pat "f"]),
-    PRec "R" [RecPatField "z" noDeclLoc noBinderId None] False,
+    PRec "R" OriginUnresolved [RecPatField "z" noDeclLoc noBinderId None] False,
   ]
   let taggedImpl pats body =
     CImplEntry "m" 0 1 (CImplTagged "T" "K" "I" noImplSym [] pats body)

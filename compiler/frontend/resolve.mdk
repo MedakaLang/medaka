@@ -904,7 +904,7 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
 checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
-    go (PCon c ps) =
+    go (PCon c _ ps) =
       (match typeOnlyCtorErrs env c cur
           [] =>
             if omHasKey c env.ctors || omHasKey c env.imported then
@@ -921,7 +921,7 @@ checkPat cur env x0 = go x0
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
     go (POr ps) = flatMap (checkPat cur env) ps ++ orBinderErrors cur ps
-    go (PRec name fields _) = checkRecPat cur env name fields
+    go (PRec name _ fields _) = checkRecPat cur env name fields
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
@@ -1133,11 +1133,11 @@ checkExpr cur env scope (EStringInterp parts) =
   flatMap (checkInterp cur env scope) parts
 checkExpr cur env scope (EGuards arms) =
   flatMap (checkGuardArm cur env scope) arms
-checkExpr cur env scope (ERecordCreate name fs) =
+checkExpr cur env scope (ERecordCreate name _ fs) =
   checkRecordCreate cur env scope name fs
 checkExpr cur env scope (ERecordUpdate e0 fs _) =
   checkRecordUpdate cur env scope e0 fs
-checkExpr cur env scope (EVariantUpdate con e0 fs) =
+checkExpr cur env scope (EVariantUpdate con _ e0 fs) =
   checkExpr cur env scope e0 ++ checkRecordCreate cur env scope con fs
 checkExpr cur env scope (EAsPat _ e0) =
   AsPatternMisplaced cur :: checkExpr cur env scope e0
@@ -2807,7 +2807,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -5030,12 +5030,12 @@ stampExpr env (EDo d stmts) = EDo d (stampStmts env stmts)
 stampExpr env (EStringInterp parts) =
   EStringInterp (map (stampInterp env) parts)
 stampExpr env (EGuards arms) = EGuards (map (stampGuardArm env) arms)
-stampExpr env (ERecordCreate name fs) =
-  ERecordCreate name (map (stampFieldAssign env) fs)
+stampExpr env (ERecordCreate name org fs) =
+  ERecordCreate name org (map (stampFieldAssign env) fs)
 stampExpr env (ERecordUpdate e0 fs r) =
   ERecordUpdate (stampExpr env e0) (map (stampFieldAssign env) fs) r
-stampExpr env (EVariantUpdate con e0 fs) =
-  EVariantUpdate con (stampExpr env e0) (map (stampFieldAssign env) fs)
+stampExpr env (EVariantUpdate con org e0 fs) =
+  EVariantUpdate con org (stampExpr env e0) (map (stampFieldAssign env) fs)
 stampExpr env (EMapLit n kvs) = EMapLit n (map (stampKv env) kvs)
 stampExpr env (ESetLit n es) = ESetLit n (map (stampExpr env) es)
 stampExpr env (EAsPat x e0) = EAsPat x (stampExpr env e0)
@@ -5993,7 +5993,8 @@ unqualPat : AliasCtx -> Pat -> Pat
 unqualPat _ (PVar x l bid) = PVar x l bid
 unqualPat _ PWild = PWild
 unqualPat _ (PLit l) = PLit l
-unqualPat ctx (PCon c ps) = PCon (unqualCtor ctx c) (map (unqualPat ctx) ps)
+unqualPat ctx (PCon c org ps) =
+  PCon (unqualCtor ctx c) org (map (unqualPat ctx) ps)
 unqualPat ctx (PCons a b) = PCons (unqualPat ctx a) (unqualPat ctx b)
 unqualPat ctx (PTuple ps) = PTuple (map (unqualPat ctx) ps)
 unqualPat ctx (PList ps) = PList (map (unqualPat ctx) ps)
@@ -6001,8 +6002,8 @@ unqualPat ctx (PAs x l bid p) = PAs x l bid (unqualPat ctx p)
 unqualPat ctx (PAnn p t) = PAnn (unqualPat ctx p) t
 unqualPat ctx (POr ps) = POr (map (unqualPat ctx) ps)
 unqualPat _ (PRng a b incl) = PRng a b incl
-unqualPat ctx (PRec name fs rest) =
-  PRec (unqualHead ctx name) (map (unqualRecPatField ctx) fs) rest
+unqualPat ctx (PRec name org fs rest) =
+  PRec (unqualHead ctx name) org (map (unqualRecPatField ctx) fs) rest
 
 unqualRecPatField : AliasCtx -> RecPatField -> RecPatField
 unqualRecPatField _ (RecPatField f l bid None) = RecPatField f l bid None
@@ -6053,13 +6054,14 @@ unqualExpr ctx (EDo d stmts) = EDo d (unqualStmts ctx stmts)
 unqualExpr ctx (EStringInterp parts) =
   EStringInterp (map (unqualInterp ctx) parts)
 unqualExpr ctx (EGuards arms) = EGuards (map (unqualGuardArm ctx) arms)
-unqualExpr ctx (ERecordCreate name fs) =
-  ERecordCreate (unqualHead ctx name) (map (unqualFieldAssign ctx) fs)
+unqualExpr ctx (ERecordCreate name org fs) =
+  ERecordCreate (unqualHead ctx name) org (map (unqualFieldAssign ctx) fs)
 unqualExpr ctx (ERecordUpdate e0 fs r) =
   ERecordUpdate (unqualExpr ctx e0) (map (unqualFieldAssign ctx) fs) r
-unqualExpr ctx (EVariantUpdate con e0 fs) =
+unqualExpr ctx (EVariantUpdate con o e0 fs) =
   EVariantUpdate
     (unqualHead ctx con)
+    o
     (unqualExpr ctx e0)
     (map (unqualFieldAssign ctx) fs)
 unqualExpr ctx (EMapLit n kvs) =

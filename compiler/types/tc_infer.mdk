@@ -393,11 +393,11 @@ infer env (EUnOp op e ev) =
     e
     (siteRouteCell env.teDyn.dcModule.mcGraph ev)
 infer env (EInfix op l r) = inferInfix env op l r
-infer env (ERecordCreate name fields) = inferRecordCreate env name fields
+infer env (ERecordCreate name _ fields) = inferRecordCreate env name fields
 infer env (EFieldAccess e fname ev) =
   inferFieldAccess (envAtIfSome (exprSpanLoc e) env) e fname ev
 infer env (ERecordUpdate base fields ev) = inferRecordUpdate env base fields ev
-infer env (EVariantUpdate cname base fields) =
+infer env (EVariantUpdate cname _ base fields) =
   inferVariantUpdate env cname base fields
 infer env (EBlock stmts) = inferBlock env stmts
 infer env (EMethodAt name _ ev) =
@@ -2509,22 +2509,22 @@ armUnreachable : ModuleCtx ->
   Bool ->
   Pat ->
   Bool
-armUnreachable _mctx oracle col0 prec heads offCol (PCon c args)
+armUnreachable _mctx oracle col0 prec heads offCol (PCon c org args)
   | not offCol && not (omHasKey c heads) = False
-  | otherwise = patUnreachable oracle col0 prec (PCon c args)
+  | otherwise = patUnreachable oracle col0 prec (PCon c org args)
 armUnreachable _mctx oracle col0 prec _ _ dp =
   patUnreachable oracle col0 prec dp
 
 noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
-noteHeadCtor (PCon c _) heads = omInsert c () heads
+noteHeadCtor (PCon c _ _) heads = omInsert c () heads
 noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
-noteHeadCtor (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) heads =
+noteHeadCtor (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) heads =
   heads
 
 isConPat : Pat -> Bool
-isConPat (PCon _ _) = True
+isConPat (PCon _ _ _) = True
 isConPat (POr alts) = allList isConPat alts
-isConPat (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) =
+isConPat (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   False
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).

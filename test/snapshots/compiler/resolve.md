@@ -1,5 +1,5 @@
 # META
-source_lines=6710
+source_lines=6712
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -908,7 +908,7 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
 checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
-    go (PCon c ps) =
+    go (PCon c _ ps) =
       (match typeOnlyCtorErrs env c cur
           [] =>
             if omHasKey c env.ctors || omHasKey c env.imported then
@@ -925,7 +925,7 @@ checkPat cur env x0 = go x0
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
     go (POr ps) = flatMap (checkPat cur env) ps ++ orBinderErrors cur ps
-    go (PRec name fields _) = checkRecPat cur env name fields
+    go (PRec name _ fields _) = checkRecPat cur env name fields
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
@@ -1137,11 +1137,11 @@ checkExpr cur env scope (EStringInterp parts) =
   flatMap (checkInterp cur env scope) parts
 checkExpr cur env scope (EGuards arms) =
   flatMap (checkGuardArm cur env scope) arms
-checkExpr cur env scope (ERecordCreate name fs) =
+checkExpr cur env scope (ERecordCreate name _ fs) =
   checkRecordCreate cur env scope name fs
 checkExpr cur env scope (ERecordUpdate e0 fs _) =
   checkRecordUpdate cur env scope e0 fs
-checkExpr cur env scope (EVariantUpdate con e0 fs) =
+checkExpr cur env scope (EVariantUpdate con _ e0 fs) =
   checkExpr cur env scope e0 ++ checkRecordCreate cur env scope con fs
 checkExpr cur env scope (EAsPat _ e0) =
   AsPatternMisplaced cur :: checkExpr cur env scope e0
@@ -2811,7 +2811,7 @@ firstExprLoc (ESlice e0 lo hi _) =
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocList : List Expr -> Option Loc
@@ -5034,12 +5034,12 @@ stampExpr env (EDo d stmts) = EDo d (stampStmts env stmts)
 stampExpr env (EStringInterp parts) =
   EStringInterp (map (stampInterp env) parts)
 stampExpr env (EGuards arms) = EGuards (map (stampGuardArm env) arms)
-stampExpr env (ERecordCreate name fs) =
-  ERecordCreate name (map (stampFieldAssign env) fs)
+stampExpr env (ERecordCreate name org fs) =
+  ERecordCreate name org (map (stampFieldAssign env) fs)
 stampExpr env (ERecordUpdate e0 fs r) =
   ERecordUpdate (stampExpr env e0) (map (stampFieldAssign env) fs) r
-stampExpr env (EVariantUpdate con e0 fs) =
-  EVariantUpdate con (stampExpr env e0) (map (stampFieldAssign env) fs)
+stampExpr env (EVariantUpdate con org e0 fs) =
+  EVariantUpdate con org (stampExpr env e0) (map (stampFieldAssign env) fs)
 stampExpr env (EMapLit n kvs) = EMapLit n (map (stampKv env) kvs)
 stampExpr env (ESetLit n es) = ESetLit n (map (stampExpr env) es)
 stampExpr env (EAsPat x e0) = EAsPat x (stampExpr env e0)
@@ -5997,7 +5997,8 @@ unqualPat : AliasCtx -> Pat -> Pat
 unqualPat _ (PVar x l bid) = PVar x l bid
 unqualPat _ PWild = PWild
 unqualPat _ (PLit l) = PLit l
-unqualPat ctx (PCon c ps) = PCon (unqualCtor ctx c) (map (unqualPat ctx) ps)
+unqualPat ctx (PCon c org ps) =
+  PCon (unqualCtor ctx c) org (map (unqualPat ctx) ps)
 unqualPat ctx (PCons a b) = PCons (unqualPat ctx a) (unqualPat ctx b)
 unqualPat ctx (PTuple ps) = PTuple (map (unqualPat ctx) ps)
 unqualPat ctx (PList ps) = PList (map (unqualPat ctx) ps)
@@ -6005,8 +6006,8 @@ unqualPat ctx (PAs x l bid p) = PAs x l bid (unqualPat ctx p)
 unqualPat ctx (PAnn p t) = PAnn (unqualPat ctx p) t
 unqualPat ctx (POr ps) = POr (map (unqualPat ctx) ps)
 unqualPat _ (PRng a b incl) = PRng a b incl
-unqualPat ctx (PRec name fs rest) =
-  PRec (unqualHead ctx name) (map (unqualRecPatField ctx) fs) rest
+unqualPat ctx (PRec name org fs rest) =
+  PRec (unqualHead ctx name) org (map (unqualRecPatField ctx) fs) rest
 
 unqualRecPatField : AliasCtx -> RecPatField -> RecPatField
 unqualRecPatField _ (RecPatField f l bid None) = RecPatField f l bid None
@@ -6057,13 +6058,14 @@ unqualExpr ctx (EDo d stmts) = EDo d (unqualStmts ctx stmts)
 unqualExpr ctx (EStringInterp parts) =
   EStringInterp (map (unqualInterp ctx) parts)
 unqualExpr ctx (EGuards arms) = EGuards (map (unqualGuardArm ctx) arms)
-unqualExpr ctx (ERecordCreate name fs) =
-  ERecordCreate (unqualHead ctx name) (map (unqualFieldAssign ctx) fs)
+unqualExpr ctx (ERecordCreate name org fs) =
+  ERecordCreate (unqualHead ctx name) org (map (unqualFieldAssign ctx) fs)
 unqualExpr ctx (ERecordUpdate e0 fs r) =
   ERecordUpdate (unqualExpr ctx e0) (map (unqualFieldAssign ctx) fs) r
-unqualExpr ctx (EVariantUpdate con e0 fs) =
+unqualExpr ctx (EVariantUpdate con o e0 fs) =
   EVariantUpdate
     (unqualHead ctx con)
+    o
     (unqualExpr ctx e0)
     (map (unqualFieldAssign ctx) fs)
 unqualExpr ctx (EMapLit n kvs) =
@@ -6843,7 +6845,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "checkConstraint" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkConstraint" ((PVar "cur") (PVar "env") (PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PVar "args"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLocList") (EVar "args"))) (EVar "cur"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "cur")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkType") (EVar "cur")) (EVar "env"))) (EVar "args"))))
 (DTypeSig false "checkPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") (PVar "ps"))) (EBinOp "++" (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "c")) (EVar "cur")) (arm (PList) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "imported"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "c")) (EVar "cur")) (EListLit (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "c")) (EVar "cur")) (EApp (EVar "suggestCtor") (EVar "c")))))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "c")) (EVar "cur")) (arm (PList) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "imported"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "c")) (EVar "cur")) (EListLit (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "c")) (EVar "cur")) (EApp (EVar "suggestCtor") (EVar "c")))))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "orBinderErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "orBinderErrors" (PWild (PList)) (EListLit))
 (DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EVar "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EVar "cur"))))))))
@@ -6920,9 +6922,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "checkStmts") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "stmts")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkInterp") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "parts")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkGuardArm") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "arms")))
-(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "name")) (EVar "fs")))
+(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordCreate" (PVar "name") PWild (PVar "fs"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "name")) (EVar "fs")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordUpdate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EVar "fs")))
-(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "con")) (EVar "fs"))))
+(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVariantUpdate" (PVar "con") PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "con")) (EVar "fs"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EAsPat" PWild (PVar "e0"))) (EBinOp "::" (EApp (EVar "AsPatternMisplaced") (EVar "cur")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EOrPat" (PVar "es"))) (EBinOp "::" (EApp (EVar "OrPatternMisplaced") (EVar "cur")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "es"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ESection" (PVar "s"))) (EApp (EApp (EApp (EApp (EVar "checkSection") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "s")))
@@ -7358,7 +7360,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstLocList" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EApp (EVar "firstLocList") (EVar "rest"))))
@@ -7905,9 +7907,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "stmts"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EVar "map") (EApp (EVar "stampInterp") (EVar "env"))) (EVar "parts"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EVar "map") (EApp (EVar "stampGuardArm") (EVar "env"))) (EVar "arms"))))
-(DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
+(DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "stampExpr" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "con")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
+(DFunDef false "stampExpr" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "con")) (EVar "org")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "stampKv") (EVar "env"))) (EVar "kvs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "stampExpr") (EVar "env"))) (EVar "es"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EAsPat" (PVar "x") (PVar "e0"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))))
@@ -8130,7 +8132,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualPat" (PWild (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EVar "bid")))
 (DFunDef false "unqualPat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "unqualPat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "c"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
+(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "c"))) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCons" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "PCons") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "a"))) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "b"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
@@ -8138,7 +8140,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EVar "t")))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" (PWild (PCon "PRng" (PVar "a") (PVar "b") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "a")) (EVar "b")) (EVar "incl")))
-(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PRec" (PVar "name") (PVar "fs") (PVar "rest"))) (EApp (EApp (EApp (EVar "PRec") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualRecPatField") (EVar "ctx"))) (EVar "fs"))) (EVar "rest")))
+(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PRec" (PVar "name") (PVar "org") (PVar "fs") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "unqualRecPatField") (EVar "ctx"))) (EVar "fs"))) (EVar "rest")))
 (DTypeSig false "unqualRecPatField" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "unqualRecPatField" (PWild (PCon "RecPatField" (PVar "f") (PVar "l") (PVar "bid") (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "f")) (EVar "l")) (EVar "bid")) (EVar "None")))
 (DFunDef false "unqualRecPatField" ((PVar "ctx") (PCon "RecPatField" (PVar "f") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "f")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p")))))
@@ -8176,9 +8178,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "unqualStmts") (EVar "ctx")) (EVar "stmts"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EVar "map") (EApp (EVar "unqualInterp") (EVar "ctx"))) (EVar "parts"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EVar "map") (EApp (EVar "unqualGuardArm") (EVar "ctx"))) (EVar "arms"))))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordCreate" (PVar "name") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "con"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVariantUpdate" (PVar "con") (PVar "o") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "con"))) (EVar "o")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "n"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualKv") (EVar "ctx"))) (EVar "kvs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "n"))) (EApp (EApp (EVar "map") (EApp (EVar "unqualExpr") (EVar "ctx"))) (EVar "es"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EAsPat" (PVar "x") (PVar "e0"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))))
@@ -8422,7 +8424,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "checkConstraint" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkConstraint" ((PVar "cur") (PVar "env") (PRec "Constraint" ((rf "constraintHead" (PVar "iface")) (rf "constraintArgs" (PVar "args"))) false)) (EBinOp "++" (EIf (EApp (EApp (EVar "contains") (EVar "iface")) (EFieldAccess (EVar "env") "interfaces")) (EApp (EApp (EApp (EVar "ambiguousIfaceErrors") (EVar "env")) (EVar "iface")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLocList") (EVar "args"))) (EVar "cur"))) (EListLit (EApp (EApp (EVar "UnknownInterface") (EVar "iface")) (EVar "cur")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkType") (EVar "cur")) (EVar "env"))) (EVar "args"))))
 (DTypeSig false "checkPat" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "ResError"))))))
-(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") (PVar "ps"))) (EBinOp "++" (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "c")) (EVar "cur")) (arm (PList) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "imported"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "c")) (EVar "cur")) (EListLit (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "c")) (EVar "cur")) (EApp (EVar "suggestCtor") (EVar "c")))))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "checkPat" ((PVar "cur") (PVar "env") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "++" (EMatch (EApp (EApp (EApp (EVar "typeOnlyCtorErrs") (EVar "env")) (EVar "c")) (EVar "cur")) (arm (PList) () (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "ctors")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "env") "imported"))) (EApp (EApp (EApp (EVar "ambiguousCtorErrors") (EVar "env")) (EVar "c")) (EVar "cur")) (EListLit (EApp (EApp (EApp (EVar "UnknownConstructor") (EVar "c")) (EVar "cur")) (EApp (EVar "suggestCtor") (EVar "c")))))) (arm (PVar "errs") () (EVar "errs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")))) (clause ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "go") (EVar "a")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps"))) (clause ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "go") (EVar "p"))) (clause ((PCon "POr" (PVar "ps"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env"))) (EVar "ps")) (EApp (EApp (EVar "orBinderErrors") (EVar "cur")) (EVar "ps")))) (clause ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EApp (EVar "checkRecPat") (EVar "cur")) (EVar "env")) (EVar "name")) (EVar "fields"))) (clause ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "go") (EVar "p"))) (clause ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "orBinderErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "orBinderErrors" (PWild (PList)) (EListLit))
 (DFunDef false "orBinderErrors" ((PVar "cur") (PCons (PVar "p") (PVar "rest"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "patBindings") (EVar "p"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "sameBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q")))))) (EVar "rest")) (arm (PList) () (EListLit)) (arm (PCons (PVar "q") PWild) () (EListLit (EApp (EApp (EApp (EApp (EVar "OrPatternBinders") (EVar "names")) (EApp (EVar "patBindings") (EVar "q"))) (EApp (EApp (EDictApp "any") (EVar "isBareVarPat")) (EBinOp "::" (EVar "p") (EVar "rest")))) (EVar "cur"))))))))
@@ -8499,9 +8501,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EApp (EApp (EVar "checkStmts") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "stmts")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkInterp") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "parts")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkGuardArm") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "arms")))
-(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "name")) (EVar "fs")))
+(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordCreate" (PVar "name") PWild (PVar "fs"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "name")) (EVar "fs")))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordUpdate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EVar "fs")))
-(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "con")) (EVar "fs"))))
+(DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVariantUpdate" (PVar "con") PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0")) (EApp (EApp (EApp (EApp (EApp (EVar "checkRecordCreate") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "con")) (EVar "fs"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EAsPat" PWild (PVar "e0"))) (EBinOp "::" (EApp (EVar "AsPatternMisplaced") (EVar "cur")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e0"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EOrPat" (PVar "es"))) (EBinOp "::" (EApp (EVar "OrPatternMisplaced") (EVar "cur")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "es"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "ESection" (PVar "s"))) (EApp (EApp (EApp (EApp (EVar "checkSection") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "s")))
@@ -8937,7 +8939,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
 (DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
+(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstLocList" ((PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EApp (EVar "firstLocList") (EVar "rest"))))
@@ -9484,9 +9486,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "stmts"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampInterp") (EVar "env"))) (EVar "parts"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampGuardArm") (EVar "env"))) (EVar "arms"))))
-(DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
+(DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "stampExpr" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "con")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
+(DFunDef false "stampExpr" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "con")) (EVar "org")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampFieldAssign") (EVar "env"))) (EVar "fs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampKv") (EVar "env"))) (EVar "kvs"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampExpr") (EVar "env"))) (EVar "es"))))
 (DFunDef false "stampExpr" ((PVar "env") (PCon "EAsPat" (PVar "x") (PVar "e0"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e0"))))
@@ -9709,7 +9711,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualPat" (PWild (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EVar "bid")))
 (DFunDef false "unqualPat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "unqualPat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "c"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
+(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EApp (EApp (EVar "unqualCtor") (EVar "ctx")) (EVar "c"))) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PCons" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "PCons") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "a"))) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "b"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
@@ -9717,7 +9719,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EVar "t")))
 (DFunDef false "unqualPat" ((PVar "ctx") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualPat") (EVar "ctx"))) (EVar "ps"))))
 (DFunDef false "unqualPat" (PWild (PCon "PRng" (PVar "a") (PVar "b") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "a")) (EVar "b")) (EVar "incl")))
-(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PRec" (PVar "name") (PVar "fs") (PVar "rest"))) (EApp (EApp (EApp (EVar "PRec") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualRecPatField") (EVar "ctx"))) (EVar "fs"))) (EVar "rest")))
+(DFunDef false "unqualPat" ((PVar "ctx") (PCon "PRec" (PVar "name") (PVar "org") (PVar "fs") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualRecPatField") (EVar "ctx"))) (EVar "fs"))) (EVar "rest")))
 (DTypeSig false "unqualRecPatField" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "unqualRecPatField" (PWild (PCon "RecPatField" (PVar "f") (PVar "l") (PVar "bid") (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "f")) (EVar "l")) (EVar "bid")) (EVar "None")))
 (DFunDef false "unqualRecPatField" ((PVar "ctx") (PCon "RecPatField" (PVar "f") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "f")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p")))))
@@ -9755,9 +9757,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "unqualStmts") (EVar "ctx")) (EVar "stmts"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualInterp") (EVar "ctx"))) (EVar "parts"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualGuardArm") (EVar "ctx"))) (EVar "arms"))))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordCreate" (PVar "name") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordCreate" (PVar "name") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "name"))) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVariantUpdate" (PVar "con") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "con"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
+(DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EVariantUpdate" (PVar "con") (PVar "o") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "con"))) (EVar "o")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualFieldAssign") (EVar "ctx"))) (EVar "fs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "n"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualKv") (EVar "ctx"))) (EVar "kvs"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EApp (EApp (EVar "unqualHead") (EVar "ctx")) (EVar "n"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "unqualExpr") (EVar "ctx"))) (EVar "es"))))
 (DFunDef false "unqualExpr" ((PVar "ctx") (PCon "EAsPat" (PVar "x") (PVar "e0"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e0"))))

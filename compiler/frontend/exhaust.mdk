@@ -474,28 +474,30 @@ export
 desugarPat : Oracle -> Pat -> Pat
 desugarPat _ PWild = PWild
 desugarPat _ (PVar _ _ _) = PWild
-desugarPat _ (PLit (LBool True)) = PCon "True" []
-desugarPat _ (PLit (LBool False)) = PCon "False" []
-desugarPat _ (PLit LUnit) = PCon unitCtor []
+desugarPat _ (PLit (LBool True)) = PCon "True" OriginBuiltin []
+desugarPat _ (PLit (LBool False)) = PCon "False" OriginBuiltin []
+desugarPat _ (PLit LUnit) = PCon unitCtor OriginBuiltin []
 desugarPat _ (PLit l) = PLit l
 desugarPat oracle (PTuple ps) =
-  PCon (tupleCtorName (listLen ps)) (map (desugarPat oracle) ps)
-desugarPat oracle (PCon c args) =
-  PCon (oracleCtorName oracle c) (map (desugarPat oracle) args)
+  PCon (tupleCtorName (listLen ps)) OriginBuiltin (map (desugarPat oracle) ps)
+desugarPat oracle (PCon c org args) =
+  PCon (oracleCtorName oracle c) org (map (desugarPat oracle) args)
 desugarPat oracle (PCons h t) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle t]
-desugarPat _ (PList []) = PCon listNilCtor []
-desugarPat oracle (PList (h :: rest)) =
-  PCon listConsCtor [desugarPat oracle h, desugarPat oracle (PList rest)]
+  PCon listConsCtor OriginBuiltin [desugarPat oracle h, desugarPat oracle t]
+desugarPat _ (PList []) = PCon listNilCtor OriginBuiltin []
+desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
+  desugarPat oracle h,
+  desugarPat oracle (PList rest),
+]
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
 desugarPat oracle (PAnn p _) = desugarPat oracle p
-desugarPat oracle (PRec name fields _) =
-  desugarRecPat oracle (oracleCtorName oracle name) fields
+desugarPat oracle (PRec name org fields _) =
+  desugarRecPat oracle (oracleCtorName oracle name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
 desugarPat oracle (POr alts) = POr (map (desugarPat oracle) alts)
 
-desugarRecPat : Oracle -> String -> List RecPatField -> Pat
-desugarRecPat oracle name fields = match oGetCtorFields oracle name
+desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
+desugarRecPat oracle name org fields = match oGetCtorFields oracle name
   -- Lower a record pattern to a constructor-tagged row.  This arm handles the
   -- `...` (open) form too: `...` means "and I don't care about the other
   -- FIELDS", never "...the CONSTRUCTOR", and `lookupRecField` already yields
@@ -508,7 +510,8 @@ desugarRecPat oracle name fields = match oGetCtorFields oracle name
   -- constructor's field layout is unknown (e.g. builtins).
 
   None => PWild
-  Some fieldOrder => PCon name (map (lookupRecField oracle fields) fieldOrder)
+  Some fieldOrder =>
+    PCon name org (map (lookupRecField oracle fields) fieldOrder)
 
 -- `A.Leaf` written through a module alias (#1287).  The clause-coverage pass runs
 -- on the RAW pre-resolve tree, where the prefix is still attached, while every
@@ -566,7 +569,7 @@ specializeCon c arity (row :: rest) = match specConRow c arity row
 
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specConRow _ _ [] = None
-specConRow c _ ((PCon c2 args) :: rest)
+specConRow c _ ((PCon c2 _ args) :: rest)
   | c2 == c = Some (args ++ rest)
   | otherwise = None
 specConRow _ arity (PWild :: rest) = Some (replicate arity PWild ++ rest)
@@ -616,7 +619,7 @@ defRow _ = None
 
 headCtors : List (List Pat) -> List String
 headCtors [] = []
-headCtors (((PCon c _) :: _) :: rest) = c :: headCtors rest
+headCtors (((PCon c _ _) :: _) :: rest) = c :: headCtors rest
 headCtors (_ :: rest) = headCtors rest
 
 -- The constructor set of a column: the given type's, or, for an untyped
@@ -675,7 +678,7 @@ usefulHead : Oracle ->
   Pat ->
   List Pat ->
   Bool
-usefulHead oracle _ pmat (PCon c args) restQ =
+usefulHead oracle _ pmat (PCon c _ args) restQ =
   useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
   useful oracle None (specializeLit l pmat) restQ
@@ -745,7 +748,7 @@ headBuckets [] acc = acc
 headBuckets (row :: rest) acc = headBuckets rest (headBucketRow row acc)
 
 headBucketRow : List Pat -> OrdMap (List (List Pat)) -> OrdMap (List (List Pat))
-headBucketRow ((PCon c args) :: tl) acc =
+headBucketRow ((PCon c _ args) :: tl) acc =
   omInsert c (args ++ tl :: optionOr [] (omLookup c acc)) acc
 headBucketRow _ acc = acc
 
@@ -802,13 +805,13 @@ patUnreachable oracle col0 precMatrix qpat =
 export
 patHasRange : Pat -> Bool
 patHasRange (PRng _ _ _) = True
-patHasRange (PCon _ args) = anyList patHasRange args
+patHasRange (PCon _ _ args) = anyList patHasRange args
 patHasRange (PCons h t) = patHasRange h || patHasRange t
 patHasRange (PTuple ps) = anyList patHasRange ps
 patHasRange (PList ps) = anyList patHasRange ps
 patHasRange (PAs _ _ _ p) = patHasRange p
 patHasRange (POr ps) = anyList patHasRange ps
-patHasRange (PRec _ fields _) = anyList recFieldHasRange fields
+patHasRange (PRec _ _ fields _) = anyList recFieldHasRange fields
 patHasRange (PAnn p _) = patHasRange p
 patHasRange (PVar _ _ _ | PWild | PLit _) = False
 
@@ -890,7 +893,7 @@ witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessBranch oracle c rows ncols =
   let a = oGetArity oracle c
   map
-    (ws => PCon c (take a ws) :: drop a ws)
+    (ws => PCon c OriginUnresolved (take a ws) :: drop a ws)
     (usefulWitness oracle None rows (a + ncols - 1))
 
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
@@ -903,7 +906,7 @@ witnessPrepend p (Some ws) = Some (p :: ws)
 missingCtorPat : Oracle -> List String -> OrdMap (List (List Pat)) -> Pat
 missingCtorPat oracle ctors present = match firstMissing ctors present
   None => PWild
-  Some c => PCon c (replicate (oGetArity oracle c) PWild)
+  Some c => PCon c OriginUnresolved (replicate (oGetArity oracle c) PWild)
 
 firstMissing : List String -> OrdMap (List (List Pat)) -> Option String
 firstMissing [] _ = None
@@ -920,7 +923,7 @@ renderWitness : Pat -> String
 renderWitness p = renderWit False p
 
 renderWit : Bool -> Pat -> String
-renderWit paren (PCon c args) = renderConWit paren c args
+renderWit paren (PCon c _ args) = renderConWit paren c args
 renderWit _ _ = "_"
 
 renderConWit : Bool -> String -> List Pat -> String
@@ -954,9 +957,10 @@ isIrrefutablePat PWild = True
 isIrrefutablePat (PTuple ps) = allList isIrrefutablePat ps
 isIrrefutablePat (PAs _ _ _ p) = isIrrefutablePat p
 isIrrefutablePat (POr ps) = anyList isIrrefutablePat ps
-isIrrefutablePat (PRec _ fields _) = allList recFieldIrrefutable fields
+isIrrefutablePat (PRec _ _ fields _) = allList recFieldIrrefutable fields
 isIrrefutablePat (PAnn p _) = isIrrefutablePat p
-isIrrefutablePat (PLit _ | PCon _ _ | PCons _ _ | PList _ | PRng _ _ _) = False
+isIrrefutablePat (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PRng _ _ _) =
+  False
 
 recFieldIrrefutable : RecPatField -> Bool
 recFieldIrrefutable (RecPatField _ _ _ None) = True
@@ -1088,7 +1092,7 @@ nonExhaustiveClausesMsg oracle name arity rows =
 -- unwrap so the rendered case is the bare pattern.  Higher arities render as the
 -- tuple across all columns.
 renderClauseWitness : Int -> Pat -> String
-renderClauseWitness 1 (PCon _ (inner :: _)) = renderWitness inner
+renderClauseWitness 1 (PCon _ _ (inner :: _)) = renderWitness inner
 renderClauseWitness _ w = renderWitness w
 
 -- Per-group loc: the first clause body carries the parser's `ELoc` wrapper.
@@ -1208,10 +1212,10 @@ collectLetBinds (EBinOp _ a b _) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EUnOp _ a _) = collectLetBinds a
 collectLetBinds (EInfix _ a b) = collectLetBinds a ++ collectLetBinds b
 collectLetBinds (EFieldAccess e0 _ _) = collectLetBinds e0
-collectLetBinds (ERecordCreate _ fs) = flatMap fieldAssignBinds fs
+collectLetBinds (ERecordCreate _ _ fs) = flatMap fieldAssignBinds fs
 collectLetBinds (ERecordUpdate e0 fs _) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
-collectLetBinds (EVariantUpdate _ e0 fs) =
+collectLetBinds (EVariantUpdate _ _ e0 fs) =
   collectLetBinds e0 ++ flatMap fieldAssignBinds fs
 collectLetBinds (EArrayLit es) = flatMap collectLetBinds es
 collectLetBinds (EListLit es) = flatMap collectLetBinds es

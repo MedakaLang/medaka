@@ -383,6 +383,14 @@ handBody =
     EDictAt "d" (Local (BinderId "m" 3)) (EvId "m" 6),
     EDictAt "h" (Global ownIdent) (EvId "" 7),
     EDo False [DoAssign "x" e, DoFieldAssign "r" ["f"] e],
+    ERecordCreate "R" (OriginModule "m") [FieldAssign "f" e],
+    EVariantUpdate "V" OriginBuiltin e [FieldAssign "f" e],
+    ELam
+      [
+        PCon "K" (OriginModule "m") [PVar "a" noDeclLoc (BinderId "m" 8)],
+        PRec "S" OriginBuiltin [] True,
+      ]
+      e,
   ]
 
 allSamples : Unit -> <Env "MEDAKA_ROOT", FileRead> List Sample
@@ -777,8 +785,12 @@ dumpPat (PVar a0 a1 a2) =
   SList [SAtom "ctor:Pat.PVar", dumpString a0, dumpLoc a1, dumpBinderId a2]
 dumpPat PWild = SList [SAtom "ctor:Pat.PWild"]
 dumpPat (PLit a0) = SList [SAtom "ctor:Pat.PLit", dumpLit a0]
-dumpPat (PCon a0 a1) =
-  SList [SAtom "ctor:Pat.PCon", dumpString a0, dumpList dumpPat a1]
+dumpPat (PCon a0 a1 a2) = SList [
+  SAtom "ctor:Pat.PCon",
+  dumpString a0,
+  dumpTyConOrigin a1,
+  dumpList dumpPat a2,
+]
 dumpPat (PCons a0 a1) = SList [SAtom "ctor:Pat.PCons", dumpPat a0, dumpPat a1]
 dumpPat (PTuple a0) = SList [SAtom "ctor:Pat.PTuple", dumpList dumpPat a0]
 dumpPat (PList a0) = SList [SAtom "ctor:Pat.PList", dumpList dumpPat a0]
@@ -792,11 +804,12 @@ dumpPat (PAs a0 a1 a2 a3) = SList [
 dumpPat (PRng a0 a1 a2) =
   SList [SAtom "ctor:Pat.PRng", dumpLit a0, dumpLit a1, dumpBool a2]
 dumpPat (POr a0) = SList [SAtom "ctor:Pat.POr", dumpList dumpPat a0]
-dumpPat (PRec a0 a1 a2) = SList [
+dumpPat (PRec a0 a1 a2 a3) = SList [
   SAtom "ctor:Pat.PRec",
   dumpString a0,
-  dumpList dumpRecPatField a1,
-  dumpBool a2,
+  dumpTyConOrigin a1,
+  dumpList dumpRecPatField a2,
+  dumpBool a3,
 ]
 dumpPat (PAnn a0 a1) = SList [SAtom "ctor:Pat.PAnn", dumpPat a0, dumpTy a1]
 
@@ -940,10 +953,11 @@ dumpExpr (EStringInterp a0) =
   SList [SAtom "ctor:Expr.EStringInterp", dumpList dumpInterpPart a0]
 dumpExpr (EGuards a0) =
   SList [SAtom "ctor:Expr.EGuards", dumpList dumpGuardArm a0]
-dumpExpr (ERecordCreate a0 a1) = SList [
+dumpExpr (ERecordCreate a0 a1 a2) = SList [
   SAtom "ctor:Expr.ERecordCreate",
   dumpString a0,
-  dumpList dumpFieldAssign a1,
+  dumpTyConOrigin a1,
+  dumpList dumpFieldAssign a2,
 ]
 dumpExpr (ERecordUpdate a0 a1 a2) = SList [
   SAtom "ctor:Expr.ERecordUpdate",
@@ -951,11 +965,12 @@ dumpExpr (ERecordUpdate a0 a1 a2) = SList [
   dumpList dumpFieldAssign a1,
   dumpEvId a2,
 ]
-dumpExpr (EVariantUpdate a0 a1 a2) = SList [
+dumpExpr (EVariantUpdate a0 a1 a2 a3) = SList [
   SAtom "ctor:Expr.EVariantUpdate",
   dumpString a0,
-  dumpExpr a1,
-  dumpList dumpFieldAssign a2,
+  dumpTyConOrigin a1,
+  dumpExpr a2,
+  dumpList dumpFieldAssign a3,
 ]
 dumpExpr (EMapLit a0 a1) = SList [
   SAtom "ctor:Expr.EMapLit",

@@ -86,11 +86,11 @@ export
 patBinderIds : Pat -> List (String, BinderId)
 patBinderIds (PVar x _ id) = [(x, id)]
 patBinderIds (PAs x _ id p) = (x, id) :: patBinderIds p
-patBinderIds (PCon _ ps) = flatMap patBinderIds ps
+patBinderIds (PCon _ _ ps) = flatMap patBinderIds ps
 patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
 patBinderIds (PTuple ps) = flatMap patBinderIds ps
 patBinderIds (PList ps) = flatMap patBinderIds ps
-patBinderIds (PRec _ fields _) = flatMap fieldBinderIds fields
+patBinderIds (PRec _ _ fields _) = flatMap fieldBinderIds fields
 patBinderIds (POr (p :: _)) = patBinderIds p
 patBinderIds (PAnn p _) = patBinderIds p
 patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []
@@ -401,12 +401,13 @@ renameOcc f s x = if omHasKey x s then renamed f x else x
 renamePat : (String -> Option String) -> Pat -> Pat
 renamePat f (PVar x loc bid) = PVar (renamed f x) loc bid
 renamePat f (PAs x loc bid p) = PAs (renamed f x) loc bid (renamePat f p)
-renamePat f (PCon c ps) = PCon c (map (renamePat f) ps)
+renamePat f (PCon c org ps) = PCon c org (map (renamePat f) ps)
 renamePat f (PCons a b) = PCons (renamePat f a) (renamePat f b)
 renamePat f (PTuple ps) = PTuple (map (renamePat f) ps)
 renamePat f (PList ps) = PList (map (renamePat f) ps)
 renamePat f (POr ps) = POr (map (renamePat f) ps)
-renamePat f (PRec c fields open) = PRec c (map (renameRecField f) fields) open
+renamePat f (PRec c org fields open) =
+  PRec c org (map (renameRecField f) fields) open
 renamePat f (PAnn p t) = PAnn (renamePat f p) t
 renamePat _ PWild = PWild
 renamePat _ (PLit l) = PLit l

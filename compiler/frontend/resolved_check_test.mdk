@@ -175,7 +175,15 @@ test "two parameters sharing a binder id are a fault" =
 test "or-pattern alternatives sharing ids are no fault" =
   expectEqual
     []
-    (messages (fn [POr [PCon "A" [px b1], PCon "B" [px b1]]] (local "x" b1)))
+    (messages
+      (fn
+        [
+          POr [
+            PCon "A" OriginUnresolved [px b1],
+            PCon "B" OriginUnresolved [px b1],
+          ],
+        ]
+        (local "x" b1)))
 
 test "a recursive let binds in its own right-hand side" =
   expectEqual

@@ -274,12 +274,12 @@ isNonexpansive env (EListLit es) = allList (isNonexpansive env) es
 -- before testing.
 isNonexpansive env (app@(EApp _ _)) = isCtorAppSpine env app
 -- Record creation: non-expansive iff every field expression is non-expansive.
-isNonexpansive env (ERecordCreate _ fs) =
+isNonexpansive env (ERecordCreate _ _ fs) =
   allList
     (fa => match fa
       FieldAssign _ e => isNonexpansive env e)
     fs
-isNonexpansive _env (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isNonexpansive _env (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- Walk the left spine of an application to its head, testing EVERY argument met
@@ -319,7 +319,7 @@ isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
 isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
 isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
 isCtorAppSpine env (ERef name _) = isDeclaredCtorHead env name
-isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 -- The head test itself: `name` is a real, declared constructor and is not the
@@ -592,10 +592,10 @@ eagerRefs (EBinOp _ a b _) = eagerRefs a ++ eagerRefs b
 eagerRefs (EUnOp _ a _) = eagerRefs a
 eagerRefs (EInfix op a b) = op :: eagerRefs a ++ eagerRefs b
 eagerRefs (EFieldAccess e0 _ _) = eagerRefs e0
-eagerRefs (ERecordCreate _ fs) = flatMap eagerRefsFieldAssign fs
+eagerRefs (ERecordCreate _ _ fs) = flatMap eagerRefsFieldAssign fs
 eagerRefs (ERecordUpdate e0 fs _) =
   eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EVariantUpdate _ e0 fs) =
+eagerRefs (EVariantUpdate _ _ e0 fs) =
   eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
 eagerRefs (EArrayLit es) = flatMap eagerRefs es
 eagerRefs (EListLit es) = flatMap eagerRefs es
@@ -976,9 +976,9 @@ allEVars (ESlice e a b _) = allEVars e ++ allEVars a ++ allEVars b
 allEVars (EIndex e i) = allEVars e ++ allEVars i
 allEVars (EAnnot e _) = allEVars e
 allEVars (EBlock stmts) = flatMap doStmtEVars stmts
-allEVars (ERecordCreate _ fs) = flatMap fieldAssignEVars fs
+allEVars (ERecordCreate _ _ fs) = flatMap fieldAssignEVars fs
 allEVars (ERecordUpdate e fs _) = allEVars e ++ flatMap fieldAssignEVars fs
-allEVars (EVariantUpdate _ e fs) = allEVars e ++ flatMap fieldAssignEVars fs
+allEVars (EVariantUpdate _ _ e fs) = allEVars e ++ flatMap fieldAssignEVars fs
 allEVars (ELoc _ e) = allEVars e
 allEVars (EDoOrigin _ e) = allEVars e
 allEVars (EHeadAnnot e _) = allEVars e
@@ -1084,10 +1084,10 @@ freeEVars bound (ESlice e a b _) =
 freeEVars bound (EIndex e i) = freeEVars bound e ++ freeEVars bound i
 freeEVars bound (EAnnot e _) = freeEVars bound e
 freeEVars bound (EBlock stmts) = freeStmtsEVars bound stmts
-freeEVars bound (ERecordCreate _ fs) = flatMap (freeFieldEVars bound) fs
+freeEVars bound (ERecordCreate _ _ fs) = flatMap (freeFieldEVars bound) fs
 freeEVars bound (ERecordUpdate e fs _) =
   freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
-freeEVars bound (EVariantUpdate _ e fs) =
+freeEVars bound (EVariantUpdate _ _ e fs) =
   freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
 freeEVars bound (ELoc _ e) = freeEVars bound e
 freeEVars bound (EDoOrigin _ e) = freeEVars bound e

@@ -323,10 +323,10 @@ collectVars (EUnOp _ a _) = collectVars a
 -- operator symbols (`+`/`==`) never name a DFunDef, so adding them is inert.
 collectVars (EInfix op a b) = op :: collectVars a ++ collectVars b
 collectVars (EFieldAccess e0 _ _) = collectVars e0
-collectVars (ERecordCreate _ fs) = flatMap fieldAssignVars fs
+collectVars (ERecordCreate _ _ fs) = flatMap fieldAssignVars fs
 collectVars (ERecordUpdate e0 fs _) =
   collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EVariantUpdate _ e0 fs) =
+collectVars (EVariantUpdate _ _ e0 fs) =
   collectVars e0 ++ flatMap fieldAssignVars fs
 collectVars (EArrayLit es) = flatMap collectVars es
 collectVars (EListLit es) = flatMap collectVars es
@@ -423,10 +423,10 @@ localBoundExpr (EBinOp _ a b _) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EUnOp _ a _) = localBoundExpr a
 localBoundExpr (EInfix _ a b) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EFieldAccess e0 _ _) = localBoundExpr e0
-localBoundExpr (ERecordCreate _ fs) = flatMap fieldAssignBound fs
+localBoundExpr (ERecordCreate _ _ fs) = flatMap fieldAssignBound fs
 localBoundExpr (ERecordUpdate e0 fs _) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
-localBoundExpr (EVariantUpdate _ e0 fs) =
+localBoundExpr (EVariantUpdate _ _ e0 fs) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
 localBoundExpr (EArrayLit es) = flatMap localBoundExpr es
 localBoundExpr (EListLit es) = flatMap localBoundExpr es
@@ -541,10 +541,10 @@ exprBindsLocal name (EUnOp _ a _) = exprBindsLocal name a
 exprBindsLocal name (EInfix _ a b) =
   exprBindsLocal name a || exprBindsLocal name b
 exprBindsLocal name (EFieldAccess e0 _ _) = exprBindsLocal name e0
-exprBindsLocal name (ERecordCreate _ fs) = anyList (fieldAssignBinds name) fs
+exprBindsLocal name (ERecordCreate _ _ fs) = anyList (fieldAssignBinds name) fs
 exprBindsLocal name (ERecordUpdate e0 fs _) =
   exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
-exprBindsLocal name (EVariantUpdate _ e0 fs) =
+exprBindsLocal name (EVariantUpdate _ _ e0 fs) =
   exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
 exprBindsLocal name (EArrayLit es) = anyList (exprBindsLocal name) es
 exprBindsLocal name (EListLit es) = anyList (exprBindsLocal name) es

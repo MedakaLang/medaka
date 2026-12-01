@@ -1692,15 +1692,16 @@ renameScoped rm bound (EIndex e0 i) =
 renameScoped rm bound (EAnnot e0 t) = EAnnot (renameScoped rm bound e0) t
 renameScoped rm bound (EHeadAnnot e0 t) =
   EHeadAnnot (renameScoped rm bound e0) t
-renameScoped rm bound (ERecordCreate n fs) =
-  ERecordCreate (renameDefName rm n) (map (renameField rm bound) fs)
+renameScoped rm bound (ERecordCreate n org fs) =
+  ERecordCreate (renameDefName rm n) org (map (renameField rm bound) fs)
 -- the receiver's resolved record name, published by `inferRecordUpdate` under this id
 -- and passed through for the same reason -- see `EFieldAccess` above.
 renameScoped rm bound (ERecordUpdate e0 fs ev) =
   ERecordUpdate (renameScoped rm bound e0) (map (renameField rm bound) fs) ev
-renameScoped rm bound (EVariantUpdate c e0 fs) =
+renameScoped rm bound (EVariantUpdate c o e0 fs) =
   EVariantUpdate
     (renameDefName rm c)
+    o
     (renameScoped rm bound e0)
     (map (renameField rm bound) fs)
 renameScoped rm bound (EStringInterp parts) =
@@ -1832,15 +1833,16 @@ patVarsListPM ps = flatMap patBoundNames ps
 -- Constructors follow the module map; variable binders follow the local map.
 -- A renamed record pun becomes explicit without changing its field label.
 renamePat : RenamePlan -> Pat -> Pat
-renamePat rm (PCon n args) = PCon (renameDefName rm n) (map (renamePat rm) args)
+renamePat rm (PCon n org args) =
+  PCon (renameDefName rm n) org (map (renamePat rm) args)
 renamePat rm (PCons h t) = PCons (renamePat rm h) (renamePat rm t)
 renamePat rm (PTuple ps) = PTuple (map (renamePat rm) ps)
 renamePat rm (PList ps) = PList (map (renamePat rm) ps)
 renamePat rm (PAs x l bid p) = PAs (renameLocalName rm x) l bid (renamePat rm p)
 renamePat rm (PAnn p t) = PAnn (renamePat rm p) t
 renamePat rm (POr ps) = POr (map (renamePat rm) ps)
-renamePat rm (PRec n fields open) =
-  PRec (renameDefName rm n) (map (renameRecPatField rm) fields) open
+renamePat rm (PRec n org fields open) =
+  PRec (renameDefName rm n) org (map (renameRecPatField rm) fields) open
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => p` catch-all, for the reason `renameScoped`'s leaf list gives: a new
 -- name-carrying `Pat` constructor would be a SILENT leaf ([T-GLOBAL-TABLE]), and a

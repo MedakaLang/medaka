@@ -375,14 +375,22 @@ test "sequence patterns require exact arity and preserve bindings" =
     expectEqual None (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
     expectEqual
       (Some [("x", "1")])
-      (matchedBindings (PCon "Box" [x]) (VCon "Box" [VInt 1])),
-    expectEqual None (matchedBindings (PCon "Box" [x]) (VCon "Other" [VInt 1])),
+      (matchedBindings (PCon "Box" OriginUnresolved [x]) (VCon "Box" [VInt 1])),
     expectEqual
       None
-      (matchedBindings (PCon "Box" [x]) (VCon "Box" [VInt 1, VInt 2])),
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x])
+        (VCon "Other" [VInt 1])),
     expectEqual
       None
-      (matchedBindings (PCon "Box" [x, y]) (VCon "Box" [VInt 1])),
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x])
+        (VCon "Box" [VInt 1, VInt 2])),
+    expectEqual
+      None
+      (matchedBindings
+        (PCon "Box" OriginUnresolved [x, y])
+        (VCon "Box" [VInt 1])),
     expectEqual
       (Some [("x", "[1, 2]")])
       (matchedBindings

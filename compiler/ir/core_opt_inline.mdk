@@ -753,7 +753,7 @@ bindParams suffix fail = go 0
     go i (pat :: pats) (arg :: args) =
       let (lets, wrap) = go (i + 1) pats args
       match pat
-        PCon c subs =>
+        PCon c _ subs =>
           let tmp = "$arg\{intToString i}\{suffix}"
           (
             CSLet False (PVar tmp noDeclLoc noBinderId) arg :: lets,
@@ -880,7 +880,7 @@ namesDictionary pat = any (startsWith "$dict") (patBinders pat)
 -- type applied to variables and wildcards, which cannot fail to match.
 admitsParam : SimplifyFacts -> Pat -> Bool
 admitsParam _ (PVar _ _ _) = True
-admitsParam facts (PCon c subs) =
+admitsParam facts (PCon c _ subs) =
   all simpleComponent subs
     && declaredCtorArity facts.ctors c == Some (length subs)
     && onlyConstructor facts c

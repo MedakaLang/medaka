@@ -113,10 +113,10 @@ collectEVars (EInfix _ a b) = collectEVars a ++ collectEVars b
 collectEVars (EAnnot e _) = collectEVars e
 collectEVars (EHeadAnnot e _) = collectEVars e
 collectEVars (EFieldAccess e _ _) = collectEVars e
-collectEVars (ERecordCreate _ flds) = concatMapCP collectFieldAssign flds
+collectEVars (ERecordCreate _ _ flds) = concatMapCP collectFieldAssign flds
 collectEVars (ERecordUpdate e flds _) =
   collectEVars e ++ concatMapCP collectFieldAssign flds
-collectEVars (EVariantUpdate _ e flds) =
+collectEVars (EVariantUpdate _ _ e flds) =
   collectEVars e ++ concatMapCP collectFieldAssign flds
 collectEVars (ETuple es) = concatMapCP collectEVars es
 collectEVars (EListLit es) = concatMapCP collectEVars es

@@ -10,6 +10,7 @@
 
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  TyConOrigin(..),
   patHasOr,
   patBoundNames,
   patHasAnnot,
@@ -125,15 +126,16 @@ mapChildren g (EInfix op a b) = EInfix op (g a) (g b)
 mapChildren g (EFieldAccess e0 n r) = EFieldAccess (g e0) n r
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
-mapChildren g (ERecordCreate n fs) = ERecordCreate n (map (mapFieldAssign g) fs)
+mapChildren g (ERecordCreate n org fs) =
+  ERecordCreate n org (map (mapFieldAssign g) fs)
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
 mapChildren g (ERecordUpdate e0 fs r) =
   ERecordUpdate (g e0) (map (mapFieldAssign g) fs) r
 -- Twin of frontend.ast_walk, which desugar adopts in #4649.
 -- lint-disable-next-line rule-duplicate-body
-mapChildren g (EVariantUpdate c e0 fs) =
-  EVariantUpdate c (g e0) (map (mapFieldAssign g) fs)
+mapChildren g (EVariantUpdate c org e0 fs) =
+  EVariantUpdate c org (g e0) (map (mapFieldAssign g) fs)
 mapChildren g (EArrayLit es) = EArrayLit (map g es)
 mapChildren g (EListLit es) = EListLit (map g es)
 mapChildren g (ETuple es) = ETuple (map g es)
@@ -473,9 +475,9 @@ annotsOut (PAnn q t) n =
     _ =>
       let v = annotName n2
       (PAs v (Loc "" 0 0 0 0) noBinderId q2, checks ++ [annotCheck v t], n2 + 1)
-annotsOut (PCon c ps) n =
+annotsOut (PCon c org ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
-  (PCon c ps2, checks, n2)
+  (PCon c org ps2, checks, n2)
 annotsOut (PCons h tl) n =
   let (h2, c1, n1) = annotsOut h n
   let (t2, c2, n2) = annotsOut tl n1
@@ -492,9 +494,9 @@ annotsOut (PAs x l bid q) n =
 annotsOut (POr ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
   if n2 == n then (POr ps2, checks, n2) else orAnnotsOut ps n
-annotsOut (PRec c fields open) n =
+annotsOut (PRec c org fields open) n =
   let (fs2, checks, n2) = fieldAnnotsOut fields n
-  (PRec c fs2 open, checks, n2)
+  (PRec c org fs2 open, checks, n2)
 annotsOut p n = (p, [], n)
 
 annotsOutOf : List Pat -> Int -> (List Pat, List Expr, Int)
@@ -548,13 +550,14 @@ orAlternatives p = match dropAnnots p
 
 dropAnnots : Pat -> Pat
 dropAnnots (PAnn q _) = dropAnnots q
-dropAnnots (PCon c ps) = PCon c (map dropAnnots ps)
+dropAnnots (PCon c org ps) = PCon c org (map dropAnnots ps)
 dropAnnots (PCons h tl) = PCons (dropAnnots h) (dropAnnots tl)
 dropAnnots (PTuple ps) = PTuple (map dropAnnots ps)
 dropAnnots (PList ps) = PList (map dropAnnots ps)
 dropAnnots (PAs x l bid q) = PAs x l bid (dropAnnots q)
 dropAnnots (POr ps) = POr (flatMap orAlternatives ps)
-dropAnnots (PRec c fields open) = PRec c (map dropFieldAnnots fields) open
+dropAnnots (PRec c org fields open) =
+  PRec c org (map dropFieldAnnots fields) open
 dropAnnots (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
 
 dropFieldAnnots : RecPatField -> RecPatField
@@ -567,12 +570,13 @@ dropBinders : Pat -> Pat
 dropBinders (PVar _ _ _) = PWild
 dropBinders (PAs _ _ _ q) = dropBinders q
 dropBinders (PAnn q t) = PAnn (dropBinders q) t
-dropBinders (PCon c ps) = PCon c (map dropBinders ps)
+dropBinders (PCon c org ps) = PCon c org (map dropBinders ps)
 dropBinders (PCons h tl) = PCons (dropBinders h) (dropBinders tl)
 dropBinders (PTuple ps) = PTuple (map dropBinders ps)
 dropBinders (PList ps) = PList (map dropBinders ps)
 dropBinders (POr ps) = POr (map dropBinders ps)
-dropBinders (PRec c fields open) = PRec c (map dropFieldBinders fields) open
+dropBinders (PRec c org fields open) =
+  PRec c org (map dropFieldBinders fields) open
 dropBinders (p@(PWild | PLit _ | PRng _ _ _)) = p
 
 dropFieldBinders : RecPatField -> RecPatField
@@ -1056,9 +1060,10 @@ genVarsGo prefix i n
 -- constructor builds, and the emitter rewrites it to `PCon`, so the derived match
 -- works on every value shape.
 conBindPat : Variant -> List String -> Pat
-conBindPat (Variant cname (ConPos _)) vars = PCon cname (map genPVar vars)
+conBindPat (Variant cname (ConPos _)) vars =
+  PCon cname OriginUnresolved (map genPVar vars)
 conBindPat (Variant cname (ConNamed fs _)) vars =
-  PRec cname (recPatFields fs vars) False
+  PRec cname OriginUnresolved (recPatFields fs vars) False
 
 recPatFields : List Field -> List String -> List RecPatField
 recPatFields [] _ = []
@@ -1231,7 +1236,7 @@ lexCompareExprs : List (Expr, Expr) -> Expr
 lexCompareExprs [] = EVar "Eq"
 lexCompareExprs [(ea, eb)] = callPrelude "compare" ea eb
 lexCompareExprs ((ea, eb) :: rest) = EMatch (callPrelude "compare" ea eb) [
-  Arm (PCon "Eq" []) [] (lexCompareExprs rest),
+  Arm (PCon "Eq" OriginUnresolved []) [] (lexCompareExprs rest),
   Arm (genPVar derC) [] (EVar derC),
 ]
 
@@ -1299,7 +1304,7 @@ genericRFields : List Field -> List String -> List Expr
 genericRFields [] _ = []
 genericRFields _ [] = []
 genericRFields ((Field fn _) :: fs) (v :: vs) =
-  ERecordCreate "RField" [
+  ERecordCreate "RField" OriginUnresolved [
       FieldAssign "fld_name" (ELit (LString fn)),
       FieldAssign "fld_rep" (toRep v),
     ]
@@ -1423,7 +1428,7 @@ conNamedCtorNames ((Variant _ (ConPos _)) :: rest) = conNamedCtorNames rest
 rewriteRecordPun : List String -> Expr -> Expr
 rewriteRecordPun recordNames (ESetLit name items)
   | contains name recordNames && listLen items > 0 && allList isVarExpr items =
-    ERecordCreate name (map punField items)
+    ERecordCreate name OriginUnresolved (map punField items)
 rewriteRecordPun _ e = e
 
 isVarExpr : Expr -> Bool
@@ -1715,12 +1720,12 @@ stampPat mid p = stampPatBy (_ => freshBinderId mid) p
 stampPatBy : (String -> BinderId) -> Pat -> Pat
 stampPatBy mint (PVar x l _) = PVar x l (mint x)
 stampPatBy mint (PAs x l _ p) = PAs x l (mint x) (stampPatBy mint p)
-stampPatBy mint (PCon c ps) = PCon c (map (stampPatBy mint) ps)
+stampPatBy mint (PCon c org ps) = PCon c org (map (stampPatBy mint) ps)
 stampPatBy mint (PCons h t) = PCons (stampPatBy mint h) (stampPatBy mint t)
 stampPatBy mint (PTuple ps) = PTuple (map (stampPatBy mint) ps)
 stampPatBy mint (PList ps) = PList (map (stampPatBy mint) ps)
-stampPatBy mint (PRec n fields isOpen) =
-  PRec n (map (stampRecFieldBy mint) fields) isOpen
+stampPatBy mint (PRec n org fields isOpen) =
+  PRec n org (map (stampRecFieldBy mint) fields) isOpen
 stampPatBy mint (POr (p :: ps)) =
   let first = stampPatBy mint p
   let shared = patBinderIds first
@@ -1741,11 +1746,11 @@ sharedBinderId mint shared x = match lookupAssoc x shared
 patBinderIds : Pat -> List (String, BinderId)
 patBinderIds (PVar x _ b) = [(x, b)]
 patBinderIds (PAs x _ b p) = (x, b) :: patBinderIds p
-patBinderIds (PCon _ ps) = flatMap patBinderIds ps
+patBinderIds (PCon _ _ ps) = flatMap patBinderIds ps
 patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
 patBinderIds (PTuple ps) = flatMap patBinderIds ps
 patBinderIds (PList ps) = flatMap patBinderIds ps
-patBinderIds (PRec _ fields _) = flatMap recFieldBinderIds fields
+patBinderIds (PRec _ _ fields _) = flatMap recFieldBinderIds fields
 patBinderIds (POr (p :: _)) = patBinderIds p
 patBinderIds (PAnn p _) = patBinderIds p
 patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []

@@ -337,8 +337,8 @@ scrutVar e = match unwrapLoc e
 -- The constructors a pattern names at its top: through `as`, alternatives and
 -- a type ascription; a list, tuple, literal or variable pattern names none.
 ctorsOfPat : Pat -> List String
-ctorsOfPat (PCon n _) = [lastSegment n]
-ctorsOfPat (PRec n _ _) = [lastSegment n]
+ctorsOfPat (PCon n _ _) = [lastSegment n]
+ctorsOfPat (PRec n _ _ _) = [lastSegment n]
 ctorsOfPat (PAs _ _ _ p) = ctorsOfPat p
 ctorsOfPat (PAnn p _) = ctorsOfPat p
 ctorsOfPat (POr ps) = flatMap ctorsOfPat ps

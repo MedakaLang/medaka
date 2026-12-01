@@ -882,9 +882,9 @@ matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
 matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
 matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
 matchPat (PLit LUnit) VUnit = Some []
-matchPat (PCon "True" []) (VBool True) = Some []
-matchPat (PCon "False" []) (VBool False) = Some []
-matchPat (PCon name pats) (VCon name2 vals)
+matchPat (PCon "True" _ []) (VBool True) = Some []
+matchPat (PCon "False" _ []) (VBool False) = Some []
+matchPat (PCon name _ pats) (VCon name2 vals)
   | name == name2 = matchPats pats vals
   | otherwise = None
 matchPat (PCons h t) (VList (x :: xs)) = matchCons h t x xs
@@ -898,10 +898,10 @@ matchPat (PAs x _ _ p) v = matchAs x p v
 -- by label set second.  Binding the ctor to `_` here made an arm naming only
 -- labels a sibling constructor also declares fire on that sibling, diverging
 -- from the native binary (which compares the tag).
-matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
+matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
   | ctor == ctor2 = matchRecFields fields recFields
   | otherwise = None
-matchPat (PRec ctor fields _) (VCon ctor2 vals)
+matchPat (PRec ctor _ fields _) (VCon ctor2 vals)
   | ctor == ctor2 = do
     recFields <- namedCtorFields ctor vals
     matchRecFields fields recFields
@@ -1598,11 +1598,11 @@ eval env (EUnOp op e _) = evalUnop op (eval env e)
 eval env (ETuple es) = VTuple (map (eval env) es)
 eval env (EListLit es) = VList (map (eval env) es)
 eval env (EArrayLit es) = VArray (arrayFromList (map (eval env) es))
-eval env (ERecordCreate name fields) =
+eval env (ERecordCreate name _ fields) =
   recordCreateValue name (map (evalFieldAssign env) fields)
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
-eval env (EVariantUpdate con base fields) =
+eval env (EVariantUpdate con _ base fields) =
   let receiver = variantReceiver (exprStartLoc base) con (eval env base)
   evalVariantUpdate con receiver (map (evalFieldAssign env) fields)
 eval env (EFieldAccess e "value" _) = evalValueField (eval env e)
@@ -6068,16 +6068,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LByte" (PVar "n"))) (PCon "VInt" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EListLit)) (EVar "None")))
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LBool" (PVar "b"))) (PCon "VBool" (PVar "c"))) (EIf (EApp (EApp (EVar "boolEq") (EVar "b")) (EVar "c")) (EApp (EVar "Some") (EListLit)) (EVar "None")))
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LUnit")) (PCon "VUnit")) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "True")) (PList)) (PCon "VBool" (PCon "True"))) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "False")) (PList)) (PCon "VBool" (PCon "False"))) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PVar "name") (PVar "pats")) (PCon "VCon" (PVar "name2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "name") (EVar "name2")) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "True")) PWild (PList)) (PCon "VBool" (PCon "True"))) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "False")) PWild (PList)) (PCon "VBool" (PCon "False"))) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "matchPat" ((PCon "PCon" (PVar "name") PWild (PVar "pats")) (PCon "VCon" (PVar "name2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "name") (EVar "name2")) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "matchPat" ((PCon "PCons" (PVar "h") (PVar "t")) (PCon "VList" (PCons (PVar "x") (PVar "xs")))) (EApp (EApp (EApp (EApp (EVar "matchCons") (EVar "h")) (EVar "t")) (EVar "x")) (EVar "xs")))
 (DFunDef false "matchPat" ((PCon "PCons" PWild PWild) (PCon "VList" (PList))) (EVar "None"))
 (DFunDef false "matchPat" ((PCon "PTuple" (PVar "pats")) (PCon "VTuple" (PVar "vals"))) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")))
 (DFunDef false "matchPat" ((PCon "PList" (PVar "pats")) (PCon "VList" (PVar "vals"))) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")))
 (DFunDef false "matchPat" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "v")) (EApp (EApp (EApp (EVar "matchAs") (EVar "x")) (EVar "p")) (EVar "v")))
-(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") (PVar "fields") PWild) (PCon "VRecord" (PVar "ctor2") (PVar "recFields"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") (PVar "fields") PWild) (PCon "VCon" (PVar "ctor2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "namedCtorFields") (EVar "ctor")) (EVar "vals"))) (ELam ((PVar "recFields")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") PWild (PVar "fields") PWild) (PCon "VRecord" (PVar "ctor2") (PVar "recFields"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") PWild (PVar "fields") PWild) (PCon "VCon" (PVar "ctor2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "namedCtorFields") (EVar "ctor")) (EVar "vals"))) (ELam ((PVar "recFields")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LInt" (PVar "lo")) (PCon "LInt" (PVar "hi")) (PVar "incl")) (PCon "VInt" (PVar "v"))) (EIf (EApp (EApp (EApp (EApp (EVar "inIntRange") (EVar "v")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LChar" (PVar "lo")) (PCon "LChar" (PVar "hi")) (PVar "incl")) (PCon "VChar" (PVar "c"))) (EIf (EApp (EApp (EApp (EApp (EVar "inCharRange") (EVar "c")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LByte" (PVar "lo")) (PCon "LByte" (PVar "hi")) (PVar "incl")) (PCon "VInt" (PVar "v"))) (EIf (EApp (EApp (EApp (EApp (EVar "inIntRange") (EVar "v")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -6312,9 +6312,9 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "eval" ((PVar "env") (PCon "ETuple" (PVar "es"))) (EApp (EVar "VTuple") (EApp (EApp (EVar "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EListLit" (PVar "es"))) (EApp (EVar "VList") (EApp (EApp (EVar "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EArrayLit" (PVar "es"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es")))))
-(DFunDef false "eval" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "recordCreateValue") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
+(DFunDef false "eval" ((PVar "env") (PCon "ERecordCreate" (PVar "name") PWild (PVar "fields"))) (EApp (EApp (EVar "recordCreateValue") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
 (DFunDef false "eval" ((PVar "env") (PCon "ERecordUpdate" (PVar "base") (PVar "fields") PWild)) (EApp (EApp (EVar "evalRecordUpdate") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base"))) (EApp (EApp (EVar "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
-(DFunDef false "eval" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EBlock (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "variantReceiver") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base")))) (DoExpr (EApp (EApp (EApp (EVar "evalVariantUpdate") (EVar "con")) (EVar "receiver")) (EApp (EApp (EVar "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))))
+(DFunDef false "eval" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") PWild (PVar "base") (PVar "fields"))) (EBlock (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "variantReceiver") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base")))) (DoExpr (EApp (EApp (EApp (EVar "evalVariantUpdate") (EVar "con")) (EVar "receiver")) (EApp (EApp (EVar "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))))
 (DFunDef false "eval" ((PVar "env") (PCon "EFieldAccess" (PVar "e") (PLit (LString "value")) PWild)) (EApp (EVar "evalValueField") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EFieldAccess" (PVar "e") (PVar "field") PWild)) (EApp (EApp (EVar "evalField") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (EVar "field")))
 (DFunDef false "eval" ((PVar "env") (PCon "EAnnot" (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild) (PRec "TyCon" ((rf "tyConName" (PVar "tag"))) false))) (EIf (EApp (EVar "isTaggedFixedHead") (EVar "tag")) (EBlock (DoLet false false (PVar "lv") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rv") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "r"))) (DoExpr (EApp (EVar "markTrapSite") (EVar "l"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "evalArithAt") (EVar "tag")) (EVar "op")) (EVar "lv")) (EVar "rv")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -7929,16 +7929,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LByte" (PVar "n"))) (PCon "VInt" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EListLit)) (EVar "None")))
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LBool" (PVar "b"))) (PCon "VBool" (PVar "c"))) (EIf (EApp (EApp (EVar "boolEq") (EVar "b")) (EVar "c")) (EApp (EVar "Some") (EListLit)) (EVar "None")))
 (DFunDef false "matchPat" ((PCon "PLit" (PCon "LUnit")) (PCon "VUnit")) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "True")) (PList)) (PCon "VBool" (PCon "True"))) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "False")) (PList)) (PCon "VBool" (PCon "False"))) (EApp (EVar "Some") (EListLit)))
-(DFunDef false "matchPat" ((PCon "PCon" (PVar "name") (PVar "pats")) (PCon "VCon" (PVar "name2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "name") (EVar "name2")) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "True")) PWild (PList)) (PCon "VBool" (PCon "True"))) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "matchPat" ((PCon "PCon" (PLit (LString "False")) PWild (PList)) (PCon "VBool" (PCon "False"))) (EApp (EVar "Some") (EListLit)))
+(DFunDef false "matchPat" ((PCon "PCon" (PVar "name") PWild (PVar "pats")) (PCon "VCon" (PVar "name2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "name") (EVar "name2")) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "matchPat" ((PCon "PCons" (PVar "h") (PVar "t")) (PCon "VList" (PCons (PVar "x") (PVar "xs")))) (EApp (EApp (EApp (EApp (EVar "matchCons") (EVar "h")) (EVar "t")) (EVar "x")) (EVar "xs")))
 (DFunDef false "matchPat" ((PCon "PCons" PWild PWild) (PCon "VList" (PList))) (EVar "None"))
 (DFunDef false "matchPat" ((PCon "PTuple" (PVar "pats")) (PCon "VTuple" (PVar "vals"))) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")))
 (DFunDef false "matchPat" ((PCon "PList" (PVar "pats")) (PCon "VList" (PVar "vals"))) (EApp (EApp (EVar "matchPats") (EVar "pats")) (EVar "vals")))
 (DFunDef false "matchPat" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p")) (PVar "v")) (EApp (EApp (EApp (EVar "matchAs") (EVar "x")) (EVar "p")) (EVar "v")))
-(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") (PVar "fields") PWild) (PCon "VRecord" (PVar "ctor2") (PVar "recFields"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") (PVar "fields") PWild) (PCon "VCon" (PVar "ctor2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "namedCtorFields") (EVar "ctor")) (EVar "vals"))) (ELam ((PVar "recFields")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") PWild (PVar "fields") PWild) (PCon "VRecord" (PVar "ctor2") (PVar "recFields"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "matchPat" ((PCon "PRec" (PVar "ctor") PWild (PVar "fields") PWild) (PCon "VCon" (PVar "ctor2") (PVar "vals"))) (EIf (EBinOp "==" (EVar "ctor") (EVar "ctor2")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "namedCtorFields") (EVar "ctor")) (EVar "vals"))) (ELam ((PVar "recFields")) (EApp (EApp (EVar "matchRecFields") (EVar "fields")) (EVar "recFields")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LInt" (PVar "lo")) (PCon "LInt" (PVar "hi")) (PVar "incl")) (PCon "VInt" (PVar "v"))) (EIf (EApp (EApp (EApp (EApp (EVar "inIntRange") (EVar "v")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LChar" (PVar "lo")) (PCon "LChar" (PVar "hi")) (PVar "incl")) (PCon "VChar" (PVar "c"))) (EIf (EApp (EApp (EApp (EApp (EVar "inCharRange") (EVar "c")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "matchPat" ((PCon "PRng" (PCon "LByte" (PVar "lo")) (PCon "LByte" (PVar "hi")) (PVar "incl")) (PCon "VInt" (PVar "v"))) (EIf (EApp (EApp (EApp (EApp (EVar "inIntRange") (EVar "v")) (EVar "lo")) (EVar "hi")) (EVar "incl")) (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -8173,9 +8173,9 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "eval" ((PVar "env") (PCon "ETuple" (PVar "es"))) (EApp (EVar "VTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EListLit" (PVar "es"))) (EApp (EVar "VList") (EApp (EApp (EMethodRef "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EArrayLit" (PVar "es"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "eval") (EVar "env"))) (EVar "es")))))
-(DFunDef false "eval" ((PVar "env") (PCon "ERecordCreate" (PVar "name") (PVar "fields"))) (EApp (EApp (EVar "recordCreateValue") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
+(DFunDef false "eval" ((PVar "env") (PCon "ERecordCreate" (PVar "name") PWild (PVar "fields"))) (EApp (EApp (EVar "recordCreateValue") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
 (DFunDef false "eval" ((PVar "env") (PCon "ERecordUpdate" (PVar "base") (PVar "fields") PWild)) (EApp (EApp (EVar "evalRecordUpdate") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))
-(DFunDef false "eval" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") (PVar "base") (PVar "fields"))) (EBlock (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "variantReceiver") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base")))) (DoExpr (EApp (EApp (EApp (EVar "evalVariantUpdate") (EVar "con")) (EVar "receiver")) (EApp (EApp (EMethodRef "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))))
+(DFunDef false "eval" ((PVar "env") (PCon "EVariantUpdate" (PVar "con") PWild (PVar "base") (PVar "fields"))) (EBlock (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "variantReceiver") (EApp (EVar "exprStartLoc") (EVar "base"))) (EVar "con")) (EApp (EApp (EVar "eval") (EVar "env")) (EVar "base")))) (DoExpr (EApp (EApp (EApp (EVar "evalVariantUpdate") (EVar "con")) (EVar "receiver")) (EApp (EApp (EMethodRef "map") (EApp (EVar "evalFieldAssign") (EVar "env"))) (EVar "fields"))))))
 (DFunDef false "eval" ((PVar "env") (PCon "EFieldAccess" (PVar "e") (PLit (LString "value")) PWild)) (EApp (EVar "evalValueField") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))))
 (DFunDef false "eval" ((PVar "env") (PCon "EFieldAccess" (PVar "e") (PVar "field") PWild)) (EApp (EApp (EVar "evalField") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "e"))) (EVar "field")))
 (DFunDef false "eval" ((PVar "env") (PCon "EAnnot" (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild) (PRec "TyCon" ((rf "tyConName" (PVar "tag"))) false))) (EIf (EApp (EVar "isTaggedFixedHead") (EVar "tag")) (EBlock (DoLet false false (PVar "lv") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rv") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "r"))) (DoExpr (EApp (EVar "markTrapSite") (EVar "l"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "evalArithAt") (EVar "tag")) (EVar "op")) (EVar "lv")) (EVar "rv")))) (EApp (EVar "$fallthrough") (ELit LUnit))))

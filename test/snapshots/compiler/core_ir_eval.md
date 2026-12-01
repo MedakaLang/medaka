@@ -31,8 +31,8 @@ stages=DESUGAR,MARK
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Ident(..), Ns(..),
-  Loc(..), noBinderId, identModule
+  TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
+  Ident(..), Ns(..), Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -379,7 +379,7 @@ cevalSwitchOn env root arms v rest branches0 dft = go branches0
 -- matches.  Reuses matchPat (with fresh binders) for BOTH the test and the
 -- field extraction, so list/tuple/bool/unit value shapes need no special code.
 headExtract : CHead -> Value e -> Option (List (Value e))
-headExtract (HCon c a) v = extractWith (PCon c (cBinders a)) v
+headExtract (HCon c a) v = extractWith (PCon c OriginUnresolved (cBinders a)) v
 headExtract (HTuple n) v = extractWith (PTuple (cBinders n)) v
 headExtract HCons v =
   extractWith
@@ -960,7 +960,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
@@ -1054,7 +1054,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cevalSwitchOn" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
 (DFunDef false "cevalSwitchOn" ((PVar "env") (PVar "root") (PVar "arms") (PVar "v") (PVar "rest") (PVar "branches0") (PVar "dft")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "rest")) (EVar "dft"))) (clause ((PCons (PCon "CTBranch" (PVar "head") (PVar "sub")) (PVar "more"))) (EMatch (EApp (EApp (EVar "headExtract") (EVar "head")) (EVar "v")) (arm (PCon "Some" (PVar "subs")) () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EBinOp "++" (EVar "subs") (EVar "rest"))) (EVar "sub"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "more"))))))) (EApp (EVar "go") (EVar "branches0"))))
 (DTypeSig false "headExtract" (TyFun (TyCon "CHead") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
+(DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HTuple" (PVar "n")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PTuple") (EApp (EVar "cBinders") (EVar "n")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HNil") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PList") (EListLit))) (EVar "v")))
@@ -1174,7 +1174,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
@@ -1268,7 +1268,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cevalSwitchOn" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
 (DFunDef false "cevalSwitchOn" ((PVar "env") (PVar "root") (PVar "arms") (PVar "v") (PVar "rest") (PVar "branches0") (PVar "dft")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "rest")) (EVar "dft"))) (clause ((PCons (PCon "CTBranch" (PVar "head") (PVar "sub")) (PVar "more"))) (EMatch (EApp (EApp (EVar "headExtract") (EVar "head")) (EVar "v")) (arm (PCon "Some" (PVar "subs")) () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EBinOp "++" (EVar "subs") (EVar "rest"))) (EMethodRef "sub"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "more"))))))) (EApp (EVar "go") (EVar "branches0"))))
 (DTypeSig false "headExtract" (TyFun (TyCon "CHead") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
+(DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HTuple" (PVar "n")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PTuple") (EApp (EVar "cBinders") (EVar "n")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HNil") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PList") (EListLit))) (EVar "v")))

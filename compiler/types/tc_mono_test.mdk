@@ -283,6 +283,9 @@ prop "anyMember is symmetric and is True exactly for a shared name" (xs : List I
     && not (anyMember [] a)
     && anyMember a a == not (isEmpty a)
 
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
 test "two same-named types from different modules are different types" =
   let a = tconFrom (OriginModule "m1") "T"
   let b = tconFrom (OriginModule "m2") "T"
@@ -482,8 +485,8 @@ test "pattern binder readers keep puns, aliases and first or alternatives in sou
       (Some (PAs "alias" at noBinderId (pvar "inner"))),
   ]
   let pattern = PTuple [
-    PRec "Row" fields False,
-    PCon "Wrap" [PList [pvar "item"]],
+    PRec "Row" noCtorOrigin fields False,
+    PCon "Wrap" noCtorOrigin [PList [pvar "item"]],
     PCons (pvar "head") (pvar "tail"),
     PAnn (POr [pvar "choice", pvar "ignored"]) (TyVar "a"),
     POr [],

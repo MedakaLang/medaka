@@ -270,7 +270,7 @@ toPat (SList ((SAtom "PVar") :: [n])) =
 toPat (SAtom "PWild") = PWild
 toPat (SList ((SAtom "PLit") :: [l])) = PLit (toLit l)
 toPat (SList ((SAtom "PCon") :: name :: args)) =
-  PCon (toStr name) (map toPat args)
+  PCon (toStr name) OriginUnresolved (map toPat args)
 toPat (SList ((SAtom "PCons") :: [h, t])) = PCons (toPat h) (toPat t)
 toPat (SList ((SAtom "PTuple") :: ps)) = PTuple (map toPat ps)
 toPat (SList ((SAtom "PList") :: ps)) = PList (map toPat ps)
@@ -279,7 +279,7 @@ toPat (SList ((SAtom "PAs") :: [n, p])) =
 toPat (SList ((SAtom "PRng") :: [lo, hi, incl])) =
   PRng (toLit lo) (toLit hi) (toBool incl)
 toPat (SList ((SAtom "PRec") :: [name, SList fields, rest])) =
-  PRec (toStr name) (map toRecPatField fields) (toBool rest)
+  PRec (toStr name) OriginUnresolved (map toRecPatField fields) (toBool rest)
 toPat (SList ((SAtom "POr") :: ps)) = POr (map toPat ps)
 toPat other = panic ("core_ir_sexp_parse: bad Pat: " ++ sexprToStr other)
 
