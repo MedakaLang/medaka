@@ -21,11 +21,12 @@ import set as S
 import string.{
   capitalize, countOccurrences, endsWith, fromChars, split, toChars, isAlphaNum,
   isLower, isSpace, join, lines, replace, startsWith, stripPrefix, stripSuffix,
-  trim, trimLeft, unlines, words, indexOf
+  trim, trimLeft, unlines, words, indexOf, isDigit, toInt
 }
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEqual, expectGolden, fail, pass,
-  expectEach, expectLessThan
+  Expectation(..), expectAll, expectAtLeast, expectEqual, expectGolden,
+  expectationMessage, fail, pass, expectEach, expectEqualText, expectLessThan,
+  expectTextContainsAll
 }
 import test_process.{underRoot}
 
@@ -299,6 +300,79 @@ reach g (m :: rest) seen =
   else
     reach g (neighbors g m ++ rest) (S.insert m seen)
 
+-- A `name<TAB>count` row, as `iscount` in `test/arch_ratchet.sh` Check B reads it.
+countRow : String -> Option (String, Int)
+countRow l = match split "\t" l
+  [k, n] =>
+    if k /= "" && n /= "" && all isDigit (toList (toChars n)) then
+      map (c => (k, c)) (toInt n)
+    else
+      None
+  _ => None
+
+-- How many rows of `new` rise against `old`: a count row whose count grew
+-- (absent reads as 0), or a non-count row absent from `old`. This is the rule of
+-- `test/arch_ratchet.sh` Check B, which holds the other copy; keep them equal.
+-- Of several count rows with one key the last decides, on either side, as the
+-- awk's array assignment does; non-count rows (an empty row included) are a set.
+risenRows : List String -> List String -> Int
+risenRows old new =
+  let oldCounts = M.fromList (filterMap countRow old)
+  let newCounts = M.entries (M.fromList (filterMap countRow new))
+  let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
+  let countRose = (k, n) => n > M.getOr 0 k oldCounts
+  let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
+  count countRose newCounts + count itemRose (nub new)
+
+-- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
+-- newline, with no row after a final newline (`lines` would yield a trailing
+-- empty row, and drops a `\r` the awk keeps).
+fileRows : String -> List String
+fileRows "" = []
+fileRows text = split "\n" (optionOr text (stripSuffix "\n" text))
+
+-- The prefix of every re-pin hint line.
+hint : String
+hint = "needs a commit trailer: "
+
+-- The trailer lines a re-pin of golden `name` needs when `new` rises against
+-- `old`, as `arch_ratchet.sh` words its FAIL; empty when nothing rose. A
+-- `closure.*.golden` needs one trailer per added row, so it gets one line that
+-- states the count when more than one row rose.
+trailerHints : String -> List String -> List String -> List String
+trailerHints name old new = match risenRows old new
+  0 => []
+  n =>
+    if startsWith "closure." name && n > 1 then
+      ["needs \{n} commit trailers: \{trailerFor name} (one per added line)"]
+    else
+      ["\{hint}\{trailerFor name}"]
+
+trailerFor : String -> String
+trailerFor "hooks.golden" = "Hooks-Field: <reason>"
+trailerFor name = "Arch-Pin-Raise: \{name}: <reason>"
+
+-- A golden mismatch's failure with the trailer line a rising re-pin needs and
+-- the command that re-pins. A `Pass`, a missing golden (an initial pin, not a
+-- rise) and a fall-only mismatch come back unchanged.
+withTrailerHint : String ->
+  Option (List String) ->
+  List String ->
+  Expectation ->
+  Expectation
+withTrailerHint name (Some old) rows (Fail msg e a) =
+  match trailerHints name old rows
+    [] => Fail msg e a
+    hints =>
+      Fail (join "\n" ([msg] ++ hints ++ ["re-pin with ARCH_PINS_WRITE=1"])) e a
+withTrailerHint _ _ _ result = result
+
+-- The golden's rows on disk, none when it is absent.
+goldenOnDisk : String -> <IO> Option (List String)
+goldenOnDisk path = match readFile path
+  Ok text => Some (fileRows text)
+  Err _ => None
+
 pin : String -> List String -> <IO> Expectation
 pin name rows =
   let path = underRoot "test/arch_goldens/\{name}"
@@ -306,7 +380,175 @@ pin name rows =
     Some "1" => match writeFile path (unlines rows)
       Ok _ => pass
       Err e => fail "could not write \{path}: \{e}"
-    _ => expectGolden path (unlines rows)
+    _ =>
+      withTrailerHint
+        name
+        (goldenOnDisk path)
+        rows
+        (expectGolden path (unlines rows))
+
+-- The hint line a rising `g.golden` gets.
+gHint : String
+gHint = "\{hint}Arch-Pin-Raise: g.golden: <reason>"
+
+test "arch_boundaries: a re-pin hint names the trailer for each way a golden rises" = expectEach
+  [
+    (
+      "count grew",
+      expectEqual
+        [gHint]
+        (trailerHints "g.golden" ["a\t1", "b\t2"] ["a\t1", "b\t3"]),
+    ),
+    ("count fell", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t1"])),
+    ("count equal", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t2"])),
+    (
+      "new count row",
+      expectEqual [gHint] (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t4"]),
+    ),
+    (
+      "new count row of zero reads as absent",
+      expectEqual [] (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t0"]),
+    ),
+    (
+      "new non-count row",
+      expectEqual [gHint] (trailerHints "g.golden" ["x"] ["x", "y"]),
+    ),
+    (
+      "removed row",
+      expectEqual [] (trailerHints "g.golden" ["a\t1", "x"] ["a\t1"]),
+    ),
+    (
+      "a tab row whose second field is not digits is a list item",
+      expectEqual [gHint] (trailerHints "g.golden" ["a\tx"] ["a\ty"]),
+    ),
+    (
+      "hooks.golden names Hooks-Field",
+      expectEqual
+        ["\{hint}Hooks-Field: <reason>"]
+        (trailerHints "hooks.golden" ["hooks.fields\t0"] ["hooks.fields\t1"]),
+    ),
+    (
+      "nothing rose, nothing printed",
+      expectEqual [] (trailerHints "hooks.golden" [] []),
+    ),
+    (
+      "a closure golden that rose by two rows states the count",
+      expectEqual
+        [
+          "needs 2 commit trailers: Arch-Pin-Raise: closure.m.golden: <reason> (one per added line)",
+        ]
+        (trailerHints "closure.m.golden" ["a"] ["a", "b", "c"]),
+    ),
+    (
+      "a closure golden that rose by one row gets the plain line",
+      expectEqual
+        ["\{hint}Arch-Pin-Raise: closure.m.golden: <reason>"]
+        (trailerHints "closure.m.golden" ["a"] ["a", "b"]),
+    ),
+  ]
+
+test "arch_boundaries: risenRows counts what arch_ratchet.sh Check B prints as rise lines" = expectEach
+  [
+    (
+      "duplicate count keys in head: the last row decides (3 then 1)",
+      expectEqual 0 (risenRows ["a\t2"] ["a\t3", "a\t1"]),
+    ),
+    (
+      "duplicate count keys in head: the last row decides (1 then 3)",
+      expectEqual 1 (risenRows ["a\t2"] ["a\t1", "a\t3"]),
+    ),
+    (
+      "duplicate count keys in base: the last row decides (5 then 1)",
+      expectEqual 1 (risenRows ["a\t5", "a\t1"] ["a\t3"]),
+    ),
+    (
+      "duplicate count keys in base: the last row decides (1 then 5)",
+      expectEqual 0 (risenRows ["a\t1", "a\t5"] ["a\t3"]),
+    ),
+    (
+      "equal duplicate count rows in head are one rise",
+      expectEqual 1 (risenRows ["a\t1"] ["a\t2", "a\t2"]),
+    ),
+    (
+      "an empty row is a list item",
+      expectEqual 1 (risenRows ["a"] ["a", ""]),
+    ),
+    (
+      "an empty row in both is no rise",
+      expectEqual 0 (risenRows ["a", ""] ["a", ""]),
+    ),
+    (
+      "a repeated list item is one rise",
+      expectEqual 1 (risenRows ["a"] ["a", "b", "b"]),
+    ),
+  ]
+
+test "arch_boundaries: fileRows reads a golden's text as the awk's sed does" = expectEach
+  [
+    (
+      "a final newline ends the last row",
+      expectEqual ["a", "b"] (fileRows "a\nb\n"),
+    ),
+    ("no final newline", expectEqual ["a", "b"] (fileRows "a\nb")),
+    ("a blank last row is kept", expectEqual ["a", ""] (fileRows "a\n\n")),
+    ("empty text has no rows", expectEqual [] (fileRows "")),
+    (
+      "a carriage return stays in its row",
+      expectEqual ["a\t1\r"] (fileRows "a\t1\r\n"),
+    ),
+  ]
+
+test "arch_boundaries: a mismatching golden's failure names the trailer only when it rises" =
+  let mismatch = expectEqualText "x" "y"
+  expectEach [
+    (
+      "a risen golden gets exactly one trailer line",
+      expectEqual
+        1
+        (countOccurrences
+          hint
+          (expectationMessage
+            (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch))),
+    ),
+    (
+      "the trailer line names the golden",
+      expectTextContainsAll
+        [gHint]
+        (expectationMessage
+          (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch)),
+    ),
+    (
+      "hooks.golden names Hooks-Field",
+      expectTextContainsAll
+        ["\{hint}Hooks-Field: <reason>", "ARCH_PINS_WRITE=1"]
+        (expectationMessage
+          (withTrailerHint "hooks.golden" (Some ["h\t0"]) ["h\t1"] mismatch)),
+    ),
+    (
+      "a fall-only mismatch gets none",
+      expectEqual
+        0
+        (countOccurrences
+          hint
+          (expectationMessage
+            (withTrailerHint "g.golden" (Some ["a\t2"]) ["a\t1"] mismatch))),
+    ),
+    (
+      "a missing golden gets none",
+      expectEqual mismatch (withTrailerHint "g.golden" None ["a\t1"] mismatch),
+    ),
+    (
+      "a pass stays a pass",
+      expectEqual pass (withTrailerHint "g.golden" (Some []) ["a\t1"] pass),
+    ),
+    (
+      "the original mismatch text is kept",
+      expectTextContainsAll
+        [expectationMessage mismatch]
+        (expectationMessage
+          (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch)),
+    ),
+  ]
 
 test "arch_boundaries: the tree walk finds the compiler modules" =
   expectAtLeast 100 (length (loadModules ()))

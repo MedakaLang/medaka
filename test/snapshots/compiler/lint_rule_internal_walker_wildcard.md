@@ -24,7 +24,7 @@ import frontend.ast.{
 import frontend.ast_walk.{ExprKind(..), childExprs}
 import hash_map.{HashMap, fromList, has}
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, init, last, takeWhile, dropWhile}
+import list.{findMap, get, last, takeWhile, dropWhile, unsnoc}
 import support.util.{
   anyList, allList, filterList, initList, isEmptyL, isNonEmptyL, joinWith,
   listLen, startsWith
@@ -210,8 +210,8 @@ matchFindings _ _ _ _ = []
 -- constructor clauses before the last are the least a finding needs, so a
 -- shorter function is not read further.
 groupFindings : Env -> String -> List FunClause -> Option Loc -> List Finding
-groupFindings env name clauses loc = match (init clauses, last clauses)
-  (Some (initCs@(_ :: _ :: _)), Some (FunClause pats body)) =>
+groupFindings env name clauses loc = match unsnoc clauses
+  Some (initCs@(_ :: _ :: _), FunClause pats body) =>
     if allList irrefutable pats && not (mentionsVar name body) then
       firstPosition env name loc initCs pats body
     else
@@ -474,7 +474,7 @@ siblingOf r x =
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "init" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false) (mem "unsnoc" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "initList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
@@ -524,7 +524,7 @@ siblingOf r x =
 (DFunDef false "matchFindings" ((PVar "env") (PVar "name") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "scrut")) (EVar "arms")))
 (DFunDef false "matchFindings" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "groupFindings" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (ETuple (EApp (EVar "init") (EVar "clauses")) (EApp (EVar "last") (EVar "clauses"))) (arm (PTuple (PCon "Some" (PAs "initCs" (PCons PWild (PCons PWild PWild)))) (PCon "Some" (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
+(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (EApp (EVar "unsnoc") (EVar "clauses")) (arm (PCon "Some" (PTuple (PAs "initCs" (PCons PWild (PCons PWild PWild))) (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig false "firstPosition" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "firstPosition" ((PVar "env") (PVar "name") (PVar "loc") (PVar "initCs") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "findMap") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "positionFinding") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body"))) (EApp (EVar "positionsOf") (EVar "pats")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "found")))))
 (DTypeSig false "positionsOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int"))))
@@ -615,7 +615,7 @@ siblingOf r x =
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "init" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false) (mem "takeWhile" false) (mem "dropWhile" false) (mem "unsnoc" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "initList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
@@ -665,7 +665,7 @@ siblingOf r x =
 (DFunDef false "matchFindings" ((PVar "env") (PVar "name") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EApp (EVar "matchArms") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "scrut")) (EVar "arms")))
 (DFunDef false "matchFindings" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "groupFindings" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (ETuple (EApp (EVar "init") (EVar "clauses")) (EApp (EVar "last") (EVar "clauses"))) (arm (PTuple (PCon "Some" (PAs "initCs" (PCons PWild (PCons PWild PWild)))) (PCon "Some" (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
+(DFunDef false "groupFindings" ((PVar "env") (PVar "name") (PVar "clauses") (PVar "loc")) (EMatch (EApp (EVar "unsnoc") (EVar "clauses")) (arm (PCon "Some" (PTuple (PAs "initCs" (PCons PWild (PCons PWild PWild))) (PCon "FunClause" (PVar "pats") (PVar "body")))) () (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "irrefutable")) (EVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "name")) (EVar "body")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "firstPosition") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body")) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig false "firstPosition" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "firstPosition" ((PVar "env") (PVar "name") (PVar "loc") (PVar "initCs") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "findMap") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "positionFinding") (EVar "env")) (EVar "name")) (EVar "loc")) (EVar "initCs")) (EVar "pats")) (EVar "body"))) (EApp (EVar "positionsOf") (EVar "pats")))) (DoExpr (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "found")))))
 (DTypeSig false "positionsOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int"))))

@@ -217,6 +217,22 @@ Some [1, 2]
 Some []
 ```
 
+### `unsnoc`
+
+```
+unsnoc : List a -> Option (List a, a)
+```
+
+Everything except the last element, then the last element, or `None`
+when the list is empty. The mirror of `uncons`.
+
+```medaka
+> unsnoc [1, 2, 3]
+Some ([1, 2], 3)
+> unsnoc [1]
+Some ([], 1)
+```
+
 ### `get`
 
 ```
@@ -904,6 +920,45 @@ The sort is stable.
 ```medaka
 > sort [3, 1, 2, 1]
 [1, 1, 2, 3]
+```
+
+### `isSortedBy`
+
+```
+isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool
+isSortedBy rel _
+```
+
+Whether every element is related to the next by `rel`.
+
+`True` for an empty or one-element list. The relation is a `Bool`, not an
+`Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
+called on adjacent pairs from left to right and not again after the first
+`False`.
+
+```medaka
+> isSortedBy (<) [1, 2, 2]
+False
+> isSortedBy (>=) [3, 2, 2, 1]
+True
+```
+
+### `isSorted`
+
+```
+isSorted : Ord a => List a -> Bool
+isSorted xs
+```
+
+Whether each element is less than or equal to the next.
+
+Equal neighbours are allowed. `True` for an empty or one-element list.
+
+```medaka
+> isSorted [1, 2, 2, 3]
+True
+> isSorted [2, 1]
+False
 ```
 
 ### `Down`
