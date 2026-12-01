@@ -201,8 +201,9 @@ builtinOracle () = match !builtinOracleCache
 
 export
 buildOracle : List Decl -> Oracle
-buildOracle prog =
+buildOracle decls =
   stageBump "exhaust.oracle"
+  let prog = filter hasConstructors decls
   Oracle {
     -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
     -- natural order (user data ahead of the builtins, an earlier `data` decl
@@ -234,6 +235,11 @@ buildOracle prog =
     scanOr = True,
     otherwiseBound = otherwiseUnbound,
   }
+
+hasConstructors : Decl -> Bool
+hasConstructors (DData {}) = True
+hasConstructors (DNewtype {}) = True
+hasConstructors _ = False
 
 -- The oracle tables of a run of decls, kept apart from `buildOracle` so a caller that
 -- builds one oracle per module over a growing accumulated prefix grows the prefix's
@@ -1003,6 +1009,16 @@ clausePats (pats, _) = pats
 guardWarning : String
 guardWarning = "Warning: guards may not be exhaustive"
 
+-- Variables and wildcards accept every argument. A guard can still fall through.
+plainCatchAll : (List Pat, Expr) -> Bool
+plainCatchAll (_, EGuards _) = False
+plainCatchAll (pats, _) = allList plainParameter pats
+
+plainParameter : Pat -> Bool
+plainParameter (PVar _ _ _) = True
+plainParameter PWild = True
+plainParameter _ = False
+
 -- Each warning carries an optional per-group source location (recovered from the
 -- first clause body's `ELoc` wrapper), so the CLI can render `file:L:C:` like the
 -- `match`-path non-exhaustiveness warnings do.
@@ -1010,6 +1026,8 @@ checkGroup : Oracle ->
   String ->
   List (List Pat, Expr) ->
   List (DiagCode, String, Option Loc)
+checkGroup _ _ [clause]
+  | plainCatchAll clause = []
 checkGroup oracle name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
