@@ -71,6 +71,48 @@ static int apply_error(mdk_vm_word target, const mdk_vm_word *args, uint32_t cou
   return fault.reason && !strcmp(fault.reason, reason);
 }
 
+static int integer_argument_call(void) {
+  object o = {{'M','D','K','B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
+  word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
+  const unsigned char entry[] = {
+    MDK_BC_CONST, 0,0,0,0, MDK_BC_CALL_EXACT, 0,0,0,0, 1,0,0,0, MDK_BC_RETURN
+  };
+  const unsigned char add[] = {
+    MDK_BC_LOAD_SLOT, 0,0,0,0, MDK_BC_CONST, 0,0,0,0,
+    MDK_BC_ADD_CHECKED, MDK_BC_KIND_INT,0,0,0, 0,0,0,0,
+    MDK_BC_CALL_EXACT, 1,0,0,0, 1,0,0,0, MDK_BC_RETURN
+  };
+  const unsigned char identity[] = {MDK_BC_LOAD_SLOT, 0,0,0,0, MDK_BC_RETURN};
+  word(&o, 3);
+  function(&o, 'e', 0, entry, sizeof(entry));
+  function(&o, 'a', 1, add, sizeof(add));
+  function(&o, 'i', 1, identity, sizeof(identity));
+  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  mdk_vm_fault fault;
+  mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
+  if (!program) return 0;
+  mdk_vm_result result = {0};
+  int ok = mdk_vm_run(program, 0, (mdk_vm_limits){6,3,10}, &result, &fault) &&
+    result.value == 169 && result.steps == 10 && result.peak_words == 6 && result.peak_frames == 3;
+  mdk_vm_result_destroy(&result);
+  const struct { mdk_vm_limits limits; uint32_t function, offset; int stack; } cases[] = {
+    {{4,3,10}, 1,5,1}, {{6,2,10}, 1,19,1},
+    {{6,3,4}, 1,10,0}, {{6,3,5}, 1,19,0}, {{6,3,6}, 2,0,0},
+  };
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ok = !mdk_vm_run(program, 0, cases[i].limits, &result, &fault) &&
+      fault.function == cases[i].function && fault.offset == cases[i].offset &&
+      fault.stack_limit == cases[i].stack && fault.reason &&
+      !strcmp(fault.reason, cases[i].stack ? "VM stack limit reached" : "VM instruction limit reached");
+    mdk_vm_result_destroy(&result);
+  }
+  mdk_vm_program_destroy(program);
+  return ok;
+}
+
 typedef struct {
   mdk_vm_result *result;
   void **weak;
@@ -345,6 +387,10 @@ static int input_constants(void) {
 }
 
 int vm_apply_tests(void) {
+  if (!integer_argument_call()) {
+    fprintf(stderr, "integer argument call changed a result, stack limit or instruction location\n");
+    return 1;
+  }
   object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};

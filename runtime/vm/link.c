@@ -678,8 +678,15 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
           (p->constants[mdk_vm_u32(code + at + 6)].value & 1)) {
         code[at] = MDK_VM_SLOT_CONST_INT;
-        if (*binary >= MDK_BC_EQ && f->code_size - at >= 20 && code[at + 15] == MDK_BC_BRANCH_FALSE)
+        uint32_t next = at + 11 + 4 * ((f->layout[at + 10] - 1u) & 3u);
+        if (*binary >= MDK_BC_EQ && next < f->code_size && code[next] == MDK_BC_BRANCH_FALSE)
           code[at] = MDK_VM_SLOT_INT_BRANCH;
+        else if (f->code_size - next >= 9 && code[next] == MDK_BC_CALL_EXACT &&
+                 mdk_vm_u32(code + next + 5) == 1) {
+          const mdk_vm_reference *ref = p->references + mdk_vm_u32(code + next + 1);
+          if (ref->kind == 0 && p->functions[ref->function].slots == 1)
+            code[at] = MDK_VM_SLOT_INT_CALL;
+        }
       }
     }
     at += 1 + 4 * operands;
