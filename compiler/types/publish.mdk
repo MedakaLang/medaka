@@ -642,13 +642,12 @@ graphReportWithOutcome outcome manifests manifestDiags perMod core residual evid
 -- Every live cell of every row, read at graph end.
 export
 graphCells : List (List (String, PubScheme)) -> List LiveCell
-graphCells [] = []
-graphCells (rows :: rest) = rowCells rows (graphCells rest)
+graphCells modules = reverse (fold rowCells [] modules)
 
-rowCells : List (String, PubScheme) -> List LiveCell -> List LiveCell
-rowCells [] acc = acc
-rowCells ((name, p) :: rest) acc =
-  atGraphEnd (liveCells name p) ++ rowCells rest acc
+rowCells : List LiveCell -> List (String, PubScheme) -> List LiveCell
+rowCells acc [] = acc
+rowCells acc ((name, p) :: rest) =
+  rowCells (fold (cells c => toWeak c :: cells) acc (liveCells name p)) rest
 
 modSchemes : (List (String, PubScheme), List TcDiag, List TcDiag) ->
   List (String, PubScheme)
@@ -669,7 +668,7 @@ isWeak _ = False
 data Walk = Walk (Map Int Unit) (List LiveCell)
 
 -- The cells in a frozen value that are not clean.  An unbound id outside the
--- quantifier lists is reported as `FreeMeta`; `atGraphEnd` renames those to the
+-- quantifier lists is reported as `FreeMeta`; `graphCells` renames those to the
 -- allowed `WeakVar` for a value inspected at graph end.
 export
 liveCells : String -> PubScheme -> List LiveCell
@@ -684,9 +683,6 @@ liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row 
 
 -- At graph end nothing in the graph can fix an unquantified cell: it is a
 -- weak variable.
-atGraphEnd : List LiveCell -> List LiveCell
-atGraphEnd = map toWeak
-
 toWeak : LiveCell -> LiveCell
 toWeak (FreeMeta n k i) = WeakVar n k i
 toWeak c = c

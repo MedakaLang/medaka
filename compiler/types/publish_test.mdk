@@ -25,7 +25,7 @@ import types.effect_rows.{EffRow(..), Effvar(..), effvarId, pureRow}
 import types.effect_authority.{Authority(..), Authvar(..), authvarId}
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
-  liveCells, atGraphEnd, graphReport, ppPubScheme, TcReport(..),
+  liveCells, graphCells, graphReport, ppPubScheme, TcReport(..),
   CheckedProgram(..), EntryOutcome(..), PartialAnalysis(..), ModDiags,
   TcDiag(..), noEntryTables, noEntryOutcome
 }
@@ -656,6 +656,7 @@ test "a free Unbound is re-minted with its id and reported as FreeMeta" =
     TFun (TVar c) _ _ => c
     _ => src
   let found = liveCells "f" p
+  let graph = graphCells [[("f", p)]]
   reminted := Link intM
   expectEach [
     (
@@ -665,9 +666,24 @@ test "a free Unbound is re-minted with its id and reported as FreeMeta" =
     ("reported", expectEqual [FreeMeta "f" TyVarK 7] found),
     (
       "weak at graph end",
-      expectEqual [WeakVar "f" TyVarK 7] (atGraphEnd found),
+      expectEqual [WeakVar "f" TyVarK 7] graph,
     ),
   ]
+
+test "graph cells follow module, binding and within-scheme order" =
+  let pair = pub (plainScheme (TFun (tvar 4) pureRow (tvar 3)))
+  let clean = pub (plainScheme intM)
+  let linked = pub (plainScheme (TVar (Ref (Link intM))))
+  let rows = [[("a", pair), ("clean", clean), ("b", linked)], [], [("a", pair)]]
+  expectEqual
+    [
+      WeakVar "a" TyVarK 4,
+      WeakVar "a" TyVarK 3,
+      LinkCell "b" TyVarK None,
+      WeakVar "a" TyVarK 4,
+      WeakVar "a" TyVarK 3,
+    ]
+    (graphCells rows)
 
 test "a quantified id is not a live cell" =
   let p =

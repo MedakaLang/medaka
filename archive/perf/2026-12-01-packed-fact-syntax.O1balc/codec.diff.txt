@@ -1,0 +1,16 @@
+diff --git a/compiler/types/module_interface_sexp.mdk b/compiler/types/module_interface_sexp.mdk
+index a5826346b8..0813b16b7b 100644
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -83,2 +83,3 @@ import types.module_interface.{
+ import types.prelude_interface.{joinKey}
++import types.packed_fact_syntax.{readPackedFactSyntax}
+ import types.publish.{ModDiags, TcDiag(..)}
+@@ -112,3 +113,6 @@ factsFileCodec = ModuleFileCodec {
+     key path text => mapErr Malformed (do
+-      node <- parseSExp text
++      node <- if S.startsWith "~S1" text then
++        readPackedFactSyntax text
++      else
++        parseSExp text
+       decSection key path node),
