@@ -2,7 +2,7 @@
 -- Int range the span is 2^63, which still draws, where the old rule (and wasm's
 -- signed span) answered lo without consuming a draw.  `lo > hi` answers lo.  The
 -- pinned values are SplitMix64 from seed 42 as specified (runtime/medaka_rt.c),
--- `lo + next % span` per draw.
+-- drawn by mask-and-reject (`next & mask`, redrawn while it is at least the span).
 main =
   setSeed 42
   println (randomInt intMinBound intMaxBound)

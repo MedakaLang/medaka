@@ -2069,7 +2069,7 @@ carrierPayloadSource =
     (boxPreamble
       ++ [
         "prop \"box of an option\" (b : Box (Option Int)) = match b",
-        "  Box (Some n) => n < 990",
+        "  Box (Some n) => n <= 1000",
         "  Box None => True",
         "prop \"box of a list\" (b : Box (List Int)) = match b",
         "  Box xs => length xs < 4",
@@ -2106,7 +2106,7 @@ test "a custom carrier over a prelude Option builds natively and agrees with eva
           ]
           (Ok (code, report)),
         expectTextContainsAll
-          ["b = Box (995)"]
+          ["b = Box (994)"]
           (optionOr "" (detailOf "box of an int" report)),
       ])
 
@@ -2119,8 +2119,8 @@ test "a custom carrier over a prelude Result builds natively and agrees with eva
           (boxPreamble
             ++ [
               "prop \"box of a result\" (b : Box (Result Int Int)) = match b",
-              "  Box (Ok n) => n < 990",
-              "  Box (Err n) => n < 990",
+              "  Box (Ok n) => n < 0",
+              "  Box (Err n) => n < 0",
               "prop \"box of an error-only law\" (b : Box (Result Int Int)) = match b",
               "  Box (Ok _) => True",
               "  Box (Err _) => True",
