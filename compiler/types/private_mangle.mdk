@@ -878,7 +878,8 @@ ctorImportEntries : String ->
   List Decl ->
   List (String, String)
 ctorImportEntries _ ctorExportsPerUnit decls =
-  flatMap (declCtorImportEntries ctorExportsPerUnit) decls
+  flatMap (declCtorImportEntries ctorExportsPerUnit False) decls
+    ++ flatMap (declCtorImportEntries ctorExportsPerUnit True) decls
     ++ coreCtorImportEntries ctorExportsPerUnit
 
 coreCtorImportEntries : List (String, List (String, String, List String)) ->
@@ -888,45 +889,53 @@ coreCtorImportEntries ctorExportsPerUnit =
     Some entries => flatMap typeCtorEntries entries
     None => []
 
+-- With [heads] False, the constructors one import binds; with [heads] True, the
+-- constructor each of its plain members spells, `R` of `import m.{R}`.  A plain
+-- member binds no constructor (docs/spec/SYNTAX.md's import table), so resolve
+-- admits that spelling only as a record head `R { .. }`, whose type the member
+-- names, and the head still needs the symbol.  `ctorImportEntries` ranks those
+-- entries after every constructor an import binds, so they answer no occurrence
+-- another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
+  Bool ->
   Decl ->
   List (String, String)
-declCtorImportEntries ctorExportsPerUnit (DUse _ path _) =
-  useCtorPathEntries ctorExportsPerUnit path
-declCtorImportEntries ctorExportsPerUnit (DAttrib _ d) =
-  declCtorImportEntries ctorExportsPerUnit d
-declCtorImportEntries _ _ = []
+declCtorImportEntries ctorExportsPerUnit heads d0 = go d0
+  where
+    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit heads path
+    go (DAttrib _ d) = go d
+    go _ = []
 
 useCtorPathEntries : List (String, List (String, String, List String)) ->
+  Bool ->
   UsePath ->
   List (String, String)
-useCtorPathEntries ctorExportsPerUnit path =
+useCtorPathEntries ctorExportsPerUnit heads path =
   let mid = useModId path
   if mid == "core" then
     []
   else match lookupCtorExports mid ctorExportsPerUnit
     None => []
     Some typeEntries => match path
-      UseGroup _ members => flatMap (ctorMemberEntry typeEntries) members
+      UseGroup _ members => flatMap (ctorMemberEntry heads typeEntries) members
+      _ if heads => []
       UseWild _ => flatMap typeCtorEntries typeEntries
       UseName _ => []
       -- `import m as A`: every ctor m exports is reachable as `A.Ctor`, which
       -- resolve has already shortened to `Ctor` by the time a tree gets here —
       -- so the binding set is `UseWild`'s (#1287).
       UseAlias _ _ => flatMap typeCtorEntries typeEntries
--- `import M.{T(..), Ctor, …}`: a `(..)` member is a TYPE whose ctors all come
--- in; a bare member may be either a ctor name or a type — entered if it names
--- a ctor M exports (a type-only member contributes nothing here).
+-- `import M.{T(..), …}`: a `(..)` member is a TYPE whose ctors all come in; a
+-- plain member binds none, and gives only its record-head entry.
 
 -- `import M.*`: every ctor M exports comes into scope.
 
 -- a UseGroup member → ctor entries.  `UseMember name True` (`name(..)`) expands to
--- all of type `name`'s ctors; EVERY member, wild or not, ALSO enters `name` itself
--- iff `name` is one of M's exported ctors.
+-- all of type `name`'s ctors and ALSO enters `name` itself iff `name` is one of M's
+-- exported ctors; a plain member enters nothing.
 --
--- 🚨 THE `(..)` IS A SUFFIX ON A MEMBER, NOT A SEPARATE SYNTACTIC FORM, so the wild
--- branch is ADDITIVE to the bare-member branch rather than an alternative to it
--- (#1300).  `typeEntries` is keyed by TYPE name, so `lookupCtorTypeEntry` asks "is
+-- The `(..)` branch is ADDITIVE to the bare-name lookup rather than an alternative
+-- to it (#1300).  `typeEntries` is keyed by TYPE name, so `lookupCtorTypeEntry` asks "is
 -- `name` a type?"; when `name` is a CONSTRUCTOR the lookup misses, and treating the
 -- miss as `[]` dropped the ctor from the rename map entirely — `import qa.{Jj(..)}`
 -- on `public export data QT = Jj Int` built to `E-PANIC: unbound variable 'Jj'`
@@ -935,7 +944,7 @@ useCtorPathEntries ctorExportsPerUnit path =
 --
 -- This mirrors the three ARMS of `frontend/visibility.expandMemberNames` —
 -- the scope layer this one has to agree with:
---   * `UseMember name False`      → binds `name`                (bare only)
+--   * `UseMember name False`      → binds no constructor
 --   * `UseMember name True`, hit  → binds `name` :: that type's ctors
 --   * `UseMember name True`, miss → binds `name`                (bare only)
 -- In the hit case resolve binds the member name too, which matters when `name` is
@@ -950,17 +959,18 @@ useCtorPathEntries ctorExportsPerUnit path =
 -- entry carries its own definer module (a re-exported entry's differs from the DUse
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
-ctorMemberEntry : List (String, String, List String) ->
+ctorMemberEntry : Bool ->
+  List (String, String, List String) ->
   UseMember ->
   List (String, String)
-ctorMemberEntry typeEntries (UseMember name wild _ _) =
-  if wild then match lookupCtorTypeEntry name typeEntries
+ctorMemberEntry heads typeEntries (UseMember name wild _ _)
+  | heads = if wild then [] else bareCtorMemberEntry typeEntries name
+  | not wild = []
+  | otherwise = match lookupCtorTypeEntry name typeEntries
     Some (_, definer, ctors) =>
       bareCtorMemberEntry typeEntries name
         ++ flatMap (originCtorEntry definer) ctors
     None => bareCtorMemberEntry typeEntries name
-  else
-    bareCtorMemberEntry typeEntries name
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the

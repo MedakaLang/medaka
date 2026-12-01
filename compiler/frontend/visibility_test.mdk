@@ -33,6 +33,8 @@ import frontend.visibility.{
   expandMemberNames,
   explicitOverWild,
   fullExportsOf,
+  pathBoundNames,
+  typeOnlyCtors,
   isPubExp,
   nsTypes,
   nsValues,
@@ -370,8 +372,8 @@ noLoc : Loc
 noLoc = Loc "" 0 0 0 0
 
 -- The names an expanded member list binds, in order.
-boundNames : List (String, String, Loc) -> List String
-boundNames = map ((name, _, _) => name)
+boundNames : List (String, String, Loc, Bool) -> List String
+boundNames = map ((name, _, _, _) => name)
 
 -- Each import's rows as (bare name, supplying module): a wildcard supplies
 -- `foo` and `bar`, a member its local name.
@@ -596,3 +598,148 @@ prop "a hub that declares a name carries its own row and no carried value of it,
   all
     (i => sameSet (fooRowsAt known ("h" ++ intToString i)) (expected i))
     [1..=hops]
+
+-- ── which import forms bind or carry a constructor ─────────────────────────
+-- docs/spec/SYNTAX.md's import table: a plain member and a dotted name bind
+-- the type alone, `T(..)` and a wildcard its constructors; an
+-- `export import m.{...}` carries constructors only through `T(..)`, and no
+-- form binds or carries a `newtype`'s (MedakaLang/medaka#5478,
+-- MedakaLang/medaka#5443).
+
+ctorSrc : String
+ctorSrc = """
+public export data T = T Int | U
+export newtype N = N Int
+"""
+
+-- `Vee` is a type and, of another type, a constructor.
+dualRoleSrc : String
+dualRoleSrc =
+  """
+public export data SA = Vee Int
+public export data Vee = Wye Int
+"""
+
+-- `m` declaring `ctorSrc`, and hub `h` re-exporting it by [hop].
+hubKnown : String -> OrdMap ModuleExports
+hubKnown hop = chainKnown [("m", ctorSrc), ("h", hop)]
+
+surfaceOf : OrdMap ModuleExports -> String -> Option ModuleExports
+surfaceOf known mid = omLookup mid known
+
+-- What [path] binds from `m`.
+boundFromM : UsePath -> List (String, Bool)
+boundFromM path = match surfaceOf (hubKnown "") "m"
+  Some exp => pathBoundNames path exp
+  None => []
+
+-- The constructors hub `h` exports when it re-exports `m` by [hop].
+hubCtors : String -> List String
+hubCtors hop = match surfaceOf (hubKnown hop) "h"
+  Some exp => exp.expCtors
+  None => ["no surface"]
+
+-- What `T(..)` on hub `h` expands to when it re-exports `m` by [hop].
+hubTypeCtors : String -> String -> Option (List String)
+hubTypeCtors hop t = match surfaceOf (hubKnown hop) "h"
+  Some exp => typeCtorsOf t exp
+  None => Some ["no surface"]
+
+test "only a (..) member, a wildcard and an alias bind a constructor" = expectEach
+  [
+    (
+      "a plain member naming a self-named type",
+      expectEqual [("T", False)] (boundFromM (UseGroup ["m"] [member "T"])),
+    ),
+    (
+      "a dotted name",
+      expectEqual [("T", False)] (boundFromM (UseName ["m", "T"])),
+    ),
+    (
+      "a (..) member",
+      expectEqual
+        [("T", False), ("T", True), ("U", True)]
+        (boundFromM (UseGroup ["m"] [UseMember "T" True noLoc None])),
+    ),
+    (
+      "a (..) member spelled like another type's constructor (#1300)",
+      expectEqual
+        [("Vee", False), ("Vee", True), ("Wye", True)]
+        (match surfaceOf (chainKnown [("d", dualRoleSrc)]) "d"
+          Some exp =>
+            pathBoundNames
+              (UseGroup ["d"] [UseMember "Vee" True noLoc None])
+              exp
+          None => []),
+    ),
+    (
+      "a newtype by a plain member",
+      expectEqual [("N", False)] (boundFromM (UseGroup ["m"] [member "N"])),
+    ),
+    (
+      "a wildcard, every constructor but the newtype's",
+      expectEqual
+        [("T", False), ("N", False), ("T", True), ("U", True)]
+        (boundFromM (UseWild ["m"])),
+    ),
+    (
+      "an alias, each constructor qualified",
+      expectEqual
+        [("A.T", True), ("A.U", True)]
+        (filter snd (boundFromM (UseAlias ["m"] "A"))),
+    ),
+  ]
+
+test "a re-export carries a constructor only through (..) or a wildcard, never a newtype's" = expectEach
+  [
+    ("a plain member", expectEqual [] (hubCtors "export import m.{T}\n")),
+    ("a dotted name", expectEqual [] (hubCtors "export import m.T\n")),
+    (
+      "a plain newtype member",
+      expectEqual [] (hubCtors "export import m.{N}\n"),
+    ),
+    (
+      "a (..) member",
+      expectEqual ["T", "U"] (hubCtors "export import m.{T(..)}\n"),
+    ),
+    ("a wildcard", expectEqual ["T", "U"] (hubCtors "export import m.*\n")),
+    (
+      "the newtype's (..) set through a wildcard hub",
+      expectEqual None (hubTypeCtors "export import m.*\n" "N"),
+    ),
+    (
+      "the type's (..) set through a plain member",
+      expectEqual None (hubTypeCtors "export import m.{T}\n" "T"),
+    ),
+  ]
+
+test "the constructors of a type a plain member or a dotted name names are the ones its (..) would bind" = expectEach
+  [
+    (
+      "a plain member",
+      expectEqual
+        [("T", "T"), ("U", "T")]
+        (typeOnlyCtorsFromM (UseGroup ["m"] [member "T"])),
+    ),
+    (
+      "a dotted name",
+      expectEqual
+        [("T", "T"), ("U", "T")]
+        (typeOnlyCtorsFromM (UseName ["m", "T"])),
+    ),
+    (
+      "a (..) member, which binds them",
+      expectEqual
+        []
+        (typeOnlyCtorsFromM (UseGroup ["m"] [UseMember "T" True noLoc None])),
+    ),
+    (
+      "a newtype, whose constructor no form binds",
+      expectEqual [] (typeOnlyCtorsFromM (UseGroup ["m"] [member "N"])),
+    ),
+  ]
+
+typeOnlyCtorsFromM : UsePath -> List (String, String)
+typeOnlyCtorsFromM path = match surfaceOf (hubKnown "") "m"
+  Some exp => typeOnlyCtors path exp
+  None => [("no surface", "")]

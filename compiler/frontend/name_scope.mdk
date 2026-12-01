@@ -47,9 +47,9 @@ import frontend.visibility.{
   ExportView(..),
   ModuleExports,
   ValueDecl(..),
+  boundIn,
   directUnder,
   expandMemberNames,
-  filterNsInSetFor,
   nsCtors,
   nsEffects,
   nsInterfaces,
@@ -647,8 +647,8 @@ importRung _ _ = RungExplicit
 -- alias and a bare import included.
 labelRung : SpaceImport -> String -> NameRung
 labelRung imp label = match imp.siPath
-  UseGroup _ _ => namedRung (contains label imp.siSpellings)
-  UseName _ => namedRung (contains label imp.siSpellings)
+  UseGroup _ _ => namedRung (contains label (map fst imp.siSpellings))
+  UseName _ => namedRung (contains label (map fst imp.siSpellings))
   _ => RungWild
 
 namedRung : Bool -> NameRung
@@ -676,13 +676,14 @@ spaceTablesOf scope = match !scope.scSpaces
     scope.scSpaces := Some tables
     tables
 
--- An import of a module other than `core`, with every spelling it binds
--- (`pathBoundNames`) before each namespace narrows them.
+-- An import of a module other than `core`, with every spelling it binds and
+-- whether it binds it as a constructor (`pathBoundNames`), before each
+-- namespace narrows them (`boundIn`).
 data SpaceImport = SpaceImport {
   siPath : UsePath,
   siLoc : Loc,
   siExports : ModuleExports,
-  siSpellings : List String,
+  siSpellings : List (String, Bool),
 }
 
 -- Each namespace's table: the module's own declarations over what its imports
@@ -798,12 +799,9 @@ spaceBinds NsEffect imp =
     ((label, definer) =>
       labelBind imp label (mkIdent NsEffect (OriginModule definer) label))
     imp.siExports.expEffectOrigins
-spaceBinds NsCtor imp =
-  declBinds NsCtor imp.siExports.ctorSet imp.siExports.expCtorOrigins imp
-spaceBinds NsType imp =
-  declBinds NsType imp.siExports.typeSet imp.siExports.expTypeOrigins imp
-spaceBinds NsIface imp =
-  declBinds NsIface imp.siExports.ifaceSet imp.siExports.expIfaceOrigins imp
+spaceBinds NsCtor imp = declBinds NsCtor imp.siExports.expCtorOrigins imp
+spaceBinds NsType imp = declBinds NsType imp.siExports.expTypeOrigins imp
+spaceBinds NsIface imp = declBinds NsIface imp.siExports.expIfaceOrigins imp
 spaceBinds _ _ = []
 
 -- A label is credited to its declaring module.
@@ -819,12 +817,8 @@ labelBind imp label (Some t) = [
 ]
 labelBind _ _ None = []
 
-declBinds : Ns ->
-  OrdMap Unit ->
-  List (String, String) ->
-  SpaceImport ->
-  List ImportBind
-declBinds ns members origins imp =
+declBinds : Ns -> List (String, String) -> SpaceImport -> List ImportBind
+declBinds ns origins imp =
   let declarers = originsByName origins
   let exp = imp.siExports
   let bindOf n =
@@ -839,7 +833,23 @@ declBinds ns members origins imp =
       ibLoc = imp.siLoc,
       ibModule = useModId imp.siPath,
     }
-  map bindOf (filterNsInSetFor imp.siPath members imp.siSpellings)
+  map bindOf (boundIn ns imp.siPath exp imp.siSpellings)
+
+-- The importers of a record head [n] the scope cannot answer alone: [n] names
+-- an explicitly imported type, a plain member or a dotted name, which brings no
+-- constructor, while another module's import binds the constructor [n].  The
+-- engines read a head as the constructor of its spelling, so the head would
+-- build that one (MedakaLang/medaka#1319).
+export
+recordHeadContest : NameScope -> String -> Option (List String)
+recordHeadContest scope n = match (
+  namespaceBinding scope NsType n,
+  namespaceBinding scope NsCtor n,
+)
+  (Some (Bound RungExplicit t), Some (Bound RungImport c)) if identModule t
+    /= identModule c =>
+    Some (bindingImporters scope NsType n ++ bindingImporters scope NsCtor n)
+  _ => None
 
 -- An explicit import of a constructor, type, interface or label the module
 -- declares in that namespace, at the import member.  That the import names it
@@ -856,48 +866,39 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
       any
         ((ns, own) => elem ns namedIn && omHasKey n own && exportsIn ns exp n)
         owns
-    map ((n, l, _, _) => ownClashAt n l) (filter clashes named)
+    map
+      ((n, l, _, _) => ownClashAt n l)
+      (dedupBy ((n, _, _, _) => n) (filter clashes named))
 
--- Each spelling one import names, once, with the span of the member that
--- first names it, the namespaces the import names it in and the surface it is
--- named from: a member list's locals, `T(..)` expanded, and a dotted name's
--- last component.  Only the constructors a `T(..)` member brings are named as
--- constructors; a plain member and a dotted name name a type, an interface or
--- a label (SYNTAX.md, MedakaLang/medaka#3314).  A wildcard, a module alias and
--- a bare module import name none, and neither does an attributed import, which
--- resolve's import fold does not read.
+-- Each spelling one import names, once per namespace class, with the span of
+-- the member that first names it in that class, the namespaces that class
+-- covers and the surface it is named from: a member list's locals, `T(..)`
+-- expanded, and a dotted name's last component.  Only the constructors a
+-- `T(..)` member brings are named as constructors, at that member; a plain
+-- member and a dotted name name a type, an interface or a label (SYNTAX.md,
+-- MedakaLang/medaka#3314).  A wildcard, a module alias and a bare module import
+-- name none, and neither does an attributed import, which resolve's import fold
+-- does not read.
 namedSpellings : ImportedSurface -> List (String, Loc, List Ns, ModuleExports)
 namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
   if useModId path == "core" then
     []
   else
-    let named = memberSpellings path useLoc exp
-    let spellingsAs ctor =
-      omFromNames
-        (filterMap
-          ((n, _, isCtor) => if isCtor == ctor then Some n else None)
-          named)
-        omEmpty
-    let ctors = spellingsAs True
-    let others = spellingsAs False
-    let namedIn n ns =
-      if ns == NsCtor then omHasKey n ctors else omHasKey n others
+    let namedIn isCtor ns = ns == NsCtor == isCtor
     map
-      ((n, l, _) => (n, l, filter (namedIn n) spaces, exp))
-      (dedupBy ((n, _, _) => n) named)
+      ((n, l, isCtor) => (n, l, filter (namedIn isCtor) spaces, exp))
+      (dedupBy
+        ((n, _, isCtor) => (if isCtor then "c" else "o") ++ n)
+        (memberSpellings path useLoc exp))
 namedSpellings _ = []
 
 -- Each spelling of [path] with its span and whether it is named as a
--- constructor.  A member's first spelling is the one it writes, and `T(..)`
--- appends its type's constructors after it (`expandMemberNames`).
+-- constructor (`expandMemberNames`).
 memberSpellings : UsePath -> Loc -> ModuleExports -> List (String, Loc, Bool)
 memberSpellings (UseGroup _ members) _ exp =
-  flatMap
-    (m => match expandMemberNames exp m
-      [] => []
-      (_, local, l) :: ctors =>
-        (local, l, False) :: map ((c, _, cl) => (c, cl, True)) ctors)
-    members
+  map
+    ((_, local, l, isCtor) => (local, l, isCtor))
+    (flatMap (expandMemberNames exp) members)
 memberSpellings (UseName ns) useLoc _ = match singleImportName ns
   Some n => [(n, dottedNameLoc useLoc n, False)]
   None => []

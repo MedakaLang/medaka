@@ -1413,13 +1413,25 @@ data ImportScope = ImportScope {
 
 -- One import's rows `(namespace, local, origin key)`, bound in source order under
 -- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
--- namespace is left out, so the explicit binding is the one `impEnv` keeps.
+-- namespace is left out, so the explicit binding is the one `impEnv` keeps.  The
+-- record-head rows (`nsRecordHead`) are bound first, as constructor rows, so any
+-- constructor an import binds answers over them.
 processImports : ImportScope -> List Decl -> Unit
 processImports sc decls =
+  let rows = explicitOverWild importRowKey (_ => True) (importRows sc) decls
+  let isHead = (ns, _, _) => ns == nsRecordHead
   bindImportRows
     sc
-    (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
+    (map ((_, l, k) => (nsCtor, l, k)) (filter isHead rows)
+      ++ filter (r => not (isHead r)) rows)
   importAliases sc decls
+
+-- The row a plain member or a dotted name gives the constructor it spells, `R`
+-- of `import m.{R}`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
+-- import table), so the spelling reaches the constructor namespace only as a
+-- record head `R { .. }`, whose type the import names.
+nsRecordHead : String
+nsRecordHead = "record-head"
 
 bindImportRows : ImportScope -> List (String, String, String) -> Unit
 bindImportRows sc rows =
@@ -1443,7 +1455,7 @@ importRows _ _ = []
 
 importPathRows : ImportScope -> UsePath -> List (String, String, String)
 importPathRows sc (UseName ns) = match splitLastL ns
-  Some (pre, nm) => importOneRows sc (joinDotL pre) nm nm
+  Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
   None => []
 importPathRows sc (UseGroup srcPath members) =
   flatMap (importMemberRows sc (joinDotL srcPath)) members
@@ -1451,20 +1463,23 @@ importPathRows sc (UseWild srcPath) = importWildRows sc (joinDotL srcPath)
 importPathRows _ (UseAlias _ _) = []
 
 -- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
--- under their own names, after the member itself.
+-- under their own names, after the member itself; a plain member binds none
+-- (`nsRecordHead`).
 importMemberRows : ImportScope ->
   String ->
   UseMember ->
   List (String, String, String)
 importMemberRows sc srcMod m =
   let o = useMemberOrigin m
-  let ctors = match m
-    UseMember _ True _ _ =>
+  let (own, ctors) = match m
+    UseMember _ True _ _ => (
+      importOneRows sc srcMod o (useMemberLocal m),
       flatMap
         (c => importNsRows sc srcMod c c nsCtor)
-        (tyCtorsOf sc.impCtx sc.impMe srcMod o)
-    _ => []
-  importOneRows sc srcMod o (useMemberLocal m) ++ ctors
+        (tyCtorsOf sc.impCtx sc.impMe srcMod o),
+    )
+    _ => (importPlainRows sc srcMod o (useMemberLocal m), [])
+  own ++ ctors
 
 whenAll : UseMember -> (Unit -> Unit) -> Unit
 whenAll (UseMember _ True _ _) f = f ()
@@ -1497,6 +1512,18 @@ importOneRows : ImportScope ->
   String ->
   List (String, String, String)
 importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
+
+-- The rows of a plain member or a dotted name: `importOneRows`, but a
+-- constructor row is an `nsRecordHead` row.
+importPlainRows : ImportScope ->
+  String ->
+  String ->
+  String ->
+  List (String, String, String)
+importPlainRows sc srcMod o l =
+  map
+    ((ns, local, k) => (if ns == nsCtor then nsRecordHead else ns, local, k))
+    (importOneRows sc srcMod o l)
 
 importNsRows : ImportScope ->
   String ->

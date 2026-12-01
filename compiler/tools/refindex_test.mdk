@@ -13,6 +13,8 @@ import tools.refindex.{
   addExport,
   mkKey,
   newCtx,
+  nsCtor,
+  nsTy,
   nsVal,
   processImports,
   sep,
@@ -53,5 +55,59 @@ test "an explicit import binds over a wildcard of the same name, in either order
     (
       "a wildcard alone",
       expectEqual (Some (mkKey "b" nsVal "foo")) (importedFoo "import b.*\n"),
+    ),
+  ]
+
+-- The origin key of the constructor `N` in a scope built from [src]'s imports,
+-- where `a` exports a type `N` with a constructor `N` and `b` a constructor `N`.
+importedCtorN : String -> Option String
+importedCtorN src =
+  let ctx = newCtx []
+  addExport ctx "a" nsTy "N" (mkKey "a" nsTy "N")
+  addExport ctx "a" nsCtor "N" (mkKey "a" nsCtor "N")
+  addExport ctx "b" nsCtor "N" (mkKey "b" nsCtor "N")
+  let env = hmNew ()
+  let sc = ImportScope {
+    impCtx = ctx,
+    impMe = "main",
+    impEnv = env,
+    impAlias = hmNew (),
+    impTrack = False,
+  }
+  processImports sc (parse src)
+  hmGet "\{nsCtor}\{sep}N" env
+
+-- docs/spec/SYNTAX.md's import table: a plain member or a dotted name binds the
+-- type alone, so another import's constructor answers (MedakaLang/medaka#5478);
+-- alone, the member's spelling still reaches its record head.
+test "a plain member or a dotted name binds no constructor over another import's" = expectEach
+  [
+    (
+      "member first",
+      expectEqual
+        (Some (mkKey "b" nsCtor "N"))
+        (importedCtorN "import a.{N}\nimport b.*\n"),
+    ),
+    (
+      "wildcard first",
+      expectEqual
+        (Some (mkKey "b" nsCtor "N"))
+        (importedCtorN "import b.*\nimport a.{N}\n"),
+    ),
+    (
+      "dotted",
+      expectEqual
+        (Some (mkKey "b" nsCtor "N"))
+        (importedCtorN "import a.N\nimport b.*\n"),
+    ),
+    (
+      "a (..) member binds it",
+      expectEqual
+        (Some (mkKey "a" nsCtor "N"))
+        (importedCtorN "import a.{N(..)}\n"),
+    ),
+    (
+      "the member alone, for its record head",
+      expectEqual (Some (mkKey "a" nsCtor "N")) (importedCtorN "import a.{N}\n"),
     ),
   ]

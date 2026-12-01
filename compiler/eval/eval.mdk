@@ -5039,8 +5039,11 @@ reexport coreExports exportsMap path =
 -- The origin module's cell is shared by REFERENCE, so an alias is a second name for the
 -- very same cell — never a copy.
 resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-resolveMembers (UseName ns) (ModExports exports _) =
-  if listLen ns > 1 then bindNames [selfBind (lastOfList ns)] exports else []
+resolveMembers (UseName ns) (ModExports exports ctorsByType) =
+  if listLen ns > 1 then
+    plainBind ctorsByType (selfBind (lastOfList ns)) exports
+  else
+    []
 resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
 resolveMembers (UseWild _) (ModExports exports _) = exports
 -- `import m as A` → every export of m, under `A.name`.  This is what makes two modules
@@ -5076,7 +5079,22 @@ memberCells (ModExports exports ctorsByType) (m@(UseMember n True _ _)) =
   match lookupAssoc n ctorsByType
     Some cs => bindNames (map selfBind cs) exports
     None => bindNames [memberBind m] exports
-memberCells (ModExports exports _) m = bindNames [memberBind m] exports
+memberCells (ModExports exports ctorsByType) m =
+  plainBind ctorsByType (memberBind m) exports
+
+-- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
+-- constructor of the module's index.  Such an import binds the type alone, a
+-- self-named one's included (docs/spec/SYNTAX.md's import table); a record head
+-- `R { .. }` reads no cell (`recordCreateValue`), so a record needs none.
+plainBind : List (String, List String) ->
+  (String, String) ->
+  List (String, Ref (Value e)) ->
+  List (String, Ref (Value e))
+plainBind ctorsByType (origin, local) exports =
+  if any (t => contains origin (snd t)) ctorsByType then
+    []
+  else
+    bindNames [(origin, local)] exports
 
 qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
 qualifyCell a (n, cell) = (qualifiedLocal a n, cell)

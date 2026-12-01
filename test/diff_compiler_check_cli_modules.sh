@@ -2560,20 +2560,20 @@ unused = 0
 EOF
 # The ONLY delta vs #1564's nest.mdk: a declared signature, which grounds the goal.
 cat > "$TMP/d4b/nest.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 
 export nest : Int -> String
 nest x = tagOf (Wrap x)
 EOF
 cat > "$TMP/d4b/main.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 import nest.{nest}
 import wrapimpl
 
 main = println (nest 5)
 EOF
 cat > "$TMP/d4b/control.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 import wrapimpl
 import nest.{nest}
 
@@ -2670,7 +2670,7 @@ cat > "$TMP/sa3/wty.mdk" <<'EOF'
 public export data W = W
 EOF
 cat > "$TMP/sa3/sup.mdk" <<'EOF'
-import wty.{W}
+import wty.{W(..)}
 
 export interface Sup a where
   sf : a -> Int
@@ -2679,7 +2679,7 @@ export impl Sup W where
   sf _ = 7
 EOF
 cat > "$TMP/sa3/subm.mdk" <<'EOF'
-import wty.{W}
+import wty.{W(..)}
 import sup.{Sup, sf}
 
 export interface Sub a requires Sup a where
@@ -2689,7 +2689,7 @@ export impl Sub W where
   ufn x = sf x + 35
 EOF
 cat > "$TMP/sa3/main.mdk" <<'EOF'
-import wty.{W}
+import wty.{W(..)}
 import subm.{Sub, ufn}
 
 main = println (ufn W)
@@ -2759,7 +2759,7 @@ cp "$TMP/sa3/wty.mdk" "$TMP/sa3d/wty.mdk"
 cp "$TMP/sa3/main.mdk" "$TMP/sa3d/main.mdk"
 cp "$TMP/sa3b/sup.mdk" "$TMP/sa3d/sup.mdk"
 cat > "$TMP/sa3d/otheriface.mdk" <<'EOF'
-import wty.{W}
+import wty.{W(..)}
 
 export interface Sup a where
   osf : a -> Int
@@ -2768,7 +2768,7 @@ export impl Sup W where
   osf _ = 7
 EOF
 cat > "$TMP/sa3d/subm.mdk" <<'EOF'
-import wty.{W}
+import wty.{W(..)}
 import sup.{Sup, sf}
 import otheriface
 
@@ -2827,13 +2827,13 @@ export unused : Int
 unused = 0
 EOF
 cat > "$TMP/sa4/nest.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 
 export nest x = tagOf (Wrap x)
 EOF
 # `nest` before `wrapimpl` puts the bystander after the goal's own module.
 cat > "$TMP/sa4/main.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 import nest.{nest}
 import wrapimpl
 
@@ -2889,7 +2889,7 @@ fi
 mkdir -p "$TMP/sa4c"
 cp "$TMP/sa4/main.mdk" "$TMP/sa4/wrapimpl.mdk" "$TMP/sa4c/"
 cat > "$TMP/sa4c/nest.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 
 export nest : Int -> String
 nest x = tagOf (Wrap x)
@@ -2910,7 +2910,7 @@ export impl Tag (Wrap Int) where
   tagOf _ = "wrap-int-specific"
 EOF
 cat > "$TMP/sa4c/control.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+import iface.{Tag, tagOf, Wrap(..)}
 import wrapimpl
 import nest.{nest}
 

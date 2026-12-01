@@ -481,12 +481,21 @@ useMemberName (UseMember n _ _ _) = n
 -- ByteBlock`): `import bytes.{Bytes}` asks for the type, exactly as `T(..)`
 -- on a newtype keeps `T` bound below, and only a name that is a constructor
 -- and NOTHING else this module exports is a ctor request to refuse (#3205,
--- #3314) — `bindsNonCtorExport` is that test.  The ctor half of a self-named
--- type is kept out of scope by `realImport`'s `iaCtors`.
+-- #3314) — `bindsNonCtorExport` is that test.
+--
+-- The fourth field is whether the entry binds a constructor: True for each
+-- constructor a `T(..)` member expands to, and for a `(..)` member's own
+-- spelling when the module exports a constructor so spelled (`C(..)`, or a type
+-- spelled like another type's constructor, #1300), beside the False entry that
+-- names the type; False alone for a plain member's spelling, a self-named
+-- type's included (docs/spec/SYNTAX.md, "Modules — import / export";
+-- MedakaLang/medaka#5478).
 export
-expandMemberNames : ModuleExports -> UseMember -> List (String, String, Loc)
+expandMemberNames : ModuleExports ->
+  UseMember ->
+  List (String, String, Loc, Bool)
 expandMemberNames exp (m@(UseMember name False loc _))
-  | bindsNonCtorExport exp name = [(name, useMemberLocal m, loc)]
+  | bindsNonCtorExport exp name = [(name, useMemberLocal m, loc, False)]
   | otherwise = match newtypeTypeOfCtor name exp
     -- the empty arms are the refusals; see expandMemberErrs
     Some _ => []
@@ -494,19 +503,25 @@ expandMemberNames exp (m@(UseMember name False loc _))
       Some _ => []
       None => match lookupAssoc name exp.expAbstractCtors
         Some _ => []
-        None => [(name, useMemberLocal m, loc)]
+        None => [(name, useMemberLocal m, loc, False)]
 expandMemberNames exp (m@(UseMember name True loc _))
   | isNewtypeExport name exp =
     -- keep the TYPE name bound (mirrors abstract `data`: `NT` itself is
     -- still importable, only its ctor is refused) but do NOT expand to the ctor.
-    [(name, useMemberLocal m, loc)]
+    [(name, useMemberLocal m, loc, False)]
   | contains name exp.expEffects =
     -- `Label(..)` on an effect label: a label has no members to bring, unlike
     -- a type — the empty arm is the refusal; see expandMemberErrs.
     []
-  | otherwise = match typeCtorsOf name exp
-    Some ctors => (name, useMemberLocal m, loc) :: map (c => (c, c, loc)) ctors
-    None => [(name, useMemberLocal m, loc)]
+  | otherwise =
+    let own = (name, useMemberLocal m, loc, False)
+    let ctors = optionOr [] (typeCtorsOf name exp)
+    let spelled =
+      if isSome (typeOfCtor name exp) && not (contains name ctors) then
+        [name]
+      else
+        []
+    own :: map (c => (c, c, loc, True)) (spelled ++ ctors)
 
 -- ── what an import binds ───────────────────────────────────────────────────
 -- The one definition of the spellings an import binds, read by resolve's
@@ -521,19 +536,25 @@ singleImportName : List String -> Option String
 singleImportName ns = if listLen ns > 1 then last ns else None
 
 -- Every local spelling one import binds, in every namespace but the effect
--- labels, which every import of a module installs whatever its form: a member
--- list its locals, a dotted name its last component, a wildcard every exported
--- name, and `import m as A` every exported name as `A.name` and nothing bare.
--- A consumer narrows them to one export namespace with `filterNsInSetFor`.
+-- labels, which every import of a module installs whatever its form, each with
+-- whether it binds a constructor: a member list its locals and the
+-- constructors of each `T(..)`, a dotted name its last component, a wildcard
+-- every exported name, and `import m as A` every exported name as `A.name` and
+-- nothing bare.  A constructor is bound only by an entry that says so, never by
+-- a spelling another namespace shares with it: a member or a dotted name binds
+-- a type alone.  `boundIn` narrows the list to one namespace.
 export
-pathBoundNames : UsePath -> ModuleExports -> List String
+pathBoundNames : UsePath -> ModuleExports -> List (String, Bool)
 pathBoundNames (UseName ns) _ = match singleImportName ns
-  Some n => [n]
+  Some n => [(n, False)]
   None => []
 pathBoundNames (UseGroup _ members) exp =
-  map ((_, local, _) => local) (flatMap (expandMemberNames exp) members)
+  map
+    ((_, local, _, isCtor) => (local, isCtor))
+    (flatMap (expandMemberNames exp) members)
 pathBoundNames (UseWild _) exp = wildBoundNames exp
-pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
+pathBoundNames (UseAlias _ a) exp =
+  map ((n, isCtor) => (qualifiedLocal a n, isCtor)) (wildBoundNames exp)
 
 -- What a wildcard or an alias binds.  The form never decides what a name
 -- means, so it is every namespace a member list can name: each
@@ -544,18 +565,65 @@ pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
 -- it empties the interface methods a wildcard import brings.  A `newtype`'s constructor never leaves its module, and a
 -- wildcard names no member to refuse it at, so it is left out silently, as an
 -- abstract type's constructors are by never being exported.
-wildBoundNames : ModuleExports -> List String
+wildBoundNames : ModuleExports -> List (String, Bool)
 wildBoundNames exp =
-  exp.expValues ++ exp.expTypes ++ exp.expInterfaces ++ importableCtors exp
+  map (n => (n, False)) (exp.expValues ++ exp.expTypes ++ exp.expInterfaces)
+    ++ map (c => (c, True)) (importableCtors exp)
 
 -- The constructors [exp] exports that an import can bind: every one but a
--- `newtype`'s.  An import's spellings are one list over every namespace, so a
--- `newtype`'s type name, which its constructor shares, would otherwise bind the
--- constructor wherever the spelling came from (MedakaLang/medaka#5443).
+-- `newtype`'s.
 importableCtors : ModuleExports -> List String
 importableCtors exp =
   let newtypeCtors = map fst exp.expNewtypeCtors
   filterList (c => not (contains c newtypeCtors)) exp.expCtors
+
+-- The spellings of [bound], what [path] binds from [exp], in namespace [ns]: a
+-- constructor is a spelling bound as one, a type or an interface a spelling
+-- [exp] exports in that namespace.  No other namespace has a set here.
+export
+boundIn : Ns -> UsePath -> ModuleExports -> List (String, Bool) -> List String
+boundIn NsCtor _ _ bound =
+  filterMap ((n, isCtor) => if isCtor then Some n else None) bound
+boundIn NsType path exp bound =
+  filterNsInSetFor path exp.typeSet (map fst bound)
+boundIn NsIface path exp bound =
+  filterNsInSetFor path exp.ifaceSet (map fst bound)
+boundIn _ _ _ _ = []
+
+-- The constructors of every type an import of [prog] names without `(..)`,
+-- each as (constructor, (the import's module, the type)): a plain member or a
+-- dotted name binds the type alone, so these are the constructors whose remedy
+-- is the `(..)` form.  A `newtype`'s constructor has no import form, so it has
+-- no row.  Resolve reads it for a constructor occurrence no import binds.
+export
+typeOnlyCtorRows : OrdMap ModuleExports ->
+  List Decl ->
+  List (String, (String, String))
+typeOnlyCtorRows known prog =
+  flatMap
+    (p => match findExports (useModId p) known
+      Some exp => map ((c, t) => (c, (useModId p, t))) (typeOnlyCtors p exp)
+      None => [])
+    (carriedPaths FullView prog)
+
+-- One import's rows of `typeOnlyCtorRows`, as (constructor, type).
+export
+typeOnlyCtors : UsePath -> ModuleExports -> List (String, String)
+typeOnlyCtors (UseGroup _ members) exp =
+  flatMap
+    (m => match m
+      UseMember name False _ _ => ctorsOfNamedType exp name
+      _ => [])
+    members
+typeOnlyCtors (UseName ns) exp = match singleImportName ns
+  Some name => ctorsOfNamedType exp name
+  None => []
+typeOnlyCtors _ _ = []
+
+ctorsOfNamedType : ModuleExports -> String -> List (String, String)
+ctorsOfNamedType exp name
+  | isNewtypeExport name exp = []
+  | otherwise = map (c => (c, name)) (optionOr [] (typeCtorsOf name exp))
 
 -- The spelling the aliased module knows a name by: `A.Leaf` is `Leaf` under
 -- `import m as A`, and every other form binds a name under its own spelling.
@@ -776,8 +844,7 @@ nsCtors = ExpNs {
       DNewtype { newtypeCtor = con } => [con]
       DData { dataCtors = vs } => map variantName vs
       _ => [],
-  nsCarry =
-    path src => localsExportedFrom src.expCtors (reexportBindings path src),
+  nsCarry = reexportedCtors,
 }
 
 -- `expTypeCtors` is what `T(..)` expands through (`typeCtorsOf`), so a hop
@@ -801,7 +868,12 @@ nsTypeCtors = ExpNs {
       DNewtype { newtypeName = n, newtypeCtor = con } => [(n, [con])]
       DData { dataName = n, dataCtors = vs } => [(n, map variantName vs)]
       _ => [],
-  nsCarry = path src => carriedTypeCtorsFrom src (reexportOrigins path src),
+  nsCarry =
+    path src =>
+      carriedTypeCtorsFrom
+        src
+        (reexportOrigins path src)
+        (reexportedCtors path src),
 }
 
 -- field owners for PUBLIC data (named-field variants) + record.
@@ -882,7 +954,9 @@ nsIfaceOrigins = ExpNs {
   nsGet = exp => exp.expIfaceOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expIfaceOrigins,
+  nsCarry =
+    path src =>
+      carriedOriginsFrom (reexportOrigins path src) src.expIfaceOrigins,
 }
 
 -- The identity-carrying twins of `nsTypes` and `nsCtors`, with the same shape
@@ -893,7 +967,8 @@ nsTypeOrigins = ExpNs {
   nsGet = exp => exp.expTypeOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expTypeOrigins,
+  nsCarry =
+    path src => carriedOriginsFrom (reexportOrigins path src) src.expTypeOrigins,
 }
 
 export
@@ -902,17 +977,17 @@ nsCtorOrigins = ExpNs {
   nsGet = exp => exp.expCtorOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expCtorOrigins,
+  nsCarry =
+    path src => carriedOriginsFrom (reexportedCtors path src) src.expCtorOrigins,
 }
 
--- The (name, declaring module) rows of `origins` whose name this hop
--- re-exports.
-carriedOriginsFrom : UsePath ->
-  ModuleExports ->
+-- The (name, declaring module) rows of `origins` whose name is among the
+-- [names] a hop re-exports.
+carriedOriginsFrom : List String ->
   List (String, String) ->
   List (String, String)
-carriedOriginsFrom path src origins =
-  let carried = omFromNames (reexportOrigins path src) omEmpty
+carriedOriginsFrom names origins =
+  let carried = omFromNames names omEmpty
   filterList (o => omHasKey (fst o) carried) origins
 
 -- The identity-carrying twin of `nsValues`: each carried value keeps every
@@ -1327,8 +1402,16 @@ reexportBindings (UseWild _) src =
     (src.expValues ++ dedup (src.expTypes ++ src.expCtors ++ src.expInterfaces))
 reexportBindings (UseAlias _ _) _ = []
 
-dropLocOfExpanded : (String, String, Loc) -> (String, String)
-dropLocOfExpanded (origin, local, _) = (origin, local)
+dropLocOfExpanded : (String, String, Loc, Bool) -> (String, String)
+dropLocOfExpanded (origin, local, _, _) = (origin, local)
+
+-- The constructors hop [path] re-exports: the ones an import of [src] by the
+-- same path binds as constructors, so a plain member and a dotted name carry
+-- none and no hop carries a `newtype`'s (docs/spec/SYNTAX.md's import table,
+-- MedakaLang/medaka#5443).  An alias is no re-export form.
+reexportedCtors : UsePath -> ModuleExports -> List String
+reexportedCtors (UseAlias _ _) _ = []
+reexportedCtors path src = boundIn NsCtor path src (pathBoundNames path src)
 
 -- The names hop [path] carries from its source's full view [full] and not from
 -- the source's exported view [exported]: what a test sibling's `export import`
@@ -1394,7 +1477,8 @@ carriedIfaceMethods src origins =
             (filterInSet values (ifaceMethodsOf i src.expIfaceMethods)))
         carried
 
--- `nsTypeCtors`' carriage rule, given the hop's re-exported origins.
+-- `nsTypeCtors`' carriage rule, given the hop's re-exported origins and the
+-- constructors it re-exports.
 --
 -- A type whose ctors this hop does NOT carry (a plain `T` member) gets no entry
 -- rather than an empty one.  `Some []` would expand `T(..)` to the type alone and
@@ -1402,14 +1486,14 @@ carriedIfaceMethods src origins =
 -- refusal is the right answer.
 carriedTypeCtorsFrom : ModuleExports ->
   List String ->
+  List String ->
   List (String, List String)
-carriedTypeCtorsFrom src carried =
-  let carriedSet = omFromNames carried omEmpty
+carriedTypeCtorsFrom src carried ctors =
   carriedTypeCtors
     (omFromNames
       (filterInSet (omFromNames src.expTypes omEmpty) carried)
       omEmpty)
-    carriedSet
+    (omFromNames ctors omEmpty)
     src.expTypeCtors
 
 -- per re-exported type, the ctors this hop carries; a type carrying none is dropped.

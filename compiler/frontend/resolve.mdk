@@ -152,7 +152,6 @@ import frontend.visibility.{
   nsInterfaces,
   nsCtorOrigins,
   nsEffects,
-  nsNewtypeCtors,
   exportsIn,
   directIn,
   buildExportsWith,
@@ -168,6 +167,8 @@ import frontend.visibility.{
   useBaseName,
   filterNsInSetFor,
   originsByName,
+  boundIn,
+  typeOnlyCtorRows,
 }
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -183,6 +184,7 @@ import frontend.name_scope.{
   occurrenceBinding,
   ownCollisions,
   preludeNamesOf,
+  recordHeadContest,
   scopeCollisions,
 }
 import test.{expectAll, expectNone, expectTrue}
@@ -266,6 +268,11 @@ public export data ResError =
   -- ctor name as written, owning type, owning module: a selective member list
   -- names a constructor of a type the module exports abstractly
   -- (`export data`, no `public`).  The ctor exists but is withheld.
+  | TypeOnlyCtor String String String (Option Loc)
+  -- constructor, its type, the module an import names that type from: a
+  -- constructor occurrence bound by no import because the type was imported by
+  -- a plain member or a dotted name, which binds the type alone.  The remedy
+  -- is the `(..)` form of that import.
   | PrivilegedReexport String String (Option Loc)
   -- name, subject module: a test sibling's `export import` of its subject
   -- names something the subject does not export, which the sibling sees only
@@ -450,6 +457,7 @@ resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
 resErrorLoc (BareCtorImport _ _ l) = l
 resErrorLoc (AbstractCtorImport _ _ _ l) = l
+resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
 resErrorLoc (AbstractFieldAccess _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
@@ -504,6 +512,7 @@ public export data Env = Env {
   strippedCtorAmbiguous : List (String, List String),
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
+  typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   internalGuard : OrdMap Unit,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
@@ -845,9 +854,15 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 -- TYPE FIRST because it is the more specific reading of a head that IS a type name;
 -- the constructor peer is the fallback that reaches the constructor-only spelling
 -- the type namespace is structurally unable to see.
+--
+-- A head that names one import's type while the constructor namespace binds its
+-- spelling to another import's constructor is contested too
+-- (`recordHeadContest`).
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
-  [] => ambiguousCtorErrors env n loc
+  [] => match recordHeadContest env.bareScope n
+    Some mods => [AmbiguousConstructor n mods loc]
+    None => ambiguousCtorErrors env n loc
   es => es
 
 -- The interface peer, shared by all four interface-occurrence positions.
@@ -890,13 +905,16 @@ checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
     go (PCon c ps) =
-      (if omHasKey c env.ctors || omHasKey c env.imported then
-          -- in scope — but a cross-module duplicate ctor (≥2 explicitly-importing
-          -- modules) is AMBIGUOUS at this use site (#674); a local ctor answers over
-          -- every import, so this only fires on a genuine import collision.
-          ambiguousCtorErrors env c cur
-        else
-          [UnknownConstructor c cur (suggestCtor c)])
+      (match typeOnlyCtorErrs env c cur
+          [] =>
+            if omHasKey c env.ctors || omHasKey c env.imported then
+              -- in scope — but a cross-module duplicate ctor (≥2 explicitly-importing
+              -- modules) is AMBIGUOUS at this use site (#674); a local ctor answers over
+              -- every import, so this only fires on a genuine import collision.
+              ambiguousCtorErrors env c cur
+            else
+              [UnknownConstructor c cur (suggestCtor c)]
+          errs => errs)
         ++ flatMap (checkPat cur env) ps
     go (PCons a b) = go a ++ go b
     go (PTuple ps) = flatMap (checkPat cur env) ps
@@ -1146,6 +1164,7 @@ checkVar cur env scope n
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
   | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | isNonEmptyL (typeOnlyCtorErrs env n cur) = typeOnlyCtorErrs env n cur
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
@@ -1317,6 +1336,15 @@ aliasShadowedCtorMod env n = lookupAssoc n env.ctorAliasShadow
 -- author actually wrote.
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
+
+-- A constructor [n] nothing binds as a value or a constructor, whose type an
+-- import names without `(..)`: the error with that import's remedy, else none.
+-- Read before `env.imported`, which holds the type's spelling.
+typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
+typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
+  Some (m, t) if not (omHasKey n env.values || omHasKey n env.ctors) =>
+    [TypeOnlyCtor n t m cur]
+  _ => []
 
 -- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
 -- own wording (`(..)` import path, #1311) rather than minting a second
@@ -2378,6 +2406,7 @@ buildEnv scope runtimeDecls preludeDecls prog internalGuard =
     strippedCtorAmbiguous = [],
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
+    typeOnlyCtorTable = [],
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -3063,6 +3092,8 @@ resErrorSexp (PrivilegedReexport n m _) =
 resErrorSexp (BareCtorImport n t _) = "(BareCtorImport \{escStr n} \{escStr t})"
 resErrorSexp (AbstractCtorImport n t m _) =
   "(AbstractCtorImport \{escStr n} \{escStr t} \{escStr m})"
+resErrorSexp (TypeOnlyCtor n t m _) =
+  "(TypeOnlyCtor \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
 resErrorSexp (AbstractFieldAccess t f _) =
@@ -3264,6 +3295,8 @@ ppResError (NewtypeCtorNotExported n _m _) =
   "`\{n}` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"
 ppResError (BareCtorImport n t _) =
   "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
+ppResError (TypeOnlyCtor n t m _) =
+  "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; write `import \{m}.{\{t}(..)}`"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -3394,6 +3427,7 @@ resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
 resErrorCode (BareCtorImport _ _ _) = RBareCtorImport
 resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
+resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
 resErrorCode (AbstractFieldAccess _ _ _) = RAbstractField
 resErrorCode (UnknownModule _ _) = RUnknownModule
@@ -3518,7 +3552,9 @@ usePathLocsOf (_ :: rest) = usePathLocsOf rest
 -- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
 -- name takes part in the use-time ambiguity checks under the spelling the
 -- author wrote.
-importedNamesMM : UsePath -> ModuleExports -> (List String, List ResError)
+importedNamesMM : UsePath ->
+  ModuleExports ->
+  (List (String, Bool), List ResError)
 importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
 
 -- A wildcard or an alias names no member, so only a dotted name and a member
@@ -3550,8 +3586,8 @@ pubErrLoc exp (n, loc) =
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
 
 -- privacy is checked against the ORIGIN name, with the member's own Loc.
-pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
-pubErrExpanded exp (origin, _, loc) = pubErrLoc exp (origin, loc)
+pubErrExpanded : ModuleExports -> (String, String, Loc, Bool) -> List ResError
+pubErrExpanded exp (origin, _, loc, _) = pubErrLoc exp (origin, loc)
 
 expandMemberErrs : ModuleExports -> UseMember -> List ResError
 expandMemberErrs exp (UseMember name False loc _)
@@ -3709,7 +3745,7 @@ strippedCtorAmbiguity : OrdMap ModuleExports ->
 strippedCtorAmbiguity known prog =
   let paths = usePathsOf prog
   if anyList isAliasPath paths then
-    let rows = pathNameOrigins (e => e.ctorSet) nsCtorOrigins known paths
+    let rows = pathNameOrigins known paths
     let collisions =
       keepAmbiguous
         (ctorNames prog)
@@ -3820,9 +3856,7 @@ ctorDeclsBoundBy : OrdMap (List Decl) ->
   List Decl
 ctorDeclsBoundBy pool known paths =
   let byDeclarer =
-    ctorNamesByDeclarer
-      (flatMap (importNameOrigins (e => e.ctorSet) nsCtorOrigins known) paths)
-      omEmpty
+    ctorNamesByDeclarer (flatMap (importNameOrigins known) paths) omEmpty
   flatMap (declsDeclaringCtorIn byDeclarer pool) (omKeys byDeclarer)
 
 -- declaring module → the names it declares them under, for the constructors
@@ -3885,7 +3919,7 @@ aliasShadowedFrom localCtors known p =
     (n => (n, useModId p))
     (filterList
       (n => useBaseName p n /= n && omHasKey (useBaseName p n) localCtors)
-      (importNamesIn (e => e.ctorSet) known p))
+      (importNamesIn NsCtor known p))
 
 -- The alias-qualified spelling's ABSTRACT-EXPORT peer (#3313): for every
 -- alias import in the program, the dotted spellings `Alias.T` that name a
@@ -3933,28 +3967,20 @@ abstractlyExportedTypes exp = exp.expAbstractData
 -- `filterInSet` (not a list scan) inside `filterNsInSetFor` — an `export
 -- import m.*` chain grows both lists with depth, and an O(n) membership test
 -- there is the #925 cubic.
-importNamesIn : (ModuleExports -> OrdMap Unit) ->
-  OrdMap ModuleExports ->
-  UsePath ->
-  List String
-importNamesIn setOf known path =
+importNamesIn : Ns -> OrdMap ModuleExports -> UsePath -> List String
+importNamesIn ns known path =
   if useModId path == "core" then
     []
   else match findExports (useModId path) known
     None => []
-    Some exp =>
-      let (names, _) = importedNamesMM path exp
-      filterNsInSetFor path (setOf exp) names
+    Some exp => boundIn ns path exp (fst (importedNamesMM path exp))
 
 -- Each path with its `importNameOrigins`, computed once for every provenance
 -- built over the same paths and namespace.
-pathNameOrigins : (ModuleExports -> OrdMap Unit) ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
+pathNameOrigins : OrdMap ModuleExports ->
   List UsePath ->
   List (UsePath, List (String, String, List String))
-pathNameOrigins setOf originNs known paths =
-  map (p => (p, importNameOrigins setOf originNs known p)) paths
+pathNameOrigins known paths = map (p => (p, importNameOrigins known p)) paths
 
 -- Provenance keyed by DECLARATION over paths whose origins are already computed,
 -- with each bound name first respelled by `localOf`, for a table that sees a name
@@ -3971,21 +3997,18 @@ provenanceOver localOf rows =
 -- (the name an import binds, the name its module declares it under, that
 -- name's distinct declaring modules among the imported module's exports).  A
 -- name with no recorded origin is declared by the module that exports it.
-importNameOrigins : (ModuleExports -> OrdMap Unit) ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
+importNameOrigins : OrdMap ModuleExports ->
   UsePath ->
   List (String, String, List String)
-importNameOrigins setOf originNs known path =
-  match findExports (useModId path) known
-    None => []
-    Some exp =>
-      let origins = originsByName (exportsIn originNs exp)
-      map
-        (n =>
-          let base = useBaseName path n
-          (n, base, optionOr [exp.modId] (omLookup base origins)))
-        (importNamesIn setOf known path)
+importNameOrigins known path = match findExports (useModId path) known
+  None => []
+  Some exp =>
+    let origins = originsByName (exportsIn nsCtorOrigins exp)
+    map
+      (n =>
+        let base = useBaseName path n
+        (n, base, optionOr [exp.modId] (omLookup base origins)))
+      (importNamesIn NsCtor known path)
 
 unmergedDecl : (String -> String) ->
   (String, String, List String) ->
@@ -4068,9 +4091,9 @@ stubOrUnknown known path mid loc =
 
 realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
 realImport exp path loc =
-  let (names, errs) = importedNamesMM path exp
+  let (bound, errs) = importedNamesMM path exp
   ImportAdds {
-    iaImported = names,
+    iaImported = map fst bound,
     -- Over a wildcard `export import m.*` chain, `names` and every export set
     -- grow with depth, so each set is indexed once and tested by `omHasKey`,
     -- never scanned per name.
@@ -4078,28 +4101,10 @@ realImport exp path loc =
       filterNsInSetFor
         path
         (omFromNames (exportsIn nsValues exp) omEmpty)
-        names,
-    iaTypes =
-      filterNsInSetFor path (omFromNames (exportsIn nsTypes exp) omEmpty) names,
-    -- A `newtype`'s ctor is never importable (#1311), but the ctor namespace
-    -- lists it and a self-named newtype's TYPE import (#3205) puts the same
-    -- spelling in `names`; that name is a type here, not a ctor.
-    iaCtors =
-      filterList
-        (c =>
-          not
-            (contains
-              (useBaseName path c)
-              (map fst (exportsIn nsNewtypeCtors exp))))
-        (filterNsInSetFor
-          path
-          (omFromNames (exportsIn nsCtors exp) omEmpty)
-          names),
-    iaIfaces =
-      filterNsInSetFor
-        path
-        (omFromNames (exportsIn nsInterfaces exp) omEmpty)
-        names,
+        (map fst bound),
+    iaTypes = boundIn NsType path exp bound,
+    iaCtors = boundIn NsCtor path exp bound,
+    iaIfaces = boundIn NsIface path exp bound,
     iaFieldOwners =
       aliasOwnerPairs path (ownedFieldOwners exp (exportsIn nsFieldOwners exp)),
     iaErrors = map (withResErrorLoc loc) errs,
@@ -4190,7 +4195,7 @@ oneImportIfaceMethods known path =
     None => []
     Some exp =>
       filterIfaceMethods
-        (omFromNames (importNamesIn (e => e.ifaceSet) known path) omEmpty)
+        (omFromNames (importNamesIn NsIface known path) omEmpty)
         (aliasIfaceMethods path exp.expIfaceMethods)
 
 -- Re-key an aliased module's method memberships under the spelling this file
@@ -4371,6 +4376,7 @@ buildEnvMM scope ps known prog internalGuard =
     strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
+    typeOnlyCtorTable = typeOnlyCtorRows known prog,
     internalGuard = omFromNames internalGuard omEmpty,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,

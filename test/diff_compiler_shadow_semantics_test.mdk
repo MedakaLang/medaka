@@ -909,6 +909,46 @@ table = [
     "i118_importer_imported_ctor_beats_catalog_extern/main.mdk"
     "L2 rung 3 over rung 5: the constructor `Ref` brought by `import a.{Cell(..)}` answers the spelling in an expression: 4"
     "4\n",
+  rejects
+    "i119_importer_member_binds_no_ctor/main.mdk"
+    "MedakaLang/medaka#5478: `import a.{T}` binds the type alone, so the constructor `T` is unbound on every verb, with the remedy `import a.{T(..)}`"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  rejects
+    "i119_importer_member_binds_no_ctor/dotted.mdk"
+    "MedakaLang/medaka#5478: the dotted `import a.T` binds the type alone, the same error on every verb"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  rejects
+    "i119_importer_member_binds_no_ctor/pattern.mdk"
+    "MedakaLang/medaka#5478: a member binds no constructor in a pattern, the same error on every verb"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  accepts
+    "i120_importer_member_data_name_binds_no_ctor/main.mdk"
+    "MedakaLang/medaka#5478: `import a.{N}` binds a's type alone, so `N` is b's constructor (tag 1) on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i120_importer_member_data_name_binds_no_ctor/dotted.mdk"
+    "MedakaLang/medaka#5478: the dotted `import a.N` binds a's type alone, so `N` is b's constructor on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i121_importer_hub_carries_no_newtype_ctor/main.mdk"
+    "MedakaLang/medaka#5443: a wildcard hub carries no newtype constructor, so `N` is b's on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i121_importer_hub_carries_no_newtype_ctor/member.mdk"
+    "MedakaLang/medaka#5443: a member hub `export import a.{N}` carries the type alone, so `N` is b's on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  rejects
+    "i122_importer_ctor_clash_at_dotdot_member/main.mdk"
+    "NS1: an own constructor `T` that `W(..)` also brings collides at the `W(..)` member, not at the plain `T`, which names c's type"
+    "main.mdk:1:13: `T` is imported here and also declared",
+  accepts
+    "i123_importer_record_head_by_type_member/main.mdk"
+    "A record head names a type, so `import a.{R}` lets `R { v = 4 }` build a's record on every engine: 4"
+    "4\n",
+  rejects
+    "i123_importer_record_head_by_type_member/contested.mdk"
+    "A head naming a's type `R` beside b's constructor `R` that `b.*` binds is contested, an ambiguity at the head on every verb"
+    "ambiguous constructor: `R` is brought into scope by both `a` and `b`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

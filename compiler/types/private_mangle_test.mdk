@@ -197,9 +197,10 @@ test "bare ctor member of a re-export resolves to the original definer" =
 
 test "a re-export that names one ctor offers only that type" = expectAll
   [
-    -- `Tq` names a type of qmod and a ctor of its `Sq`; the hop carries the ctor
+    -- `Tq` names a type of qmod and a ctor of its `Sq`; a plain member carries
+    -- the type alone (MedakaLang/medaka#5478), so `Tq` stays unrewritten
     expectEqual
-      (Some "m716d6f64__Tq")
+      (Some "Tq")
       (refName
         "main"
         (declsOf
@@ -209,6 +210,19 @@ test "a re-export that names one ctor offers only that type" = expectAll
               ("qmod", qmod),
               ("bmod", "export import qmod.{Tq}\n"),
               ("app", "import bmod.{Tq}\nmain = Tq\n"),
+            ]))),
+    -- `Sq(..)` carries the ctor `Tq` beside the type `Tq`
+    expectEqual
+      (Some "m716d6f64__Tq")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled
+            [
+              ("qmod", qmod),
+              ("bmod", "export import qmod.{Tq, Sq(..)}\n"),
+              ("app", "import bmod.{Tq, Sq(..)}\nmain = Tq\n"),
             ]))),
     -- the other ctor of `Sq` is not carried, so `Other` stays unrewritten
     expectEqual
@@ -235,6 +249,34 @@ test "a re-export that names one ctor offers only that type" = expectAll
             ("amod", amod),
             ("bmod", "export import amod.{Gad}\n"),
             ("app", "import bmod.{Gad}\nmain = Gad\n"),
+          ]))),
+  ]
+
+-- docs/spec/SYNTAX.md's import table: `import na.{N}` binds na's type alone, so
+-- `N` is nb's constructor (MedakaLang/medaka#5478); alone, the member's spelling
+-- still names its record head's symbol.
+test "a plain member's constructor ranks below every constructor an import binds" = expectAll
+  [
+    expectEqual
+      (Some "m6e62__N")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled [
+            ("na", "public export data N = N Int\n"),
+            ("nb", "public export data M = Z | N String\n"),
+            ("app", "import na.{N}\nimport nb.*\nmain = N\n"),
+          ]))),
+    expectEqual
+      (Some "m6e61__N")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled [
+            ("na", "public export data N = N Int\n"),
+            ("app", "import na.{N}\nmain = N\n"),
           ]))),
   ]
 

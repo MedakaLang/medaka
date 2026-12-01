@@ -1,5 +1,5 @@
 # META
-source_lines=5735
+source_lines=5753
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -5043,8 +5043,11 @@ reexport coreExports exportsMap path =
 -- The origin module's cell is shared by REFERENCE, so an alias is a second name for the
 -- very same cell — never a copy.
 resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-resolveMembers (UseName ns) (ModExports exports _) =
-  if listLen ns > 1 then bindNames [selfBind (lastOfList ns)] exports else []
+resolveMembers (UseName ns) (ModExports exports ctorsByType) =
+  if listLen ns > 1 then
+    plainBind ctorsByType (selfBind (lastOfList ns)) exports
+  else
+    []
 resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
 resolveMembers (UseWild _) (ModExports exports _) = exports
 -- `import m as A` → every export of m, under `A.name`.  This is what makes two modules
@@ -5080,7 +5083,22 @@ memberCells (ModExports exports ctorsByType) (m@(UseMember n True _ _)) =
   match lookupAssoc n ctorsByType
     Some cs => bindNames (map selfBind cs) exports
     None => bindNames [memberBind m] exports
-memberCells (ModExports exports _) m = bindNames [memberBind m] exports
+memberCells (ModExports exports ctorsByType) m =
+  plainBind ctorsByType (memberBind m) exports
+
+-- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
+-- constructor of the module's index.  Such an import binds the type alone, a
+-- self-named one's included (docs/spec/SYNTAX.md's import table); a record head
+-- `R { .. }` reads no cell (`recordCreateValue`), so a record needs none.
+plainBind : List (String, List String) ->
+  (String, String) ->
+  List (String, Ref (Value e)) ->
+  List (String, Ref (Value e))
+plainBind ctorsByType (origin, local) exports =
+  if any (t => contains origin (snd t)) ctorsByType then
+    []
+  else
+    bindNames [(origin, local)] exports
 
 qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
 qualifyCell a (n, cell) = (qualifiedLocal a n, cell)
@@ -7367,13 +7385,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "reexport" (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "reexport" ((PVar "coreExports") (PVar "exportsMap") (PVar "path")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EApp (EVar "useModuleId") (EVar "path")) (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExports")) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModuleId") (EVar "path"))) (EVar "exportsMap")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exports")) () (EApp (EApp (EVar "resolveMembers") (EVar "path")) (EVar "exports")))))))
 (DTypeSig false "resolveMembers" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "resolveMembers" ((PCon "UseName" (PVar "ns")) (PCon "ModExports" (PVar "exports") PWild)) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "selfBind") (EApp (EVar "lastOfList") (EVar "ns"))))) (EVar "exports")) (EListLit)))
+(DFunDef false "resolveMembers" ((PCon "UseName" (PVar "ns")) (PCon "ModExports" (PVar "exports") (PVar "ctorsByType"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "plainBind") (EVar "ctorsByType")) (EApp (EVar "selfBind") (EApp (EVar "lastOfList") (EVar "ns")))) (EVar "exports")) (EListLit)))
 (DFunDef false "resolveMembers" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "me")) (EApp (EApp (EVar "flatMap") (EApp (EVar "memberCells") (EVar "me"))) (EVar "ms")))
 (DFunDef false "resolveMembers" ((PCon "UseWild" PWild) (PCon "ModExports" (PVar "exports") PWild)) (EVar "exports"))
 (DFunDef false "resolveMembers" ((PCon "UseAlias" PWild (PVar "a")) (PCon "ModExports" (PVar "exports") PWild)) (EApp (EApp (EVar "map") (EApp (EVar "qualifyCell") (EVar "a"))) (EVar "exports")))
 (DTypeSig false "memberCells" (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") (PVar "ctorsByType")) (PAs "m" (PCon "UseMember" (PVar "n") (PCon "True") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "ctorsByType")) (arm (PCon "Some" (PVar "cs")) () (EApp (EApp (EVar "bindNames") (EApp (EApp (EVar "map") (EVar "selfBind")) (EVar "cs"))) (EVar "exports"))) (arm (PCon "None") () (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "memberBind") (EVar "m")))) (EVar "exports")))))
-(DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") PWild) (PVar "m")) (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "memberBind") (EVar "m")))) (EVar "exports")))
+(DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") (PVar "ctorsByType")) (PVar "m")) (EApp (EApp (EApp (EVar "plainBind") (EVar "ctorsByType")) (EApp (EVar "memberBind") (EVar "m"))) (EVar "exports")))
+(DTypeSig false "plainBind" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "plainBind" ((PVar "ctorsByType") (PTuple (PVar "origin") (PVar "local")) (PVar "exports")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EApp (EApp (EVar "contains") (EVar "origin")) (EApp (EVar "snd") (EVar "t"))))) (EVar "ctorsByType")) (EListLit) (EApp (EApp (EVar "bindNames") (EListLit (ETuple (EVar "origin") (EVar "local")))) (EVar "exports"))))
 (DTypeSig false "qualifyCell" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))) (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "qualifyCell" ((PVar "a") (PTuple (PVar "n") (PVar "cell"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")) (EVar "cell")))
 (DTypeSig false "bindNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
@@ -9226,13 +9246,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "reexport" (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "reexport" ((PVar "coreExports") (PVar "exportsMap") (PVar "path")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EApp (EVar "useModuleId") (EVar "path")) (ELit (LString "core"))) (EApp (EVar "Some") (EVar "coreExports")) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "useModuleId") (EVar "path"))) (EVar "exportsMap")))) (DoExpr (EMatch (EVar "src") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exports")) () (EApp (EApp (EVar "resolveMembers") (EVar "path")) (EVar "exports")))))))
 (DTypeSig false "resolveMembers" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "resolveMembers" ((PCon "UseName" (PVar "ns")) (PCon "ModExports" (PVar "exports") PWild)) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "selfBind") (EApp (EVar "lastOfList") (EVar "ns"))))) (EVar "exports")) (EListLit)))
+(DFunDef false "resolveMembers" ((PCon "UseName" (PVar "ns")) (PCon "ModExports" (PVar "exports") (PVar "ctorsByType"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "plainBind") (EVar "ctorsByType")) (EApp (EVar "selfBind") (EApp (EVar "lastOfList") (EVar "ns")))) (EVar "exports")) (EListLit)))
 (DFunDef false "resolveMembers" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "me")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "memberCells") (EVar "me"))) (EVar "ms")))
 (DFunDef false "resolveMembers" ((PCon "UseWild" PWild) (PCon "ModExports" (PVar "exports") PWild)) (EVar "exports"))
 (DFunDef false "resolveMembers" ((PCon "UseAlias" PWild (PVar "a")) (PCon "ModExports" (PVar "exports") PWild)) (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifyCell") (EVar "a"))) (EVar "exports")))
 (DTypeSig false "memberCells" (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") (PVar "ctorsByType")) (PAs "m" (PCon "UseMember" (PVar "n") (PCon "True") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "ctorsByType")) (arm (PCon "Some" (PVar "cs")) () (EApp (EApp (EVar "bindNames") (EApp (EApp (EMethodRef "map") (EVar "selfBind")) (EVar "cs"))) (EVar "exports"))) (arm (PCon "None") () (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "memberBind") (EVar "m")))) (EVar "exports")))))
-(DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") PWild) (PVar "m")) (EApp (EApp (EVar "bindNames") (EListLit (EApp (EVar "memberBind") (EVar "m")))) (EVar "exports")))
+(DFunDef false "memberCells" ((PCon "ModExports" (PVar "exports") (PVar "ctorsByType")) (PVar "m")) (EApp (EApp (EApp (EVar "plainBind") (EVar "ctorsByType")) (EApp (EVar "memberBind") (EVar "m"))) (EVar "exports")))
+(DTypeSig false "plainBind" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "plainBind" ((PVar "ctorsByType") (PTuple (PVar "origin") (PVar "local")) (PVar "exports")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EApp (EApp (EVar "contains") (EVar "origin")) (EApp (EVar "snd") (EVar "t"))))) (EVar "ctorsByType")) (EListLit) (EApp (EApp (EVar "bindNames") (EListLit (ETuple (EVar "origin") (EVar "local")))) (EVar "exports"))))
 (DTypeSig false "qualifyCell" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))) (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "qualifyCell" ((PVar "a") (PTuple (PVar "n") (PVar "cell"))) (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")) (EVar "cell")))
 (DTypeSig false "bindNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
