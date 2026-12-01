@@ -769,6 +769,35 @@ nativeVacuous g code out =
       Some (0, 0) => True
       _ => False)
 
+-- The gate's `prepare` argv, run from the repository root through `sh` so the
+-- directory change does not depend on GNU `env -C`.  `None` when there is
+-- nothing to run or it exited 0; otherwise the failing gate's result, whose
+-- `spawnError` names the command and whose output is the command's.
+runPrepare : RunEnv -> String -> Int -> Gate -> String -> <IO> Option GateResult
+runPrepare _ _ _ g _
+  | isEmptyStrs g.prepare = None
+runPrepare env scratch secs g script =
+  let named = "prepare `\{joinWith " " g.prepare}`"
+  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
+  let t0 = monotonicSec ()
+  let res = runCommand "env" (gateArgs env scratch secs (cd ++ g.prepare))
+  let dt = monotonicSec () - t0
+  match res
+    Err e => Some (spawnFailure g script "could not spawn \{named}: \{e}" dt)
+    Ok (0, _, _) => None
+    Ok (code, out, errOut) => Some GateResult {
+      name = g.name,
+      script = script,
+      shell = "sh",
+      exitCode = code,
+      timedOut = code == 124 || code == 137,
+      spawnError = "\{named} failed (exit \{intToString code})",
+      seconds = dt,
+      out = out,
+      err = errOut,
+      vacuous = False,
+    }
+
 runOneGate : RunEnv -> Gate -> <IO> GateResult
 runOneGate env g =
   let script = "\{env.root}/\{g.run}"
@@ -783,25 +812,29 @@ runOneGate env g =
     let secs = timeoutFor env.timeoutOverride g.cost
     match makeGateScratch env.scratchRoot
       Err e => spawnFailure g script "could not create a scratch dir: \{e}" 0.0
-      Ok scratch =>
-        let t0 = monotonicSec ()
-        let res = runCommand "env" (gateArgs env scratch secs cmd)
-        let dt = monotonicSec () - t0
-        cleanupScratch scratch
-        match res
-          Err e => spawnFailure g script "could not spawn the gate: \{e}" dt
-          Ok (code, out, errOut) => GateResult {
-            name = g.name,
-            script = script,
-            shell = sh,
-            exitCode = code,
-            timedOut = code == 124 || code == 137,
-            spawnError = "",
-            seconds = dt,
-            out = out,
-            err = errOut,
-            vacuous = nativeVacuous g code out,
-          }
+      Ok scratch => match runPrepare env scratch secs g script
+        Some failed =>
+          cleanupScratch scratch
+          failed
+        None =>
+          let t0 = monotonicSec ()
+          let res = runCommand "env" (gateArgs env scratch secs cmd)
+          let dt = monotonicSec () - t0
+          cleanupScratch scratch
+          match res
+            Err e => spawnFailure g script "could not spawn the gate: \{e}" dt
+            Ok (code, out, errOut) => GateResult {
+              name = g.name,
+              script = script,
+              shell = sh,
+              exitCode = code,
+              timedOut = code == 124 || code == 137,
+              spawnError = "",
+              seconds = dt,
+              out = out,
+              err = errOut,
+              vacuous = nativeVacuous g code out,
+            }
 
 gateOk : GateResult -> Bool
 gateOk r = r.spawnError == "" && r.exitCode == 0 && not r.vacuous
@@ -1684,6 +1717,16 @@ invalidLinkViolations (g :: gs)
     "\{g.name}: link '\{g.link}' is not one of production/differential"
       :: invalidLinkViolations gs
 
+-- A `prepare` argv is a program followed by its arguments, so its first element
+-- is the program and cannot be empty.
+invalidPrepareViolations : List Gate -> List String
+invalidPrepareViolations [] = []
+invalidPrepareViolations (g :: gs) = match g.prepare
+  "" :: _ =>
+    "\{g.name}: prepare has an empty first element (the program)"
+      :: invalidPrepareViolations gs
+  _ => invalidPrepareViolations gs
+
 -- Checks 11 and 12 (#2591, #2595): the two PAIRED migration families.  Both are
 -- claims about the script rather than about the epic's schedule, and a claim one
 -- side grants itself is not reviewable — so the reason is stated where the
@@ -2563,6 +2606,7 @@ verifyClasses root gates shs = match gateCandidates root
       ("invalid tiers", invalidTiersViolations gates),
       ("invalid migration class", invalidMigrationViolations gates),
       ("invalid link profile", invalidLinkViolations gates),
+      ("invalid prepare", invalidPrepareViolations gates),
       (
         "unpaired shell-because",
         pairedHeaderViolations shellPairing root gates,
