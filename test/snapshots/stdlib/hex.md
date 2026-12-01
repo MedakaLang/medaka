@@ -17,9 +17,9 @@ stages=DESUGAR,MARK
 -- lint-disable-file rule-stdlib-reimpl
 
 import array.{fromList, get as arrGet}
-import bytes as B
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
+  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
+  lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
 import string.{fromDigit, fromUtf8, toChars}
@@ -35,7 +35,7 @@ charAt i arr = optionOrPanic "hex: index out of bounds" (arrGet i arr)
 
 encodeAs : Bytes -> Bool -> String
 encodeAs bs upper =
-  let source = B.lendByteBlockUnsafe bs
+  let source = lendByteBlockUnsafe bs
   let length = byteBlockLength source
   let out = byteBlockMake (2 * length)
   let letters = if upper then 65 else 97
@@ -153,17 +153,16 @@ prop "hex round-trip: decode (encode b) == Ok b" (xs : List Int) =
 
 prop "hex encode length is 2x byte length" (xs : List Int) =
   let b = toBytes xs
-  stringLength (encode b) == 2 * B.length b
+  stringLength (encode b) == 2 * byteLength b
 # DESUGAR
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrGet"))))
-(DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "fromDigit" false) (mem "fromUtf8" false) (mem "toChars" false))))
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "hex: index out of bounds"))) (EApp (EApp (EVar "arrGet") (EVar "i")) (EVar "arr"))))
 (DTypeSig false "encodeAs" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bool") (TyCon "String"))))
-(DFunDef false "encodeAs" ((PVar "bs") (PVar "upper")) (EBlock (DoLet false false (PVar "source") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "length") (EApp (EVar "byteBlockLength") (EVar "source"))) (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "*" (ELit (LInt 2)) (EVar "length")))) (DoLet false false (PVar "letters") (EIf (EVar "upper") (ELit (LInt 65)) (ELit (LInt 97)))) (DoLet false true (PVar "digit") (ELam ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "+" (ELit (LInt 48)) (EVar "n")) (EBinOp "+" (EVar "letters") (EBinOp "-" (EVar "n") (ELit (LInt 10))))))) (DoLet false true (PVar "fill") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "length")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "i"))) (EApp (EVar "digit") (EApp (EApp (EVar "shiftRight") (EVar "byte")) (ELit (LInt 4))))) (EVar "out"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (ELit (LInt 1)))) (EApp (EVar "digit") (EApp (EApp (EVar "bitAnd") (EVar "byte")) (ELit (LInt 15))))) (EVar "out"))) (DoExpr (EApp (EVar "fill") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "fill") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "out")))))
+(DFunDef false "encodeAs" ((PVar "bs") (PVar "upper")) (EBlock (DoLet false false (PVar "source") (EApp (EVar "lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "length") (EApp (EVar "byteBlockLength") (EVar "source"))) (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "*" (ELit (LInt 2)) (EVar "length")))) (DoLet false false (PVar "letters") (EIf (EVar "upper") (ELit (LInt 65)) (ELit (LInt 97)))) (DoLet false true (PVar "digit") (ELam ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "+" (ELit (LInt 48)) (EVar "n")) (EBinOp "+" (EVar "letters") (EBinOp "-" (EVar "n") (ELit (LInt 10))))))) (DoLet false true (PVar "fill") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "length")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "i"))) (EApp (EVar "digit") (EApp (EApp (EVar "shiftRight") (EVar "byte")) (ELit (LInt 4))))) (EVar "out"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (ELit (LInt 1)))) (EApp (EVar "digit") (EApp (EApp (EVar "bitAnd") (EVar "byte")) (ELit (LInt 15))))) (EVar "out"))) (DoExpr (EApp (EVar "fill") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "fill") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "out")))))
 (DTypeSig true "encode" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "encode" ((PVar "b")) (EApp (EApp (EVar "encodeAs") (EVar "b")) (EVar "False")))
 (DTypeSig true "encodeUpper" (TyFun (TyCon "Bytes") (TyCon "String")))
@@ -179,17 +178,16 @@ prop "hex encode length is 2x byte length" (xs : List Int) =
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 255))))) (EVar "xs")))))
 (DProp false "hex round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
-(DProp false "hex encode length is 2x byte length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "B.length") (EVar "b")))))))
+(DProp false "hex encode length is 2x byte length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "byteLength") (EVar "b")))))))
 # MARK
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrGet"))))
-(DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "toArray" false))))
+(DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "encodeUtf8" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "lendByteBlockUnsafe" false) (mem "length" false "byteLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "fromDigit" false) (mem "fromUtf8" false) (mem "toChars" false))))
 (DTypeSig false "charAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Char"))))
 (DFunDef false "charAt" ((PVar "i") (PVar "arr")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "hex: index out of bounds"))) (EApp (EApp (EVar "arrGet") (EVar "i")) (EVar "arr"))))
 (DTypeSig false "encodeAs" (TyFun (TyCon "Bytes") (TyFun (TyCon "Bool") (TyCon "String"))))
-(DFunDef false "encodeAs" ((PVar "bs") (PVar "upper")) (EBlock (DoLet false false (PVar "source") (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "length") (EApp (EVar "byteBlockLength") (EVar "source"))) (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "*" (ELit (LInt 2)) (EMethodRef "length")))) (DoLet false false (PVar "letters") (EIf (EVar "upper") (ELit (LInt 65)) (ELit (LInt 97)))) (DoLet false true (PVar "digit") (ELam ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "+" (ELit (LInt 48)) (EVar "n")) (EBinOp "+" (EVar "letters") (EBinOp "-" (EVar "n") (ELit (LInt 10))))))) (DoLet false true (PVar "fill") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EMethodRef "length")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "i"))) (EApp (EVar "digit") (EApp (EApp (EVar "shiftRight") (EVar "byte")) (ELit (LInt 4))))) (EVar "out"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (ELit (LInt 1)))) (EApp (EVar "digit") (EApp (EApp (EVar "bitAnd") (EVar "byte")) (ELit (LInt 15))))) (EVar "out"))) (DoExpr (EApp (EVar "fill") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "fill") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "out")))))
+(DFunDef false "encodeAs" ((PVar "bs") (PVar "upper")) (EBlock (DoLet false false (PVar "source") (EApp (EVar "lendByteBlockUnsafe") (EVar "bs"))) (DoLet false false (PVar "length") (EApp (EVar "byteBlockLength") (EVar "source"))) (DoLet false false (PVar "out") (EApp (EVar "byteBlockMake") (EBinOp "*" (ELit (LInt 2)) (EMethodRef "length")))) (DoLet false false (PVar "letters") (EIf (EVar "upper") (ELit (LInt 65)) (ELit (LInt 97)))) (DoLet false true (PVar "digit") (ELam ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "+" (ELit (LInt 48)) (EVar "n")) (EBinOp "+" (EVar "letters") (EBinOp "-" (EVar "n") (ELit (LInt 10))))))) (DoLet false true (PVar "fill") (ELam ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EMethodRef "length")) (EBlock (DoLet false false (PVar "byte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "i"))) (EApp (EVar "digit") (EApp (EApp (EVar "shiftRight") (EVar "byte")) (ELit (LInt 4))))) (EVar "out"))) (DoExpr (EApp (EApp (EApp (EVar "byteBlockSetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (ELit (LInt 1)))) (EApp (EVar "digit") (EApp (EApp (EVar "bitAnd") (EVar "byte")) (ELit (LInt 15))))) (EVar "out"))) (DoExpr (EApp (EVar "fill") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit LUnit)))) (DoExpr (EApp (EVar "fill") (ELit (LInt 0)))) (DoExpr (EApp (EVar "byteBlockToString") (EVar "out")))))
 (DTypeSig true "encode" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "encode" ((PVar "b")) (EApp (EApp (EVar "encodeAs") (EVar "b")) (EVar "False")))
 (DTypeSig true "encodeUpper" (TyFun (TyCon "Bytes") (TyCon "String")))
@@ -205,4 +203,4 @@ prop "hex encode length is 2x byte length" (xs : List Int) =
 (DTypeSig false "toBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bytes")))
 (DFunDef false "toBytes" ((PVar "xs")) (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "bitAnd") (EVar "b")) (ELit (LInt 255))))) (EVar "xs")))))
 (DProp false "hex round-trip: decode (encode b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "decode") (EApp (EVar "encode") (EVar "b"))) (EApp (EVar "Ok") (EVar "b"))))))
-(DProp false "hex encode length is 2x byte length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "B.length") (EVar "b")))))))
+(DProp false "hex encode length is 2x byte length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "stringLength") (EApp (EVar "encode") (EVar "b"))) (EBinOp "*" (ELit (LInt 2)) (EApp (EVar "byteLength") (EVar "b")))))))

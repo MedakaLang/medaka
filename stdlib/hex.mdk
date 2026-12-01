@@ -13,9 +13,9 @@
 -- lint-disable-file rule-stdlib-reimpl
 
 import array.{fromList, get as arrGet}
-import bytes as B
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
+  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
+  lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
 import string.{fromDigit, fromUtf8, toChars}
@@ -31,7 +31,7 @@ charAt i arr = optionOrPanic "hex: index out of bounds" (arrGet i arr)
 
 encodeAs : Bytes -> Bool -> String
 encodeAs bs upper =
-  let source = B.lendByteBlockUnsafe bs
+  let source = lendByteBlockUnsafe bs
   let length = byteBlockLength source
   let out = byteBlockMake (2 * length)
   let letters = if upper then 65 else 97
@@ -149,4 +149,4 @@ prop "hex round-trip: decode (encode b) == Ok b" (xs : List Int) =
 
 prop "hex encode length is 2x byte length" (xs : List Int) =
   let b = toBytes xs
-  stringLength (encode b) == 2 * B.length b
+  stringLength (encode b) == 2 * byteLength b
