@@ -139,7 +139,11 @@ test "an extern applied to too few arguments becomes a lambda over the missing o
 test "a non-atomic argument of a partial extern call is let-bound once, in order" =
   expectEqual
     "let $sat_a0 = f(1) in let $sat_a1 = g(2) in \\1($extern$r11:stringSlice($sat_a0,$sat_a1,$sat_m2))"
-    (mainShape (lowered "f x = x\ng x = x\nmain = stringSlice (f 1) (g 2)"))
+    (mainShape (lowered """
+f x = x
+g x = x
+main = stringSlice (f 1) (g 2)
+"""))
 
 test "a saturated call, a bare name and a call with its grant stay as written" = expectAll
   [
