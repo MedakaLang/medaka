@@ -46,7 +46,6 @@
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..)}
 import driver.build_cmd.{
-  ppBuildReport,
   makeTempDir,
   ScratchManifestError(..),
   scratchProbeManifest,
@@ -60,7 +59,7 @@ import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend(..),
   buildProbe,
-  probeBuiltHow,
+  probeBuildFailure,
   probeLabel,
   runProbe,
 }
@@ -247,7 +246,8 @@ runInTmp backend target tsrc examples synthResults tmpDir nonce =
   match (scratchProbeManifest
     "medaka_native_doctest"
     target
-    (runtimeDependencyName nonce))
+    (runtimeDependencyName nonce)
+    tmpDir)
     Err (TargetPackages fault) => Err fault
     Err (ScratchFailure e) =>
       Err
@@ -297,7 +297,7 @@ buildAndRun backend target entryPath outPath tmpDir examples synthResults nonce 
   match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "\{probeLabel backend} doctest runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
+        "\{probeLabel backend} doctest runner: \{probeBuildFailure backend paths target rep}"
     -- The report's notes are deliberately dropped on SUCCESS even though
     -- MEDAKA_KEEP_IR=1 can still force this runner to keep IR
     -- (effectiveKeepIr ORs the env var in regardless of the False passed

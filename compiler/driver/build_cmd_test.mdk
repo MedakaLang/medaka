@@ -7,7 +7,7 @@
 import test.{expectAll, expectEqual}
 import driver.build_cmd.{
   BuildProfile(..), profileClang, gcStaticLibs, gcSharedLibs,
-  scratchCandidatesFrom, missingLibMsg
+  scratchCandidatesFrom, missingLibMsg, scratchManifestText
 }
 import driver.link_libraries.{ForeignLib(..), OtherLine(..), Remedy(..)}
 
@@ -130,3 +130,21 @@ test "a missing library names each other dependency line after the deciding one,
           },
         ])),
   ]
+
+test "a scratch manifest with no dependency and no library names only the project" =
+  expectEqual "[project]\nname = \"p\"\n" (scratchManifestText "p" [] [])
+
+test "a scratch manifest writes a dependency path holding a quote as TOML reads it back" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[dependencies]\ndep = \"/a\\\"b\"\n"
+    (scratchManifestText "p" [("dep", "/a\"b")] [])
+
+test "a scratch manifest writes each library with its absolute directory, or an empty one for none" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[foreign-libraries]\ntwice = \"/abs/vendor\"\nplain = \"\"\n"
+    (scratchManifestText "p" [] [("twice", "/abs/vendor"), ("plain", "")])
+
+test "a scratch manifest quotes a library name that is not a bare key" =
+  expectEqual
+    "[project]\nname = \"p\"\n\n[dependencies]\nd = \"/d\"\n\n[foreign-libraries]\n\"stdc++\" = \"/opt/lib\"\n"
+    (scratchManifestText "p" [("d", "/d")] [("stdc++", "/opt/lib")])

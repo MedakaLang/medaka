@@ -13,9 +13,8 @@ import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
 import driver.package_graph.{entryDirOf}
 import driver.build_cmd.{
-  ppBuildReport, makeTempDir, ScratchManifestError(..), scratchProbeManifest,
-  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
-  defaultMedakaRoot
+  makeTempDir, ScratchManifestError(..), scratchProbeManifest, cleanupTempDir,
+  probeBuildPaths, BuildOptions(..), probeBuildOptions, defaultMedakaRoot
 }
 import driver.loader.{
   findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
@@ -25,7 +24,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
 import string.{stripPrefix, toInt}
 import tools.probe_backend.{
-  ProbeBackend, buildProbe, probeBuiltHow, probeLabel, runProbe
+  ProbeBackend, buildProbe, probeBuildFailure, probeLabel, runProbe
 }
 import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
@@ -546,7 +545,8 @@ runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
   match (scratchProbeManifest
     "medaka_native_props"
     target
-    (runtimeDependencyName nonce))
+    (runtimeDependencyName nonce)
+    tmp)
     Err (TargetPackages fault) => Err (NativeBuildFailure fault)
     Err (ScratchFailure e) =>
       Err
@@ -588,7 +588,7 @@ buildAndRunPlanned backend target entry out tmp jobs nonce =
     Err rep =>
       Err
         (NativeBuildFailure
-          "\{probeLabel backend} property runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}")
+          "\{probeLabel backend} property runner: \{probeBuildFailure backend paths target rep}")
     Ok _ => match runProbe backend paths []
       Err e =>
         Err

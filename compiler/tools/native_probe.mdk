@@ -226,7 +226,8 @@ buildMerged backend target tsrc nonce sections tmpDir outPath =
   match (scratchProbeManifest
     "medaka_native_probe"
     target
-    (runtimeDependencyName nonce))
+    (runtimeDependencyName nonce)
+    tmpDir)
     Err _ => False
     Ok manifest => match writeFile (joinPath tmpDir "medaka.toml") manifest
       Err _ => False
