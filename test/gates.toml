@@ -1358,7 +1358,7 @@ run = "sqlite3/test/lib_test.mdk"
 oracles = []
 sources = ["sqlite3/*"]
 corpus = []
-toolchain = []
+toolchain = ["clang", "sqlite3"]
 prepare = ["make", "-C", "sqlite3", "vendor"]
 link = "production"
 

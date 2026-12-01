@@ -43,7 +43,7 @@
      genuine `R-PRIVATE-NAME` on `depdir/user.mdk` never fires.
    - the RELATIVE probe target through both native `medaka test` engines
      (#2749's corner): both spawn their probe inside a synthesized scratch
-     project (`scratchProjectManifest`, `compiler/driver/build_cmd.mdk`), and
+     project (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk`), and
      joining a relative dep path onto a relative project root is a different
      code path than joining it onto an absolute one — an absolute
      invocation would pass vacuously.

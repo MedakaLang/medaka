@@ -5,11 +5,12 @@
 
 import test.{expectAll, expectEqual}
 import tools.doctest.{Engine(..), engineName}
-import driver.build_cmd.{BuildPaths(..)}
+import driver.build_cmd.{BuildPaths(..), BuildReport(..)}
 import tools.probe_backend.{
   ProbeBackend(..),
   WasmPieces(..),
   probeBackendOf,
+  probeBuildFailure,
   probeBuiltHow,
   probeLabel,
   probeRunArgv,
@@ -71,6 +72,17 @@ test "a build failure names the backend that failed" = expectAll [
   expectEqual (probeBuiltHow WasmProbe) "for wasmgc/node",
   expectEqual (probeBuiltHow VmProbe) "for the VM",
 ]
+
+test "a build failure names the target, not the scratch copy, and keeps the position" =
+  expectEqual
+    "could not build /p/t_test.mdk natively\nlinking /p/t_test.mdk failed\n/p/t_test.mdk:3:7: boom"
+    (probeBuildFailure NativeProbe paths "/p/t_test.mdk" BuildReport {
+      status = "linking /t/generated.mdk failed",
+      keptIr = None,
+      emitterStderr = "/t/generated.mdk:3:7: boom",
+      notes = [],
+      diagEnvelope = None,
+    })
 
 everyPiece : WasmPieces
 everyPiece = WasmPieces {

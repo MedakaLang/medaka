@@ -45,7 +45,6 @@
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
 import driver.build_cmd.{
-  ppBuildReport,
   makeTempDir,
   ScratchManifestError(..),
   scratchProbeManifest,
@@ -60,7 +59,7 @@ import tools.doctest.{ExResult(..)}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
-  probeBuiltHow,
+  probeBuildFailure,
   probeLabel,
   runProbe,
 }
@@ -184,7 +183,8 @@ runInTmp backend target tsrc tests tmpDir nonce =
   match (scratchProbeManifest
     "medaka_native_test"
     target
-    (runtimeDependencyName nonce))
+    (runtimeDependencyName nonce)
+    tmpDir)
     Err (TargetPackages fault) => Err fault
     Err (ScratchFailure e) =>
       Err
@@ -223,7 +223,7 @@ buildAndRun backend target entryPath outPath tmpDir tests nonce =
   match buildProbe backend paths tmpDir options
     Err rep =>
       Err
-        "\{probeLabel backend} test runner: could not build \{target} \{probeBuiltHow backend}\n\{ppBuildReport rep}"
+        "\{probeLabel backend} test runner: \{probeBuildFailure backend paths target rep}"
     Ok _ => match runProbe backend paths []
       Err e =>
         Err

@@ -16,6 +16,7 @@ import driver.build_cmd.{
   buildErr,
   buildOk,
   defaultMedakaRoot,
+  ppBuildReport,
   runBuildNativeRoots,
   runBuildWasmRoots,
   toolReachable,
@@ -27,6 +28,7 @@ import tools.probe_transcript.{runUnderSeed}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
+import string.{replaceAll}
 
 public export data ProbeBackend =
   | NativeProbe
@@ -125,6 +127,20 @@ probeBuiltHow : ProbeBackend -> String
 probeBuiltHow NativeProbe = "natively"
 probeBuiltHow WasmProbe = "for wasmgc/node"
 probeBuiltHow VmProbe = "for the VM"
+
+-- The sentence a probe build failure opens a test runner's error with: the
+-- report of building `paths.bpInput` for [backend], which names [target], the
+-- file the user gave.  The probe is a copy in a scratch directory that is gone
+-- when the run ends, so every spelling of its path in the report is rewritten
+-- to [target]; a position after the path is the probe's and is kept as printed.
+export
+probeBuildFailure : ProbeBackend ->
+  BuildPaths ->
+  String ->
+  BuildReport ->
+  String
+probeBuildFailure backend paths target rep =
+  "could not build \{target} \{probeBuiltHow backend}\n\{replaceAll paths.bpInput target (ppBuildReport rep)}"
 
 -- Every tool the backend needs, checked before any build.  The native build
 -- reports its own missing tools.
