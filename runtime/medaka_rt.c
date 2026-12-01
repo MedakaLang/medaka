@@ -116,6 +116,39 @@ static int mdk_static_cell_compare(const void *left, const void *right) {
   return (a > b) - (a < b);
 }
 
+/* Linkers place most static cells close together. A stable byte pass is
+   needed only for address bytes that vary within this segment. */
+static void mdk_sort_static_cells(struct mdk_static_cell *cells, size_t count,
+                                  uintptr_t varying) {
+  struct mdk_static_cell *scratch = count >= 256 ? malloc(count * sizeof(*scratch)) : NULL;
+  if (!scratch) {
+    qsort(cells, count, sizeof(*cells), mdk_static_cell_compare);
+    return;
+  }
+  struct mdk_static_cell *from = cells, *to = scratch;
+  for (unsigned shift = 0; varying; shift += 8, varying >>= 8) {
+    if (!(varying & 255)) continue;
+    size_t offsets[256] = {0};
+    for (size_t i = 0; i < count; ++i)
+      ++offsets[((uintptr_t)from[i].address >> shift) & 255];
+    size_t total = 0;
+    for (unsigned digit = 0; digit < 256; ++digit) {
+      size_t frequency = offsets[digit];
+      offsets[digit] = total;
+      total += frequency;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      unsigned digit = ((uintptr_t)from[i].address >> shift) & 255;
+      to[offsets[digit]++] = from[i];
+    }
+    struct mdk_static_cell *previous = from;
+    from = to;
+    to = previous;
+  }
+  if (from != cells) memcpy(cells, from, count * sizeof(*cells));
+  free(scratch);
+}
+
 void mdk_register_static_cells(const void *rows, long long count) {
   if (count == 0) return;
   if (count < 0 || !rows || (uint64_t)count >
@@ -124,14 +157,18 @@ void mdk_register_static_cells(const void *rows, long long count) {
   struct mdk_static_segment *segment = malloc(size);
   if (!segment) abort();
   memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+  uintptr_t first = (uintptr_t)segment->cells[0].address, varying = 0;
+  int ordered = 1;
   for (size_t i = 0; i < (size_t)count; ++i) {
     struct mdk_static_cell *cell = segment->cells + i;
     uintptr_t address = (uintptr_t)cell->address;
+    varying |= address ^ first;
+    if (i && address < (uintptr_t)segment->cells[i - 1].address) ordered = 0;
     if (!address || address % _Alignof(long long) || cell->words <= 0 ||
         (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
         (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
   }
-  qsort(segment->cells, (size_t)count, sizeof(struct mdk_static_cell), mdk_static_cell_compare);
+  if (!ordered) mdk_sort_static_cells(segment->cells, (size_t)count, varying);
   size_t used = 0;
   for (size_t i = 0; i < (size_t)count; ++i) {
     struct mdk_static_cell cell = segment->cells[i];

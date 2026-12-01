@@ -1,0 +1,89 @@
+case	mode	arm	lap	ms	peak_kib	instructions	cycles
+imports	clock	parent	0	336.785883	155444		
+imports	clock	candidate	0	301.674065	155076		
+fib0	clock	parent	0	70.591179	76840		
+fib0	clock	candidate	0	95.491587	76836		
+fib0	clock	candidate	1	117.367359	76760		
+fib0	clock	parent	1	135.112379	76720		
+imports	clock	candidate	1	382.13092	155732		
+imports	clock	parent	1	264.410358	155400		
+imports	clock	parent	2	279.81437	155384		
+imports	clock	candidate	2	270.314627	155608		
+fib0	clock	parent	2	129.685677	76656		
+fib0	clock	candidate	2	163.242657	76736		
+fib0	clock	candidate	3	107.79461	76936		
+fib0	clock	parent	3	95.75528	76804		
+imports	clock	candidate	3	258.361831	155444		
+imports	clock	parent	3	332.882345	155444		
+imports	clock	parent	4	278.108848	155580		
+imports	clock	candidate	4	361.809302	155684		
+fib0	clock	parent	4	79.441764	76736		
+fib0	clock	candidate	4	82.79109	76768		
+fib0	clock	candidate	5	116.599646	76924		
+fib0	clock	parent	5	90.031203	76476		
+imports	clock	candidate	5	282.049981	155412		
+imports	clock	parent	5	266.259553	155428		
+imports	clock	parent	6	350.213997	154956		
+imports	clock	candidate	6	359.492763	155720		
+fib0	clock	parent	6	107.791877	76736		
+fib0	clock	candidate	6	125.895769	76416		
+fib0	clock	candidate	7	81.810213	76920		
+fib0	clock	parent	7	92.041172	76712		
+imports	clock	candidate	7	252.256967	155728		
+imports	clock	parent	7	210.000999	155488		
+imports	clock	parent	8	261.234951	155144		
+imports	clock	candidate	8	301.990608	155740		
+fib0	clock	parent	8	115.44067	76812		
+fib0	clock	candidate	8	140.564958	76668		
+fib0	clock	candidate	9	91.156185	76988		
+fib0	clock	parent	9	91.004979	76892		
+imports	clock	candidate	9	280.839974	155176		
+imports	clock	parent	9	290.928669	155384		
+imports	clock	parent	10	281.959398	155444		
+imports	clock	candidate	10	259.776946	155536		
+fib0	clock	parent	10	90.243796	76880		
+fib0	clock	candidate	10	91.303826	76620		
+fib0	clock	candidate	11	94.544162	76720		
+fib0	clock	parent	11	76.614705	76672		
+imports	clock	candidate	11	224.623886	155656		
+imports	clock	parent	11	272.657425	155280		
+imports	clock	parent	12	295.265342	155508		
+imports	clock	candidate	12	223.731888	155360		
+fib0	clock	parent	12	130.845312	76452		
+fib0	clock	candidate	12	62.885086	76656		
+fib0	clock	candidate	13	92.101296	76680		
+fib0	clock	parent	13	111.165552	76504		
+imports	clock	candidate	13	260.830186	155684		
+imports	clock	parent	13	299.977133	155508		
+imports	clock	parent	14	278.574294	155528		
+imports	clock	candidate	14	239.998652	155536		
+fib0	clock	parent	14	82.399607	76744		
+fib0	clock	candidate	14	79.604298	76644		
+imports	counters	parent	0	349.623288		911124721	565649943
+imports	counters	candidate	0	273.52978		895202663	577523181
+fib0	counters	parent	0	126.770599		254594018	149052559
+fib0	counters	candidate	0	129.997514		238902488	153040061
+fib0	counters	candidate	1	132.753862		238920211	159023415
+fib0	counters	parent	1	113.120824		254573961	154417150
+imports	counters	candidate	1	316.60993		895435271	583963470
+imports	counters	parent	1	394.988316		910878902	753268386
+imports	counters	parent	2	306.446186		910811473	586783419
+imports	counters	candidate	2	288.624327		894646830	556829683
+fib0	counters	parent	2	124.136721		254583569	151942732
+fib0	counters	candidate	2	160.729769		238925169	148926518
+fib0	counters	candidate	3	115.798729		238912228	134920261
+fib0	counters	parent	3	132.744977		254598631	143325480
+imports	counters	candidate	3	272.112489		894740168	550514397
+imports	counters	parent	3	296.768745		911297930	628448325
+imports	counters	parent	4	356.511767		911306526	575067745
+imports	counters	candidate	4	310.067329		895243058	544308165
+fib0	counters	parent	4	127.408065		254585919	147009444
+fib0	counters	candidate	4	131.189811		238909160	135076455
+fib0	counters	candidate	5	125.850226		238826240	140858058
+fib0	counters	parent	5	181.372265		254590473	156653645
+imports	counters	candidate	5	350.483673		894990768	567141136
+imports	counters	parent	5	342.912673		910914146	586921350
+imports	counters	parent	6	341.69791		911141377	653345457
+imports	counters	candidate	6	325.282292		895714639	585280003
+fib0	counters	parent	6	185.107947		254573350	151118928
+fib0	counters	candidate	6	155.890866		238903930	176093456
