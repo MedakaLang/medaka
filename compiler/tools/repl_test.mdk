@@ -1,15 +1,21 @@
-import test.{expectAll, expectEqual, expectTrue}
-import test_process.{medakaBin, boundedVerb}
+import test.{
+  Expectation, expectAll, expectEqual, expectFalse, expectTextContainsAll,
+  expectTrue, fail
+}
+import test_process.{medakaBin, boundedVerb, withScratchDir}
+import io.{runVerb}
+import string.{contains, join}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile}
+import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
   endsWithKeyword,
   replResultScheme,
   initFailure,
+  sessionWalk,
 }
 
 prompt : String ->
@@ -90,3 +96,116 @@ test "a binding whose initialiser aborts is reported with its location" = expect
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
     expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
   ]
+
+-- The resolve errors the session module gets for one internal-extern line,
+-- under the walk a session of trust [trusted] resolves with.
+internalLineErrors : Bool -> List Decl -> List Decl -> List String
+internalLineErrors trusted rd cd =
+  let user =
+    desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
+  map
+    ppResError
+    (resolvedErrors (resolveFile (sessionWalk trusted rd cd) "__repl__" user))
+
+test "the session module may use an internal extern only when it is trusted" =
+  match (
+    readFile "stdlib/runtime.mdk",
+    readFile "stdlib/core.mdk",
+  )
+    (Ok r, Ok c) =>
+      let rd = desugar (parse r)
+      let cd = desugar (parse c)
+      expectAll [
+        expectEqual [] (internalLineErrors True rd cd),
+        expectEqual 1 (length (internalLineErrors False rd cd)),
+        expectTextContainsAll
+          ["`arrayGetUnsafe` is an internal-only primitive"]
+          (join "\n" (internalLineErrors False rd cd)),
+      ]
+    _ => expectEqual "readable" "unreadable"
+
+-- The repl run from `<dir>/app` with [source] on stdin; the binary and
+-- MEDAKA_ROOT are made absolute first, since the working directory changes.
+replInApp : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replInApp dir source = boundedVerb "sh" [
+  "-c",
+  "bin=$(realpath \"$3\") || exit 97; if [ -n \"${MEDAKA_ROOT:-}\" ]; then MEDAKA_ROOT=$(realpath \"$MEDAKA_ROOT\"); export MEDAKA_ROOT; fi; cd \"$1\" || exit 98; printf '%s' \"$2\" | \"$bin\" repl",
+  "medaka-repl-test",
+  "\{dir}/app",
+  source,
+  medakaBin (),
+]
+
+internalSession : String
+internalSession = "arrayGetUnsafe 0 (arrayFromList [1])\n1 + 1\n"
+
+-- A project of one `app/` directory holding [manifest] (None: no manifest at
+-- all), then [check] on the repl's (exit code, stdout, stderr) from there.
+sessionRow : Option String ->
+  String ->
+  ((Int, String, String) -> Expectation) ->
+  String ->
+  <Exec, IO, FileWrite, Env "MEDAKA", Env "MEDAKA_ROOT"> Expectation
+sessionRow manifest source check dir =
+  match runVerb "mkdir" ["-p", "\{dir}/app"]
+    Err e => fail "mkdir failed: \{e}"
+    Ok _ => match stageManifest dir manifest
+      Err e => fail "could not write the manifest: \{e}"
+      Ok () => match replInApp dir source
+        Err e => fail "could not spawn medaka: \{e}"
+        Ok r => check r
+
+stageManifest : String -> Option String -> <FileWrite> Result String Unit
+stageManifest _ None = Ok ()
+stageManifest dir (Some text) = writeFile "\{dir}/app/medaka.toml" text
+
+grantingManifest : String
+grantingManifest = "[package]\nname = \"app\"\nallow-internal = true\n"
+
+plainManifest : String
+plainManifest = "[package]\nname = \"app\"\n"
+
+faultedManifest : String
+faultedManifest = "[package]\nname = \"app\"\nsite-root = 5\n"
+
+internalRefusal : String
+internalRefusal = "`arrayGetUnsafe` is an internal-only primitive"
+
+ranInternalSession : (Int, String, String) -> Expectation
+ranInternalSession (code, out, err) = expectAll [
+  expectEqual 0 code,
+  expectTextContainsAll ["1 : Int", "2 : Int"] out,
+  expectEqual "" err,
+]
+
+refusedInternalLine : (Int, String, String) -> Expectation
+refusedInternalLine (code, out, err) = expectAll [
+  expectEqual 0 code,
+  expectTextContainsAll ["2 : Int"] out,
+  expectFalse (contains "1 : Int" out),
+  expectTextContainsAll [internalRefusal] err,
+]
+
+stoppedAtStart : (Int, String, String) -> Expectation
+stoppedAtStart (code, out, err) = expectAll [
+  expectEqual 1 code,
+  expectEqual "" out,
+  expectTextContainsAll ["./medaka.toml:3:", "`site-root` is not a string"] err,
+]
+
+test "a repl in a project that grants allow-internal runs an internal extern" =
+  withScratchDir
+    (sessionRow (Some grantingManifest) internalSession ranInternalSession)
+
+test "a repl in a project that grants nothing refuses an internal extern and carries on" =
+  withScratchDir
+    (sessionRow (Some plainManifest) internalSession refusedInternalLine)
+
+test "a repl outside any project refuses an internal extern" =
+  withScratchDir (sessionRow None internalSession refusedInternalLine)
+
+test "a repl in a project with a faulted manifest stops before the prompt with the fault" =
+  withScratchDir
+    (sessionRow (Some faultedManifest) internalSession stoppedAtStart)

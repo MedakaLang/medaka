@@ -84,9 +84,7 @@ import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{
-  carryManifestProfile, carryVerbProfile, selectProjectProfile
-}
+import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -130,8 +128,7 @@ import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership,
-  loadErrorMessage
+  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -189,7 +186,7 @@ import tools.test_cmd.{
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.doctest.{Engine(..)}
-import tools.repl.{initSession, replLoop}
+import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
@@ -3582,13 +3579,11 @@ replUsageLine = stringConcat [
   "                 stdin closes (EOF) or you enter :quit.\n"
 ]
 
--- The repl's profile, from the project holding the working directory.  The
--- repl loads no package graph, so it reports an unreadable `[target]` itself.
-carryReplProfile : String -> <IO> Unit
-carryReplProfile stdlibDir =
-  match carryManifestProfile stdlibDir (canonicalOrSelf "." ++ "/repl")
-    Err le => dieMsg (loadErrorMessage le)
-    Ok _ => ()
+-- The working directory's project, judged before the prompt: a fault stops
+-- the start as `check` words it, and the bit says whether the session may
+-- reference internal-only externs (`judgeReplProject`).
+judgeReplCwd : String -> <IO> Bool
+judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
@@ -3599,14 +3594,14 @@ carryReplProfile stdlibDir =
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  carryReplProfile (root ++ "/stdlib")
+  let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     -- S-1/#2234 (F-converge): content-keyed prelude memo, same as every other
     -- verb's route; consumed live by `initSession` below.
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
-    let _ = initSession runtimeDecls preludeDecls
+    let _ = initSession runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
     Ok (replLoop ())
   match r
