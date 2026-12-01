@@ -174,13 +174,15 @@ quotedText text b i j esc
 
 data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
 
+data OpenLists = Root | Parent Int (List SExp) OpenLists
+
 -- Each open list keeps its opening byte and its children in reverse order.
 -- The root has opening offset -1. Nested lists retain their parent on the stack.
 readNodes : SexpInput ->
   Int ->
   Int ->
   List SExp ->
-  List (Int, List SExp) ->
+  OpenLists ->
   Result SexpError SExp
 readNodes input pos open items parents =
   let bytes = input.bytes
@@ -194,10 +196,13 @@ readNodes input pos open items parents =
   else
     let c = byteBlockGetUnsafe p bytes
     if isOpenByte c then
-      readNodes input (p + 1) p [] ((open, items) :: parents)
+      if p + 1 < n && isCloseByte (byteBlockGetUnsafe (p + 1) bytes) then
+        keepNode input (p + 2) open items parents (SList [])
+      else
+        readNodes input (p + 1) p [] (Parent open items parents)
     else if isCloseByte c then match parents
-      [] => failAt p "unbalanced close paren"
-      (outer, before) :: rest =>
+      Root => failAt p "unbalanced close paren"
+      Parent outer before rest =>
         keepNode input (p + 1) outer before rest (SList (reverse items))
     else if isQuoteByte c then match scanQuote bytes n (p + 1) False
       (e, esc) =>
@@ -232,7 +237,7 @@ keepNode : SexpInput ->
   Int ->
   Int ->
   List SExp ->
-  List (Int, List SExp) ->
+  OpenLists ->
   SExp ->
   Result SexpError SExp
 keepNode input pos open items parents item =
@@ -249,7 +254,7 @@ export
 parseSExp : String -> Result SexpError SExp
 parseSExp text =
   let bytes = byteBlockFromString text
-  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] []
+  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] Root
 
 -- ── the cursor ──────────────────────────────────────────────────────────────
 -- A decoder reads values straight off the bytes, with no `SExp` in between.
