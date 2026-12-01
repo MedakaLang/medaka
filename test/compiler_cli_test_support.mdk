@@ -26,7 +26,7 @@ import string.{
   stripPrefix,
   stripSuffix,
   toInt,
-  toLower,
+  toLowerAscii,
   trim,
   unlines,
   words,
@@ -242,7 +242,7 @@ rejectionLine : String -> Bool
 rejectionLine line = isMatch rejectionRe line
 
 firstErrorLine : String -> String
-firstErrorLine out = match filter (contains "error" << toLower) (lines out)
+firstErrorLine out = match filter (contains "error" << toLowerAscii) (lines out)
   l :: _ => l
   [] => "(no line mentioning an error)"
 

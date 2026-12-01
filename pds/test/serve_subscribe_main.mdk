@@ -49,7 +49,7 @@ import string.{
   split,
   splitAt,
   toInt,
-  toUpper,
+  toUpperAscii,
   trim,
 }
 import time.{Duration, elapsedSince, monotonic, seconds, sleep}
@@ -843,10 +843,10 @@ updateHandleCells current = [
 -- | `alice.test` as `ALICE.test`: the current handle in a different case.
 upperFirstLabel : String -> String
 upperFirstLabel handle = match indexOf "." handle
-  None => toUpper handle
+  None => toUpperAscii handle
   Some at =>
     let (label, rest) = splitAt at handle
-    "\{toUpper label}\{rest}"
+    "\{toUpperAscii label}\{rest}"
 
 {- | Send one `updateHandle` and answer its status, header text, and body.
    The handle goes out as raw UTF-8 inside the JSON string, which is what a

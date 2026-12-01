@@ -149,7 +149,7 @@ import lib.select.{
 }
 import lib.sqlite.{Db}
 import lib.rowtype.{RowType}
-import string.{toInt, toUpper, fromChars, contains, join}
+import string.{toInt, toUpperAscii, fromChars, contains, join}
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -503,7 +503,7 @@ aliasCheck w =
 -- the expression grammar's reserved set) so a column literally named `union` in
 -- an expression is unaffected.
 isNonAliasKeyword : String -> Bool
-isNonAliasKeyword w = elem (toUpper w) [
+isNonAliasKeyword w = elem (toUpperAscii w) [
   "UNION",
   "INTERSECT",
   "EXCEPT",

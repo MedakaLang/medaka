@@ -118,7 +118,7 @@ import probe_runner.{
 }
 import string.{
   contains, endsWith, join, lines, replaceAll, split, startsWith, stripPrefix,
-  toInt, toLower, trim, unlines
+  toInt, toLowerAscii, trim, unlines
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
@@ -287,7 +287,7 @@ containsAll text needles = all (n => contains n text) needles
 -- word, case-insensitively.
 hasParseErr : String -> Bool
 hasParseErr text =
-  let low = toLower text
+  let low = toLowerAscii text
   contains "parse error" low
     || contains "type error" low
     || contains "unbound" low
@@ -597,7 +597,7 @@ effectHoleRejectCheck : String -> String -> String -> <Exec, IO> Option String
 effectHoleRejectCheck native name f = match boundedVerb native ["check", f]
   Err e => Some "\{name}: could not spawn native check: \{e}"
   Ok (code, out, err) =>
-    let low = toLower (out ++ err)
+    let low = toLowerAscii (out ++ err)
     if code /= 0 || contains "error" low || contains "effectful" low then
       None
     else

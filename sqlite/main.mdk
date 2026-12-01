@@ -71,7 +71,7 @@ import lib.sqlexec.{execSql, outRows}
 import lib.mutate.{isSchemaNotUtf8Refusal}
 import bytes as B
 import list.{intersperse}
-import string.{toUpper, words}
+import string.{toUpperAscii, words}
 
 -- A cell's bytes as the CLI prints them.
 cellOutBytes : Cell -> B.Bytes
@@ -129,7 +129,7 @@ isStatement s = notATableName (words s)
 
 notATableName : List String -> Bool
 notATableName [] = False
-notATableName [w] = elem (toUpper w) statementKeywords
+notATableName [w] = elem (toUpperAscii w) statementKeywords
 notATableName _ = True
 
 -- Run one statement and print its rows (nothing, for a non-SELECT).
