@@ -10,6 +10,7 @@ long long mdk_vm_package_interface(long long unit);
 long long mdk_vm_open_session(long long arguments);
 long long mdk_vm_load_input(long long session, long long bytes, long long bindings);
 long long mdk_vm_run_value(long long program, long long entry);
+long long mdk_vm_read_binding(long long program, long long reference);
 long long mdk_vm_value_scalar(long long value, long long kind);
 long long mdk_vm_run_int(long long program, long long entry);
 

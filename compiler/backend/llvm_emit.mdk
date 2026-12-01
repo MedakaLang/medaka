@@ -3099,6 +3099,7 @@ emitVmExtern e env name args =
       e.loadsObjects := True
       call 3 "three arguments" "mdk_vm_load_input"
     "vmRunValue" => call 2 "two arguments" "mdk_vm_run_value"
+    "vmReadBinding" => call 2 "two arguments" "mdk_vm_read_binding"
     "vmValueScalar" => call 2 "two arguments" "mdk_vm_value_scalar"
     "vmLoadObject" =>
       e.loadsObjects := True

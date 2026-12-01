@@ -84,6 +84,7 @@ not bound, so the call is rejected or aborts.
 | `vmOpenSession` | refused | refused | refused | real | refused | refused |
 | `vmLoadInput` | refused | refused | refused | real | refused | refused |
 | `vmRunValue` | refused | refused | refused | real | refused | refused |
+| `vmReadBinding` | refused | refused | refused | real | refused | refused |
 | `vmValueScalar` | refused | refused | refused | real | refused | refused |
 | `vmExecuteReported` | refused | refused | refused | real | refused | refused |
 | `setAbortReport` | canned | canned | canned | real | refused | canned |
