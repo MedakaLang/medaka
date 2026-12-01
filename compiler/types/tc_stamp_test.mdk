@@ -71,7 +71,7 @@ test "enqueueing a module's stamping context queues exactly one, which the drain
   let (m, decls) = prepared [("m", callingSz "1")]
   let ctx = bodyChecked m decls
   let before = length ctx.mcGraph.graphRun.stampCtxs.value
-  enqueueStampCtx ctx "m" []
+  enqueueStampCtx ctx "m" [] None
   let queued = length ctx.mcGraph.graphRun.stampCtxs.value
   let _ = drainStampQueue ctx
   expectEqual

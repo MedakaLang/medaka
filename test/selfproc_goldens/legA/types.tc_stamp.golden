@@ -4,7 +4,7 @@ cellHeadKey : String -> TyConOrigin -> String
 cellTypeHeads : List Decl -> Map String Unit
 cutRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
 drainStampQueue : ModuleCtx -> List DrainFinding
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Unit
+enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
 evEntriesOf : List Obligation -> List EvEntry
 evValueOf : EvDest -> EvVal
 evidenceObservationEntriesGo : Obligation -> List Route -> List (Option Mono) -> Int -> Int -> List EvidenceObservationEntry
@@ -34,14 +34,16 @@ routeGivenBinder : Route -> Option String
 routeInstanceKey : Route -> Option String
 routeOutcomeKind : Route -> EvidenceOutcomeKind
 routePrerequisiteRoutes : Route -> List Route
-runStampCtx : ModuleCtx -> StampCtx -> List DrainFinding
-runStampCtxs : ModuleCtx -> List StampCtx -> List DrainFinding
+runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
+runStampCtx : ModuleCtx -> StampCtx -> (List DrainFinding, List DrainFinding)
+runStampCtxs : ModuleCtx -> List StampCtx -> (List DrainFinding, List DrainFinding)
 runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampSteps : ModuleCtx -> StampCtx -> List StampStep -> Unit
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
 spanKeys : List (Option Loc) -> List String
-stampCtxOf : ModuleCtx -> String -> List Decl -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
+stampCtxOf : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
 stampEach : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> GoalKind -> StampCtx -> Unit
 stampNoting : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> Obligation -> Unit
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
 verdictFinding : String -> Bool -> TcDiag -> DrainFinding
+withoutLiveBeside : List DrainFinding -> List DrainFinding -> List DrainFinding
