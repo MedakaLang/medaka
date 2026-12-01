@@ -1,5 +1,5 @@
 # META
-source_lines=2940
+source_lines=2956
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -113,6 +113,7 @@ import types.tc_env.{
   extendLocalVar,
   extendLocalVars,
   funClausePair,
+  lookupCtor,
   lookupLocalFlag,
   lookupMethodRow,
   lookupRecordByName,
@@ -274,9 +275,12 @@ import frontend.ast.{
   Expr(..),
   FieldAssign(..),
   Guard(..),
+  Ident(..),
   LetBind(..),
   Lit(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey(..),
@@ -372,7 +376,7 @@ infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
 -- A stamped reference threads its binding id to instantiateVarTrackedId so
 -- obligation lookup keys by (name, id).
-infer env (ERef x r) = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
@@ -1377,21 +1381,33 @@ inferVarId env x id = match maybeStandaloneValueMono env x
   Some m => m
   None => inferVarPlainId env x id
 
+-- A stamped occurrence.  A reference to a constructor reads the constructor's
+-- scheme, not the value `lookupVar` prefers: a capitalised extern of the
+-- runtime catalog (`extern Ref`) holds the value row of the same spelling.
+inferRef : TcEnv -> String -> NameRef -> Mono
+inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
+  Some s => inferVarSchemeId env x 0 s
+  None => inferVarId env x 0
+inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarPlainId env x id = match lookupVar env x
-  Some s => match lookupMethodRow env x
-    Some _ =>
-      let inst = instantiateVarTrackedWithSubst env x id s
-      recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
-    None =>
-      let mono = instantiateVarTrackedId env x id s
-      recordMethodObligationGuarded
-        env
-        x
-        s
-        mono
-        (methodOmittedVars env.teDyn.dcModule x)
+  Some s => inferVarSchemeId env x id s
   None => unboundVarFresh env.teDyn.dcModule x
+
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
+inferVarSchemeId env x id s = match lookupMethodRow env x
+  Some _ =>
+    let inst = instantiateVarTrackedWithSubst env x id s
+    recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
+  None =>
+    let mono = instantiateVarTrackedId env x id s
+    recordMethodObligationGuarded
+      env
+      x
+      s
+      mono
+      (methodOmittedVars env.teDyn.dcModule x)
 
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
@@ -2949,7 +2965,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupRecordByName" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupRecordByName" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
@@ -2962,7 +2978,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkAnnotTooGeneral" false) (mem "checkLetGroupBindsLocated" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -2987,7 +3003,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ENumLit" (PVar "n") (PVar "ev") PWild)) (EApp (EApp (EApp (EVar "inferNumLit") (EVar "env")) (EVar "n")) (EVar "ev")))
 (DFunDef false "infer" ((PVar "env") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lx"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferWideLit") (EVar "env")) (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lx")))
 (DFunDef false "infer" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "inferVar") (EVar "env")) (EVar "x")))
-(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
+(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferRef") (EVar "env")) (EVar "x")) (EVar "r")))
 (DFunDef false "infer" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EApp (EVar "inferAppExpr") (EVar "env")) (EVar "f")) (EVar "x")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELet" PWild (PVar "isFun") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferLet") (EVar "env")) (EVar "isFun")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -3180,8 +3196,13 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "inferVar" ((PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))
 (DTypeSig false "inferVarId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "maybeStandaloneValueMono") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "m")) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarPlainId") (EVar "env")) (EVar "x")) (EVar "id")))))
+(DTypeSig false "inferRef" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Mono")))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PVar "r")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DTypeSig false "inferVarPlainId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
-(DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EMatch (EApp (EApp (EVar "lookupMethodRow") (EVar "env")) (EVar "x")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationOwned") (EVar "env")) (EVar "x")) (EVar "s")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EVar "None"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "mono") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationGuarded") (EVar "env")) (EVar "x")) (EVar "s")) (EVar "mono")) (EApp (EApp (EVar "methodOmittedVars") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
+(DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
+(DTypeSig false "inferVarSchemeId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
+(DFunDef false "inferVarSchemeId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupMethodRow") (EVar "env")) (EVar "x")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationOwned") (EVar "env")) (EVar "x")) (EVar "s")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EVar "None"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "mono") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationGuarded") (EVar "env")) (EVar "x")) (EVar "s")) (EVar "mono")) (EApp (EApp (EVar "methodOmittedVars") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x"))))))))
 (DTypeSig true "appArgLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "appArgLoc" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "appArgLoc") (EVar "e")))
 (DFunDef false "appArgLoc" ((PCon "EApp" PWild (PVar "x"))) (EApp (EVar "exprSpanLoc") (EVar "x")))
@@ -3424,7 +3445,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupRecordByName" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupRecordByName" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
@@ -3437,7 +3458,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkAnnotTooGeneral" false) (mem "checkLetGroupBindsLocated" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -3462,7 +3483,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ENumLit" (PVar "n") (PVar "ev") PWild)) (EApp (EApp (EApp (EVar "inferNumLit") (EVar "env")) (EVar "n")) (EVar "ev")))
 (DFunDef false "infer" ((PVar "env") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lx"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferWideLit") (EVar "env")) (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lx")))
 (DFunDef false "infer" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "inferVar") (EVar "env")) (EVar "x")))
-(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
+(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferRef") (EVar "env")) (EVar "x")) (EVar "r")))
 (DFunDef false "infer" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EApp (EVar "inferAppExpr") (EVar "env")) (EVar "f")) (EVar "x")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELet" PWild (PVar "isFun") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferLet") (EVar "env")) (EVar "isFun")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -3655,8 +3676,13 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "inferVar" ((PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))
 (DTypeSig false "inferVarId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "maybeStandaloneValueMono") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "m")) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarPlainId") (EVar "env")) (EVar "x")) (EVar "id")))))
+(DTypeSig false "inferRef" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Mono")))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PVar "r")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DTypeSig false "inferVarPlainId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
-(DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EMatch (EApp (EApp (EVar "lookupMethodRow") (EVar "env")) (EVar "x")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationOwned") (EVar "env")) (EVar "x")) (EVar "s")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EVar "None"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "mono") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationGuarded") (EVar "env")) (EVar "x")) (EVar "s")) (EVar "mono")) (EApp (EApp (EVar "methodOmittedVars") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
+(DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
+(DTypeSig false "inferVarSchemeId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
+(DFunDef false "inferVarSchemeId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EMatch (EApp (EApp (EVar "lookupMethodRow") (EVar "env")) (EVar "x")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationOwned") (EVar "env")) (EVar "x")) (EVar "s")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EVar "None"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "mono") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodObligationGuarded") (EVar "env")) (EVar "x")) (EVar "s")) (EVar "mono")) (EApp (EApp (EVar "methodOmittedVars") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x"))))))))
 (DTypeSig true "appArgLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "appArgLoc" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "appArgLoc") (EVar "e")))
 (DFunDef false "appArgLoc" ((PCon "EApp" PWild (PVar "x"))) (EApp (EVar "exprSpanLoc") (EVar "x")))

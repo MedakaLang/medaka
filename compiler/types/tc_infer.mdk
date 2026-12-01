@@ -109,6 +109,7 @@ import types.tc_env.{
   extendLocalVar,
   extendLocalVars,
   funClausePair,
+  lookupCtor,
   lookupLocalFlag,
   lookupMethodRow,
   lookupRecordByName,
@@ -270,9 +271,12 @@ import frontend.ast.{
   Expr(..),
   FieldAssign(..),
   Guard(..),
+  Ident(..),
   LetBind(..),
   Lit(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Route(..),
   TabKey(..),
@@ -368,7 +372,7 @@ infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
 -- A stamped reference threads its binding id to instantiateVarTrackedId so
 -- obligation lookup keys by (name, id).
-infer env (ERef x r) = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
@@ -1373,21 +1377,33 @@ inferVarId env x id = match maybeStandaloneValueMono env x
   Some m => m
   None => inferVarPlainId env x id
 
+-- A stamped occurrence.  A reference to a constructor reads the constructor's
+-- scheme, not the value `lookupVar` prefers: a capitalised extern of the
+-- runtime catalog (`extern Ref`) holds the value row of the same spelling.
+inferRef : TcEnv -> String -> NameRef -> Mono
+inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
+  Some s => inferVarSchemeId env x 0 s
+  None => inferVarId env x 0
+inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarPlainId env x id = match lookupVar env x
-  Some s => match lookupMethodRow env x
-    Some _ =>
-      let inst = instantiateVarTrackedWithSubst env x id s
-      recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
-    None =>
-      let mono = instantiateVarTrackedId env x id s
-      recordMethodObligationGuarded
-        env
-        x
-        s
-        mono
-        (methodOmittedVars env.teDyn.dcModule x)
+  Some s => inferVarSchemeId env x id s
   None => unboundVarFresh env.teDyn.dcModule x
+
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
+inferVarSchemeId env x id s = match lookupMethodRow env x
+  Some _ =>
+    let inst = instantiateVarTrackedWithSubst env x id s
+    recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
+  None =>
+    let mono = instantiateVarTrackedId env x id s
+    recordMethodObligationGuarded
+      env
+      x
+      s
+      mono
+      (methodOmittedVars env.teDyn.dcModule x)
 
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped

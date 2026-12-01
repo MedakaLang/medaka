@@ -897,6 +897,18 @@ table = [
     "i116_importer_member_alias_of_catalog_extern/method.mdk"
     "L2 rung 3: the same member alias beside an imported interface whose method is spelled `intToString` still names the catalog extern: 5"
     "5\n",
+  accepts
+    "i117_importer_own_ctor_beats_catalog_extern/main.mdk"
+    "L2 rung 2 over rung 5: the own constructor `Ref` answers the spelling in an expression, not the catalog's `extern Ref`: 3"
+    "3\n",
+  accepts
+    "i117_importer_own_ctor_beats_catalog_extern/shown.mdk"
+    "L2 rung 2 over rung 5: the own constructor `Ref` builds the `Cell` that shows as `Ref 3`"
+    "Ref 3\n",
+  accepts
+    "i118_importer_imported_ctor_beats_catalog_extern/main.mdk"
+    "L2 rung 3 over rung 5: the constructor `Ref` brought by `import a.{Cell(..)}` answers the spelling in an expression: 4"
+    "4\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
