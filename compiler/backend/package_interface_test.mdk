@@ -6,7 +6,7 @@ import backend.package_interface.{
 import ir.core_ir.{
   LinkedRows(..), LinkedBinding(..), LinkedInstance(..), LinkedMethod(..),
   LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
-  Unfolding(..)
+  Unfolding(..), LinkedTables(..), extendLinkedBindings
 }
 import frontend.ast.{Addr(..), Lit(..), Route(..)}
 import backend.package_identity.{PackageIdentity(..)}
@@ -18,7 +18,7 @@ import backend.package_plan.{
 }
 import backend.package_plan_test.{expected, instanceFixture}
 import backend.runtime_layout.{abiVersion}
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omInsert, omLookup}
 import string.{replaceOnce, take}
 import list.{drop, reverse}
 import test.{
@@ -414,4 +414,25 @@ test "linked rows carry each binding's arity and dictionaries, each instance's m
     expectEqual
       (renderedRows fixtureUnfoldings)
       (renderedRows rows.linkedUnfoldings),
+  ]
+
+test "extending the linked package keeps method tables and gives the latest binding its counts" =
+  let base = linkedRowsOfPackage fixture
+  let added = [
+    LinkedBinding "new" "input" 1 0,
+    LinkedBinding "b_answer" "input" 3 2,
+    LinkedBinding "new" "input" 2 1,
+  ]
+  let extended = extendLinkedBindings base added
+  let counts rows name =
+    let tables = (rows : LinkedRows).linkedTables
+    (omLookup name tables.ltArities, omLookup name tables.ltDicts)
+  expectAll [
+    expectEqual (Some 1, Some 0) (counts extended "a_answer"),
+    expectEqual (Some 3, Some 2) (counts extended "b_answer"),
+    expectEqual (Some 2, Some 1) (counts extended "new"),
+    expectEqual (Some 2, Some 1) (counts base "b_answer"),
+    expectEqual (base.linkedBindings ++ added) extended.linkedBindings,
+    expectEqual base.linkedTables.ltEntries extended.linkedTables.ltEntries,
+    expectEqual base.linkedTables.ltLeast extended.linkedTables.ltLeast,
   ]

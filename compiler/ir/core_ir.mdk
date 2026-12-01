@@ -614,6 +614,22 @@ linkedRowsOf bindings instances unfoldings =
     },
   }
 
+-- Later bindings shadow earlier counts just as in linkedRowsOf. The package
+-- supplies the instance tables for every input in the session.
+export
+extendLinkedBindings : LinkedRows -> List LinkedBinding -> LinkedRows
+extendLinkedBindings rows bindings =
+  let add tables row =
+    let (arities, dicts) = tables
+    let b : LinkedBinding = row
+    (omInsert b.lbName b.lbArity arities, omInsert b.lbName b.lbDicts dicts)
+  let tables = rows.linkedTables
+  let (arities, dicts) = fold add (tables.ltArities, tables.ltDicts) bindings
+  { rows |
+    linkedBindings = rows.linkedBindings ++ bindings,
+    linkedTables = { tables | ltArities = arities, ltDicts = dicts },
+  }
+
 export
 noLinkedRows : LinkedRows
 noLinkedRows = linkedRowsOf [] [] []
