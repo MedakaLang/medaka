@@ -1159,6 +1159,17 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferPropBodies env prog = inferPropBodiesGo env prog
 
+-- A scope opened under `parent`, at the module's current level, in `parent`'s module.
+childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
+childScope mctx parent owner =
+  let store = currentScopeStore mctx.mcGraph ()
+  Scopes.freshScope
+    store
+    (Some parent)
+    mctx.mcCells.currentLevel.value
+    (Scopes.scopeFrame store parent).sfModuleId
+    owner
+
 inferPropBodiesGo : TcEnv -> List Decl -> Unit
 inferPropBodiesGo _env [] = ()
 inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
@@ -1168,15 +1179,7 @@ inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
   let local = extendPropParams env params
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (PropOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (PropOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1210,15 +1213,7 @@ inferTestBodies outer ((DTest _ name body) :: rest) =
   let env = envAtIfSome (exprSpanLoc body) outer
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (TestOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1902,15 +1897,7 @@ scopeMembers mctx parent grouped members0 = go members0
   where
     go [] = []
     go ((name, mono) :: rest) =
-      let sid =
-        Scopes.freshScope
-          (currentScopeStore mctx.mcGraph ())
-          (Some parent)
-          mctx.mcCells.currentLevel.value
-          (Scopes.scopeFrame
-            (currentScopeStore mctx.mcGraph ())
-            parent).sfModuleId
-          (BindingOwner name)
+      let sid = childScope mctx parent (BindingOwner name)
       -- This is the evaluator's topGroupValue distinction: a singleton nullary
       -- clause is a thunk, including a thunk whose result happens to be a function.
       let clauses = clausesOf name grouped
