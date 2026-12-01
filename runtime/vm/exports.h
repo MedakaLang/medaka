@@ -32,6 +32,8 @@ typedef struct {
 } mdk_vm_export_index;
 
 const char *mdk_vm_exports_init(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
+/* A collector-owned index needs no destructor. */
+const char *mdk_vm_exports_managed(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
 void mdk_vm_exports_destroy(mdk_vm_export_index *);
 /* The instance row whose key is `key`, whatever module owns it. */
 const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *,

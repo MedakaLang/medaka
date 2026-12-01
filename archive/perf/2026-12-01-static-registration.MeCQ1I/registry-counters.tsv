@@ -1,0 +1,11 @@
+descriptors	parent_instructions	candidate_instructions
+image	21379635	4305542
+sorted	14172689	1825096
+same	998160	163236
+shuffled32	9992	10162
+shuffled128	43318	44064
+shuffled255	92379	93887
+shuffled256	92048	25524
+shuffled257	93183	25614
+shuffled1024	466263	101406
+scattered	754006	336129

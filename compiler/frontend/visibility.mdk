@@ -301,7 +301,7 @@ public export data ModuleExports = ModuleExports {
   -- (value name, declaration) for every exported value, interface methods
   -- included, and for a name that denotes several declarations, one row each.
   -- A name the module declares itself has only its own rows (`ownSettled`).
-  expValueOrigins : List (String, ValueDecl),
+  expValueOrigins : ValueOrigins,
   expEffects : List String,  -- exported effect labels (Phase 146)
   -- (label, DECLARING module) for every exported label, the identity an
   -- importer's rows are stamped with and the provenance its ambiguity check
@@ -640,7 +640,7 @@ coreExports preludeDecls = indexExports
     expIfaceOrigins = map (i => (fst i, "core")) (interfaceList preludeDecls),
     expTypeOrigins = map (n => (n, "core")) (dataRecordNames preludeDecls),
     expCtorOrigins = map (n => (n, "core")) (ctorNames preludeDecls),
-    expValueOrigins = coreValueRows preludeDecls,
+    expValueOrigins = valueOrigins (coreValueRows preludeDecls),
     expEffects = effectNames preludeDecls,
     expEffectOrigins = map (n => (n, "core")) (effectNames preludeDecls),
     expAbstractCtors = [],
@@ -920,7 +920,7 @@ carriedOriginsFrom path src origins =
 -- re-exports it as.  Same carriage as `carriedValuesFrom`, rows for name.
 nsValueOrigins : ExpNs (String, ValueDecl)
 nsValueOrigins = ExpNs {
-  nsGet = exp => exp.expValueOrigins,
+  nsGet = valueOriginRows,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
   nsCarry = path src => carriedValueOriginsFrom src (reexportBindings path src),
@@ -953,17 +953,36 @@ carriedValueOriginsFrom src bindings =
 valueRowKey : (String, ValueDecl) -> String
 valueRowKey (local, d) = lenKey local ++ lenKey d.vdModule ++ lenKey d.vdName
 
+-- Ordered rows and their shared lookup belong to the same module surface.
+export data ValueOrigins =
+  ValueOrigins (List (String, ValueDecl)) (Ref (Option (OrdMap (List ValueDecl))))
+
+export
+valueOrigins : List (String, ValueDecl) -> ValueOrigins
+valueOrigins rows = ValueOrigins rows (Ref None)
+
+export
+valueOriginRows : ModuleExports -> List (String, ValueDecl)
+valueOriginRows exp = match exp.expValueOrigins
+  ValueOrigins rows _ => rows
+
 -- Every distinct declaration each exported value name denotes, in surface
 -- order: a hub that re-exports two declarations under one name keeps both.
 export
 valueDeclsByName : ModuleExports -> OrdMap (List ValueDecl)
-valueDeclsByName exp =
-  fold
-    (m (n, d) => match omLookup n m
-      Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
-      None => omInsert n [d] m)
-    omEmpty
-    exp.expValueOrigins
+valueDeclsByName exp = match exp.expValueOrigins
+  ValueOrigins rows index => match !index
+    Some found => found
+    None =>
+      let found =
+        fold
+          (m (n, d) => match omLookup n m
+            Some ds => if any (== d) ds then m else omInsert n (ds ++ [d]) m
+            None => omInsert n [d] m)
+          omEmpty
+          rows
+      index := Some found
+      found
 
 -- exported effect labels (Phase 146).  A hop carries a label by the same
 -- binding rule as every other namespace: a wildcard carries every exported
@@ -1226,10 +1245,11 @@ buildSurface view coreExp known modId prog ifaceVals =
     expTypeOrigins = originsOf types nsTypeOrigins,
     expCtorOrigins = originsOf ctors nsCtorOrigins,
     expValueOrigins =
-      ownSettled
-        (map (ownValueRow modId NsValue) values
-          ++ map (ownValueRow modId NsMethod) ifaceVals)
-        (carried nsValueOrigins),
+      valueOrigins
+        (ownSettled
+          (map (ownValueRow modId NsValue) values
+            ++ map (ownValueRow modId NsMethod) ifaceVals)
+          (carried nsValueOrigins)),
     expEffects = effects ++ carried nsEffects,
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,

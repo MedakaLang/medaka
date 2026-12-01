@@ -81,6 +81,11 @@ not bound, so the call is rejected or aborts.
 | `vmPackageInterface` | refused | refused | refused | real | refused | refused |
 | `vmRunInt` | refused | refused | refused | real | refused | refused |
 | `vmRunScalar` | refused | refused | refused | real | refused | refused |
+| `vmOpenSession` | refused | refused | refused | real | refused | refused |
+| `vmLoadInput` | refused | refused | refused | real | refused | refused |
+| `vmRunValue` | refused | refused | refused | real | refused | refused |
+| `vmReadBinding` | refused | refused | refused | real | refused | refused |
+| `vmValueScalar` | refused | refused | refused | real | refused | refused |
 | `vmExecuteReported` | refused | refused | refused | real | refused | refused |
 | `setAbortReport` | canned | canned | canned | real | refused | canned |
 | `assertSnapshot` | refused | refused | refused | refused | refused | refused |

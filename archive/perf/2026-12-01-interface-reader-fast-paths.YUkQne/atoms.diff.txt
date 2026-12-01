@@ -1,0 +1,106 @@
+diff --git a/compiler/support/sexp_value.mdk b/compiler/support/sexp_value.mdk
+index e20f5d265..9d0d463f5 100644
+--- a/compiler/support/sexp_value.mdk
++++ b/compiler/support/sexp_value.mdk
+@@ -172,7 +172,43 @@ quotedText text b i j esc
+
+ -- ── the tree reader ─────────────────────────────────────────────────────────
+
+-data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
++data SexpInput = SexpInput {
++  text : String,
++  bytes : ByteBlock,
++  size : Int,
++  atoms : Array (Int, Int, SExp),
++}
++
++equalRange : ByteBlock -> Int -> Int -> Int -> Bool
++equalRange bytes a b n = go 0
++  where
++    go i =
++      i >= n
++        || byteBlockGetUnsafe (a + i) bytes == byteBlockGetUnsafe (b + i) bytes
++          && go (i + 1)
++
++-- Large sections repeat short tags. Each slot belongs to this input and a
++-- hit requires all bytes to match, including bytes between the endpoints.
++bareNode : SexpInput -> Int -> Int -> SExp
++bareNode input start stop =
++  let n = stop - start
++  if n > 32 || arrayLength input.atoms == 0 then
++    SAtom (stringSliceBytes start stop input.text)
++  else
++    let bytes = input.bytes
++    let index =
++      intBitAnd
++        (n * 37
++          + byteBlockGetUnsafe start bytes * 131
++          + byteBlockGetUnsafe (stop - 1) bytes * 11)
++        255
++    let (a, length, atom) = arrayGetUnsafe index input.atoms
++    if n == length && equalRange bytes start a n then
++      atom
++    else
++      let fresh = SAtom (stringSliceBytes start stop input.text)
++      arraySetUnsafe index (start, n, fresh) input.atoms
++      fresh
+
+ data OpenLists = Root | Parent Int (List SExp) OpenLists
+
+@@ -225,13 +261,7 @@ readNodes input pos open items parents =
+       if e < n && isStrayByte (byteBlockGetUnsafe e bytes) then
+         failAt e "unexpected character inside a bare atom"
+       else
+-        keepNode
+-          input
+-          e
+-          open
+-          items
+-          parents
+-          (SAtom (stringSliceBytes p e input.text))
++        keepNode input e open items parents (bareNode input p e)
+
+ keepNode : SexpInput ->
+   Int ->
+@@ -254,7 +284,9 @@ export
+ parseSExp : String -> Result SexpError SExp
+ parseSExp text =
+   let bytes = byteBlockFromString text
+-  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] Root
++  let n = byteBlockLength bytes
++  let cache = if n < 1024 then [||] else arrayMake 256 (0, 0, SList [])
++  readNodes (SexpInput text bytes n cache) 0 (-1) [] Root
+
+ -- ── the cursor ──────────────────────────────────────────────────────────────
+ -- A decoder reads values straight off the bytes, with no `SExp` in between.
+diff --git a/compiler/support/sexp_value_test.mdk b/compiler/support/sexp_value_test.mdk
+index fb9dc5f79..378530282 100644
+--- a/compiler/support/sexp_value_test.mdk
++++ b/compiler/support/sexp_value_test.mdk
+@@ -74,6 +74,26 @@ test "every escape class round-trips and renders deterministically" =
+           (parseSExp (renderSExp (tree classAtoms))),
+       ])
+
++test "large lists preserve distinct atoms when lengths and endpoints coincide" =
++  let short = "abcdefghijklmnopqrstuvwxyz012345"
++  let atoms = [
++    "a00z",
++    "a01z",
++    "a00z",
++    "a猫z",
++    "a魚z",
++    "a猫z",
++    short,
++    short ++ "6",
++    "a b",
++    "a\nb",
++  ]
++  let expected = SList (flatMap (_ => map SAtom atoms) [1..=16])
++  expectAll [
++    expectEqual (Ok expected) (parseSExp (renderSExp expected)),
++    expectErr (parseSExp ("(" ++ renderSExp expected ++ " a00z\\)")),
++  ]
++
+ test "canonical spelling" = expectAll [
+   expectEqual
+     "(a \"b c\" \"\" (d))"

@@ -1,11 +1,9 @@
-import tools.run_args.{
-  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import driver.cli_diagnostics.{
+  reportTrees, reportDecls, takeShippedPrelude, flushStaleNoticeProse, dieMsg,
+  orExit, emitWarningLines, locatedProjectDiags
 }
-import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
-import tools.run_drive.{
-  RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
-  elaborateRun
-}
+import tools.run_args.{runFlagGiven}
 import support.diag_codes.{DiagCode(..), codeText}
 import fs.{errCode, isDir}
 import types.capability_manifest.{
@@ -57,21 +55,9 @@ import driver.build_cmd.{
   readPreludeSources,
 }
 import driver.interface_files.{
-  loadPreludeInterface,
-  PreludeInputs(..),
-  SideFile(..),
-  staleLine,
-  shippedInputs,
-  FileVerdict,
-  checkPreludeElab,
-  loadPreludeElab,
-  preludeDeclsVerdict,
-  reportStaleLine,
-  seedStdlibFiles,
-  interfacesDisabled,
-  stdlibModuleParser,
-  loadsStdlibModule,
-  packageSourceDigests,
+  loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
+  shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
+  seedStdlibFiles, stdlibModuleParser
 }
 import support.util.{
   envOr,
@@ -88,7 +74,6 @@ import support.util.{
   schemeLineName,
   lookupAssoc,
 }
-import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
@@ -96,16 +81,7 @@ import support.path.{
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
-  perfEnabled,
-  now,
-  emitPhase,
-  emitPhaseAO,
-  allocSnap,
-  emitTotal,
-  perfArm,
-  emitAbortTotal,
-  perfSinkOn,
-  flushPerfSinkProse,
+  perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{
@@ -117,7 +93,6 @@ import types.target_profile.{
   lookupProfile,
   profileBackend,
   profileName,
-  runProfile,
   selectedProfile,
 }
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
@@ -153,22 +128,10 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
-  loadProgramFilesLocatedE,
-  loadProgramFilesUsing,
-  stdinEntry,
-  readStdinProgram,
-  stdinReadOverride,
-  readSource,
-  readSourceE,
-  readVerbTarget,
-  targetSearchRoots,
-  sourceNotUtf8Message,
-  dropPathTriple,
-  modIdToPath,
-  findProjectRoot,
-  projectTrustedMods,
-  stdlibOwnership,
-  loadErrorMessage,
+  loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
+  readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
+  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership,
+  loadErrorMessage
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -178,58 +141,15 @@ import driver.front_gate.{
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  CheckFiles(..),
-  ppDiagOrBare,
-  loadErrorText,
-  desugaredModPairs,
-  preludeDriveInputs,
-  CheckDrive(..),
-  CheckDump(..),
-  frontEnd,
-  checkFrontDrive,
-  FrontProgram(..),
-  frontNamedFile,
-  FrontInput(..),
-  FrontPolicy(..),
-  FrontOutput(..),
-  FrontDriveIn(..),
-  ppDiagCliSrc,
-  parseErrDiag,
-  ppDiagCliLines,
-  ppDiagBuckets,
-  stdlibExportsReader,
-  diagOfTypeError,
-  relDiagPath,
-  srcLinesArr,
-  Diag(..),
-  DiagId(..),
-  diagIdIsSyntax,
-  Severity(..),
-  Severity(..),
-  cjAllToJson,
-  flushRunEnvelope,
-  pendingStaleNotice,
-  pendingEnvelopeExtras,
-  pendingPreludeNotices,
-  readDiagSrc,
-  mkDiag,
-  checkJsonFileParts,
-  emitOverrideNotes,
-  siblingPairsOf,
-  CheckJson(..),
-  ppCheckJson,
-  readFileSafe,
-  diagIsError,
-  diagIsWarn,
-  cohWarnsOfTriple,
-  joinedOrNone,
-  renderTripleErrors,
-  renderTripleWarnings,
-  residualOrGeneric,
-  coherenceWarnCode,
-  isCoherenceWarn,
-  mainShapeWarnings,
-  mainEntryError,
+  CheckFiles(..), ppDiagOrBare, loadErrorText, desugaredModPairs,
+  CheckDrive(..), CheckDump(..), frontEnd, checkFrontDrive, FrontProgram(..),
+  FrontInput(..), FrontPolicy(..), FrontOutput(..), FrontDriveIn(..),
+  ppDiagCliSrc, parseErrDiag, ppDiagCliLines, ppDiagBuckets,
+  stdlibExportsReader, relDiagPath, srcLinesArr, Diag(..), DiagId(..),
+  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
+  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
+  CheckJson(..), ppCheckJson, readFileSafe, diagIsError, diagIsWarn,
+  renderTripleWarnings, residualOrGeneric, coherenceWarnCode, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -240,24 +160,17 @@ import json.{
   asString,
 }
 import types.publish.{TcReport(..), tcCode}
-import types.typecheck.{
-  TcDiag,
-  driveInputsFor,
-}
+import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{
   shouldAutoPrintMain,
   valueMainCandidate,
 }
-import eval.eval.{
-  modulePathMap,
-  runJsonMode,
-  pendingRunDiags,
-  progArgsRef,
-}
+import eval.eval.{runJsonMode}
 import tools.test_cmd.{
   runTestGradedReport,
   filterMatchedNothing,
+  filterMatchedNothingText,
   testHelpText,
   testArgSpec,
   parseTestEngines,
@@ -393,8 +306,8 @@ printVersion _ = putStrLn (medakaVersionString ())
 -- has neither).
 --
 -- `liveSourceFingerprint` reproduces src_fingerprint_compiler() from the build
--- script byte-for-byte: names AND contents of `find compiler -name '*.mdk'
--- -not -name '*_test.mdk'` PLUS `find stdlib -name '*.mdk' -not -name
+-- script byte-for-byte: names AND contents of `find -H compiler -name '*.mdk'
+-- -not -name '*_test.mdk'` PLUS `find -H stdlib -name '*.mdk' -not -name
 -- '*_test.mdk'`, combined and `LC_ALL=C sort`ed together, hashed by the same
 -- hash_stream chain (sha256sum → shasum → cksum). stdlib/ is on this list
 -- because it is compiled INTO the CLI binary too (a compiler/*.mdk module can
@@ -406,12 +319,15 @@ printVersion _ = putStrLn (medakaVersionString ())
 --
 -- `*_test.mdk` siblings are excluded on BOTH sides: a test sibling is linked into
 -- no binary, so hashing one would make editing a test report the compiler stale.
+-- `-H` makes find walk a compiler/ or stdlib/ that is itself a symlink: without it
+-- a MEDAKA_ROOT with a symlinked compiler/ hashes zero files and reads stale. On a
+-- real directory `-H` prints the same names.
 liveSourceFingerprint : String -> <IO> Option String
 liveSourceFingerprint root =
   let script = stringConcat [
     "command -v perl >/dev/null 2>&1 || exit 7; cd \"", root,
-    "\" && { find compiler -name '*.mdk' -not -name '*_test.mdk' -print;",
-    " find stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort",
+    "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;",
+    " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort",
     " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null",
     " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }",
     " | cut -d' ' -f1"
@@ -497,66 +413,9 @@ seedCheckPrelude prelude =
   let _ = loadPreludeInterface prelude
   ()
 
--- A tree-arm verb's report of the prelude's elaborated trees, made once by the
--- verb's own process: one stderr line when `stdlib/core.mdke` is stale, a stop
--- under MEDAKA_STRICT (through [stop]), and nothing for a missing, disabled or
--- loaded file.  [staging] (`run --json`, C4) stages the line for the envelope.
-reportTrees : Option (String -> Unit) ->
-  (String -> <IO> Unit) ->
-  FileVerdict ->
-  <IO> Unit
-reportTrees staging stop verdict =
-  reportStaleLine stop staging (staleLine TreesFile verdict)
-
--- The same report for the prelude's declarations (`stdlib/core.mdkd`), made
--- after the verb's own demand of the trees, so a body that failed to decode
--- there is reported too.
-reportDecls : Option (String -> Unit) ->
-  (String -> <IO> Unit) ->
-  PreludeInputs ->
-  <IO> Unit
-reportDecls staging stop prelude =
-  reportStaleLine
-    stop
-    staging
-    (staleLine DeclsFile (preludeDeclsVerdict prelude))
-
--- `run --json`'s staging of a stale line as the envelope's [field], when
--- [jsonMode]; none otherwise.
-deferredInto : Bool -> String -> Option (String -> Unit)
-deferredInto False _ = None
-deferredInto True field = Some (msg =>
-  pendingPreludeNotices := !pendingPreludeNotices ++ [(field, msg)])
-
 -- A verb that stages no line.
 unstaged : String -> Option (String -> Unit)
 unstaged _ = None
-
--- `run`'s prelude: hold the interface and the elaborated trees beside `core.mdk`,
--- so its drive skips core's pass, and report the trees' and the declarations'
--- verdicts, each staged as [stagingFor] says for its envelope field.
-takeShippedPrelude : (String -> Option (String -> Unit)) ->
-  PreludeInputs ->
-  <IO> Unit
-takeShippedPrelude stagingFor prelude =
-  let _ = loadPreludeInterface prelude
-  reportTrees
-    (stagingFor "stalePreludeTrees")
-    runAbort
-    (loadPreludeElab prelude)
-  reportDecls (stagingFor "stalePreludeDecls") runAbort prelude
-
--- The same two reports from the files' headers alone, for a `run` that stops
--- before it uses the prelude: nothing is loaded or decoded.
-reportShippedHeaders : (String -> Option (String -> Unit)) ->
-  PreludeInputs ->
-  <IO> Unit
-reportShippedHeaders stagingFor prelude =
-  reportTrees
-    (stagingFor "stalePreludeTrees")
-    runAbort
-    (checkPreludeElab prelude)
-  reportDecls (stagingFor "stalePreludeDecls") runAbort prelude
 
 -- The trees' verdict for a verb whose emitter children take them (`build`,
 -- `test`), read without decoding them; the children print nothing.  The
@@ -592,47 +451,6 @@ registerEarlyNotice : List String -> String -> <IO> Unit
 registerEarlyNotice ("test" :: _) msg = setAbortReport msg ""
 registerEarlyNotice _ _ = ()
 
--- Print the deferred staleness notices as prose and clear them.  Called from every
--- exit that is NOT the envelope: `run`'s error arms (via `runAbort`), the `test`
--- exits (`testDie`, `testExit`, the props-worker arm of `runTestCmd` and the
--- passing `--json` report) and `dispatchSub`'s `--help`.  A no-op whenever
--- nothing was deferred.
-flushStaleNoticeProse : Unit -> <IO> Unit
-flushStaleNoticeProse _ =
-  let _ = match !pendingStaleNotice
-    None => ()
-    Some msg =>
-      pendingStaleNotice := None
-      setAbortReport "" ""
-      ePutStrLn msg
-  let notices = !pendingPreludeNotices
-  pendingPreludeNotices := []
-  emitWarningLines (map snd notices)
-
--- `run`'s error exit: report `msg` and leave with 1, first flushing BOTH
--- deferred notices as prose — the staleness verdict and, under `--json`, the
--- `[perf]` lines `runRunCmd` armed `support.timer`'s sink to buffer.  These
--- arms emit human diagnostics rather than the JSON envelope even under
--- `--json` (pre-existing; see the report's Notes), so there is no envelope for
--- either notice to ride, and prose is the only channel left; two more prose
--- lines are not a channel regression — whereas losing them is ([W-QUIETER]).
--- Order mirrors plain `run`: staleness (emitted at startup there) first, then
--- the `[perf]` lines (emitted as each phase ends), then the error.  Both
--- flushes are no-ops when nothing was staged, so every non-`--json` run and
--- every run without MEDAKA_PERF is byte-identical.
--- The tree's uniform print-and-exit shape outside `run`'s flush-then-print
--- path (#2264 shape B): print `msg` to stderr and exit 1.  Structurally
--- identical to `entries/entry_support.failWith`, but not consolidatable with
--- it here: that module is documented as `medaka run`-only scaffolding, free
--- to import the whole compiler, which `medaka_cli.mdk` — compiled into the
--- shipped binary and part of the emitter seed graph — cannot do.
-dieMsg : String -> <IO> Unit
--- lint-disable-next-line rule-duplicate-body
-dieMsg msg =
-  emitAbortTotal ()
-  ePutStrLn msg
-  stageExit 1
-
 -- `test --json`'s exits that write no stderr envelope: flush the deferred
 -- notice as prose first, so a stale-binary verdict is never dropped.
 testDie : String -> <IO> Unit
@@ -644,25 +462,6 @@ testExit : Int -> <IO> Unit
 testExit code =
   flushStaleNoticeProse ()
   stageExit code
-
-runAbort : String -> <IO> Unit
-runAbort msg =
-  flushStaleNoticeProse ()
-  emitAbortTotal ()
-  flushPerfSinkProse ()
-  dieMsg msg
-
--- `run`'s success chain repeatedly unwraps a `Result String a`, aborting via
--- `runAbort` on `Err`; `orExit` is that unwrap made generic, so each step in
--- the chain composes as one flat `let` instead of nesting the rest of the
--- function inside the `Ok` arm.  The `panic` below never runs — `runAbort`'s
--- `exit` ends the process first — it exists only so both match arms share
--- type `a`.
-orExit : Result String a -> <IO> a
-orExit (Ok v) = v
-orExit (Err msg) =
-  runAbort msg
-  panic msg
 
 main : <IO> Unit
 main =
@@ -687,7 +486,10 @@ runCli sources = match args ()
   "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
   "add" :: rest => dispatchSub addHelpText runAddCmd rest
   "build" :: rest => runBuildCmd rest
-  "run" :: rest => dispatchSub runHelpText (runRunCmd sources) rest
+  "run" :: rest =>
+    dispatchSub runHelpText (runRunCmd (sources == MatchingSources)) rest
+  "test" :: "--vm-probe" :: rest =>
+    runVmProbeCmd (sources == MatchingSources) rest
   "test" :: rest => dispatchSub testHelpText runTestCmd rest
   "snapshot" :: rest => dispatchSub snapshotHelpText runSnapshotCmd rest
   "doc" :: rest => dispatchSub docHelpText runDocCmd rest
@@ -737,7 +539,7 @@ usage _ =
       "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n",
       "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n",
       "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n",
-      "  medaka test [--native | --engines eval,native,wasm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
+      "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
       "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n",
       "  medaka lint [paths...]    Lint files/dirs (style rules; --fix, --cache, --disable/--only/--deny=<rules,...>)\n",
       "  medaka codemod <name> [flags] [paths...]  Apply a named source-preserving AST transform (--write/--stdout)\n",
@@ -942,165 +744,6 @@ runCheckCmd argv =
 
 -- A load error (missing/cyclic import) is reported verbatim, like
 -- build/run; exit 1.  No-fixture single-file files never error here.
-
--- BOTH halves of a graph's diagnostics from ONE front-end run (`frontEnd`'s
--- per-file buckets): the rendered errors AND the COHERENCE warnings.
---
--- Why one pass.  `run`/`build`'s multi-module arms already call this analysis as
--- their check-strength gate and then discard the warnings.  A coherence reject
--- rides the warning channel, so discarding it lets a program those verbs must
--- reject compile and run with nothing on any channel.  A second entry point would
--- mean a second whole-front-end pass over the whole graph, which is the dominant
--- cost of the gate; splitting one pass's result costs a list filter.
---
--- 🚨 THE SECOND COMPONENT IS UNRENDERED, AND THAT IS LOAD-BEARING, NOT STYLE.
--- Medaka is STRICT, so `fst`-only callers — every `medaka check` of a multi-module
--- project — evaluate it too.  Returning RENDERED warning lines for the whole
--- channel here takes multi-module `check` from 16.0–17.1 s to 38.9–40.6 s
--- with byte-identical stdout: rendering a located diagnostic has to materialise the
--- containing file's lines (`ppDiagCliSrc` → `srcLinesArr`), so a rendered channel
--- pays that per file — thousands of times over a graph — for output nobody reads.
--- Now it is a `filter isCoherenceWarn` over already-materialised `Diag`s (no source
--- text touched), and rendering happens at the emit site — which also lets that site
--- choose human text or `--json`.  KEEP IT UNRENDERED.
---
--- Warnings are grouped by THEIR OWN file, never the entry's — the #414 hazard
--- `globalCoherenceConflict` documents, where a foreign span renders a caret at that
--- line/col in the wrong file.
---
--- ⚠️ ONE TRIPLE PER FILE, EMPTIES INCLUDED, in dependency-first order (helper before
--- entry) — do NOT filter the empties out here.  `checkRoute` identifies the ENTRY's
--- triple POSITIONALLY, as the last one (`dropEntryTriple`), because the paths
--- `analyzeProject` reports are loader-normalised (`./main.mdk`) and will not compare
--- equal to the CLI's own `target` argument.  Pre-filtering would make "last" mean
--- "the last module that happens to warn", so a clean entry would silently cost an
--- imported module its warning.  Emptiness is filtered at the emit sites instead.
--- #1719: the third component is a CHEAP count (no rendering — see the "KEEP IT
--- UNRENDERED" note above) of warning diagnostics that exist in a NON-ENTRY
--- module but are NEITHER an error NOR the one coherence code the second
--- component already carries — i.e. exactly the diagnostics human `check`
--- would otherwise drop with no trace (matchWarnings/exhaustiveness on an
--- imported module).  `check` uses this to print a one-line "N further
--- diagnostics" note instead of silently reading as clean; `run`/`build` (the
--- other two callers) ignore it, so their narrow-to-coherence behaviour and
--- its measured perf/noise rationale (see `isCoherenceWarn`) are untouched.
--- `results` are the buckets of a graph resolve accepted, one per loaded file.
-locatedProjectDiags : List (String, List Diag) ->
-  <IO> (Option String, List (String, String, List Diag), Int)
-locatedProjectDiags results =
-  let triples = map readDiagSrc results
-  (
-    joinedOrNone (flatMap renderTripleErrors triples),
-    map cohWarnsOfTriple triples,
-    length (flatMap hiddenWarnsOfTriple (dropEntryTriple triples)),
-  )
-
--- `run --json`'s multi-module arms' own copy of `diagnostics.relDiagTriple`
--- (not exported there — only `relDiagPath`, its one-line body, is): strip the
--- project-root prefix from a triple's `file` so an imported module resolved
--- through the absolute `stdlibDir` root doesn't leak the worktree layout into
--- the envelope, matching `check --json`'s own multi-module normalization
--- (diagnostics.mdk's `checkJsonFileParts`, ~:2478-2482; #2798 review S2).
-relDiagTriple : String ->
-  (String, String, List Diag) ->
-  (String, String, List Diag)
-relDiagTriple root (path, src, diags) = (relDiagPath root path, src, diags)
-
--- the warn diagnostics on one (non-entry) module's triple that neither
--- channel above already surfaces (see the doc comment on `locatedProjectDiags`).
-hiddenWarnsOfTriple : (String, String, List Diag) -> List Diag
-hiddenWarnsOfTriple (_, _, diags) = filter isHiddenNonEntryWarn diags
-
-isHiddenNonEntryWarn : Diag -> Bool
-isHiddenNonEntryWarn d = diagIsWarn d && not (isCoherenceWarn d)
-
--- ── run --json structured error exit (#2798) ────────────────────────────────
--- `run`'s error arms would otherwise call `runAbort` unconditionally on a non-empty
--- diagnostic list, printing human caret text on stderr even under `--json` —
--- the ONE compile-time gap `runHelpText` otherwise carries as a documented KNOWN
--- GAP. `runAbortJson` is the JSON twin: it stages `triples` into the SAME
--- `pendingRunDiags` envelope the clean-exit (`finishRun`) and
--- runtime-panic (`eval.runtimePanic`) paths already flush, rather than
--- inventing a second JSON printer, so the staleness/perf notices ride the
--- envelope (`runEnvelopeFields`, read inside `flushRunEnvelope`) instead of
--- being flushed as prose ahead of it the way `runAbort` does.
-runAbortJson : List (String, String, List Diag) -> <IO> Unit
-runAbortJson triples =
-  emitAbortTotal ()
-  pendingRunDiags := nonEmptyTriples triples
-  flushPendingRunDiags True
-  stageExit 1
-
--- `run --json`'s structured counterpart to `ppDiagBuckets` over a graph resolve
--- rejected — one triple per file with at least one resolve error, left for
--- `cjAllToJson` (via `runAbortJson`) to serialize instead of a second JSON
--- printer.  `ResError` carries no warning variant (frontend.resolve.ResError,
--- all-error), so unlike the typecheck triples below there is no filter to widen
--- here.
-resolveErrorJsonTriples : List (String, List Diag) ->
-  <IO> List (String, String, List Diag)
-resolveErrorJsonTriples [] = []
-resolveErrorJsonTriples ((_, []) :: rest) = resolveErrorJsonTriples rest
-resolveErrorJsonTriples ((file, diags) :: rest) =
-  (file, readFileSafe file, diags) :: resolveErrorJsonTriples rest
-
--- The generic #1812 deflection (`residualOrGeneric`'s own `[] =>` arm), as a
--- `Diag` instead of prose, for the JSON residual arm's empty-residual case
--- below.  Same code family as the rest of this file's minted diagnostics
--- (`R-BUILD-FAILED` etc. in `cjBuildFailedJson`) — `T-RESIDUAL` names the one
--- circumstance this fires: the graph-end drain saw a type error the per-module
--- pass did not, so there is no located diagnostic to report instead.
---
--- NO KNOWN INPUT REACHES THIS ARM, so do not look for a fixture that covers it:
--- two reviewers failed to construct one, and the graph-end drain (`driveGraphK` in
--- `compiler/types/typecheck.mdk`) raises no diagnostic on a program the per-module
--- pass accepts, so nothing arms the gate that would route here without a located
--- diagnostic behind it.  It exists so
--- the empty-residual case cannot exit 1 with an empty envelope, which is a shape the
--- code must handle whether or not an input is known to produce it.  Documented in `compiler/DIAGNOSTIC-CODES-DESIGN.md`;
--- `test/diag_census.sh` cannot see it, since that census enumerates codes that FIRE.
-genericResidualDiag : String -> Diag
-genericResidualDiag target =
-  mkDiag
-    SevError
-    TResidual
-    ("type error in "
-      ++ target
-      ++ ", detected during elaboration; no located diagnostic is available,"
-      ++ " and `medaka check` may not report it")
-    None
-
--- `run --json`'s structured counterpart to `residualOrGeneric`/`renderTcDiags` —
--- one `Diag` triple per graph-end residual entry, attributed to its own module
--- id via `pathMap` exactly as the human renderer looks the file up, via the
--- SAME `diagOfTypeError` conversion.  Left unmerged across entries that land in
--- the same file — `pendingRunDiags` already carries repeated file entries on
--- this same envelope (`eval.runtimePanic`'s own append), so a second grouping
--- pass here would buy nothing.
---
--- Two guarantees `residualOrGeneric` states explicitly and this must match
--- (#2798 review S1): an EMPTY residual still yields the generic #1812 triple,
--- attributed to the ENTRY file — `runAbortJson` must never exit 1 with an
--- empty envelope, the JSON twin of "never leaves the user with exit 1 and no
--- text" — and a `pathMap` MISS (a module id the loader's map does not know)
--- attributes to the entry file too, rather than the non-path
--- `"(module <mid>)"` placeholder string a `file` field is not allowed to be.
-residualJsonTriples : String ->
-  List (String, String) ->
-  List (String, TcDiag) ->
-  <IO> List (String, String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-residualJsonTriples entryFile _ [] =
-  [(entryFile, readFileSafe entryFile, [genericResidualDiag entryFile])]
-residualJsonTriples entryFile pathMap ((mid, d) :: rest) =
-  match lookupAssoc mid pathMap
-    Some file =>
-      (file, readFileSafe file, [diagOfTypeError d])
-        :: residualJsonTriples entryFile pathMap rest
-    None =>
-      (entryFile, readFileSafe entryFile, [diagOfTypeError d])
-        :: residualJsonTriples entryFile pathMap rest
 
 -- One front-end run (`frontEnd`, driven by `checkFrontDrive`), then the report
 -- by module count: a single loaded module (no non-core imports) ⇒ the
@@ -1377,37 +1020,6 @@ reportKey stdlibDir (CjParts _ triples) path =
   else
     relDiagPath (dirOf stdlibDir) path
 reportKey _ _ path = path
-
--- `run`'s refusal, against `eval/run` and the selected profile together.  An
--- entry `run` cannot start at all is left to `finishRun`'s own refusal.
--- `rel` spells each `--json` file as the envelope does.
-runTargetGate : Bool ->
-  ((String, String, List Diag) -> (String, String, List Diag)) ->
-  String ->
-  List (String, String) ->
-  List (String, List Decl) ->
-  EntryAnalysis ->
-  <IO> Unit
-runTargetGate jsonMode rel target pathMap mods analysis =
-  let startable = match last mods
-    Some (_, edecls) => isNone (mainEntryError edecls)
-    None => False
-  let refusal =
-    if startable then
-      targetRefusal
-        (runProfile !selectedProfile)
-        target
-        pathMap
-        analysis.eaTarget
-    else
-      []
-  match refusal
-    [] => ()
-    ds =>
-      let src = readFileSafe target
-      match jsonMode
-        True => runAbortJson (map rel (foldTargetDiags target src ds []))
-        False => runAbort (joinNl (map (ppTargetDiag target src) ds))
 
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
@@ -1752,13 +1364,6 @@ emitLocatedWarnings _ _ [] = ()
 emitLocatedWarnings src file ws =
   ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr src) file) ws))
 
--- Emit warning lines that are ALREADY rendered.  `run`/`build`'s multi-module arms
--- must render each warning against its OWN file (see `renderTripleWarnings`), which
--- `emitLocatedWarnings` cannot do — it takes one src/file pair for the whole list.
-emitWarningLines : List String -> <IO> Unit
-emitWarningLines [] = ()
-emitWarningLines ls = ePutStrLn (joinNl ls)
-
 -- #1719: human `check` on a multi-module project surfaces the entry module's
 -- own warnings in full and every module's coherence warning (see the calls
 -- above), but — for the measured perf/noise reasons `isCoherenceWarn` documents
@@ -1773,91 +1378,6 @@ emitHiddenDiagNote 1 =
 emitHiddenDiagNote n =
   ePutStrLn
     "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"
-
--- The (path, src, warnings) triple of a SINGLE-file analysis.  The single-module
--- twin of what `locatedProjectDiags` returns, so both `run` arms hand
--- `finishRun` the SAME shape.
---
--- ⚠️ TRIPLES, NOT PRE-RENDERED STRINGS, and the reason is `--json`.  An earlier
--- revision passed `List String` rendered by `ppDiagCliSrc` at the call site — human
--- caret text, committed before the renderer knew whether it was writing to a human
--- or to a machine.  On `medaka run --json` that put caret art on a stream whose
--- documented contract is a `Diag` JSON envelope, and `diff_compiler_eval_json`
--- (which captures stderr ALONE) caught it.  Deferring the rendering to the emit
--- site is what lets one carrier serve both.
---
--- Unlike a coherence-only filter, it
--- filters `diagIsWarn`, and it is the ONLY place `run`/`build` widen past
--- `runBuildWarnCodes`.  (Its call site — `run`'s single-file arm — is
--- single-module, so nothing on the multi-module path lost a filter; those arms
--- carry `projWarns` from
--- `locatedProjectDiags` and still go through `cohWarnsOfTriple`/`isCoherenceWarn`.)
--- Read `isCoherenceWarn`'s 🚨 block first: it records why widening the WHOLE channel
--- to `diagIsWarn` was tried and reverted.  Every one of its three measured
--- objections is a property of the MODULE GRAPH, and none of them reaches this door:
---
---  (2) SPEW.  The volume is graph-borne: on the compiler's own graph the channel
---      carries 8 `W-NONEXHAUSTIVE-CLAUSES` and 2 `W-NONEXHAUSTIVE`, hand-graded
---      genuine now that the exhaustiveness oracle reads the constructors a module can
---      name (#1185).  A single file has no imported modules to add warnings from.
---  (3) PERF.  The render cost is "per file whose channel is non-empty"; here there
---      is exactly ONE file, already read into `src` for the error path.
---  (1) CRITERION.  `check`'s single-file arm (`checkFileReport`) and `run`'s
---      (`runRunCmd`'s `[_]` arm) apply the SAME `filter diagIsWarn` to the
---      diagnostics of one `frontEnd` run over the SAME `FrontFile` program.
---      Not to the same `diags` VALUE: `check` passes its `trusted` set as
---      `fiTrusted` and `run`'s single-file arm passes `[]`, a pre-existing
---      asymmetry that `run`'s own arm documents.  The front end's guard is
---      `internalGuardFor (moduleTrusted fiAllowInternal fiTrusted mid)`, which
---      decides only which constructs count as "internal" for `ResError` gating,
---      and every `ResError` reaches `diags` as a `SevError` via `diagOfResError`,
---      so the two results can differ ONLY in their ERROR set, never in the
---      `diagIsWarn` subset either arm surfaces.  So this cannot surface a
---      warning `check` does not already show: it makes the three verbs agree on
---      one input, which is the criterion.
---
--- The split is deliberate.  The multi-module arms (`locatedProjectDiags`'s
--- callers, `isHiddenNonEntryWarn`, `hiddenWarnsOfTriple`) stay on
--- `runBuildWarnCodes`; widening them would surface the graph's genuine
--- non-exhaustiveness warnings on every `run`/`build`, which is a decision about
--- those findings that the allowlist (`runBuildWarnCodes`) has not yet taken.
-allWarnTriples : String ->
-  String ->
-  List Diag ->
-  List (String, String, List Diag)
-allWarnTriples src file diags = match filter diagIsWarn diags
-  [] => []
-  ws => [(file, src, ws)]
-
--- Drop triples with no warnings, so `cjAllToJson` never emits a `"diagnostics":[]`
--- entry for a file that had nothing to say.
-nonEmptyTriples : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-nonEmptyTriples ts = filter tripleHasDiags ts
-
--- Every module's coherence warnings EXCEPT the entry module's.
---
--- Why `check` needs this and `run`/`build` do not.  `checkRoute`'s multi-module arm
--- already surfaces the ENTRY's coherence warning — the entry report bundles it
--- loc-free into the scheme dump it prints to stdout, and `globalCoherenceConflict`'s
--- cross-module finding is attached to the entry module too — so re-emitting the whole
--- list here would double-print exactly the shapes that already work.  What that stdout
--- path CANNOT reach is an IMPORTED module's own ⊑-incomparable pair: the entry report
--- reports the entry's diagnostics, not every module's.  Of the seven positions a pair
--- can occupy in a module graph, the entry report reaches two (the entry itself, and a
--- pair split across two modules).  A pair wholly inside a directly-imported,
--- transitively-imported, bare-imported or diamond-imported module is reported only by
--- this list, so this list must not filter it out.
---
--- ⚠️ POSITIONAL, and it must be: the entry is LAST in `locatedProjectDiags`' order
--- (dependency-first, helper before entry — that function's own contract), while the
--- PATHS it reports are loader-normalised (`./main.mdk`) and do not compare equal to
--- the CLI's `target`.  See that function for why the list must reach here UNFILTERED.
-dropEntryTriple : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-dropEntryTriple [] = []
-dropEntryTriple [_] = []
-dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
 
 -- #1499: the human multi-module `check` EMIT site trims the entry triple instead
 -- of dropping it, and the difference is one measured cell.  `dropEntryTriple`
@@ -1888,10 +1408,6 @@ trimEntryTriple (t :: rest) = t :: trimEntryTriple rest
 -- membership test over `runBuildWarnCodes`.
 onTypecheckWarnChannel : Diag -> Bool
 onTypecheckWarnChannel (Diag _ c _ _ _ _) = c == Coded coherenceWarnCode
-
-tripleHasDiags : (String, String, List Diag) -> Bool
-tripleHasDiags (_, _, []) = False
-tripleHasDiags _ = True
 
 -- #1348: writing REQUIRES `--write`. The bare form would otherwise default to
 -- FmtWrite (silent in-place rewrite, no output, exit 0 whether or not
@@ -2668,439 +2184,6 @@ finishBuildArgs [] _ _ =
 finishBuildArgs [input] out target = Ok (input, out, target)
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
--- ── run ───────────────────────────────────────────────────────────────────
--- Load the entry
--- + its transitive imports (dependency-first), desugar each, elaborateModules
--- (marker + typecheck route-stamping over the module graph), then evalModulesWith
--- forces `main` for IO and returns the captured stdout.  `main` must be a
--- zero-arg value (`main = …`); every top-level value is initialised before
--- `main` runs, so a failing or effectful initialiser runs even when unreferenced.  Roots: the entry's dir (user modules
--- shadow stdlib) then MEDAKA_ROOT/stdlib.
--- `--release`/`--json` are accepted-but-ignored (runArgvFilter), matching `check`.
---
--- ARGS NOTE.  `medaka run FILE a b c` passes a/b/c as the program's args.  The
--- run path evaluates the program, and eval's `args` extern (`pArgs` in eval.mdk)
--- reads `progArgsRef`, which this verb sets to the args AFTER the target, so the
--- program sees [a, b, c] as a compiled binary run as `./prog a b c` does.
--- This only matters for programs that read `args ()`; the common `main = …`
--- case is unaffected.  The first positional after `runArgvFilter` is the entry;
--- any further positionals are the program's intended args (passthrough, via
--- `progArgsRef`).
---
--- C4: the envelope now also carries whatever the two deferred human writers
--- staged ("staleBinary", "perf"), so the emptiness test moved INTO
--- `flushRunEnvelope` — "no diagnostics" is no longer the same question as
--- "nothing to say".  With neither notice staged the bytes are unchanged.
-flushPendingRunDiags : Bool -> <IO> Unit
-flushPendingRunDiags False = ()
-flushPendingRunDiags True = flushRunEnvelope !pendingRunDiags
-
-runHelpText : String
-runHelpText = stringConcat [
-  "medaka run — Type-check and run a program (interpreter)\n", "\n", "Usage:\n",
-  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]\n",
-  "\n",
-  "  --json            emit the Diag JSON envelope on stderr instead of human\n",
-  "                    text, for a runtime panic, a static (resolve/type) error\n",
-  "                    in the program, or a warning in a SINGLE-FILE program. A\n",
-  "                    clean run emits no envelope at all; a multi-module\n",
-  "                    program's warnings are not reported by `run` (issue\n",
-  "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n",
-  "                    a usage error (bad flag, missing file) or a load/parse\n",
-  "                    failure (bad import, malformed source) still prints human\n",
-  "                    text on stderr and exits 1 with no envelope, so a\n",
-  "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental)\n",
-  "  --allow-internal  permit internal-only externs outside stdlib/\n",
-  "  --target <name>   target profile `main` must also fit; every run is\n",
-  "                    checked against eval/run (default: [target] profile in\n",
-  "                    medaka.toml)\n",
-  "  --release         accepted, ignored — the interpreter has no release mode.\n",
-  "                    There is no `build --release`; a native build is always\n",
-  "                    optimized. Kept so a `--release` in a shared script does\n",
-  "                    not make `medaka run` fail.\n", "\n",
-  "`run` is the interpreter: it starts at once but runs slowly. For speed, use\n",
-  "`medaka build`, the fast native path.\n", "\n",
-  "Args after <file.mdk> are passed through to the program's own `args`.\n",
-  "`medaka run -` reads the program from standard input (a heredoc), so the\n",
-  "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n",
-  "filter must be run from a file. Imports resolve against the current directory.\n",
-  "Inline-eval (`-e <expr>`) is NOT supported; use `medaka run -` and a heredoc.\n"
-]
-
--- `run`'s flag vocabulary, as `runHelpText` documents it.  `--types` is also
--- stripped by `runArgvFilter` but is `check`'s flag, not `run`'s, and
--- `runRunCmd` never reads it — it is not advertised here.
---
--- Declared as an `ArgSpec` so the C2 sentence has the same one writer every
--- other verb's does, but `run` deliberately does NOT call `requireArgs`: see
--- `runArgvFilter`'s note and `runRunCmd`'s first-positional check.
-runArgSpec : ArgSpec
-runArgSpec = spec "run" [
-  switch ["--json"] "emit the structured-diagnostics envelope on stderr",
-  switch ["--allow-internal"] "permit internal-only externs outside stdlib/",
-  switch ["--release"] "accepted and ignored (eval is never optimized)",
-  value ["--target"] "NAME" "target profile `main` must also fit",
-  value ["--engine"] "eval|vm" "interpreter engine (default: eval)",
-]
-
--- The clock, allocation and op-count readings taken when `run`'s check phase
--- ends, plus the verb's start time.
-data PerfMarks = PerfMarks {
-  marksStart : Float,
-  marksCheck : Float,
-  marksAlloc : Float,
-  marksOps : Int,
-}
-
--- finishRun records these timings before flushing the diagnostic envelope;
--- recording them afterwards would leave JSON notices in an already-drained sink.
-runEvalPerf : Bool -> String -> PerfMarks -> Unit -> <IO> Unit
-runEvalPerf perfOn target marks _ =
-  let perfTEval = now ()
-  emitPhaseAO
-    perfOn
-    "eval"
-    (perfTEval - marks.marksCheck)
-    (allocSnap () - marks.marksAlloc)
-    target
-    (opSnap () - marks.marksOps)
-  emitTotal perfOn (perfTEval - marks.marksStart)
-
-runRunCmd : BuildSources -> List String -> <IO> Unit
-runRunCmd sources argv =
-  let perfOn = perfEnabled ()
-  setOpCounting perfOn
-  let perfT0 = now ()
-  let jsonMode = runFlagGiven "--json" argv
-  let engine = match runEngine argv
-    Ok engine => engine
-    Err reason =>
-      runAbort reason
-      EvalEngine
-  -- C4: under `--json` stderr is this verb's MACHINE channel, so `MEDAKA_PERF`'s
-  -- `[perf]` lines must not be written to it as prose.  Arm `timer.mdk`'s sink
-  -- and they are buffered instead, then folded into the ONE envelope as a "perf"
-  -- array ([W-QUIETER]: routed, not silenced).  Disarmed for plain `run`, which
-  -- is what `profile_compiler.sh` and the perf gates invoke.
-  perfSinkOn := jsonMode && perfOn
-  match runArgvFilter argv
-    [] =>
-      runAbort
-        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]"
-    -- A leading-`-` token the flag scan didn't recognize (e.g. `-e`) must not
-    -- fall through as the entry `target`: the loader would reject it as
-    -- "unknown module: -e" — a message that sends the reader debugging a
-    -- module path for what is actually a typo'd/unsupported flag. Report it
-    -- as a flag error instead, mirroring `runFmtCmd`'s "-"-prefix detection
-    -- (the fmt argument parser) and its shared wording. Only the FIRST
-    -- positional is checked — anything after it is the program's own
-    -- passthrough args (ARGS NOTE above), which may legitimately start with
-    -- `-`.
-    target :: _ if target /= "-"
-      && stringLength target > 0
-      && stringSlice 0 1 target == "-" =>
-      -- Same event, the shared wording.  This stays a check on the FIRST
-      -- positional only — everything after it is the program's own argv,
-      -- `--`-shaped or not (`medaka run argv.mdk -- --foo` must still deliver
-      -- ["--", "--foo"]), so `run` must NOT route its whole argv through
-      -- the shared flag assertion the way the other verbs do.
-      runAbort (unknownFlagMessage runArgSpec target)
-    -- A path-shaped target (a `/`, or a `.mdk` suffix) that names no
-    -- file is a filesystem error, not a module the loader failed to find (its
-    -- "available modules" roster is misleading here).  A bare name still goes
-    -- to the loader, which resolves it as a module.  Same wording as
-    -- `medaka build`.
-    target :: _ if (hasSlash target || endsWith ".mdk" target)
-      && not (fileExists target) => runAbort ("error: no such file: " ++ target)
-    target :: _ if target == stdinEntry =>
-      runAbort
-        "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
-    rawTarget :: progArgs =>
-      let isStdin = rawTarget == "-"
-      let target = if isStdin then stdinEntry else rawTarget
-      let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
-      perfArm perfT0
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-      let stdlibDir = root ++ "/stdlib"
-      carryTargetProfile (runTargetFlag argv) stdlibDir target
-      let roots = targetSearchRoots stdlibDir target
-      let allowInternal = runFlagGiven "--allow-internal" argv
-      -- publish the args AFTER the target for the run-path `args` extern
-      -- (eval.mdk's pArgs reads this Ref): `medaka run prog.mdk a b` ⇒ ["a","b"],
-      -- matching what the same program's compiled binary sees.
-      progArgsRef := progArgs
-      let prelude = orExit (readPreludeSources stdlibDir)
-      let rsrc = prelude.pnRuntimeSrc
-      let csrc = prelude.pnCoreSrc
-      -- Parse the user modules with parseLocated (real ELoc spans) so a
-      -- runtime error (E-*) can report a correct file:L:C.  Plain loadProgram
-      -- uses placeholder-loc `parse`, which collapses every span to 1:0.
-      -- Structurally identical decls → eval output byte-identical.
-      -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error on the
-      -- ENTRY file.  An IMPORTED module's parse error is located by the loader
-      -- itself (#100) and rendered by `loadErrorText`, so neither one is a
-      -- bare `parse error` panic any more.  The entry is re-parsed only in the
-      -- loader's failure arm below, so valid input pays no second parse.
-      let tsrc = if isStdin then stdinText else readFileSafe target
-      -- #186/#1360: keep the loader's per-module PATHS instead of dropping
-      -- them at the load site.  They were already being carried here and
-      -- discarded one line later, which is why every imported module's
-      -- resolve error had to fall back to the entry file's path.
-      -- `loadErrorText` renders in `<IO>`, so this step stays a local
-      -- match rather than composing through `orExit`/`mapErr` (both fixed to
-      -- a pure error-rendering function).
-      let readEntry = stdinReadOverride stdinText
-      let parseModule =
-        stdlibModuleParser
-          (not jsonMode)
-          (msg => reportStaleLine runAbort None (Some msg))
-          prelude
-      let modsWithPath =
-        match loadProgramFilesUsing parseModule readEntry target roots
-          Err lerr =>
-            reportShippedHeaders (deferredInto jsonMode) prelude
-            let _ =
-              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
-            panic "unreachable"
-          Ok (mp, notes) =>
-            -- `run --json` keeps stderr for its envelope, so the note has no channel there.
-            if not jsonMode then emitOverrideNotes notes
-            mp
-      let mods = map dropPathTriple modsWithPath
-      let pathMap = map modIdToPath modsWithPath
-      -- #1542: same per-module (modId -> path) map #41 already built
-      -- here for resolve-phase attribution, now ALSO published to the
-      -- evaluator so a RUNTIME error raised inside an imported module
-      -- reports THAT module's file instead of the entry's.
-      modulePathMap := pathMap
-      -- S-1/#2234 (F-converge): same content-keyed prelude memo `check`
-      -- already routes through; consumed live by `elaborateModules` below.
-      let rtD = desugaredPrelude rsrc
-      let coreD = desugaredPrelude csrc
-      let modsD = map desugarPair mods
-      takeShippedPrelude (deferredInto jsonMode) prelude
-      let trusted = projectTrustedMods target roots stdlibDir mods
-      -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
-      -- #1713 reference-trust set above.  Different predicate, deliberately: this
-      -- one is stdlib-root ownership with no `allow-internal` opt-out.
-      let (flatStdlib, ownedStdlib) =
-        stdlibOwnership target roots stdlibDir mods
-      let inputs =
-        preludeDriveInputs
-          !selectedProfile
-          rsrc
-          csrc
-          flatStdlib
-          ownedStdlib
-          (siblingPairsOf roots modsWithPath)
-      let link = runLinkVerdict engine stdlibDir (_ =>
-        if sources == MatchingSources && not (interfacesDisabled ()) then
-          packageSourceDigests prelude modsWithPath
-        else
-          None)
-      let drive = runDriveFor DriveFacts {
-        dfEngine = engine,
-        dfLink = link,
-        dfJson = jsonMode,
-        dfInterfaces = not (interfacesDisabled ()),
-        dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
-      }
-      let seededTrees =
-        seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
-      let perfTLoad = now ()
-      emitPhase perfOn "load" (perfTLoad - perfT0) target
-      -- One front-end run (`frontEnd`), the same raw-tree passes and resolve
-      -- `checkRoute` runs, so `run` accepts/rejects the SAME set of programs
-      -- `medaka check` does (beta P0-1 / P1-8).  A gate of resolve-errors +
-      -- elaborate + hadTypeErrors for ALL programs is a WEAKER predicate
-      -- than check's: it misses constraint/no-impl/coherence errors
-      -- (so run silently executes ill-typed programs) AND spuriously
-      -- fires on some check-clean programs (standalone-fn-shadows-iface).
-      -- ONE typecheck of the program (ARCH §E): the front end's drive is the
-      -- elaboration `run` executes, so the located report is rendered from ITS
-      -- output rather than from a second, check-only pass.
-      -- S-3/#164 (F-converge): a single module is analysed from the loader's
-      -- own raw, real-span decls (its guard-exhaustiveness/`checkDerives` passes
-      -- need the RAW tree).  Both arms carry `trusted`, as `check` and `build` do.
-      let program = match modsWithPath
-        [m] => frontNamedFile m
-        _ => FrontGraph modsWithPath modsD
-      let executionDriver =
-        EntryKey { moduleId = "async", binding = "runAsyncMain" }
-      let frontOf drove =
-        frontEnd
-          cliStdlibExportsEnv
-          (d => elaborateRun runAbort drove seededTrees d executionDriver)
-          FrontInput {
-            fiInputs = inputs,
-            fiAllowInternal = allowInternal,
-            fiTrusted = trusted,
-            fiRuntimeSrc = rsrc,
-            fiCoreSrc = csrc,
-            fiPolicy = NeverDriveRejected,
-            fiProgram = program,
-          }
-      let front = frontOf drive
-      let report = front.foReport
-      let programFrom = checkedRunProgram
-        pathMap
-        rtD
-        inputs.diSibling
-        executionDriver
-        (coreD, modsD)
-      let options = RunOptions {
-        engine = engine,
-        stdlibRoot = stdlibDir,
-        arguments = !progArgsRef,
-        target = target,
-        jsonMode = jsonMode,
-        link = link,
-        served = servedFor drive (optionOr
-          []
-          (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
-          programFrom (frontOf CheckAll)),
-      }
-      match mods
-        [_] =>
-          -- Single-file: render byte-identical caret diagnostics via
-          -- ppDiagCliSrc, instead of an opaque "type error in <file>" message.
-          -- A program resolve rejected was not driven and carries its resolve
-          -- errors here.
-          let tsrc = if isStdin then stdinText else readFileSafe target
-          let diags = flatMap snd front.foDiags
-          match (filter diagIsError diags, front.foDriven)
-            ([], Some analysis) =>
-              let residual = analysis.eaElab.erResidual
-              match isNone report.trChecked
-                -- Belt-and-braces, as on the multi-module arm: anything only
-                -- the graph-end drain can see still aborts before eval.
-                True => match jsonMode
-                  True =>
-                    runAbortJson (residualJsonTriples target pathMap residual)
-                  False => runAbort (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate jsonMode (t => t) target pathMap mods analysis
-                  let perfTCheck = now ()
-                  let allocCheck = allocSnap ()
-                  let opCheck = opSnap ()
-                  emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-                  -- #2400 / F4: SINGLE-FILE only, so `allWarnTriples` carries
-                  -- the FULL warning set here (it filters `diagIsWarn`, not
-                  -- `runBuildWarnCodes`; see its note).
-                  -- `finishRun` carries this triple down BOTH channels
-                  -- (human `renderTripleWarnings`, `--json` `pendingRunDiags`),
-                  -- so widening here widens both in lockstep.  The
-                  -- multi-module arm below keeps `projWarns` on the
-                  -- coherence allowlist.
-                  match programFrom front
-                    Err msg => runAbort msg
-                    Ok executed =>
-                      finishRun
-                        options
-                        executed
-                        (last mods)
-                        (allWarnTriples tsrc target diags)
-                        runAbort
-                        runAbortJson
-                        (runEvalPerf
-                          perfOn
-                          target
-                          (PerfMarks perfT0 perfTCheck allocCheck opCheck))
-            (errs, _) => match jsonMode
-              -- #2798 review S2: `diags` (the WHOLE list, errors and warnings)
-              -- for JSON, matching `check --json`'s per-file diagnostics array
-              -- element-wise — `errs` is the errors-only prose projection of it.
-              True => runAbortJson [(target, tsrc, diags)]
-              False =>
-                runAbort
-                  (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
-        _ => match front.foDriven
-          -- Multi-module: resolve rejected the graph.  #186/#1360: per-module
-          -- attribution via the loader's `pathMap`, the same seam `checkRoute`
-          -- uses (#41).
-          None => match jsonMode
-            True =>
-              -- #2798 review S2: same `relDiagTriple root` normalization as
-              -- the typecheck-error arm below.
-              runAbortJson
-                (map
-                  (relDiagTriple root)
-                  (resolveErrorJsonTriples front.foDiags))
-            False => runAbort (ppDiagBuckets front.foDiags)
-          -- A gate of resolve + elaborateModules + hadTypeErrors is only as
-          -- sound as the obligations the elaborate driver checks (both channels
-          -- since #2705) and renders nothing located; `check`'s predicate prints
-          -- the real located `No impl of Display for Foo` for
-          -- `println "\{Foo 1}"` with no Display impl.
-          Some analysis =>
-            let residual = analysis.eaElab.erResidual
-            match locatedProjectDiags front.foDiags
-              (Some errText, _, _) => match jsonMode
-                True =>
-                  -- #2798 review S2: normalize each file the SAME way
-                  -- `check --json`'s own multi-module arm does
-                  -- (`relDiagTriple root`, diagnostics.mdk ~:2478-2482) — an
-                  -- imported stdlib module resolves through the absolute
-                  -- `stdlibDir` root and must not leak that worktree path
-                  -- into the envelope's `file` field.  `nonEmptyTriples` is the
-                  -- only filter: like `check --json`'s per-file `diagnostics`
-                  -- array, the JSON channel carries warnings beside errors,
-                  -- where the prose `errText` is errors-only.
-                  let jsonTriples =
-                    map
-                      (relDiagTriple root)
-                      (nonEmptyTriples (map readDiagSrc front.foDiags))
-                  runAbortJson jsonTriples
-                False => runAbort errText
-              (None, projWarns, _) => match isNone report.trChecked
-                -- Belt-and-braces: anything only the graph-end drain can
-                -- see still aborts before eval.
-                True => match jsonMode
-                  True =>
-                    runAbortJson
-                      (map
-                        (relDiagTriple root)
-                        (residualJsonTriples target pathMap residual))
-                  False => runAbort (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate
-                    jsonMode
-                    (relDiagTriple root)
-                    target
-                    pathMap
-                    mods
-                    analysis
-                  let perfTCheck = now ()
-                  let allocCheck = allocSnap ()
-                  let opCheck = opSnap ()
-                  emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-                  match programFrom front
-                    Err msg => runAbort msg
-                    Ok executed =>
-                      finishRun
-                        options
-                        executed
-                        (last mods)
-                        projWarns
-                        runAbort
-                        runAbortJson
-                        (runEvalPerf
-                          perfOn
-                          target
-                          (PerfMarks perfT0 perfTCheck allocCheck opCheck))
--- G1 (SOUNDNESS): typecheck the WHOLE module graph and abort before
--- eval unless the drive's report carries a checked program (`trChecked`).  A
--- type error makes evalModulesOutputRunFacts miscompile (the G1 bug), so we never
--- reach it.  Resolve-phase errors (e.g. PrivateNameAccess) ride a SEPARATE
--- channel the report does not cover, so the resolve errors are consulted
--- FIRST (mirroring `check`/`build`) and run aborts with the same humane
--- diagnostic before elaborate/eval.
-
-desugarPair : (String, List Decl) -> (String, List Decl)
-desugarPair (mid, p) = (mid, desugarIn mid p)
-
 -- ── test ──────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `test` arm + test_main.mdk: read <MEDAKA_ROOT>/stdlib/
 -- {runtime,core}.mdk, then drive test_cmd.runTest (doctests + prop tests).
@@ -3287,8 +2370,7 @@ runTestJsonCmd engines cases filterOpt target =
     _ <- parseTargetOrRefuse target tsrc
     let userDecls = targetDesugared tsrc
     if filterMatchedNothing filterOpt tsrc userDecls then
-      Err
-        "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+      Err (filterMatchedNothingText target)
     else
       let (typeError, runs, props, tests, typecheckSkipped) =
         runTestGradedReport
@@ -3662,7 +2744,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
   let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
-  let modsD = map desugarPair mods
+  let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
   takeShippedPrelude unstaged prelude
   let front =
     frontEnd
@@ -4477,9 +3559,6 @@ snapshotStages a = match flagValue "--stages" a
 -- The hand-rolled flag and target scans are gone: `Args.positionals` is exactly
 -- the non-flag args minus every value-taking flag's VALUE, and `flagValue` is
 -- the first-occurrence read they performed.
-
-hasSlash : String -> Bool
-hasSlash s = isSome (stringIndexOf "/" s)
 
 -- ── repl ──────────────────────────────────────────────────────────────────
 -- Mirrors bin/main.ml's `repl` arm (Repl.run) + repl_main.mdk: read

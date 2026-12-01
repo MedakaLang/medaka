@@ -61,7 +61,8 @@ static int run_fault(object b, mdk_vm_limits limits, const char *reason) {
   mdk_vm_result result;
   int ok = mdk_vm_run(program, 0, limits, &result, &fault);
   mdk_vm_program_destroy(program);
-  if (ok || !fault.reason || strcmp(fault.reason, reason)) {
+  if (ok || !fault.reason || strcmp(fault.reason, reason) ||
+      fault.stack_limit != (strcmp(reason, "VM stack limit reached") == 0)) {
     fprintf(stderr, "expected run refusal '%s', got '%s'\n", reason,
             ok ? "accepted" : fault.reason ? fault.reason : "no reason");
     return 1;
@@ -106,7 +107,7 @@ static int scalar_sequence(void) {
   }
   ok = ok && !mdk_vm_run(program, 0, (mdk_vm_limits){3, 1, 6}, &result, &fault) &&
     fault.function == 0 && fault.offset == 15 && fault.reason &&
-    !strcmp(fault.reason, "VM stack limit or allocation failure");
+    !strcmp(fault.reason, "VM stack limit reached");
   mdk_vm_program_destroy(program);
   /* Both interior instructions can be independent branch targets. */
   b.bytes[b.code + 5] = MDK_BC_JUMP;
@@ -119,6 +120,46 @@ static int scalar_sequence(void) {
   ok = ok && scalar_sum(b) && scalar_sum(make_object(to_binary, sizeof(to_binary), 1));
   if (!ok) fprintf(stderr, "scalar sequence changed a result, limit, or byte offset\n");
   return !ok;
+}
+
+static int integer_branch(unsigned comparison, int negate, int taken) {
+  const unsigned char code[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_JUMP, 10, 0, 0, 0,
+    MDK_BC_STORE_SLOT, 0, 0, 0, 0, MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_EQ, MDK_BC_KIND_INT, 0, 0, 0,
+    MDK_BC_BRANCH_FALSE, 41, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NEGATE, MDK_BC_KIND_INT, 0, 0, 0, MDK_BC_RETURN
+  };
+  object b = make_object(code, sizeof(code), 1);
+  b.bytes[b.code + 25] = comparison;
+  if (negate) {
+    b.bytes[b.code + 5] = MDK_BC_NEGATE;
+    patch(&b, b.code + 6, MDK_BC_KIND_INT);
+  }
+  mdk_vm_fault fault;
+  mdk_vm_result result;
+  mdk_vm_program *p = mdk_vm_load(b.bytes, b.size, &fault);
+  if (!p) return 1;
+  unsigned steps = taken ? 10 : 9;
+  int ok = mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, steps}, &result, &fault);
+  if (ok) {
+    ok = result.value == (taken ? -83 : 85) && result.steps == steps && result.peak_words == 4;
+    mdk_vm_result_destroy(&result);
+  }
+  for (unsigned budget = 4; ok && budget <= 7; ++budget) {
+    size_t offset = taken && budget == 7 ? 41 : 5 * budget;
+    ok = !mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, budget}, &result, &fault) &&
+      fault.offset == offset && fault.reason && !strcmp(fault.reason, "VM instruction limit reached");
+  }
+  ok = ok && !mdk_vm_run(p, 0, (mdk_vm_limits){3, 1, steps}, &result, &fault) &&
+    fault.stack_limit && fault.offset == 20;
+  mdk_vm_program_destroy(p);
+  /* A jump directly to the branch must still check its own operand. */
+  b.bytes[b.code + 5] = MDK_BC_JUMP;
+  patch(&b, b.code + 6, 30);
+  if (!ok) fprintf(stderr, "integer branch %u (negate %d) changed result or limits\n", comparison, negate);
+  return !ok || run_fault(b, (mdk_vm_limits){4, 1, 10}, "branch operand is not Bool");
 }
 
 static int native_layout(object b, unsigned array_length) {
@@ -200,8 +241,15 @@ int vm_object_tests(void) {
   if (rejected(changed, "constant index out of bounds")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_FIELD_UPDATE;
   if (rejected(changed, "unsupported opcode")) return 1;
-  changed = valid; changed.bytes[changed.code] = MDK_BC_OPCODE_COUNT;
-  if (rejected(changed, "unsupported opcode") || scalar_sequence()) return 1;
+  changed = valid;
+  for (unsigned opcode = MDK_BC_OPCODE_COUNT; opcode <= UINT8_MAX; ++opcode) {
+    changed.bytes[changed.code] = (unsigned char)opcode;
+    if (rejected(changed, "unsupported opcode")) return 1;
+  }
+  if (scalar_sequence()) return 1;
+  if (integer_branch(MDK_BC_EQ, 0, 0) || integer_branch(MDK_BC_NE, 0, 1) ||
+      integer_branch(MDK_BC_LT, 1, 0) || integer_branch(MDK_BC_LE, 0, 0) ||
+      integer_branch(MDK_BC_GT, 1, 1) || integer_branch(MDK_BC_GE, 0, 0)) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
   if (rejected(changed, "truncated instruction")) return 1;
   changed = valid; changed.bytes[changed.constant + 1] = 8;
@@ -242,13 +290,13 @@ int vm_object_tests(void) {
   patch(&changed, changed.arguments, 1);
   if (rejected(changed, "call arity disagrees with target")) return 1;
   if (run_fault(make_object(recurse, sizeof(recurse), 0), (mdk_vm_limits){100, 8, 100},
-                "VM stack limit or allocation failure")) return 1;
+                "VM stack limit reached")) return 1;
   const unsigned char tail[] = {MDK_BC_TAIL_EXACT, 0, 0, 0, 0, 0, 0, 0, 0};
   if (run_fault(make_object(tail, sizeof(tail), 0), (mdk_vm_limits){1, 1, 100},
                 "VM instruction limit reached")) return 1;
   if (run_fault(valid, (mdk_vm_limits){0, 1, 100}, "invalid VM stack limits")) return 1;
   if (run_fault(make_object(returning, sizeof(returning), 2), (mdk_vm_limits){1, 1, 100},
-                "VM stack limit or allocation failure")) return 1;
+                "VM stack limit reached")) return 1;
   const unsigned char uninitialized[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
   if (run_fault(make_object(uninitialized, sizeof(uninitialized), 1), limits, "VM result is not a value")) return 1;
   const unsigned char bad_field[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_FIELD_GET, 0, 0, 0, 0, MDK_BC_RETURN};

@@ -1,11 +1,15 @@
-import backend.bc_emit.{emitObject, emitProgramObjectWithNatives}
+import backend.bc_emit.{
+  emitObject, emitProgramObjectWithNatives, emitProgramObjectLinked
+}
+import backend.bc_native_exports.{linkedNativeSelections}
 import backend.llvm_emit_test_support_test.{llOf}
 import backend.llvm_emit.{
   emitProgram, emitProgramWithVmBridges, emitProgramForVmInterop,
   emitProgramForVmExports, makeEmitInput
 }
 import backend.llvm_vm_bridge.{planVmBridges}
-import ir.core_ir.{CProgram}
+import ir.core_ir.{CProgram, LinkedBinding(..), linkedRowsOf}
+import ir.core_pass.{defaultPassConfig}
 import backend.package_plan.{PackagePlan, planPackage, importedInstanceKeys}
 import backend.bc_emit_impls.{instanceFrames, libraryImplFrames}
 import backend.llvm_symbol_names as LN
@@ -28,14 +32,14 @@ import types.tc_types.{ElabResult}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
-import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
 import test.{
   Expectation, expectEqual, expectAll, expectTrue, expectTextContainsAll, fail
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
 import string.{words, toInt, join, contains, replace}
-import list.{drop}
+import list.{drop, elemIndex, findIndex}
 
 runtimeTypeDecl : Decl -> Bool
 runtimeTypeDecl (DData { dataName = name }) =
@@ -51,6 +55,16 @@ compileCheckedCore source = compileCheckedModules [("sample", source)]
 compileCheckedModules : List (String, String) ->
   <IO, FileRead> Result String CProgram
 compileCheckedModules sources = do
+  elab <- checkedModules sources
+  let (coreDecls, modules, origins) =
+    mangleUnitsEv (elab : ElabResult).erCore elab.erModules
+  let decls = coreDecls ++ flatMap snd modules
+  let facts = withSymbolOrigins origins (factsOfElab elab)
+  Ok (lowerProgramEmitWith facts decls)
+
+checkedModules : List (String, String) ->
+  <IO, FileRead> Result String ElabResult
+checkedModules sources = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let (elab, report, _) =
@@ -72,17 +86,19 @@ compileCheckedModules sources = do
   _ <- match errors
     [] => Ok ()
     _ => Err (join "\n" errors)
-  let (coreDecls, modules, origins) =
-    mangleUnitsEv (elab : ElabResult).erCore elab.erModules
-  let decls = coreDecls ++ flatMap snd modules
-  let facts = withSymbolOrigins origins (factsOfElab elab)
-  Ok (lowerProgramEmitWith facts decls)
+  Ok elab
 
 compileObjectWithNatives : List String ->
   String ->
   <IO, FileRead> Result String BytecodeObject
-compileObjectWithNatives nativeNames source = do
-  cp <- compileCheckedCore source
+compileObjectWithNatives = compileInputObject "sample"
+
+compileInputObject : String ->
+  List String ->
+  String ->
+  <IO, FileRead> Result String BytecodeObject
+compileInputObject owner nativeNames source = do
+  cp <- compileCheckedModules [(owner, source)]
   let emit =
     if isEmpty nativeNames then
       emitObject
@@ -90,7 +106,7 @@ compileObjectWithNatives nativeNames source = do
       emitProgramObjectWithNatives nativeNames []
   match (emit
     RawUnchecked
-    "sample"
+    owner
     cp
     (buildEmitPlan VmBackend PreludeFreeRuntime cp))
     Ok object => Ok object
@@ -100,6 +116,101 @@ entryIndex : Int -> List FunctionCode -> Result String Int
 entryIndex _ [] = Err "missing main function"
 entryIndex index (entry :: rest) =
   if entry.name == "main" then Ok index else entryIndex (index + 1) rest
+
+runSessionObject : VmSession ->
+  Array (String, String, VmValue) ->
+  BytecodeObject ->
+  <IO> Result String VmValue
+runSessionObject session imports object = do
+  bytes <- mapErr display (encodeObject object)
+  entry <- entryIndex 0 object.functions
+  program <- vmLoadInput session (B.lendByteBlockUnsafe bytes) imports
+  vmRunValue program entry
+
+test "a saved VM closure is callable from another checked input" =
+  let result = do
+    earlier <- compileInputObject "old" [] "bias = 41\nmain = n => bias + n\n"
+    let saved = mangledName "old" "saved"
+    cp <- compileCheckedModules [
+      (
+        "old",
+        "export saved : Int -> Int\nsaved = if True then (n => n - 700) else (n => n + 700)\n",
+      ),
+      ("later", "import old.{saved}\nmain = saved 1\n"),
+    ]
+    later <- mapErr
+      display
+      (emitProgramObjectWithNatives
+        [saved]
+        []
+        RawUnchecked
+        "later"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+    session <- vmOpenSession ["literal"]
+    value <- runSessionObject session [||] earlier
+    answer <- runSessionObject session [|("old", saved, value)|] later
+    vmValueScalar answer 0
+  expectEqual (Ok "42") result
+
+-- A strict Ref retains the mutation made after initialization. The function
+-- and the global are both published as values to the next input.
+test "session declarations expose initialized cells and unapplied functions" =
+  let result = do
+    let original =
+      "export cell : Ref Int\ncell = Ref 40\nexport add : Int -> Int\nadd n = n + 1\nmain = setRef cell 41\n"
+    object <- compileInputObject "prior" [] original
+    session <- vmOpenSession []
+    bytes <- mapErr display (encodeObject object)
+    program <- vmLoadInput session (B.lendByteBlockUnsafe bytes) [||]
+    mainIndex <- entryIndex 0 object.functions
+    _ <- vmRunValue program mainIndex
+    let cellName = mangledName "prior" "cell"
+    let addName = mangledName "prior" "add"
+    let localIndex name =
+      findIndex (f => (f : FunctionCode).name == name) object.functions
+    let reference name ref = match elemIndex ref object.references
+      Some index => Ok index
+      None => Err ("missing reference for " ++ name)
+    cellIndex <- reference cellName (GlobalDefinition cellName)
+    target <- match localIndex addName
+      Some index => Ok index
+      None => Err "missing add function"
+    addIndex <- reference addName (BytecodeFunction target)
+    cell <- vmReadBinding program cellIndex
+    add <- vmReadBinding program addIndex
+    initRef <- reference "main initializer" (BytecodeFunction mainIndex)
+    _ <- match vmReadBinding program initRef
+      Err _ => Ok ()
+      Ok _ => Err "published a strict initializer as a callable function"
+    elab <- checkedModules [
+      ("prior", original),
+      ("consumer", "import prior.{cell, add}\nmain = add !cell\n"),
+    ]
+    let rows =
+      linkedRowsOf
+        [LinkedBinding cellName "prior" 0 0, LinkedBinding addName "prior" 0 0]
+        []
+        []
+    let (core, units, origins) = mangleUnitsEv elab.erCore elab.erModules
+    let facts = withSymbolOrigins origins (factsOfElab elab)
+    let local = flatMap snd (filter ((name, _) => name == "consumer") units)
+    let body =
+      lowerProgramEmitLinked rows defaultPassConfig facts (core ++ local)
+    later <- mapErr
+      display
+      (emitProgramObjectLinked
+        (linkedNativeSelections rows body)
+        RawUnchecked
+        "consumer"
+        body
+        (buildEmitPlan VmBackend PreludeFreeRuntime body))
+    answer <- runSessionObject
+      session
+      [|("prior", cellName, cell), ("prior", addName, add)|]
+      later
+    vmValueScalar answer 0
+  expectEqual (Ok "42") result
 
 runSource : String ->
   String ->
@@ -193,6 +304,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/runtime/vm/native.c",
         root ++ "/runtime/vm/exports.c",
         root ++ "/runtime/vm/package.c",
+        root ++ "/runtime/vm/session.c",
         root ++ "/runtime/vm/budget.c",
         root ++ "/runtime/vm/apply.c",
         root ++ "/runtime/vm/number.c",

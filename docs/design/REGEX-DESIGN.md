@@ -337,7 +337,7 @@ per-byte and can move once the byte front door exists and is measured.
 
 **Do not regex, ever.** `compiler/tools/check_policy.mdk` `splitCommaGo`
 (brace depth), `compiler/ir/core_ir_sexp_parse.mdk` (an s-expression lexer),
-`compiler/tools/repl.mdk` `looksLikeDecl` (walks tokens, not text),
+`compiler/tools/repl.mdk` `dispatchInput` (parses prompt input),
 `compiler/types/repr.mdk` `commonPrefixLen`, `lsp.mdk` `identStart`/`identStop`
 (expand outward from a cursor has no regex analogue), every escaping and
 rendering function in `compiler/tools/printer.mdk`, `stdlib/toml.mdk`

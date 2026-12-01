@@ -1,5 +1,5 @@
 # META
-source_lines=498
+source_lines=499
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -149,6 +149,7 @@ nativeSkipReason backend target userDecls
 skippedHow : ProbeBackend -> String
 skippedHow NativeProbe = "natively"
 skippedHow WasmProbe = "on wasm"
+skippedHow VmProbe = "on the VM"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
 -- the `Foldable` interface (same discriminator as `resolve.mdk`'s and
@@ -524,6 +525,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))
+(DFunDef false "skippedHow" ((PCon "VmProbe")) (ELit (LString "on the VM")))
 (DTypeSig false "dtProgramIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "dtProgramIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "dtHasOrdering") (EVar "prog")) (EApp (EVar "dtHasFoldable") (EVar "prog"))))
 (DTypeSig false "dtHasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
@@ -599,6 +601,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))
+(DFunDef false "skippedHow" ((PCon "VmProbe")) (ELit (LString "on the VM")))
 (DTypeSig false "dtProgramIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "dtProgramIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "dtHasOrdering") (EVar "prog")) (EApp (EVar "dtHasFoldable") (EVar "prog"))))
 (DTypeSig false "dtHasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))

@@ -225,7 +225,23 @@ in doubt, serial.
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
    before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
    `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
-   or add it in the UI.
+   or add it in the UI. An armed MR that never becomes a car, or whose car keeps
+   leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
+   for "conflicting files" means resync and re-arm (`mr.sh` does not read the
+   notes or say it was refused: MedakaLang/medaka#5506; a snapshot-only resync
+   is scriptable: MedakaLang/medaka#5507).
+   On GitLab, wait about 45 seconds after a `git push` before
+   `sh scripts/mr.sh land --iid N`: a call within a second of the push arms the
+   old head, and GitLab drops the request after a green train pipeline ("Branch
+   has been updated since the merge was requested"), which `land` reports as
+   STUCK with no reason. On STUCK, read the MR's system notes. Stopgap for
+   MedakaLang/medaka#5517 (`land` binds to the pushed head); delete this when it closes.
+   Before a land-time resync, wait until no OPEN MR (armed or not) changes a path
+   the sprint also changes, counting each compiler source's snapshot, the LEG A
+   goldens and `test/arch_goldens` as shared paths: a landing attempt takes about
+   70 minutes (merged-results pipeline, then train pipeline) and any such merge
+   inside it bounces the request. Stopgap for MedakaLang/medaka#5518 (`mr.sh
+   overlap`); delete this when it closes.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one

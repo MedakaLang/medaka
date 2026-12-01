@@ -60,6 +60,7 @@ constraintSlotDispatchVar : List String -> Constraint -> List String
 ctorExportsIndex : GraphCtx -> Unit -> Map String (List (String, String, Ident))
 declEnvDeclsOf : List DeclEnvModule -> List Decl
 declEnvDirectImports : Map String (List String) -> String -> List String
+declEnvImportClosure : Map String (List String) -> Map String (Map String Unit) -> String -> Map String Unit -> Map String Unit
 declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
 declEnvMarkReached : List String -> Map String Unit -> Map String Unit
 declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule
@@ -181,8 +182,11 @@ importLocOf : String -> Decl -> Option Loc
 importLocReaching : Map String (Map String Unit) -> String -> Decl -> Option Loc
 importedBindings : UsePath -> Option (List (String, String))
 importerEdgeIndex : List (String, List Decl) -> Map String (List String) -> Map String (List String)
+importerIfaceIndex : GraphCtx -> String -> Map String (List (String, List String))
+importerMethodRows : GraphCtx -> String -> String -> List (String, Ident)
 importerReachGo : Map String (List String) -> List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit)
 importerReachIndex : List (String, List Decl) -> Map String (Map String Unit)
+insertUnlessEmpty : String -> List a -> List a -> Map String (List a) -> Map String (List a)
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
 isHeadArg : Ty -> Bool
@@ -229,7 +233,6 @@ mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry
 methodArgs : Ty -> List Ty
 methodEnvBinding : MethodSchemeRow -> EnvBinding
 methodEnvGo : GraphCtx -> List DeclEnvModule -> MethodEnv -> MethodEnv
-methodExportsIndex : GraphCtx -> Unit -> Map String (List (String, Ident))
 methodLevelConstraintVarNames : List String -> Ty -> List String
 methodParamKind : KindReads -> String -> IfaceMethod -> List Kind
 methodPreludeRow : String -> List MethodRow -> Option MethodRow
@@ -287,6 +290,8 @@ sameVarKinds : List (String, Kind) -> List (String, Kind) -> Bool
 scopeRows : ImplScope -> List ImplRow -> List ImplRow
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 selectIfaceRows : UsePath -> List (String, List String) -> List (String, List String)
+siblingCarriedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
+siblingCarriedPaths : List Decl -> List UsePath
 superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)
 superParamKinds : (TyConOrigin -> String -> Option (List Kind)) -> String -> Super -> List Kind
 tabNameIndex : List (TabKey, a) -> Map String (List (TabKey, a))

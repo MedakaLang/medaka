@@ -67,6 +67,7 @@ Operations on `Array a`.
 - [`sortOn`](array.md#sorton)
 - [`find`](array.md#find)
 - [`findIndex`](array.md#findindex)
+- [`partitionPoint`](array.md#partitionpoint)
 - [`foldWithIndex`](array.md#foldwithindex)
 - [`forEachWithIndex`](array.md#foreachwithindex)
 - [`mapWithIndex`](array.md#mapwithindex)
@@ -338,6 +339,8 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
 - [`Process`](core.md#process)
 - [`LaunchTicket`](core.md#launchticket)
 - [`VmProgram`](core.md#vmprogram)
+- [`VmSession`](core.md#vmsession)
+- [`VmValue`](core.md#vmvalue)
 
 ## [`crypto.hmac`](crypto.hmac.md)
 
@@ -739,6 +742,7 @@ Operations on `List a`.
 - [`uncons`](list.md#uncons)
 - [`last`](list.md#last)
 - [`init`](list.md#init)
+- [`unsnoc`](list.md#unsnoc)
 - [`get`](list.md#get)
 - [`reverse`](list.md#reverse)
 - [`intersperse`](list.md#intersperse)
@@ -781,6 +785,8 @@ Operations on `List a`.
 - [`containsSub`](list.md#containssub)
 - [`sortBy`](list.md#sortby)
 - [`sort`](list.md#sort)
+- [`isSortedBy`](list.md#issortedby)
+- [`isSorted`](list.md#issorted)
 - [`Down`](list.md#down)
 - [`sortOn`](list.md#sorton)
 - [`nubBy`](list.md#nubby)

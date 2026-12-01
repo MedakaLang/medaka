@@ -1,0 +1,41 @@
+import compiler.frontend.ast.{Decl}
+import compiler.frontend.parser.{parse}
+import compiler.types.tc_env.{importerReachIndex}
+import compiler.support.ordmap.{omSize}
+import list.{reverse, take}
+import map as M
+
+inputs : Int -> List (String, Decl)
+inputs n = map (i =>
+  let name = "r\{i}"
+  match parse ("import " ++ name ++ "\n")
+    [decl] => (name, decl)
+    _ => panic "missing import") [1..=n]
+
+rows : String -> List (String, Decl) -> List (String, List Decl)
+rows shape xs = loop [] xs
+  where
+    loop _ [] = []
+    loop previous ((name,decl)::rest) =
+      let imports = match shape
+        "dense" => reverse previous
+        "dense-reverse" => previous
+        "star" => take 1 (reverse previous)
+        _ => take 1 previous
+      (name,imports) :: loop (decl::previous) rest
+
+sample : String -> Int -> <IO> Unit
+sample shape n =
+  let listed = rows shape (inputs n)
+  let graph = if shape == "unordered" then reverse listed else listed
+  let before = allocBytes ()
+  let start = monotonicSec ()
+  let index = importerReachIndex graph
+  let total = fold (v (_,row) => v + omSize row) 0 (M.entries index)
+  let elapsed = (monotonicSec () - start) * 1000.0
+  println "\{shape} \{n} \{total} \{elapsed} \{allocBytes () - before}"
+
+main =
+  let shapes = ["chain", "star", "dense", "dense-reverse", "unordered"]
+  let _ = map (shape => map (n => sample shape n) [50,100,200]) shapes
+  ()

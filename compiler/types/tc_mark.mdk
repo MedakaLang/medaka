@@ -991,7 +991,7 @@ methodMarkCtx gctx ms "" coreProg
     mcAn = omFromNames ms.msArgNames omEmpty,
   }
   | otherwise =
-    let nameable = nameableIfaceMethodSet gctx coreProg
+    let nameable = nameableIfaceMethodSet gctx "" coreProg
     let keep = n => omHasKey n nameable
     MarkCtx {
       mcRp = omFromNames (filterList keep ms.msMarkRpNames) omEmpty,
@@ -1047,7 +1047,7 @@ methodMarkCtx gctx ms mid prog
     -- leaves unbound or ambiguous, an interface in the graph that no import
     -- reached; a name the scope binds is decided by its binding in
     -- `ladderMarkCtx`.
-    let nameable = nameableIfaceMethodSet gctx prog
+    let nameable = nameableIfaceMethodSet gctx mid prog
     let keep n = match ms.msScopeClass mid n
       ScopeOther => omHasKey n nameable
       _ => True

@@ -98,6 +98,8 @@ useModId : UsePath -> String
 useModuleIds : List Decl -> List String
 valueDeclsByName : ModuleExports -> Map String (List ValueDecl)
 valueNamesUnder : ExportView -> List Decl -> List String
+valueOriginRows : ModuleExports -> List (String, ValueDecl)
+valueOrigins : List (String, ValueDecl) -> ValueOrigins
 valueRowKey : (String, ValueDecl) -> String
 variantFieldOwners : Variant -> List (String, String)
 viewFor : List SiblingPair -> String -> String -> ExportView

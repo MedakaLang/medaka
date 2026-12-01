@@ -23,6 +23,7 @@ import frontend.ast.{
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
 import types.tc_env.{
+  importerReachIndex,
   addCtor,
   buildClassEnvGo,
   buildImplEnvGo,
@@ -97,6 +98,25 @@ import support.ordmap.{omLookup}
 import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
 import types.tc_types.{MethodEnv(..)}
+
+test "import reachability preserves cycles, forward edges and missing modules" =
+  let graph = [
+    ("leaf", parse "import missing\n"),
+    ("loopa", parse "import loopb\n"),
+    ("loopb", parse "import loopa\nimport leaf\n"),
+    ("diamond", parse "import loopa\nimport leaf\nimport loopb\n"),
+    ("leaf", parse "import ignored\n"),
+    ("unrelated", []),
+  ]
+  let rows = importerReachIndex graph
+  let members mid = map ScopeMap.keys (omLookup mid rows)
+  expectAll [
+    expectEqual (Some ["missing"]) (members "leaf"),
+    expectEqual (Some ["leaf", "loopa", "loopb", "missing"]) (members "loopa"),
+    expectEqual (members "loopa") (members "loopb"),
+    expectEqual (members "loopa") (members "diamond"),
+    expectEqual (Some []) (members "unrelated"),
+  ]
 
 blobTy : Ty
 blobTy = TyCon {

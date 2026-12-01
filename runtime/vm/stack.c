@@ -20,7 +20,10 @@ int mdk_vm_stack_init(mdk_vm_stack *stack, size_t words, size_t frames) {
 
 int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
   if (need <= stack->word_capacity) return 1;
-  if (need > stack->word_limit) return 0;
+  if (need > stack->word_limit) {
+    stack->limit_hit = 1;
+    return 0;
+  }
   size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
   mdk_vm_word *words = GC_malloc_uncollectable(capacity * sizeof(*words));
   if (!words) return 0;
@@ -44,7 +47,10 @@ int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
 
 int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
   if (stack->frame_count == stack->frame_capacity) {
-    if (stack->frame_count == stack->frame_limit) return 0;
+    if (stack->frame_count == stack->frame_limit) {
+      stack->limit_hit = 1;
+      return 0;
+    }
     size_t capacity = capacity_for(stack->frame_capacity,
                                   stack->frame_count + 1, stack->frame_limit);
     mdk_vm_frame *frames = realloc(stack->frames, capacity * sizeof(*frames));
@@ -52,9 +58,7 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
     stack->frames = frames;
     stack->frame_capacity = capacity;
   }
-  stack->frames[stack->frame_count++] = frame;
-  if (stack->frame_count > stack->peak_frames)
-    stack->peak_frames = stack->frame_count;
+  mdk_vm_stack_frame_reserved(stack, frame);
   return 1;
 }
 

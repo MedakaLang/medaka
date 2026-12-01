@@ -1,0 +1,31 @@
+/* Compile from the repository root with -I. and -Iruntime. */
+#include "test/vm/package_load_test.c"
+#include <gc.h>
+#include <stdlib.h>
+
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+static const char *const binary_files[] = {"cli/one.mdk", "cli/two.mdk", NULL};
+const char *const *mdk_site_files = binary_files;
+
+int mdk_program_main(int argc, char **argv) {
+  if (argc != 3) return 64;
+  unsigned count = (unsigned)strtoul(argv[1], NULL, 10);
+  site_file file = {(uint32_t)strtoul(argv[2], NULL, 10), "input.mdk"};
+  object image = build_files("pkg-1", NULL, 0, 0, &file, 1);
+  mdk_vm_fault fault = {0};
+  for (unsigned i = 0; i < count; ++i) {
+    mdk_vm_program *program = mdk_vm_load_with_package(image.data, image.n, &package, &fault);
+    if (!program || !mdk_vm_initialize(program, limits, &fault)) return 65;
+    mdk_vm_program_destroy(program);
+    if (i % 16 == 15) GC_gcollect();
+  }
+  FILE *status = fopen("/proc/self/status", "r");
+  if (!status) return 66;
+  char line[256];
+  unsigned long rss = 0;
+  while (fgets(line, sizeof(line), status))
+    if (sscanf(line, "VmHWM: %lu kB", &rss) == 1) break;
+  fclose(status);
+  printf("%u\t%u\t%lu\n", count, file.id, rss);
+  return rss ? 0 : 66;
+}

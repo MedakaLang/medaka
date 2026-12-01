@@ -425,7 +425,9 @@ runTestUnderProfile engines runtimeP target roots cases filterOpt =
           False
         Ok _ =>
           let userDecls = targetDesugared tsrc
-          let exempt = typecheckExempt target userDecls tsrc
+          let exempt =
+            typecheckExempt target userDecls tsrc
+              && not (typecheckFirst engines filterOpt)
           exemptNotice engines exempt target userDecls
           match pinIndexForTarget target userDecls
             Err err =>
@@ -694,6 +696,16 @@ exemptNotice _ False _ _ = ()
 exemptNotice engines True target userDecls =
   ePutStrLn (typecheckSkipNotice engines target userDecls)
 
+-- Does the run typecheck an exempt file whole before it selects tests?  A
+-- compiled engine builds only the selected tests, so under `--filter` an
+-- unselected ill-typed file would never meet a typechecker; both arms gate it
+-- as `medaka check` does (`gateFail`) and the skip note is not printed for it.
+-- The interpreter arm stays exempt: it runs the file untyped, so an unselected
+-- ill-typed test is never read.  A mixed run takes the compiled engine's rule.
+typecheckFirst : List Engine -> Option String -> Bool
+typecheckFirst engines filterOpt =
+  isSome filterOpt && isSome (compiledBuildName engines)
+
 -- Setup failures have no structured location; diagnostic failures retain per-file source.
 -- lint-disable-next-line rule-clone-type
 public export data TestReportError =
@@ -953,8 +965,13 @@ renderFileErrors (path, src, diags) =
     (filter diagIsError diags)
 
 typecheckGateFail : String -> String -> String
-typecheckGateFail target errText =
-  "type error in \{target}; `medaka test` requires it to `medaka check` first:\n\{errText}"
+typecheckGateFail target errText = "\{typecheckGateHead target}\n\{errText}"
+
+-- The first line of `typecheckGateFail`, which a directory run reads off a
+-- child's stderr to tell a file that failed its typecheck from a dead runner.
+typecheckGateHead : String -> String
+typecheckGateHead target =
+  "type error in \{target}; `medaka test` requires it to `medaka check` first:"
 
 -- An exempt module's gate is resolve alone, so its refusal names a scope fault,
 -- not a type error.
@@ -1122,11 +1139,12 @@ skipEngineClause engines
     built = compiledBuildName engines
     builtName = engineName (optionOr EngNative built)
 
--- The build the notice names: the native one when it runs, else the wasm one.
+-- Keep native and wasm first in mixed-engine notices.
 compiledBuildName : List Engine -> Option Engine
 compiledBuildName engines
   | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
   | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
+  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
   | otherwise = None
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
@@ -2203,6 +2221,7 @@ armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
   | probeBackendOf engine == Some backend = Some arms
 armResultsFor _ _ = None
 
+export
 filterMatchedNothingText : String -> String
 filterMatchedNothingText target =
   "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
@@ -3003,9 +3022,9 @@ printTestVerdict target line name result =
 -- here (mirroring runTest), and the module-search roots are derived exactly as
 -- the CLI does (entry dir + project root, then stdlib).
 --
--- #1443: gated by the SAME `typecheckExempt` predicate and the same two gates
--- `runTest` uses (`singleFileGate` prelude-only, `prepareMulti`'s
--- per-module verdict import-bearing), so a module that fails the type check can
+-- #1443: gated by the SAME exemption decision (`typecheckExempt`, less
+-- `typecheckFirst`) and the same two gates `runTest` uses (`singleFileGate`
+-- prelude-only, `prepareMulti`'s per-module verdict import-bearing), so a module that fails the type check can
 -- no longer report a green (empty, `"ok":true`) summary here — the located
 -- type-error text is returned as the first element instead, and no phase runs
 -- (mirrors `runTest`, which never reaches a phase on a gate failure).  A
@@ -3078,7 +3097,9 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
   let roots = targetSearchRoots stdlibDir target
-  let exempt = typecheckExempt target userDecls tsrc
+  let exempt =
+    typecheckExempt target userDecls tsrc
+      && not (typecheckFirst engines filterOpt)
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
   currentEvalFile := target
@@ -5060,15 +5081,15 @@ export
 testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native,wasm] [--json]\n",
+  "  medaka test [--native | --engines eval,native,wasm,vm] [--json]\n",
   "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
   "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
   "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
-  "                      wasm); exit code is the AND across engines. `eval`\n",
-  "                      is the interpreter; `wasm` builds each probe for\n",
+  "                      wasm, vm); all selected engines must pass. `eval`\n",
+  "                      walks the tree and `vm` executes bytecode. `wasm` builds for\n",
   "                      wasmgc/node and runs it under node; property tests\n",
   "                      follow this selection\n",
   "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
@@ -5130,7 +5151,7 @@ testArgSpec =
       switch ["--json"] "emit the structured-diagnostics envelope",
       value
         ["--engines"]
-        "eval,native,wasm"
+        "eval,native,wasm,vm"
         "engines to run each example under",
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
@@ -5195,19 +5216,20 @@ parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
   let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
   match names
-    [] => Err "--engines requires at least one of: eval, native, wasm"
+    [] => Err "--engines requires at least one of: eval, native, wasm, vm"
     _ => parseEngineNames names
 
 parseEngineNames : List String -> Result String (List Engine)
 parseEngineNames [] = Ok []
 parseEngineNames (n :: rest) = match engineOfName n
-  None => Err "unknown engine `\{n}` (known: eval, native, wasm)"
+  None => Err "unknown engine `\{n}` (known: eval, native, wasm, vm)"
   Some e => map (e :: _) (parseEngineNames rest)
 
 engineOfName : String -> Option Engine
 engineOfName "eval" = Some EngInterp
 engineOfName "native" = Some EngNative
 engineOfName "wasm" = Some EngWasm
+engineOfName "vm" = Some EngVm
 engineOfName _ = None
 
 -- The hand-rolled flag and target readers are gone: `Args.positionals` is exactly the
@@ -5765,7 +5787,9 @@ testFilesReport (f :: rest) (r :: results) acc =
         let (shownErr, seenNote) = dropSeedLine err
         ePutStr shownErr
         let missed = childMatchedNothing f code out err
-        if not missed && childDied f code out then
+        if not missed
+          && childDied f code out
+          && not (childGateFailed f err) then
           ePutStrLn
             "medaka test: \{f}: test runner died (child exited \{intToString code})"
         WalkOutcome (not missed) (seenLine || seenNote) (not missed)
@@ -5775,13 +5799,20 @@ testFilesReport _ _ acc = acc
 -- A child matched nothing iff it printed the one notice for its file, closed no
 -- report and exited 1. The notice is the child's only signal, and a file of
 -- `test "…"` decls without doctests skips the whole-file typecheck, so an
--- unselected ill-typed or panicking test is a miss too; a parse error or a
--- failed typecheck gate prints no notice and keeps its death line.
+-- unselected ill-typed or panicking test is a miss too; a parse error prints
+-- no notice and keeps its death line, and a failed typecheck gate prints none
+-- and is a failed file (`childGateFailed`).
 childMatchedNothing : String -> Int -> String -> String -> Bool
 childMatchedNothing file code out err =
   code == 1
     && not (anyList (reportClosingLine file) (splitNl out))
     && anyList (== filterMatchedNothingText file) (splitNl err)
+
+-- A child whose typecheck gate refused its file printed the gate's own
+-- refusal line; the located error above it is that file's failure, so it is
+-- not also a dead runner.
+childGateFailed : String -> String -> Bool
+childGateFailed file err = anyList (== typecheckGateHead file) (splitNl err)
 
 -- A child that exits 1 after closing its report only found failing tests; any
 -- other status, or no closing line on its stdout, means it did not finish.

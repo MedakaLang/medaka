@@ -1008,6 +1008,26 @@ jsonCase source status output messages = withScratchDir (dir =>
     Err reason => fail reason
     Ok () => jsonPathCase path status output messages)
 
+test "non-tail VM stack exhaustion preserves stdout and reports a runtime diagnostic" =
+  let path =
+    underRoot "test/run_stdout_flush_fixtures/stack_overflow_depth_guard.mdk"
+  expectEach
+    (map
+      ((label, flags) => (
+        label,
+        match runClosed "vm" (flags ++ [path])
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual "SENTINEL\n" out,
+            expectTextContainsAll
+              ["E-STACK-OVERFLOW", "recursion too deep"]
+              err,
+            if isEmpty flags then pass else expectOkThen (_ => pass) (parse err),
+          ]
+          Err reason => fail reason,
+      ))
+      [("text", []), ("JSON", ["--json"])])
+
 test "VM JSON preserves clean output and explicit exit status" = expectAll [
   jsonCase "main = 42\n" 0 "42\n" [],
   jsonCase "main = putStrLn \"hé🐟\"\n" 0 "hé🐟\n" [],
