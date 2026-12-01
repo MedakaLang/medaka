@@ -1,8 +1,11 @@
 addCellHead : Decl -> Map String Unit -> Map String Unit
+callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
 captureTypeErrors : ModuleCtx -> (Unit -> Unit) -> List TcDiag
 cellHeadKey : String -> TyConOrigin -> String
+cellRoutes : Array (Option EvCell) -> Int -> EvId -> Option (List Route)
 cellTypeHeads : List Decl -> Map String Unit
 cutRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
+dictAppRoutes : List Obligation -> Map Int (String, List Route)
 drainStampQueue : ModuleCtx -> List DrainFinding
 enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
 evEntriesOf : List Obligation -> List EvEntry
@@ -40,6 +43,8 @@ runStampCtxs : ModuleCtx -> List StampCtx -> (List DrainFinding, List DrainFindi
 runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampSteps : ModuleCtx -> StampCtx -> List StampStep -> Unit
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
+siteRoutes : Array (Option (EvId, SiteCell)) -> Int -> EvId -> Option (List Route)
+solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 spanKeys : List (Option Loc) -> List String
 stampCtxOf : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
 stampEach : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> GoalKind -> StampCtx -> Unit

@@ -126,7 +126,7 @@ import types.tc_occurrence.{
 }
 import types.tc_init.{
   InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
-  initRulesAndOrder
+  initRulesAndOrder, narrowSolvedSites
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -3278,7 +3278,8 @@ preludeStepOf mid seed bindings marked mctx =
 
 -- The initialisation step of the module [key] whose check left [bindings], [marked] and
 -- [mctx] (`StampCtx.scInit`): the graph is built now, and the order, with the rules
--- I2 and I3 when [rules] holds, is decided in the drain.  The step holds the graph, the
+-- I2 and I3 when [rules] holds, is decided in the drain over the graph narrowed by the
+-- routes the drain solved (`narrowSolvedSites`).  The step holds the graph, the
 -- schemes the purity rule reads and the slot of the module's order row, not the marked
 -- tree.  The slot is taken now, so the rows stay in the order the drive closed its
 -- modules whichever drain fills them.  A violation with no location is reported where
@@ -3315,9 +3316,13 @@ initStepOf rules key seed bindings marked mctx envs =
   let cross = mctx.mcGraph.crossRun
   let older = listLen cross.initOrdersRef.value
   cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
-  _ =>
+  solved =>
+    let narrowed = narrowSolvedSites solved graph
     let (violations, order) =
-      if rules then initRulesAndOrder purity graph else ([], initOrder graph)
+      if rules then
+        initRulesAndOrder purity narrowed
+      else
+        ([], initOrder narrowed)
     (map (initViolationDiag at) violations, placeOrderRow older (key, order))
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
