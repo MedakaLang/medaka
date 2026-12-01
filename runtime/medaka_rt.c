@@ -4844,15 +4844,28 @@ void mdk_restore_random_state(long long state) {
   mdk_rng_state = mdk_u64_payload(state);
   mdk_rng_seeded = 1;
 }
+/* A draw in [0, span), exactly uniform: mask the draw to the smallest 2^k - 1
+   that covers span - 1 and redraw while it is >= span.  A power-of-two span
+   accepts every draw, so it answers `next & mask`, the same as `next % span`.
+   span is never 0 (it is at most 2^63). */
+static unsigned long long mdk_bounded_draw(unsigned long long span) {
+  unsigned long long mask = span - 1ULL, v;
+  mask |= mask >> 1; mask |= mask >> 2; mask |= mask >> 4;
+  mask |= mask >> 8; mask |= mask >> 16; mask |= mask >> 32;
+  do { v = mdk_next_u64() & mask; } while (v >= span);
+  return v;
+}
 /* randomInt : Int -> Int -> Int (INCLUSIVE).  Returns a RAW int — the emitter tags it. */
 /* The span hi - lo + 1 is computed unsigned: for the full Int range it is
-   2^63, which a signed subtraction overflows (#3451).  lo > hi answers lo; every
-   span up to 2^63 draws.  The interpreter's pRandomInt is the same rule. */
+   2^63, which a signed subtraction overflows (#3451).  lo > hi answers lo
+   without drawing; every other span up to 2^63 draws lo + mdk_bounded_draw(span)
+   (mask-and-reject, #5441).  The interpreter's pRandomInt and the Wasm
+   preamble's $mdk_random_int are the same rule. */
 long long mdk_random_int(long long lo_t, long long hi_t) {
   long long lo = lo_t >> 1, hi = hi_t >> 1;
   if (hi < lo) return lo;
   unsigned long long span = (unsigned long long)hi - (unsigned long long)lo + 1ULL;
-  return (long long)((unsigned long long)lo + mdk_next_u64() % span);
+  return (long long)((unsigned long long)lo + mdk_bounded_draw(span));
 }
 long long mdk_random_bool(long long u) { (void)u;  /* RAW 0/1 — emitter tags to Bool */
   return (long long)(mdk_next_u64() & 1ULL);
@@ -4861,8 +4874,9 @@ long long mdk_random_float(long long u) { (void)u;  /* boxed Float word */
   unsigned long long bits = mdk_next_u64() >> 11;
   return mdk_box_float((double)bits * (1.0 / 9007199254740992.0) * 2.0 - 1.0);
 }
+/* randomChar : the same bounded draw over the 95 printable ASCII values. */
 long long mdk_random_char(long long u) { (void)u;  /* RAW codepoint — emitter tags to Char */
-  return 32 + (long long)(mdk_next_u64() % 95ULL);
+  return 32 + (long long)mdk_bounded_draw(95ULL);
 }
 
 /* osEntropyBytes : Int -> <Rand> Array Int.

@@ -215,7 +215,7 @@ roster = [
   ),
   ("random", Runs 16),
   ("random_secure_test", Runs 7),
-  ("random_state_test", Runs 3),
+  ("random_state_test", Runs 4),
   ("random_test", Runs 36),
   ("regex", Runs 102),
   ("regex_test", Runs 10),

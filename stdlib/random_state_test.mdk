@@ -47,3 +47,23 @@ test "an isolated random stream leaves the caller continuation intact" =
   let actual = observeRandom ()
   restoreRandomState original
   expectEqual expected actual
+
+draws : Int -> (Unit -> <Rand> a) -> <Rand> List a
+draws n draw = map (_ => draw ()) [1..=n]
+
+-- Values from the reference model of the draw rule (mask-and-reject over the low
+-- bits): a span of 10 redraws, a span of 16 never does, so only the first moves.
+test "a bounded draw is mask-and-reject, and a power-of-two span draws as before" =
+  let original = randomState ()
+  setSeed 42
+  let spanTen = draws 5 (_ => randomInt 0 9)
+  setSeed 42
+  let spanSixteen = draws 5 (_ => randomInt 0 15)
+  setSeed 42
+  let chars = draws 5 randomChar
+  restoreRandomState original
+  expectAll [
+    expectEqual [5, 3, 2, 4, 2] spanTen,
+    expectEqual [5, 3, 2, 4, 2] spanSixteen,
+    expectEqual ['5', '#', 'r', '4', '&'] chars,
+  ]

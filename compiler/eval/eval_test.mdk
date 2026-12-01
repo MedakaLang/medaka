@@ -181,7 +181,7 @@ test "run's random externs use a stream separate from the oracle's" =
   expectAll [
     expectEqual "0" (ppValue oracleState),
     expectEqual (ppValue fromRun) (ppValue fromOracle),
-    expectEqual "75817894" (ppValue fromOracle),
+    expectEqual "803958421" (ppValue fromOracle),
   ]
 
 -- `medaka test` and `medaka repl` draw from the same seeded program stream as
