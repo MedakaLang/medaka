@@ -3,7 +3,7 @@ import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{joinWith}
-import map.{Map(..), get, set, foldlWithKey}
+import map.{Map(..), get, set}
 
 public export data SymbolOrigin =
   | ModuleOrigin String String
@@ -148,34 +148,15 @@ unitBind origin rm acc (LetBind n _ _ bid) =
   addFunction (renamed rm n) bid (origin n) acc
 
 export
-unitOrigins : String -> OrdMap String -> List Decl -> SymbolOrigins
-unitOrigins mid rm decls =
-  fold (unitDecl (Some mid) (ModuleOrigin mid) rm) emptyOrigins decls
+addUnitOrigins : SymbolOrigins ->
+  String ->
+  OrdMap String ->
+  List Decl ->
+  SymbolOrigins
+addUnitOrigins prior mid rm decls =
+  fold (unitDecl (Some mid) (ModuleOrigin mid) rm) prior decls
 
 export
 singleProgramOrigins : List Decl -> SymbolOrigins
 singleProgramOrigins decls =
   fold (unitDecl None SingleOrigin omEmpty) emptyOrigins decls
-
-export
-mergeOrigins : SymbolOrigins -> SymbolOrigins -> SymbolOrigins
-mergeOrigins a b =
-  let withFunctions =
-    foldlWithKey
-      (acc _ rows =>
-        foldlWithKey
-          (next name row => addFunction name row.binder row.origin next)
-          acc
-          rows)
-      a
-      b.functions
-  let withConstructors =
-    foldlWithKey
-      (acc owner rows =>
-        foldlWithKey
-          (next name origin => addConstructor owner name origin next)
-          acc
-          rows)
-      withFunctions
-      b.constructors
-  foldlWithKey (acc key mid => addImpl key mid acc) withConstructors b.impls

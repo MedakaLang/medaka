@@ -1,0 +1,38 @@
+import frontend.parser.{parseLocated}
+import frontend.desugar.{desugarIn}
+import frontend.ast.{Decl, BinderId(..), SiblingPair(..)}
+import ir.sexp.{programToSexp}
+import types.private_mangle.{mangleUnitsEvFor}
+import types.symbol_origins.{SymbolOrigins(..), OriginRow(..), originKey}
+import support.timer.{allocSnap}
+import map.{entries}
+import string.{join}
+
+readUnit : String -> String -> <IO> List Decl
+readUnit dir mid = match readFile (dir ++ "/" ++ mid ++ ".mdk")
+  Ok source => desugarIn mid (parseLocated source)
+  Err msg => panic msg
+
+rowText : OriginRow -> String
+rowText (OriginRow { binder = BinderId mid i, origin = orig }) =
+  "\{mid}|\{intToString i}|\{originKey orig}"
+
+originText : SymbolOrigins -> String
+originText origins =
+  let fs = map ((i, rows) => join "\n" (map ((name, r) => "F|\{intToString i}|\{name}|\{rowText r}") (entries rows))) (entries origins.functions)
+  let cs = map ((owner, rows) => join "\n" (map ((name, orig) => "C|\{owner}|\{name}|\{originKey orig}") (entries rows))) (entries origins.constructors)
+  let is = map ((key, mid) => "I|\{key}|\{mid}") (entries origins.impls)
+  join "\n" (fs ++ cs ++ is)
+
+main = match args ()
+  mode :: dir :: names =>
+    let core = readUnit dir "core"
+    let units = map (mid => (mid, readUnit dir mid)) names
+    let siblings = if mode == "sibling" then [SiblingPair { spSibling = "lib_test", spSubject = "lib" }] else []
+    let before = allocSnap ()
+    let (prelude, result, origins) = mangleUnitsEvFor siblings core units
+    let after = allocSnap ()
+    ePutStrLn (floatToString (after - before))
+    println (join "\n" (programToSexp prelude :: map ((mid, decls) => mid ++ "\n" ++ programToSexp decls) result))
+    println (originText origins)
+  _ => panic "expected mode, directory and module ids"

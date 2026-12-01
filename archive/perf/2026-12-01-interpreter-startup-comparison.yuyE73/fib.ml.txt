@@ -1,0 +1,7 @@
+let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let () =
+  let n = int_of_string Sys.argv.(1) in
+  let start = Unix.gettimeofday () in
+  let result = fib n in
+  let stop = Unix.gettimeofday () in
+  Printf.printf "%d\n%.9f\n" result (stop -. start)
