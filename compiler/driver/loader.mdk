@@ -63,7 +63,6 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
-  isDependenciesSection,
   packageCacheRoot,
   packageGraphOf,
   readDepLines,
@@ -77,17 +76,15 @@ import driver.package_graph.{
 import string as Str
 import list.{head, last, take}
 import support.manifest.{
-  ManifestLine(..),
-  Opener(..),
-  codePointText,
-  controlCharText,
-  controlIn,
-  firstKey,
-  firstKeyWhere,
-  notAString,
-  readManifestAt,
+  ManifestLine(..), Opener(..), codePointText, readManifestAt
 }
-import toml.{TomlValue(..)}
+import driver.manifest_keys.{
+  KeyFault(..),
+  allowsInternalOf,
+  keyFaultText,
+  lintInternalOf,
+  siteRootOf,
+}
 import support.util.{
   contains,
   reverseL,
@@ -612,9 +609,8 @@ packageErrorText _ (UnreadLine u) =
       "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
-packageErrorText _ (TargetUnread manifest (Some line) why) =
-  "\{manifest}:\{intToString line}: \{why}"
-packageErrorText _ (TargetUnread manifest None why) = "\{manifest}: \{why}"
+packageErrorText _ (ManifestUnread manifest line why) =
+  keyFaultText manifest KeyFault { kfLine = line, kfReason = why }
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -1795,72 +1791,36 @@ entryModIdOf (_ :: rest) = entryModIdOf rest
 manifestLinesAt : String -> <IO> List ManifestLine
 manifestLinesAt root = optionOr [] (readManifestAt root)
 
--- Does the project rooted at `root` OPT IN to internal-only externs?  Reads
--- `<root>/medaka.toml`; False when the file is missing or unreadable, so the
--- absent-manifest and unreadable-manifest cases both fail CLOSED.
+-- Does the project rooted at `root` OPT IN to internal-only externs
+-- (`allowsInternalOf`)?  False when the manifest is missing or unreadable, or
+-- its `allow-internal` is a fault the package graph reports, so each of those
+-- fails CLOSED.
 manifestAllowsInternal : String -> <IO> Bool
-manifestAllowsInternal root = scanAllowInternal (manifestLinesAt root)
-
--- Does a manifest's lines say `allow-internal = true`?  The grant requires the
--- boolean `true`: a string, a number or any other value declines the
--- privilege, and the first `allow-internal` outside `[dependencies]` decides,
--- a line of it the reader refused declining too.  `[dependencies]` entries are skipped,
--- because a dependency line is `name = "path"` and a package may be named
--- `allow-internal`.  Every OTHER section is accepted rather than one named
--- header, because the tree is inconsistent about which one a manifest uses --
--- `compiler/medaka.toml` writes `[project]` while `medaka new` and every other
--- in-tree manifest write `[package]` -- and keying on either would silently
--- ignore the key in the other.
-scanAllowInternal : List ManifestLine -> Bool
-scanAllowInternal ls = isTrueKey (firstOutsideDeps "allow-internal" ls)
-
--- Whether a key's value is the boolean `true`: a missing key, a string, a
--- number or a line the reader refused is not.
-isTrueKey : Option TomlValue -> Bool
-isTrueKey (Some (TBool True)) = True
-isTrueKey _ = False
-
--- The value of the first line of [key] in a section other than
--- `[dependencies]`, none when the reader refused that line.
-firstOutsideDeps : String -> List ManifestLine -> Option TomlValue
-firstOutsideDeps key =
-  firstKeyWhere (section => not (isDependenciesSection section)) key
+manifestAllowsInternal root =
+  resultOr False (allowsInternalOf (manifestLinesAt root))
 
 -- The directory a native build of the project at [root] writes its trap-site
--- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`, read
--- relative to [root].  A project that names none gets the loader's spelling of
--- each path, the one `medaka run` prints.  The compiler's manifest names the
--- repository root, so a compiler binary and the seed name `compiler/...` and
--- `stdlib/...` whichever directory built them.  Read like `allow-internal`,
--- except that a value that is not a string, or holds a control character
--- (`controlIn`), is an `Err`.
+-- file names relative to: `site-root = "<dir>"` in `<root>/medaka.toml`
+-- (`siteRootOf`), read relative to [root].  A project that names none gets the
+-- loader's spelling of each path, the one `medaka run` prints.  The compiler's
+-- manifest names the repository root, so a compiler binary and the seed name
+-- `compiler/...` and `stdlib/...` whichever directory built them.  A value the
+-- reader refuses is an `Err` with the fault at its line, which the package
+-- graph has already reported on any verb that loaded the project.
 export
 manifestSiteRoot : String -> <IO> Result String (Option String)
 manifestSiteRoot root =
   mapErr
-    (why => "cannot read `site-root` in \{root}/medaka.toml: \{why}")
-    (scanSiteRoot (manifestLinesAt root))
-
-scanSiteRoot : List ManifestLine -> Result String (Option String)
-scanSiteRoot ls = match firstOutsideDeps "site-root" ls
-  Some (TString dir) => match controlIn dir
-    Some code => Err (controlCharText "site-root" code)
-    None => Ok (Some dir)
-  Some _ =>
-    Err (notAString "site-root" "a directory, such as `site-root = \"..\"`")
-  None => Ok None
+    (keyFaultText "\{root}/medaka.toml")
+    (siteRootOf (manifestLinesAt root))
 
 -- Does the project rooted at `root` switch on the linter's internal-scope rules
--- (`[lint]` section, `internal = true`)?  Read like `allow-internal`: False when
--- the manifest is missing, unreadable or states anything but the boolean
--- `true`.  The key is only honoured inside `[lint]`, since `internal` is too
--- common a word to claim in every section.
+-- (`lintInternalOf`)?  Read like `allow-internal`: False when the manifest is
+-- missing or unreadable, or its `[lint] internal` is a fault.
 export
 manifestLintInternal : String -> <IO> Bool
-manifestLintInternal root = scanLintInternal (manifestLinesAt root)
-
-scanLintInternal : List ManifestLine -> Bool
-scanLintInternal ls = isTrueKey (firstKey "lint" "internal" ls)
+manifestLintInternal root =
+  resultOr False (lintInternalOf (manifestLinesAt root))
 
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what

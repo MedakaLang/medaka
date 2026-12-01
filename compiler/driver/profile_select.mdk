@@ -4,10 +4,9 @@
 -- the selection is published on `selectedProfile`, the Ref the typechecker's
 -- IO join and the target refusal read.
 import support.path.{hostText, canonicalOrSelf}
-import support.manifest.{
-  codePointText, controlIn, targetLine, targetProfile, readManifestText
-}
+import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
+import driver.manifest_keys.{KeyFault(..), targetOf}
 import driver.loader.{
   LoadError(..), PackageNotes(..), findProjectRoot, loadErrorMessage
 }
@@ -40,10 +39,12 @@ manifestPathOf stdlibDir entry =
     |> findProjectRoot
     |> map (++ "/medaka.toml")
 
--- The manifest's `[target] profile` for the project holding `entry`; `Err`
--- when a manifest exists but its `[target]` cannot be read, located at the
--- line of the fault.  A line the manifest reader refuses is no key of
--- `[target]`: the package graph faults it at its line on every verb that loads.
+-- The manifest's `[target] profile` for the project holding `entry`
+-- (`targetOf`); `Err` when a manifest exists but its `[target]` cannot be
+-- read, located at the line of the fault.  A line the manifest reader refuses
+-- is no key of `[target]`: the package graph faults it at its line on every
+-- verb that loads.  This read runs before any load, so a verb that selects a
+-- profile stops at it with the one text the graph would print.
 export
 manifestProfileOf : String ->
   String ->
@@ -54,29 +55,16 @@ manifestProfileOf stdlibDir entry = match manifestPathOf stdlibDir entry
     Err e =>
       Err (targetFault path None "cannot read the manifest: \{hostText e}")
     Ok text =>
-      let ls = readManifestText text
-      let read = do
-        profile <- targetProfile ls
-        named <- nameWithoutControl profile
-        selectProfile None named
-      mapErr (targetFault path (targetLine ls)) read
+      mapErr
+        (f => targetFault path f.kfLine f.kfReason)
+        (targetOf (readManifestText text))
 
 -- The fault of the manifest at [path] whose `[target]` selects no profile.
 targetFault : String -> Option Int -> String -> LoadError
 targetFault path line why =
   LoadPackages
-    [TargetUnread path line why]
+    [ManifestUnread path line why]
     PackageNotes { pnRootManifest = path, pnNames = [] }
-
--- A profile is a name, and `unknown target` would print one holding a newline
--- as a line of its own.
-nameWithoutControl : Option String -> Result String (Option String)
-nameWithoutControl None = Ok None
-nameWithoutControl (Some name) = match controlIn name
-  Some code =>
-    Err
-      "`profile` holds a control character (\{codePointText code}), which a name cannot hold; write the profile name without the escape"
-  None => Ok (Some name)
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest, which
 -- is not read when the flag is given.
