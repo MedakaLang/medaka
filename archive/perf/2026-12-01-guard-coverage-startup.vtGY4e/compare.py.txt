@@ -1,0 +1,58 @@
+from pathlib import Path
+import tempfile
+import csv, subprocess as sp, os,sys,hashlib
+b=Path(sys.argv[1]).resolve()
+control=Path(sys.argv[2]).resolve()
+candidate=Path(sys.argv[3]).resolve()
+out=Path(tempfile.mkdtemp(prefix="guard-warnings-"))
+print(out,flush=True)
+# Put interactions that depend on traversal order ahead of the large corpus.
+cases={
+    "mixed":"data Shape = Point { x : Int } | Empty\nf (Point { x }) = x\n",
+    "guard":"f x\n  | x > 0 = x\n",
+    "nested":"outer x = inner x\n  where\n    inner True = 1\n",
+    "simple":"f x _ y = x + y\nmain = 0\n",
+    "scale":"".join(f"fn{i} x _ y = x + y\n" for i in range(2048)),
+    "complex":"".join(f"fn{i} True = 1\nfn{i} False = 0\n" for i in range(512)),
+}
+for n,src in cases.items(): (out/(n+'.mdk')).write_text(src)
+paths=list(sorted(out.glob('*.mdk')))
+paths.extend(b/p for p in sp.check_output(['git','ls-files','compiler','stdlib','test'],cwd=b,text=True).splitlines() if p.endswith('.mdk'))
+def groups(paths):
+    group=[];size=0
+    for p in paths:
+        n=p.stat().st_size
+        if group and (len(group)>=45 or size+n>650000):
+            yield group;group=[];size=0
+        size+=n;group.append(p)
+    if group:yield group
+env={**os.environ,'GC_MARKERS':'1'}
+def compare(batch,writer):
+    runs=[sp.run([(control if arm=='base' else candidate),b/'stdlib/core.mdk',*batch],cwd=b,env=env,capture_output=True,timeout=170) for arm in ['base','final']]
+    if any(r.returncode for r in runs):
+        if len(batch)>1:
+            cut=len(batch)//2
+            compare(batch[:cut],writer);compare(batch[cut:],writer);return
+        assert runs[0].returncode==runs[1].returncode and runs[0].stderr==runs[1].stderr,(batch[0],[(r.returncode,r.stderr[-600:]) for r in runs])
+        writer.writerow([batch[0].relative_to(b),'process-refusal',hashlib.sha256(runs[0].stderr).hexdigest(),'','']);return
+    arms=[[l.split('\t') for l in r.stdout.decode().splitlines()] for r in runs]
+    assert all(len(a)==len(batch) for a in arms),batch[0]
+    for p,(left,right) in zip(batch,zip(*arms)):
+        assert left[0]==right[0] and left[-1]==right[-1]==str(p),(p,left,right)
+        if left[0]=='ok':
+            assert left[1]==right[1],(p,left,right)
+            digest=left[1];alloc=[int(float(r[2])) for r in (left,right)]
+        else: digest='';alloc=['','']
+        rel=p.relative_to(b) if p.is_relative_to(b) else 'interactions/'+p.name
+        writer.writerow([rel,left[0],digest,*alloc])
+result=out/'results.tsv'
+if not result.exists(): result.write_text('file\toutcome\tsha256\tbefore_alloc\tafter_alloc\n')
+with result.open() as stream: finished={r['file'] for r in csv.DictReader(stream,delimiter='\t')}
+pending=[p for p in paths if str(p.relative_to(b) if p.is_relative_to(b) else 'interactions/'+p.name) not in finished]
+with result.open('a') as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n')
+    for batch in groups(pending):
+        compare(batch,writer);stream.flush()
+with result.open() as stream: rows=list(csv.DictReader(stream,delimiter='\t'))
+from collections import Counter
+print(len(rows),Counter(r['outcome'] for r in rows))

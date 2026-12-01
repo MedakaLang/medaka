@@ -69,6 +69,15 @@ check () = match fixtureFiles "test/exhaust_fixtures"
 
 test "exhaust: guard warnings match each fixture's .expected" = check ()
 
+test "a record clause with variable fields can still miss a constructor" =
+  let src = "data Shape = Point { x : Int } | Empty\nf (Point { x }) = x\n"
+  expectSome (indexOf "missing `Empty`" (exhaustToLines (parse src)))
+
+test "an unconditional outer clause still checks local clauses" =
+  let src = "outer x = inner x\n  where\n    inner True = 1\n"
+  expectSome
+    (indexOf "clauses of `inner`: missing `False`" (exhaustToLines (parse src)))
+
 countAsk : Ref Int -> Bool
 countAsk asked =
   asked := !asked + 1
