@@ -76,6 +76,10 @@ refusedOnRun = [
     "vmLoadObject",
     "internal native VM entry; the evaluator has no program handle",
   ),
+  ("vmOpenSession", "internal native VM session operation"),
+  ("vmLoadInput", "internal native VM session operation"),
+  ("vmRunValue", "internal native VM session operation"),
+  ("vmValueScalar", "internal native VM session operation"),
   ("vmRunInt", "internal native VM entry; the evaluator has no program handle"),
   (
     "vmPackageInterface",
