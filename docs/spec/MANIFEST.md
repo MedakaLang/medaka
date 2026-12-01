@@ -1696,8 +1696,9 @@ paths (PK47).
 The libraries of a native `medaka test` of a target are those of `medaka build` for the same
 target: the packages of the target's graph, the root's directories (PK69). A test, doctest or
 property is built as a probe, and a build failure of a probe names the target the user gave,
-not the scratch project the probe was built in (PK71): the position after the name is the
-probe's own (see "Order, and one limit").
+not the scratch project the probe was built in (PK71): a position after the name is the
+probe's own, and is printed as such, `t_test.mdk (in the generated probe, 12:18)` (see "Order,
+and one limit").
 
 A search directory is the root manifest's alone. A dependency contributes the names it
 declares and no directory: the value of its line is not searched, because it would name
@@ -1813,10 +1814,16 @@ as `medaka build` of that project does.
 
 The VM engine binds no host for foreign code, so a test, doctest or property of a library
 under `--engines vm` is refused at the target. For probe `t1`, `medaka test --engines vm
-t_test.mdk` prints ``error: t_test.mdk:6:7: the extern `twice` is reached via `main → … → twice`, and the target `eval/run` calls foreign code through no host ...``,
-and a doctest under it is an `ERROR` example with the same text. The position after the name
-(`:6:7`, where `extern twice` is on line 3 of the file) is the position in the probe the
-engine built, not in the target; the name is the target's. One limit holds:
+t_test.mdk` prints ``error: t_test.mdk (in the generated probe, 6:7): the extern `twice` is reached via `main → … → twice`, and the target `eval/run` calls foreign code through no host ...``,
+and a doctest under it is an `ERROR` example with the same text. The position
+(`6:7`, where `extern twice` is on line 3 of the file) is the position in the probe the
+engine built, not in the target, and the text says so; the name is the target's. The same
+holds for the text of a run of the probe: a trap under `medaka test` names the target and the
+probe's position, never the scratch file. Only the native probe is linked with the libraries,
+so a test of a project that declares a library its directory does not hold passes under
+`--engines vm`, `--engines wasm` and `--engines eval` when it calls none, as `run` and
+`build --target wasm` of that project do, and is refused under the native engine, as `build`
+is. One limit holds:
 
 - On `build --json` the graph is judged by the emitter child, so that the diagnostic keeps
   its code: a key fault, `site-root` among them, is the child's `R-PACKAGE-MANIFEST`

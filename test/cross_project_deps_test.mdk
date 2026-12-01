@@ -60,7 +60,7 @@ import json.{Json(..), get, parse}
 import list.{break, drop, dropWhile, head, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
-  contains, lines, replaceAll, split, startsWith, stripPrefix, stripSuffix,
+  contains, countOccurrences, lines, replaceAll, split, startsWith, stripPrefix, stripSuffix,
   toInt, trim, unlines, unwords, words
 }
 import test.{
@@ -6317,8 +6317,8 @@ test "a git dependency's library is not found in its cache entry, and the remedy
 --
 -- `medaka test` judges a file's names as `check` does, and links the libraries
 -- the project's manifests declare as `build` does.  Each row writes its tree to
--- a scratch directory.  A refused file names no probe position after
--- `t_test.mdk`: a position there is the probe's, not the target's.
+-- a scratch directory.  A position after the file's name says it is the probe's
+-- (`t_test.mdk (in the generated probe, 6:7)`), never the target's.
 
 twiceManifest : String
 twiceManifest =
@@ -6573,3 +6573,147 @@ test "test door: the refusal is the same under the vm and eval engines" = withSc
       "t_test.mdk"
       unsafeNeedles,
   ]))
+
+-- A type error in a five-line test file: the probe has more lines than the file.
+typeErrorTestSource : String
+typeErrorTestSource =
+  """
+  import test.{expectEqual}
+
+  extern twice : Int -> <FFI "c"> Int
+
+  test "type error" = expectEqual "x" (twice 21)
+  """
+
+test "test door: a build failure's position is the probe's, and the text says so" = withScratchDir
+  (dir => needs (twiceApp dir [("c_test.mdk", typeErrorTestSource)]) (_ =>
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test c_test.mdk"
+      ["test", "c_test.mdk"]
+      (out => expectAll [
+        expectTextContainsAll ["c_test.mdk (in the generated probe,"] out,
+        labelFail "position" (expectFalse (contains "c_test.mdk:12:18" out)),
+        labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+      ])))
+
+pureTestSource : String
+pureTestSource =
+  """
+  import test.{expectEqual}
+
+  test "pure" = expectEqual 4 (2 + 2)
+  """
+
+-- The app at [dir]/app that declares `twice = "vendor"` over an empty `vendor`,
+-- with a test that never names the library.
+emptyVendorApp : String -> <Exec, IO> Result String Unit
+emptyVendorApp dir = do
+  _ <- putFiles "\{dir}/app/vendor" []
+  putFiles "\{dir}/app" [
+    ("medaka.toml", twiceManifest),
+    ("t_test.mdk", pureTestSource),
+  ]
+
+test "test door: a pure test does not link a declared library under the vm engine, as the native engine does" = withScratchDir
+  (dir => needs (emptyVendorApp dir) (_ => expectAll [
+    exitsWith
+      0
+      (runFrom "\{dir}/app" [])
+      "test --engines vm t_test.mdk"
+      ["test", "--engines", "vm", "t_test.mdk"]
+      (out => expectTextContainsAll ["1/1 passed"] out),
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test t_test.mdk"
+      ["test", "t_test.mdk"]
+      (out => expectTextContainsAll ["B-FFI-LIB-NOT-FOUND"] out),
+  ]))
+
+trapTestSource : String
+trapTestSource =
+  """
+  import test.{expectEqual}
+
+  zero : Int
+  zero = 0
+
+  test "trap" = expectEqual 1 (7 / zero)
+  """
+
+test "test door: a trap names the target and the probe's position, not the scratch file" = withScratchDir
+  (dir => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", noGrantManifest),
+    ("t_test.mdk", trapTestSource),
+  ]) (_ =>
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test --native t_test.mdk"
+      ["test", "--native", "t_test.mdk"]
+      (out => expectAll [
+        expectTextContainsAll
+          ["t_test.mdk (in the generated probe,", "E-DIV-ZERO"]
+          out,
+        labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+      ])))
+
+threeTestsSource : String
+threeTestsSource =
+  """
+  import test.{expectEqual}
+  import dep.lib.t.{dbl}
+
+  test "a" = expectEqual 42 (dbl 21)
+
+  test "b" = expectEqual 4 (dbl 2)
+
+  test "c" = expectEqual 0 (dbl 0)
+  """
+
+test "test door: a plan's note prints once for a file of three tests" = withScratchDir
+  (dir => needs (docLibraryTree "unused-dir" dir) (env =>
+    needs (writeFile "\{dir}/app/t_test.mdk" threeTestsSource) (_ =>
+      exitsWith
+        0
+        (runFrom "\{dir}/app" env)
+        "test t_test.mdk"
+        ["test", "t_test.mdk"]
+        (out => expectAll [
+          expectTextContainsAll ["3/3 passed"] out,
+          expectEqual 1 (countOccurrences "is not searched" out),
+        ]))))
+
+-- A top-level binding that panics when the program starts, which ends every
+-- section's run before it prints, so each arm builds a probe of its own.
+startupPanicSource : String
+startupPanicSource =
+  """
+  import test.{expectEqual}
+  import dep.lib.t.{dbl}
+
+  -- > dbl 21
+  -- 42
+
+  test "a" = expectEqual 42 (dbl 21)
+
+  boom : Int
+  boom = panic "startup"
+
+  prop "even" (x : Int) = dbl x % 2 == 0
+  """
+
+test "test door: a plan's note prints once when each arm of a file builds its own probe" = withScratchDir
+  (dir => needs (docLibraryTree "unused-dir" dir) (env =>
+    needs (writeFile "\{dir}/app/t_test.mdk" startupPanicSource) (_ =>
+      exitsWith
+        1
+        (runFrom "\{dir}/app" env)
+        "test t_test.mdk"
+        ["test", "t_test.mdk"]
+        (out => expectAll [
+          expectEqual 1 (countOccurrences "is not searched" out),
+          labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
+        ]))))

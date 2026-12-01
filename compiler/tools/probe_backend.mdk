@@ -28,7 +28,8 @@ import tools.probe_transcript.{runUnderSeed}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
-import string.{replaceAll}
+import string.{drop, fromChars, indexOf, isDigit, stripPrefix, take, toChars}
+import list.{span}
 
 public export data ProbeBackend =
   | NativeProbe
@@ -128,11 +129,21 @@ probeBuiltHow NativeProbe = "natively"
 probeBuiltHow WasmProbe = "for wasmgc/node"
 probeBuiltHow VmProbe = "for the VM"
 
+-- Whether the backend's probe is linked with the target's `[foreign-libraries]`:
+-- only the native link takes them, as `build` does, so the other backends'
+-- scratch manifests carry none and a library absent from disk is no fault of a
+-- test that cannot call it.
+export
+probeLinksLibraries : ProbeBackend -> Bool
+probeLinksLibraries NativeProbe = True
+probeLinksLibraries WasmProbe = False
+probeLinksLibraries VmProbe = False
+
 -- The sentence a probe build failure opens a test runner's error with: the
 -- report of building `paths.bpInput` for [backend], which names [target], the
 -- file the user gave.  The probe is a copy in a scratch directory that is gone
 -- when the run ends, so every spelling of its path in the report is rewritten
--- to [target]; a position after the path is the probe's and is kept as printed.
+-- by [probeNamed].
 export
 probeBuildFailure : ProbeBackend ->
   BuildPaths ->
@@ -140,7 +151,46 @@ probeBuildFailure : ProbeBackend ->
   BuildReport ->
   String
 probeBuildFailure backend paths target rep =
-  "could not build \{target} \{probeBuiltHow backend}\n\{replaceAll paths.bpInput target (ppBuildReport rep)}"
+  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput target (ppBuildReport rep)}"
+
+-- [text], from a tool run on the probe at [probePath], with each spelling of
+-- that path rewritten to [target], the file the user gave.  A `:LINE:COL` after
+-- the path is a position in the generated probe, which has more lines than the
+-- user's file, so it is kept apart from the name: `<target> (in the generated
+-- probe, LINE:COL)`.  A path with no position becomes `<target>`.
+export
+probeNamed : String -> String -> String -> String
+probeNamed probePath target text
+  | probePath == "" = text
+  | otherwise = go text
+  where
+    go s = match indexOf probePath s
+      None => s
+      Some at =>
+        let (position, after) =
+          probePosition (drop (at + stringLength probePath) s)
+        take at s ++ target ++ position ++ go after
+
+-- The ` (in the generated probe, LINE:COL)` that a leading `:LINE:COL` of [s]
+-- is, and the text after it; `("", s)` when [s] does not begin with one.
+probePosition : String -> (String, String)
+probePosition s = match stripPrefix ":" s
+  None => ("", s)
+  Some fromLine =>
+    let (line, afterLine) = digitRun fromLine
+    match stripPrefix ":" afterLine
+      None => ("", s)
+      Some fromCol =>
+        let (col, after) = digitRun fromCol
+        if line == "" || col == "" then
+          ("", s)
+        else
+          (" (in the generated probe, \{line}:\{col})", after)
+
+digitRun : String -> (String, String)
+digitRun s =
+  let (digits, rest) = span isDigit (toList (toChars s))
+  (fromChars digits, fromChars rest)
 
 -- Every tool the backend needs, checked before any build.  The native build
 -- reports its own missing tools.

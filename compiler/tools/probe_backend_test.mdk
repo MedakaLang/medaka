@@ -3,7 +3,7 @@
 -- earns.  Nothing here builds or runs a probe, so no emitter, wasm-tools or
 -- node is needed.
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import tools.doctest.{Engine(..), engineName}
 import driver.build_cmd.{BuildPaths(..), BuildReport(..)}
 import tools.probe_backend.{
@@ -13,6 +13,8 @@ import tools.probe_backend.{
   probeBuildFailure,
   probeBuiltHow,
   probeLabel,
+  probeLinksLibraries,
+  probeNamed,
   probeRunArgv,
   wasmReadiness,
 }
@@ -73,9 +75,9 @@ test "a build failure names the backend that failed" = expectAll [
   expectEqual (probeBuiltHow VmProbe) "for the VM",
 ]
 
-test "a build failure names the target, not the scratch copy, and keeps the position" =
+test "a build failure names the target, not the scratch copy, and says whose position follows" =
   expectEqual
-    "could not build /p/t_test.mdk natively\nlinking /p/t_test.mdk failed\n/p/t_test.mdk:3:7: boom"
+    "could not build /p/t_test.mdk natively\nlinking /p/t_test.mdk failed\n/p/t_test.mdk (in the generated probe, 3:7): boom"
     (probeBuildFailure NativeProbe paths "/p/t_test.mdk" BuildReport {
       status = "linking /t/generated.mdk failed",
       keptIr = None,
@@ -83,6 +85,52 @@ test "a build failure names the target, not the scratch copy, and keeps the posi
       notes = [],
       diagEnvelope = None,
     })
+
+test "a path with a position names the target and the probe's position" =
+  expectEqual
+    "t_test.mdk (in the generated probe, 12:18): type mismatch"
+    (probeNamed
+      "/s/ts_t_test.mdk"
+      "t_test.mdk"
+      "/s/ts_t_test.mdk:12:18: type mismatch")
+
+test "a path with no position, or with a malformed one, names only the target" = expectAll
+  [
+    expectEqual
+      "linking t_test.mdk failed"
+      (probeNamed
+        "/s/ts_t_test.mdk"
+        "t_test.mdk"
+        "linking /s/ts_t_test.mdk failed"),
+    expectEqual
+      "t_test.mdk:x: t_test.mdk:3: t_test.mdk:3:"
+      (probeNamed
+        "/s/ts_t_test.mdk"
+        "t_test.mdk"
+        "/s/ts_t_test.mdk:x: /s/ts_t_test.mdk:3: /s/ts_t_test.mdk:3:"),
+    expectEqual
+      "t_test.mdk"
+      (probeNamed "/s/ts_t_test.mdk" "t_test.mdk" "/s/ts_t_test.mdk"),
+  ]
+
+test "every spelling of the path is rewritten, each position on its own" =
+  expectEqual
+    "t_test.mdk (in the generated probe, 1:2) and t_test.mdk and t_test.mdk (in the generated probe, 30:4): end"
+    (probeNamed
+      "/s/ts_t_test.mdk"
+      "t_test.mdk"
+      "/s/ts_t_test.mdk:1:2 and /s/ts_t_test.mdk and /s/ts_t_test.mdk:30:4: end")
+
+test "text with no probe path is returned as it was" =
+  expectEqual
+    "no path here: 3:4"
+    (probeNamed "/s/ts_t_test.mdk" "t_test.mdk" "no path here: 3:4")
+
+test "only the native probe is linked with the target's libraries" = expectAll [
+  expectTrue (probeLinksLibraries NativeProbe),
+  expectFalse (probeLinksLibraries WasmProbe),
+  expectFalse (probeLinksLibraries VmProbe),
+]
 
 everyPiece : WasmPieces
 everyPiece = WasmPieces {
