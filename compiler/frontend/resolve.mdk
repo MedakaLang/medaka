@@ -4235,11 +4235,6 @@ oneImportEffects known path =
 -- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
 -- prelude's names plus the module's plus its imports'), not from the prelude's.
 data PreludeScope = PreludeScope {
-  psTypes : List String,
-  psCtors : List String,
-  psIfaces : List (String, List String),
-  psValues : List String,
-  psFieldOwners : List (String, String),
   psValuesM : OrdMap Unit,
   psTypesM : OrdMap Unit,
   psCtorsM : OrdMap Unit,
@@ -4256,20 +4251,12 @@ preludeScopeMemoRef = Ref None
 
 preludeScopeOf : List Decl -> List Decl -> PreludeScope
 preludeScopeOf runtimeDecls preludeDecls =
-  let tys = dataRecordNames preludeDecls
-  let cts = ctorNames preludeDecls
-  let vls = preludeValueNames preludeDecls
   let coreExp = coreExports preludeDecls
   let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
-    psTypes = tys,
-    psCtors = cts,
-    psIfaces = interfaceList preludeDecls,
-    psValues = vls,
-    psFieldOwners = fieldOwnersOf preludeDecls,
-    psValuesM = omFromNames (externNames runtimeDecls ++ vls) omEmpty,
-    psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
-    psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
+    psValuesM = omFromNames coreExp.expValues externsM,
+    psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
+    psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
     psExternsM = externsM,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM primitiveConstructors coreExp,
@@ -4315,8 +4302,8 @@ buildEnvMM scope ps known prog internalGuard =
   -- which gets no prelude names seeded into its own scope and so cannot resume
   -- from the shared maps.  It builds its three from `omEmpty` as before.
   let seed = not (programIsCore prog)
-  let pIfaces = whenL seed ps.psIfaces
-  let pFieldOwners = whenL seed ps.psFieldOwners
+  let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
+  let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
   let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners

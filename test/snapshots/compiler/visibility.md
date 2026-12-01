@@ -1,5 +1,5 @@
 # META
-source_lines=1470
+source_lines=1478
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -628,41 +628,49 @@ public export data ValueDecl = ValueDecl {
 -- its export surface is all of it.
 export
 coreExports : List Decl -> ModuleExports
-coreExports preludeDecls = indexExports
-  ModuleExports {
-    modId = "core",
-    expValues = preludeValueNames preludeDecls,
-    expTypes = dataRecordNames preludeDecls,
-    -- the prelude ignores visibility markers, so none of its types withholds
-    -- constructors
-    expAbstractData = [],
-    expCtors = ctorNames preludeDecls,
-    expTypeCtors = typeCtorsAllOf preludeDecls,
-    expFieldOwners = fieldOwnersOf preludeDecls,
-    expInterfaces = map fst (interfaceList preludeDecls),
-    expIfaceMethods = interfaceList preludeDecls,
-    expIfaceOrigins = map (i => (fst i, "core")) (interfaceList preludeDecls),
-    expTypeOrigins = map (n => (n, "core")) (dataRecordNames preludeDecls),
-    expCtorOrigins = map (n => (n, "core")) (ctorNames preludeDecls),
-    expValueOrigins = valueOrigins (coreValueRows preludeDecls),
-    expEffects = effectNames preludeDecls,
-    expEffectOrigins = map (n => (n, "core")) (effectNames preludeDecls),
-    expAbstractCtors = [],
-    expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
-    nameSet = omEmpty,
-    ctorTypes = omEmpty,
-    ctorSet = omEmpty,
-    typeSet = omEmpty,
-    ifaceSet = omEmpty,
-  }
+coreExports preludeDecls =
+  let values = preludeValueNames preludeDecls
+  let types = dataRecordNames preludeDecls
+  let ctors = ctorNames preludeDecls
+  let interfaces = interfaceList preludeDecls
+  let effects = effectNames preludeDecls
+  indexExports
+    ModuleExports {
+      modId = "core",
+      expValues = values,
+      expTypes = types,
+      -- the prelude ignores visibility markers, so none of its types withholds
+      -- constructors
+      expAbstractData = [],
+      expCtors = ctors,
+      expTypeCtors = typeCtorsAllOf preludeDecls,
+      expFieldOwners = fieldOwnersOf preludeDecls,
+      expInterfaces = map fst interfaces,
+      expIfaceMethods = interfaces,
+      expIfaceOrigins = map (i => (fst i, "core")) interfaces,
+      expTypeOrigins = map (n => (n, "core")) types,
+      expCtorOrigins = map (n => (n, "core")) ctors,
+      expValueOrigins = valueOrigins (coreValueRows interfaces values),
+      expEffects = effects,
+      expEffectOrigins = map (n => (n, "core")) effects,
+      expAbstractCtors = [],
+      expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
+      nameSet = omEmpty,
+      ctorTypes = omEmpty,
+      ctorSet = omEmpty,
+      typeSet = omEmpty,
+      ifaceSet = omEmpty,
+    }
 
 -- The prelude's own value rows: a name an interface of the prelude declares is
 -- a method, any other a value.
-coreValueRows : List Decl -> List (String, ValueDecl)
-coreValueRows preludeDecls =
-  let methods = omFromNames (flatMap snd (interfaceList preludeDecls)) omEmpty
+coreValueRows : List (String, List String) ->
+  List String ->
+  List (String, ValueDecl)
+coreValueRows interfaces values =
+  let methods = omFromNames (flatMap snd interfaces) omEmpty
   let nsOf n = if omHasKey n methods then NsMethod else NsValue
-  map (n => ownValueRow "core" (nsOf n) n) (preludeValueNames preludeDecls)
+  map (n => ownValueRow "core" (nsOf n) n) values
 
 -- type → its ctors, ignoring visibility (`nsTypeCtors`' vis-filtered direct rule
 -- is for a real module's public surface; the prelude has no private names).  Feeds
@@ -1623,9 +1631,9 @@ overPubUse coreExp known f path =
 (DImpl true "Eq" ((TyCon "ValueDecl")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$a0")) (rf "vdName" (PVar "$der$a1")) (rf "vdNs" (PVar "$der$a2"))) false) (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$b0")) (rf "vdName" (PVar "$der$b1")) (rf "vdNs" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "ValueDecl")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$a0")) (rf "vdName" (PVar "$der$a1")) (rf "vdNs" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ValueDecl {")) (ELit (LString " vdModule = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", vdName = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", vdNs = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "coreExports" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports")))
-(DFunDef false "coreExports" ((PVar "preludeDecls")) (EApp (EVar "indexExports") (ERecordCreate "ModuleExports" ((fa "modId" (ELit (LString "core"))) (fa "expValues" (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))) (fa "expTypes" (EApp (EVar "dataRecordNames") (EVar "preludeDecls"))) (fa "expAbstractData" (EListLit)) (fa "expCtors" (EApp (EVar "ctorNames") (EVar "preludeDecls"))) (fa "expTypeCtors" (EApp (EVar "typeCtorsAllOf") (EVar "preludeDecls"))) (fa "expFieldOwners" (EApp (EVar "fieldOwnersOf") (EVar "preludeDecls"))) (fa "expInterfaces" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (fa "expIfaceMethods" (EApp (EVar "interfaceList") (EVar "preludeDecls"))) (fa "expIfaceOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "fst") (EVar "i")) (ELit (LString "core"))))) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (fa "expTypeOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "dataRecordNames") (EVar "preludeDecls")))) (fa "expCtorOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "ctorNames") (EVar "preludeDecls")))) (fa "expValueOrigins" (EApp (EVar "valueOrigins") (EApp (EVar "coreValueRows") (EVar "preludeDecls")))) (fa "expEffects" (EApp (EVar "effectNames") (EVar "preludeDecls"))) (fa "expEffectOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "effectNames") (EVar "preludeDecls")))) (fa "expAbstractCtors" (EListLit)) (fa "expNewtypeCtors" (EListLit)) (fa "nameSet" (EVar "omEmpty")) (fa "ctorTypes" (EVar "omEmpty")) (fa "ctorSet" (EVar "omEmpty")) (fa "typeSet" (EVar "omEmpty")) (fa "ifaceSet" (EVar "omEmpty"))))))
-(DTypeSig false "coreValueRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl")))))
-(DFunDef false "coreValueRows" ((PVar "preludeDecls")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (EVar "omEmpty"))) (DoLet false true (PVar "nsOf") (ELam ((PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "methods")) (EVar "NsMethod") (EVar "NsValue")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "ownValueRow") (ELit (LString "core"))) (EApp (EVar "nsOf") (EVar "n"))) (EVar "n")))) (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))))))
+(DFunDef false "coreExports" ((PVar "preludeDecls")) (EBlock (DoLet false false (PVar "values") (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))) (DoLet false false (PVar "types") (EApp (EVar "dataRecordNames") (EVar "preludeDecls"))) (DoLet false false (PVar "ctors") (EApp (EVar "ctorNames") (EVar "preludeDecls"))) (DoLet false false (PVar "interfaces") (EApp (EVar "interfaceList") (EVar "preludeDecls"))) (DoLet false false (PVar "effects") (EApp (EVar "effectNames") (EVar "preludeDecls"))) (DoExpr (EApp (EVar "indexExports") (ERecordCreate "ModuleExports" ((fa "modId" (ELit (LString "core"))) (fa "expValues" (EVar "values")) (fa "expTypes" (EVar "types")) (fa "expAbstractData" (EListLit)) (fa "expCtors" (EVar "ctors")) (fa "expTypeCtors" (EApp (EVar "typeCtorsAllOf") (EVar "preludeDecls"))) (fa "expFieldOwners" (EApp (EVar "fieldOwnersOf") (EVar "preludeDecls"))) (fa "expInterfaces" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "interfaces"))) (fa "expIfaceMethods" (EVar "interfaces")) (fa "expIfaceOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "fst") (EVar "i")) (ELit (LString "core"))))) (EVar "interfaces"))) (fa "expTypeOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "types"))) (fa "expCtorOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "ctors"))) (fa "expValueOrigins" (EApp (EVar "valueOrigins") (EApp (EApp (EVar "coreValueRows") (EVar "interfaces")) (EVar "values")))) (fa "expEffects" (EVar "effects")) (fa "expEffectOrigins" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "effects"))) (fa "expAbstractCtors" (EListLit)) (fa "expNewtypeCtors" (EListLit)) (fa "nameSet" (EVar "omEmpty")) (fa "ctorTypes" (EVar "omEmpty")) (fa "ctorSet" (EVar "omEmpty")) (fa "typeSet" (EVar "omEmpty")) (fa "ifaceSet" (EVar "omEmpty"))))))))
+(DTypeSig false "coreValueRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
+(DFunDef false "coreValueRows" ((PVar "interfaces") (PVar "values")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "interfaces"))) (EVar "omEmpty"))) (DoLet false true (PVar "nsOf") (ELam ((PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "methods")) (EVar "NsMethod") (EVar "NsValue")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "ownValueRow") (ELit (LString "core"))) (EApp (EVar "nsOf") (EVar "n"))) (EVar "n")))) (EVar "values")))))
 (DTypeSig false "typeCtorsAllOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsAllOf" ((PList)) (EListLit))
 (DFunDef false "typeCtorsAllOf" ((PCons (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (EListLit (EVar "con"))) (EApp (EVar "typeCtorsAllOf") (EVar "rest"))))
@@ -1923,9 +1931,9 @@ overPubUse coreExp known f path =
 (DImpl true "Eq" ((TyCon "ValueDecl")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$a0")) (rf "vdName" (PVar "$der$a1")) (rf "vdNs" (PVar "$der$a2"))) false) (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$b0")) (rf "vdName" (PVar "$der$b1")) (rf "vdNs" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "ValueDecl")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "ValueDecl" ((rf "vdModule" (PVar "$der$a0")) (rf "vdName" (PVar "$der$a1")) (rf "vdNs" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ValueDecl {")) (ELit (LString " vdModule = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", vdName = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", vdNs = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "coreExports" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports")))
-(DFunDef false "coreExports" ((PVar "preludeDecls")) (EApp (EVar "indexExports") (ERecordCreate "ModuleExports" ((fa "modId" (ELit (LString "core"))) (fa "expValues" (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))) (fa "expTypes" (EApp (EVar "dataRecordNames") (EVar "preludeDecls"))) (fa "expAbstractData" (EListLit)) (fa "expCtors" (EApp (EVar "ctorNames") (EVar "preludeDecls"))) (fa "expTypeCtors" (EApp (EVar "typeCtorsAllOf") (EVar "preludeDecls"))) (fa "expFieldOwners" (EApp (EVar "fieldOwnersOf") (EVar "preludeDecls"))) (fa "expInterfaces" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (fa "expIfaceMethods" (EApp (EVar "interfaceList") (EVar "preludeDecls"))) (fa "expIfaceOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "fst") (EVar "i")) (ELit (LString "core"))))) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (fa "expTypeOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "dataRecordNames") (EVar "preludeDecls")))) (fa "expCtorOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "ctorNames") (EVar "preludeDecls")))) (fa "expValueOrigins" (EApp (EVar "valueOrigins") (EApp (EVar "coreValueRows") (EVar "preludeDecls")))) (fa "expEffects" (EApp (EVar "effectNames") (EVar "preludeDecls"))) (fa "expEffectOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EApp (EVar "effectNames") (EVar "preludeDecls")))) (fa "expAbstractCtors" (EListLit)) (fa "expNewtypeCtors" (EListLit)) (fa "nameSet" (EVar "omEmpty")) (fa "ctorTypes" (EVar "omEmpty")) (fa "ctorSet" (EVar "omEmpty")) (fa "typeSet" (EVar "omEmpty")) (fa "ifaceSet" (EVar "omEmpty"))))))
-(DTypeSig false "coreValueRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl")))))
-(DFunDef false "coreValueRows" ((PVar "preludeDecls")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EVar "interfaceList") (EVar "preludeDecls")))) (EVar "omEmpty"))) (DoLet false true (PVar "nsOf") (ELam ((PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "methods")) (EVar "NsMethod") (EVar "NsValue")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "ownValueRow") (ELit (LString "core"))) (EApp (EVar "nsOf") (EVar "n"))) (EVar "n")))) (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))))))
+(DFunDef false "coreExports" ((PVar "preludeDecls")) (EBlock (DoLet false false (PVar "values") (EApp (EVar "preludeValueNames") (EVar "preludeDecls"))) (DoLet false false (PVar "types") (EApp (EVar "dataRecordNames") (EVar "preludeDecls"))) (DoLet false false (PVar "ctors") (EApp (EVar "ctorNames") (EVar "preludeDecls"))) (DoLet false false (PVar "interfaces") (EApp (EVar "interfaceList") (EVar "preludeDecls"))) (DoLet false false (PVar "effects") (EApp (EVar "effectNames") (EVar "preludeDecls"))) (DoExpr (EApp (EVar "indexExports") (ERecordCreate "ModuleExports" ((fa "modId" (ELit (LString "core"))) (fa "expValues" (EVar "values")) (fa "expTypes" (EVar "types")) (fa "expAbstractData" (EListLit)) (fa "expCtors" (EVar "ctors")) (fa "expTypeCtors" (EApp (EVar "typeCtorsAllOf") (EVar "preludeDecls"))) (fa "expFieldOwners" (EApp (EVar "fieldOwnersOf") (EVar "preludeDecls"))) (fa "expInterfaces" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "interfaces"))) (fa "expIfaceMethods" (EVar "interfaces")) (fa "expIfaceOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EVar "fst") (EVar "i")) (ELit (LString "core"))))) (EVar "interfaces"))) (fa "expTypeOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "types"))) (fa "expCtorOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "ctors"))) (fa "expValueOrigins" (EApp (EVar "valueOrigins") (EApp (EApp (EVar "coreValueRows") (EVar "interfaces")) (EVar "values")))) (fa "expEffects" (EVar "effects")) (fa "expEffectOrigins" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit (LString "core"))))) (EVar "effects"))) (fa "expAbstractCtors" (EListLit)) (fa "expNewtypeCtors" (EListLit)) (fa "nameSet" (EVar "omEmpty")) (fa "ctorTypes" (EVar "omEmpty")) (fa "ctorSet" (EVar "omEmpty")) (fa "typeSet" (EVar "omEmpty")) (fa "ifaceSet" (EVar "omEmpty"))))))))
+(DTypeSig false "coreValueRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
+(DFunDef false "coreValueRows" ((PVar "interfaces") (PVar "values")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "interfaces"))) (EVar "omEmpty"))) (DoLet false true (PVar "nsOf") (ELam ((PVar "n")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "methods")) (EVar "NsMethod") (EVar "NsValue")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "ownValueRow") (ELit (LString "core"))) (EApp (EVar "nsOf") (EVar "n"))) (EVar "n")))) (EVar "values")))))
 (DTypeSig false "typeCtorsAllOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsAllOf" ((PList)) (EListLit))
 (DFunDef false "typeCtorsAllOf" ((PCons (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "n") (EListLit (EVar "con"))) (EApp (EVar "typeCtorsAllOf") (EVar "rest"))))

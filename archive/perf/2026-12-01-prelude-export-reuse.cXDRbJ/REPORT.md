@@ -1,0 +1,13 @@
+# Reusing the prelude’s export lists
+
+The resolver reads the prelude’s exported names when it builds a program’s initial scope. The export producer now computes each ordered list once. Scope construction reuses those lists and extends its existing runtime-extern set with the prelude’s values. The separate list governing what an explicit alias of core may expose still comes from its own visibility rules.
+
+On the four-import startup fixture, allocation during name resolution fell from 17.03 MB to 16.81 MB. Across the two ports and three generated sources, the saving was 0.21–0.22 MB per graph. Whole-process user instructions fell by about 0.92 million for each input. Increasing a generated module from 100 definitions to 4,000 retained approximately the same absolute saving because each drive constructs the prelude scope once. [Resolver samples](resolver.tsv)
+
+The control was `ab1c69c7c6dccb7017f95558bda87e54a15eee23`. Compile the [resolver probe](../2026-12-01-resolver-clause-runs.xPy4RI/probe.mdk.txt) as a compiler entry in each checkout. Give it the entry directory, entry path and stdlib path. The probe counts allocation between two readings around resolution. We alternated seven fresh processes per source per arm on CPU 9 with a 256 MiB initial heap. The instruction counter includes loading, parsing and desugaring. The resolver also returned the same module order and diagnostic text and spans for each of 134 additional fixtures. [Resolver agreement](resolution.tsv)
+
+The [surface probe](surface.mdk.txt) treated each of 451 parsed inputs as the prelude. It hashed the ordered value, type, constructor, interface, method, field and effect rows, their declaration origins and the sorted entries of the lookup indexes. Every digest matched. With the shipped `stdlib/core.mdk`, a single construction allocated 519,120 bytes before and 474,064 bytes after. The probe takes one or more source paths. This corpus covers the stdlib, resolver fixtures, multi-module resolver fixtures and native module fixtures. [Surface digests and allocation](surfaces.tsv)
+
+## Installed VM
+
+On CPU 6 the four-import fixture retired 862.95 million user instructions before and 861.65 million after. The zero-recursion Fibonacci control retired 242.46 and 242.08 million. The wall medians were 184.20 and 180.79 ms for four imports and 58.80 and 57.29 ms for Fibonacci. Each arm ran with its own 59 fresh interfaces, ordinary collector settings and the native package. Both printed the expected answers, typechecked one source module and lowered only user code. The comparison used 15 alternating elapsed-time rounds and seven separate counter rounds. [Installed samples](installed.tsv)
