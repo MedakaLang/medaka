@@ -5,6 +5,7 @@
 
 import test.{expectAll, expectEqual}
 import tools.doctest.{Engine(..), engineName}
+import driver.build_cmd.{BuildPaths(..)}
 import tools.probe_backend.{
   ProbeBackend(..),
   WasmPieces(..),
@@ -19,12 +20,14 @@ test "each compiled engine has its backend and the interpreter has none" = expec
   [
     expectEqual (probeBackendOf EngNative) (Some NativeProbe),
     expectEqual (probeBackendOf EngWasm) (Some WasmProbe),
+    expectEqual (probeBackendOf EngVm) (Some VmProbe),
     expectEqual (probeBackendOf EngInterp) None,
   ]
 
 test "a backend's label is its engine's name" = expectAll [
   expectEqual (probeLabel NativeProbe) "native",
   expectEqual (probeLabel WasmProbe) "wasm",
+  expectEqual (probeLabel VmProbe) "vm",
   expectEqual
     (map probeLabel (probeBackendOf EngNative))
     (Some (engineName EngNative)),
@@ -33,20 +36,21 @@ test "a backend's label is its engine's name" = expectAll [
     (Some (engineName EngWasm)),
 ]
 
+paths : BuildPaths
+paths = BuildPaths {
+  bpRoot = "/root",
+  bpMedaka = "/tools/compiler",
+  bpCc = "clang",
+  bpInput = "/t/generated.mdk",
+  bpOut = "/t/np_probe",
+}
+
 test "the native backend runs the built probe itself" = expectEqual
-  (probeRunArgv
-    NativeProbe
-    "/root"
-    ["MEDAKA_ROOT=/root", "SEL=section_0"]
-    "/t/np_probe")
+  (probeRunArgv NativeProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"])
   ["MEDAKA_ROOT=/root", "SEL=section_0", "/t/np_probe"]
 
 test "the wasm backend runs the probe under node and the host script" = expectEqual
-  (probeRunArgv
-    WasmProbe
-    "/root"
-    ["MEDAKA_ROOT=/root", "SEL=section_0"]
-    "/t/np_probe")
+  (probeRunArgv WasmProbe paths ["MEDAKA_ROOT=/root", "SEL=section_0"])
   [
     "MEDAKA_ROOT=/root",
     "SEL=section_0",
@@ -55,9 +59,17 @@ test "the wasm backend runs the probe under node and the host script" = expectEq
     "/t/np_probe",
   ]
 
+test "VM sections run the saved object under the selected compiler" = expectEqual
+  (probeRunArgv VmProbe paths ["SEL=section_2"])
+  [
+    "SEL=section_2", "/tools/compiler", "test", "--vm-probe", "run",
+    "/t/np_probe"
+  ]
+
 test "a build failure names the backend that failed" = expectAll [
   expectEqual (probeBuiltHow NativeProbe) "natively",
   expectEqual (probeBuiltHow WasmProbe) "for wasmgc/node",
+  expectEqual (probeBuiltHow VmProbe) "for the VM",
 ]
 
 everyPiece : WasmPieces

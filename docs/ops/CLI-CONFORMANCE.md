@@ -375,6 +375,11 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | bare / `help` / `--help` / `-h` | prints usage | 0 | stdout | — | — | ✅ |
 | `--version` / `-v` / `version` | `medaka 0.1.0-preview` | 0 | stdout | — | — | ✅ |
 
+`medaka test --engines vm` checks and compiles doctests, properties and named tests
+to bytecode. Each probe section runs in a fresh VM process with the invocation's
+seed. A mixed list such as `--engines vm,native` requires every selected engine
+to pass. Plain `medaka test` uses the native engine.
+
 `medaka test` picks one program-RNG seed per invocation: `MEDAKA_SEED` when set (a malformed value is
 a usage error, exit 1), else OS entropy. Every engine uses it, the in-process eval engine and each
 spawned native probe, props worker and per-file child alike. A run in which tests, doctests or

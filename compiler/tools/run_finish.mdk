@@ -1,5 +1,8 @@
 import tools.run_args.{RunEngine(..)}
-import tools.vm_run.{RunProgram(..), runVmProgram, LinkVerdict, ServedStdlib}
+import tools.vm_run.{
+  RunProgram(..), PreparedVm, runVmProgram, prepareRunVm, LinkVerdict,
+  ServedStdlib
+}
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
@@ -23,6 +26,7 @@ import string.{join}
 -- (`runLinkVerdict`) and the stdlib modules that drive served, if it did.
 public export data RunOptions = RunOptions {
   engine : RunEngine,
+  saveProbe : Option (PreparedVm -> <IO> Result String Unit),
   stdlibRoot : String,
   arguments : List String,
   target : String,
@@ -91,16 +95,31 @@ finishRun options program entry cohWarns abort abortJson postPerf =
       putStr
         (evalModulesOutputRunFacts program.facts program.core program.modules)
     VmEngine =>
-      match (runVmProgram
-        options.stdlibRoot
-        options.link
-        options.served
-        program
-        (if jsonMode then
-          Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))
-        else
-          None)
-        options.arguments)
+      let result = match options.saveProbe
+        Some save => do
+          prepared <- prepareRunVm
+            options.stdlibRoot
+            options.link
+            options.served
+            program
+            False
+          save prepared
+        None =>
+          runVmProgram
+            options.stdlibRoot
+            options.link
+            options.served
+            program
+            (if jsonMode then
+              Some
+                (VmReportSpec
+                  target
+                  !pendingRunDiags
+                  (peekRunEnvelopeFields ()))
+            else
+              None)
+            options.arguments
+      match result
         Ok () => ()
         Err reason =>
           if jsonMode then

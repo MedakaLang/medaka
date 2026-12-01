@@ -1139,11 +1139,12 @@ skipEngineClause engines
     built = compiledBuildName engines
     builtName = engineName (optionOr EngNative built)
 
--- The build the notice names: the native one when it runs, else the wasm one.
+-- Keep native and wasm first in mixed-engine notices.
 compiledBuildName : List Engine -> Option Engine
 compiledBuildName engines
   | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
   | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
+  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
   | otherwise = None
 
 -- Which disjunct of the exemption predicate fired.  Both are reported when both
@@ -5080,15 +5081,15 @@ export
 testHelpText : String
 testHelpText = stringConcat [
   "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native,wasm] [--json]\n",
+  "  medaka test [--native | --engines eval,native,wasm,vm] [--json]\n",
   "              [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk | dir]\n",
   "\n",
   "  --native            run doctests, properties and `test \"…\"` decls through a\n",
   "                      compiled native binary (the default; shorthand\n",
   "                      for --engines native)\n",
   "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
-  "                      wasm); exit code is the AND across engines. `eval`\n",
-  "                      is the interpreter; `wasm` builds each probe for\n",
+  "                      wasm, vm); all selected engines must pass. `eval`\n",
+  "                      walks the tree and `vm` executes bytecode. `wasm` builds for\n",
   "                      wasmgc/node and runs it under node; property tests\n",
   "                      follow this selection\n",
   "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
@@ -5150,7 +5151,7 @@ testArgSpec =
       switch ["--json"] "emit the structured-diagnostics envelope",
       value
         ["--engines"]
-        "eval,native,wasm"
+        "eval,native,wasm,vm"
         "engines to run each example under",
       value ["--filter"] "SUBSTRING" "run only matching examples",
       value ["--seed"] "N" "seed the property RNG",
@@ -5215,19 +5216,20 @@ parseEngineList : String -> Result String (List Engine)
 parseEngineList spec =
   let names = split "," spec |> map trimAscii |> filterList (/= "") |> nub
   match names
-    [] => Err "--engines requires at least one of: eval, native, wasm"
+    [] => Err "--engines requires at least one of: eval, native, wasm, vm"
     _ => parseEngineNames names
 
 parseEngineNames : List String -> Result String (List Engine)
 parseEngineNames [] = Ok []
 parseEngineNames (n :: rest) = match engineOfName n
-  None => Err "unknown engine `\{n}` (known: eval, native, wasm)"
+  None => Err "unknown engine `\{n}` (known: eval, native, wasm, vm)"
   Some e => map (e :: _) (parseEngineNames rest)
 
 engineOfName : String -> Option Engine
 engineOfName "eval" = Some EngInterp
 engineOfName "native" = Some EngNative
 engineOfName "wasm" = Some EngWasm
+engineOfName "vm" = Some EngVm
 engineOfName _ = None
 
 -- The hand-rolled flag and target readers are gone: `Args.positionals` is exactly the

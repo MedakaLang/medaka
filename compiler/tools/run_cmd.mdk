@@ -2,6 +2,7 @@ import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
 import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
+import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
 import tools.run_drive.{
   RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
   elaborateRun
@@ -40,8 +41,8 @@ import driver.diagnostics.{
   FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
   ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
   flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
-  readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
-  relDiagTriple
+  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
+  mainEntryError, relDiagTriple
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -197,9 +198,33 @@ tripleHasDiags : (String, String, List Diag) -> Bool
 tripleHasDiags (_, _, []) = False
 tripleHasDiags _ = True
 
+data RunInvocation =
+  | UserRun
+  | ProbeBuild {
+    sourceTarget : String,
+    extraRoots : List String,
+    output : String,
+  }
+
+-- The runner builds one object per probe and invokes a fresh child for each
+-- selected section. Its scratch module stands for the original test sibling.
+export
+runVmProbeCmd : Bool -> List String -> <IO> Unit
+runVmProbeCmd _ ["run", path] = match executeVmProbe path
+  Ok () => ()
+  Err reason => runAbort ("VM test probe: " ++ reason)
+runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) = runInvocation
+  (ProbeBuild target roots output)
+  sources
+  ["--engine", "vm", "--allow-internal", entry]
+runVmProbeCmd _ _ = runAbort "medaka test --vm-probe: invalid worker arguments"
+
 export
 runRunCmd : Bool -> List String -> <IO> Unit
-runRunCmd sourcesMatch argv =
+runRunCmd = runInvocation UserRun
+
+runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
+runInvocation invocation sourcesMatch argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
   let perfT0 = now ()
@@ -231,7 +256,10 @@ runRunCmd sourcesMatch argv =
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
       carryVerbProfile dieMsg False (runTargetFlag argv) stdlibDir target
-      let roots = targetSearchRoots stdlibDir target
+      let entryRoots = targetSearchRoots stdlibDir target
+      let roots = match invocation
+        UserRun => entryRoots
+        ProbeBuild { extraRoots } => entryRoots ++ extraRoots
       let allowInternal = runFlagGiven "--allow-internal" argv
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)
@@ -265,14 +293,16 @@ runRunCmd sourcesMatch argv =
       let trusted = projectTrustedMods target roots stdlibDir mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      let inputs =
-        preludeDriveInputs
-          !selectedProfile
-          rsrc
-          csrc
-          flatStdlib
-          ownedStdlib
-          (siblingPairsOf roots modsWithPath)
+      let inputs = preludeDriveInputs
+        !selectedProfile
+        rsrc
+        csrc
+        flatStdlib
+        ownedStdlib
+        (match invocation
+          UserRun => siblingPairsOf roots modsWithPath
+          ProbeBuild { sourceTarget } =>
+            siblingPairsAt sourceTarget roots modsWithPath)
       let link = runLinkVerdict engine stdlibDir (_ =>
         if sourcesMatch && not (interfacesDisabled ()) then
           packageSourceDigests prelude modsWithPath
@@ -317,6 +347,9 @@ runRunCmd sourcesMatch argv =
         (coreD, modsD)
       let options = RunOptions {
         engine = engine,
+        saveProbe = match invocation
+          UserRun => None
+          ProbeBuild { output } => Some (writeVmProbe output),
         stdlibRoot = stdlibDir,
         arguments = !progArgsRef,
         target = target,
