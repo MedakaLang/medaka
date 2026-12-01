@@ -41,9 +41,8 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs}
 import frontend.visibility.{ctorNames}
-import types.private_mangle.{scopeUnitNames}
+import types.private_mangle.{ScopedUnit(..), scopeUnitNames}
 import hash_map.{HashMap, new, fromList, setInPlace, has, getOr, get}
-import list.{zip}
 import support.util.{anyList, contains}
 
 -- ── entry point ────────────────────────────────────────────────────────────
@@ -91,49 +90,46 @@ reachedExternRoutes : ReachRoots ->
   List (String, List Decl) ->
   List ((String, String), List (String, String))
 reachedExternRoutes roots builtins core modules =
-  let units = match builtins
-    Some b => b :: modules
-    None => modules
-  let (scopedCore, scopedModules) = scopeUnitNames builtins core modules
+  let (prelude, units) = scopeUnitNames builtins core modules
+  let scoped unit = map unit.scopeDecl unit.unitDecls
   let reach = match roots
-    EmittedRoots => reachableNames (scopedCore ++ flatMap snd scopedModules)
-    DispatchedRoots => dispatchedNames scopedCore (flatMap snd scopedModules)
-  let pairs =
-    flatMap
-      (((mid, ds), (_, scoped)) => map (p => (mid, p)) (zip ds scoped))
-      (zip units scopedModules)
-  let declared =
-    fromList
-      (flatMap
-        ((mid, (d, s)) => map ((sc, n) => (sc, (mid, n))) (scopedNames d s))
-        pairs)
-  filterMap (externChain reach declared) pairs
-
--- Each top-level name of a scoped declaration, with the name its source
--- declaration `d` wrote.
-scopedNames : Decl -> Decl -> List (String, String)
-scopedNames (DAttrib _ d) (DAttrib _ s) = scopedNames d s
-scopedNames (DFunDef _ n _ _ _ _) (DFunDef _ scoped _ _ _ _) = [(scoped, n)]
-scopedNames (DExtern ed) (DExtern scoped) = [(scoped.edName, ed.edName)]
-scopedNames (DLetGroup _ bs) (DLetGroup _ scoped) =
-  zip (map letBindName scoped) (map letBindName bs)
-scopedNames _ _ = []
-
-externChain : HashMap String String ->
-  HashMap String (String, String) ->
-  (String, (Decl, Decl)) ->
-  Option ((String, String), List (String, String))
-externChain reach declared item0 = go item0
-  where
-    go (mid, (DAttrib _ d, DAttrib _ s)) = go (mid, (d, s))
-    go (mid, (DExtern ed, DExtern scoped)) =
-      if has scoped.edName reach then
+    EmittedRoots => reachableNames (scoped prelude ++ flatMap scoped units)
+    DispatchedRoots => dispatchedNames prelude units
+  let declared = new ()
+  let externs =
+    flatMap (unit => filterMap (routeName declared unit) unit.unitDecls) units
+  filterMap
+    ((mid, name, key) =>
+      if has key reach then
         Some (
-          (mid, ed.edName),
-          map (n => getOr ("", n) n declared) (chainTo reach scoped.edName []),
+          (mid, name),
+          map (n => getOr ("", n) n declared) (chainTo reach key []),
         )
       else
-        None
+        None)
+    externs
+
+-- The first route is reported in source declaration order. A definition's
+-- scoped spelling is available even when its body was never reached.
+routeName : HashMap String (String, String) ->
+  ScopedUnit ->
+  Decl ->
+  Option (String, String, String)
+routeName declared unit d0 = go d0
+  where
+    record n key = setInPlace key (unit.unitId, n) declared
+    binding n = record n (unit.scopeName n)
+    go (DAttrib _ d) = go d
+    go (DFunDef _ n _ _ _ _) =
+      binding n
+      None
+    go (DLetGroup _ bs) =
+      each (b => binding (letBindName b)) bs
+      None
+    go (DExtern ed) =
+      let key = unit.scopeName ed.edName
+      record ed.edName key
+      Some (unit.unitId, ed.edName, key)
     go _ = None
 
 -- The names from the root to `n`, following each name to the one it was
@@ -209,12 +205,18 @@ reachableNames decls =
   let defined = definedFnNames decls
   let bodies = functionBodies decls
   let seen = new ()
-  closure defined bodies seen [
-    (
-      "",
-      map (canonRef defined) ("main" :: valueRoots decls ++ emittingRoots decls),
-    ),
-  ]
+  closure
+    defined
+    (n => flatMap declRefs (getOr [] n bodies))
+    seen
+    [
+      (
+        "",
+        map
+          (canonRef defined)
+          ("main" :: valueRoots decls ++ emittingRoots decls),
+      ),
+    ]
   seen
 
 -- Every top-level value (a `DFunDef` without parameters) whose initialiser is
@@ -361,12 +363,50 @@ isEmittingDecl _ = False
 -- interface no unit declares are roots outright: an operator, an
 -- interpolation, an index or a printed `main` dispatches to a prelude method
 -- without naming it in this tree.
-dispatchedNames : List Decl -> List Decl -> HashMap String String
-dispatchedNames core modules =
-  let decls = core ++ modules
-  let defined = definedFnNames decls
-  let bodies = functionBodies decls
-  indexLetGroups decls bodies
+data DispatchBodies = DispatchBodies {
+  defined : HashMap String Unit,
+  functions : HashMap String (List (Unit -> List String)),
+  groups : HashMap String (List (Unit -> List String)),
+  mentioned : HashMap String Unit,
+}
+
+-- Index the names now. A clause is renamed and read only when the closure
+-- reaches its definition. Module references also participate in dispatch.
+dispatchUnit : DispatchBodies -> Bool -> ScopedUnit -> List Decl
+dispatchUnit index isModule unit = filterMap visit unit.unitDecls
+  where
+    add table key d =
+      let read _ =
+        let refs = declRefs (unit.scopeDecl d)
+        if isModule then each (r => setInPlace r () index.mentioned) refs
+        refs
+      setInPlace key (read :: getOr [] key table) table
+    visit (DAttrib _ d) = visit d
+    visit (d@(DFunDef _ n _ _ _ _)) =
+      let key = unit.scopeName n
+      setInPlace key () index.defined
+      add index.functions key d
+      None
+    visit (DLetGroup pub binds) =
+      each
+        (b =>
+          add index.groups (unit.scopeName (letBindName b)) (DLetGroup pub [b]))
+        binds
+      None
+    visit (d@(DImpl { ... } | DInterface { ... })) = Some (unit.scopeDecl d)
+    visit (d@(DUse _ _ _)) = Some d
+    visit _ = None
+
+dispatchedNames : ScopedUnit -> List ScopedUnit -> HashMap String String
+dispatchedNames prelude units =
+  let index = DispatchBodies {
+    defined = new (),
+    functions = new (),
+    groups = new (),
+    mentioned = new (),
+  }
+  let core = dispatchUnit index False prelude
+  let modules = flatMap (dispatchUnit index True) units
   let classify =
     dispatchOf
       (ifaceMethodTable core)
@@ -376,21 +416,21 @@ dispatchedNames core modules =
   let moduleEntries = filterMap classify modules
   let moduleRoots = flatMap rootRefs moduleEntries
   let seen = new ()
-  closure defined bodies seen [
+  let refs n =
+    flatMap
+      (read => read ())
+      (getOr [] n index.groups ++ getOr [] n index.functions)
+  let expand = closure index.defined refs seen
+  each (r => setInPlace r () index.mentioned) moduleRoots
+  expand [
     (
       "",
       map
-        (canonRef defined)
+        (canonRef index.defined)
         ("main" :: flatMap entryRefs (filterMap classify core) ++ moduleRoots),
     ),
   ]
-  dispatchUntilStable
-    defined
-    bodies
-    seen
-    modules
-    moduleRoots
-    (filterMap onceNamed moduleEntries)
+  dispatchUntilStable index expand (filterMap onceNamed moduleEntries)
   seen
 
 -- An impl or interface default as the interpreter reaches it: a root, with
@@ -462,31 +502,22 @@ bareIfaceName iface = match stringLastIndexOf "." iface
   Some i => stringSlice (i + 1) (stringLength iface) iface
   None => iface
 
--- Fire every pending entry one of whose spellings a reached module body, or a
--- fired or root impl of a module, names, from that spelling, until a round
--- fires none.  `named` holds the references of the impls fired so far.
-dispatchUntilStable : HashMap String Unit ->
-  BodyIndex ->
-  HashMap String String ->
-  List Decl ->
-  List String ->
+-- Collect this round's remaining entries before expanding its bodies. Newly
+-- mentioned spellings compete for routes together in the following round.
+dispatchUntilStable : DispatchBodies ->
+  (List (String, List String) -> Unit) ->
   List (List String, List String) ->
   Unit
-dispatchUntilStable defined bodies seen modules named0 queue0 = go named0 queue0
+dispatchUntilStable index expand = go
   where
-    go named pending =
-      let names = nameSet (flatMap (reachedRefs seen) modules ++ named)
-      match filterMap (firedBy names) pending
-        [] => ()
-        fired =>
-          closure
-            defined
-            bodies
-            seen
-            (map ((n, refs) => (n, map (canonRef defined) refs)) fired)
-          go
-            (flatMap snd fired ++ named)
-            (filter (p => isNone (firedBy names p)) pending)
+    chosen = firedBy index.mentioned
+    go pending = match filterMap chosen pending
+      [] => ()
+      fired =>
+        let remaining = filter (p => isNone (chosen p)) pending
+        each (r => setInPlace r () index.mentioned) (flatMap snd fired)
+        expand (map ((n, refs) => (n, map (canonRef index.defined) refs)) fired)
+        go remaining
 
 firedBy : HashMap String Unit ->
   (List String, List String) ->
@@ -494,17 +525,6 @@ firedBy : HashMap String Unit ->
 firedBy names (spellings, refs) = match filter (n => has n names) spellings
   n :: _ => Some (n, refs)
   [] => None
-
--- The references of a module's top-level binding the reach holds.
-reachedRefs : HashMap String String -> Decl -> List String
-reachedRefs seen (DAttrib _ d) = reachedRefs seen d
-reachedRefs seen (d@(DFunDef _ n _ _ _ _)) =
-  if has n seen then declRefs d else []
-reachedRefs seen (DLetGroup pub binds) =
-  flatMap
-    (b => if has (letBindName b) seen then declRefs (DLetGroup pub [b]) else [])
-    binds
-reachedRefs _ _ = []
 
 nameSet : List String -> HashMap String Unit
 nameSet names = fromList (map (n => (n, ())) names)
@@ -561,31 +581,17 @@ memberAliasesOf (DUse _ (UseGroup _ members) _) =
     members
 memberAliasesOf _ = []
 
--- In the interpreter each binder in a top-level let group has its own reach.
-indexLetGroups : List Decl -> BodyIndex -> Unit
-indexLetGroups [] _ = ()
-indexLetGroups ((DAttrib _ d) :: rest) bodies =
-  indexLetGroups (d :: rest) bodies
-indexLetGroups ((DLetGroup pub binds) :: rest) bodies =
-  each
-    (b =>
-      let n = letBindName b
-      setInPlace n (DLetGroup pub [b] :: getOr [] n bodies) bodies)
-    binds
-  indexLetGroups rest bodies
-indexLetGroups (_ :: rest) bodies = indexLetGroups rest bodies
-
 -- ── worklist closure ───────────────────────────────────────────────────────
 -- Depth-first over the call graph.  The stack holds, per name being expanded,
 -- that name and its refs still to visit.  Each unseen name is inserted into
 -- `seen` with the name that reached it, so every name is inserted once →
 -- O(reachable + edges) with O(1)-average membership and O(1) graph lookup.
 closure : HashMap String Unit ->
-  BodyIndex ->
+  (String -> List String) ->
   HashMap String String ->
   List (String, List String) ->
   Unit
-closure defined bodies seen xs0 = go xs0
+closure defined references seen xs0 = go xs0
   where
     go [] = ()
     go ((_, []) :: stack) = go stack
@@ -593,5 +599,5 @@ closure defined bodies seen xs0 = go xs0
       | has w seen = go ((from, ws) :: stack)
       | otherwise =
         setInPlace w from seen
-        let refs = map (canonRef defined) (flatMap declRefs (getOr [] w bodies))
+        let refs = map (canonRef defined) (references w)
         go ((w, refs) :: (from, ws) :: stack)

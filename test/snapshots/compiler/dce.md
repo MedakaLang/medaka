@@ -1,5 +1,5 @@
 # META
-source_lines=597
+source_lines=603
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -45,9 +45,8 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs}
 import frontend.visibility.{ctorNames}
-import types.private_mangle.{scopeUnitNames}
+import types.private_mangle.{ScopedUnit(..), scopeUnitNames}
 import hash_map.{HashMap, new, fromList, setInPlace, has, getOr, get}
-import list.{zip}
 import support.util.{anyList, contains}
 
 -- ── entry point ────────────────────────────────────────────────────────────
@@ -95,49 +94,46 @@ reachedExternRoutes : ReachRoots ->
   List (String, List Decl) ->
   List ((String, String), List (String, String))
 reachedExternRoutes roots builtins core modules =
-  let units = match builtins
-    Some b => b :: modules
-    None => modules
-  let (scopedCore, scopedModules) = scopeUnitNames builtins core modules
+  let (prelude, units) = scopeUnitNames builtins core modules
+  let scoped unit = map unit.scopeDecl unit.unitDecls
   let reach = match roots
-    EmittedRoots => reachableNames (scopedCore ++ flatMap snd scopedModules)
-    DispatchedRoots => dispatchedNames scopedCore (flatMap snd scopedModules)
-  let pairs =
-    flatMap
-      (((mid, ds), (_, scoped)) => map (p => (mid, p)) (zip ds scoped))
-      (zip units scopedModules)
-  let declared =
-    fromList
-      (flatMap
-        ((mid, (d, s)) => map ((sc, n) => (sc, (mid, n))) (scopedNames d s))
-        pairs)
-  filterMap (externChain reach declared) pairs
-
--- Each top-level name of a scoped declaration, with the name its source
--- declaration `d` wrote.
-scopedNames : Decl -> Decl -> List (String, String)
-scopedNames (DAttrib _ d) (DAttrib _ s) = scopedNames d s
-scopedNames (DFunDef _ n _ _ _ _) (DFunDef _ scoped _ _ _ _) = [(scoped, n)]
-scopedNames (DExtern ed) (DExtern scoped) = [(scoped.edName, ed.edName)]
-scopedNames (DLetGroup _ bs) (DLetGroup _ scoped) =
-  zip (map letBindName scoped) (map letBindName bs)
-scopedNames _ _ = []
-
-externChain : HashMap String String ->
-  HashMap String (String, String) ->
-  (String, (Decl, Decl)) ->
-  Option ((String, String), List (String, String))
-externChain reach declared item0 = go item0
-  where
-    go (mid, (DAttrib _ d, DAttrib _ s)) = go (mid, (d, s))
-    go (mid, (DExtern ed, DExtern scoped)) =
-      if has scoped.edName reach then
+    EmittedRoots => reachableNames (scoped prelude ++ flatMap scoped units)
+    DispatchedRoots => dispatchedNames prelude units
+  let declared = new ()
+  let externs =
+    flatMap (unit => filterMap (routeName declared unit) unit.unitDecls) units
+  filterMap
+    ((mid, name, key) =>
+      if has key reach then
         Some (
-          (mid, ed.edName),
-          map (n => getOr ("", n) n declared) (chainTo reach scoped.edName []),
+          (mid, name),
+          map (n => getOr ("", n) n declared) (chainTo reach key []),
         )
       else
-        None
+        None)
+    externs
+
+-- The first route is reported in source declaration order. A definition's
+-- scoped spelling is available even when its body was never reached.
+routeName : HashMap String (String, String) ->
+  ScopedUnit ->
+  Decl ->
+  Option (String, String, String)
+routeName declared unit d0 = go d0
+  where
+    record n key = setInPlace key (unit.unitId, n) declared
+    binding n = record n (unit.scopeName n)
+    go (DAttrib _ d) = go d
+    go (DFunDef _ n _ _ _ _) =
+      binding n
+      None
+    go (DLetGroup _ bs) =
+      each (b => binding (letBindName b)) bs
+      None
+    go (DExtern ed) =
+      let key = unit.scopeName ed.edName
+      record ed.edName key
+      Some (unit.unitId, ed.edName, key)
     go _ = None
 
 -- The names from the root to `n`, following each name to the one it was
@@ -213,12 +209,18 @@ reachableNames decls =
   let defined = definedFnNames decls
   let bodies = functionBodies decls
   let seen = new ()
-  closure defined bodies seen [
-    (
-      "",
-      map (canonRef defined) ("main" :: valueRoots decls ++ emittingRoots decls),
-    ),
-  ]
+  closure
+    defined
+    (n => flatMap declRefs (getOr [] n bodies))
+    seen
+    [
+      (
+        "",
+        map
+          (canonRef defined)
+          ("main" :: valueRoots decls ++ emittingRoots decls),
+      ),
+    ]
   seen
 
 -- Every top-level value (a `DFunDef` without parameters) whose initialiser is
@@ -365,12 +367,50 @@ isEmittingDecl _ = False
 -- interface no unit declares are roots outright: an operator, an
 -- interpolation, an index or a printed `main` dispatches to a prelude method
 -- without naming it in this tree.
-dispatchedNames : List Decl -> List Decl -> HashMap String String
-dispatchedNames core modules =
-  let decls = core ++ modules
-  let defined = definedFnNames decls
-  let bodies = functionBodies decls
-  indexLetGroups decls bodies
+data DispatchBodies = DispatchBodies {
+  defined : HashMap String Unit,
+  functions : HashMap String (List (Unit -> List String)),
+  groups : HashMap String (List (Unit -> List String)),
+  mentioned : HashMap String Unit,
+}
+
+-- Index the names now. A clause is renamed and read only when the closure
+-- reaches its definition. Module references also participate in dispatch.
+dispatchUnit : DispatchBodies -> Bool -> ScopedUnit -> List Decl
+dispatchUnit index isModule unit = filterMap visit unit.unitDecls
+  where
+    add table key d =
+      let read _ =
+        let refs = declRefs (unit.scopeDecl d)
+        if isModule then each (r => setInPlace r () index.mentioned) refs
+        refs
+      setInPlace key (read :: getOr [] key table) table
+    visit (DAttrib _ d) = visit d
+    visit (d@(DFunDef _ n _ _ _ _)) =
+      let key = unit.scopeName n
+      setInPlace key () index.defined
+      add index.functions key d
+      None
+    visit (DLetGroup pub binds) =
+      each
+        (b =>
+          add index.groups (unit.scopeName (letBindName b)) (DLetGroup pub [b]))
+        binds
+      None
+    visit (d@(DImpl { ... } | DInterface { ... })) = Some (unit.scopeDecl d)
+    visit (d@(DUse _ _ _)) = Some d
+    visit _ = None
+
+dispatchedNames : ScopedUnit -> List ScopedUnit -> HashMap String String
+dispatchedNames prelude units =
+  let index = DispatchBodies {
+    defined = new (),
+    functions = new (),
+    groups = new (),
+    mentioned = new (),
+  }
+  let core = dispatchUnit index False prelude
+  let modules = flatMap (dispatchUnit index True) units
   let classify =
     dispatchOf
       (ifaceMethodTable core)
@@ -380,21 +420,21 @@ dispatchedNames core modules =
   let moduleEntries = filterMap classify modules
   let moduleRoots = flatMap rootRefs moduleEntries
   let seen = new ()
-  closure defined bodies seen [
+  let refs n =
+    flatMap
+      (read => read ())
+      (getOr [] n index.groups ++ getOr [] n index.functions)
+  let expand = closure index.defined refs seen
+  each (r => setInPlace r () index.mentioned) moduleRoots
+  expand [
     (
       "",
       map
-        (canonRef defined)
+        (canonRef index.defined)
         ("main" :: flatMap entryRefs (filterMap classify core) ++ moduleRoots),
     ),
   ]
-  dispatchUntilStable
-    defined
-    bodies
-    seen
-    modules
-    moduleRoots
-    (filterMap onceNamed moduleEntries)
+  dispatchUntilStable index expand (filterMap onceNamed moduleEntries)
   seen
 
 -- An impl or interface default as the interpreter reaches it: a root, with
@@ -466,31 +506,22 @@ bareIfaceName iface = match stringLastIndexOf "." iface
   Some i => stringSlice (i + 1) (stringLength iface) iface
   None => iface
 
--- Fire every pending entry one of whose spellings a reached module body, or a
--- fired or root impl of a module, names, from that spelling, until a round
--- fires none.  `named` holds the references of the impls fired so far.
-dispatchUntilStable : HashMap String Unit ->
-  BodyIndex ->
-  HashMap String String ->
-  List Decl ->
-  List String ->
+-- Collect this round's remaining entries before expanding its bodies. Newly
+-- mentioned spellings compete for routes together in the following round.
+dispatchUntilStable : DispatchBodies ->
+  (List (String, List String) -> Unit) ->
   List (List String, List String) ->
   Unit
-dispatchUntilStable defined bodies seen modules named0 queue0 = go named0 queue0
+dispatchUntilStable index expand = go
   where
-    go named pending =
-      let names = nameSet (flatMap (reachedRefs seen) modules ++ named)
-      match filterMap (firedBy names) pending
-        [] => ()
-        fired =>
-          closure
-            defined
-            bodies
-            seen
-            (map ((n, refs) => (n, map (canonRef defined) refs)) fired)
-          go
-            (flatMap snd fired ++ named)
-            (filter (p => isNone (firedBy names p)) pending)
+    chosen = firedBy index.mentioned
+    go pending = match filterMap chosen pending
+      [] => ()
+      fired =>
+        let remaining = filter (p => isNone (chosen p)) pending
+        each (r => setInPlace r () index.mentioned) (flatMap snd fired)
+        expand (map ((n, refs) => (n, map (canonRef index.defined) refs)) fired)
+        go remaining
 
 firedBy : HashMap String Unit ->
   (List String, List String) ->
@@ -498,17 +529,6 @@ firedBy : HashMap String Unit ->
 firedBy names (spellings, refs) = match filter (n => has n names) spellings
   n :: _ => Some (n, refs)
   [] => None
-
--- The references of a module's top-level binding the reach holds.
-reachedRefs : HashMap String String -> Decl -> List String
-reachedRefs seen (DAttrib _ d) = reachedRefs seen d
-reachedRefs seen (d@(DFunDef _ n _ _ _ _)) =
-  if has n seen then declRefs d else []
-reachedRefs seen (DLetGroup pub binds) =
-  flatMap
-    (b => if has (letBindName b) seen then declRefs (DLetGroup pub [b]) else [])
-    binds
-reachedRefs _ _ = []
 
 nameSet : List String -> HashMap String Unit
 nameSet names = fromList (map (n => (n, ())) names)
@@ -565,31 +585,17 @@ memberAliasesOf (DUse _ (UseGroup _ members) _) =
     members
 memberAliasesOf _ = []
 
--- In the interpreter each binder in a top-level let group has its own reach.
-indexLetGroups : List Decl -> BodyIndex -> Unit
-indexLetGroups [] _ = ()
-indexLetGroups ((DAttrib _ d) :: rest) bodies =
-  indexLetGroups (d :: rest) bodies
-indexLetGroups ((DLetGroup pub binds) :: rest) bodies =
-  each
-    (b =>
-      let n = letBindName b
-      setInPlace n (DLetGroup pub [b] :: getOr [] n bodies) bodies)
-    binds
-  indexLetGroups rest bodies
-indexLetGroups (_ :: rest) bodies = indexLetGroups rest bodies
-
 -- ── worklist closure ───────────────────────────────────────────────────────
 -- Depth-first over the call graph.  The stack holds, per name being expanded,
 -- that name and its refs still to visit.  Each unseen name is inserted into
 -- `seen` with the name that reached it, so every name is inserted once →
 -- O(reachable + edges) with O(1)-average membership and O(1) graph lookup.
 closure : HashMap String Unit ->
-  BodyIndex ->
+  (String -> List String) ->
   HashMap String String ->
   List (String, List String) ->
   Unit
-closure defined bodies seen xs0 = go xs0
+closure defined references seen xs0 = go xs0
   where
     go [] = ()
     go ((_, []) :: stack) = go stack
@@ -597,7 +603,7 @@ closure defined bodies seen xs0 = go xs0
       | has w seen = go ((from, ws) :: stack)
       | otherwise =
         setInPlace w from seen
-        let refs = map (canonRef defined) (flatMap declRefs (getOr [] w bodies))
+        let refs = map (canonRef defined) (references w)
         go ((w, refs) :: (from, ws) :: stack)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -605,9 +611,8 @@ closure defined bodies seen xs0 = go xs0
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "scopeUnitNames" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "fromList" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "get" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
 (DTypeSig true "dceFilter" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "dceFilter" ((PVar "decls")) (EApp (EApp (EVar "filterReachable") (EApp (EVar "reachableNames") (EVar "decls"))) (EVar "decls")))
@@ -615,15 +620,9 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "reachedExternChains" ((PVar "builtins") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "route"))) (ETuple (EVar "key") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))))) (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "EmittedRoots")) (EVar "builtins")) (EVar "core")) (EVar "modules"))))
 (DData Public "ReachRoots" () ((variant "EmittedRoots" (ConPos)) (variant "DispatchedRoots" (ConPos))) ())
 (DTypeSig true "reachedExternRoutes" (TyFun (TyCon "ReachRoots") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))))
-(DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PVar "units") (EMatch (EVar "builtins") (arm (PCon "Some" (PVar "b")) () (EBinOp "::" (EVar "b") (EVar "modules"))) (arm (PCon "None") () (EVar "modules")))) (DoLet false false (PTuple (PVar "scopedCore") (PVar "scopedModules")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EVar "scopedCore") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "scopedModules"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EVar "dispatchedNames") (EVar "scopedCore")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "scopedModules")))))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PTuple (PVar "mid") (PVar "ds")) (PTuple PWild (PVar "scoped")))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "mid") (EVar "p")))) (EApp (EApp (EVar "zip") (EVar "ds")) (EVar "scoped"))))) (EApp (EApp (EVar "zip") (EVar "units")) (EVar "scopedModules")))) (DoLet false false (PVar "declared") (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PTuple (PVar "d") (PVar "s")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sc") (PVar "n"))) (ETuple (EVar "sc") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "scopedNames") (EVar "d")) (EVar "s"))))) (EVar "pairs")))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "externChain") (EVar "reach")) (EVar "declared"))) (EVar "pairs")))))
-(DTypeSig false "scopedNames" (TyFun (TyCon "Decl") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "scopedNames" ((PCon "DAttrib" PWild (PVar "d")) (PCon "DAttrib" PWild (PVar "s"))) (EApp (EApp (EVar "scopedNames") (EVar "d")) (EVar "s")))
-(DFunDef false "scopedNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PCon "DFunDef" PWild (PVar "scoped") PWild PWild PWild PWild)) (EListLit (ETuple (EVar "scoped") (EVar "n"))))
-(DFunDef false "scopedNames" ((PCon "DExtern" (PVar "ed")) (PCon "DExtern" (PVar "scoped"))) (EListLit (ETuple (EFieldAccess (EVar "scoped") "edName") (EFieldAccess (EVar "ed") "edName"))))
-(DFunDef false "scopedNames" ((PCon "DLetGroup" PWild (PVar "bs")) (PCon "DLetGroup" PWild (PVar "scoped"))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "scoped"))) (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "bs"))))
-(DFunDef false "scopedNames" (PWild PWild) (EListLit))
-(DTypeSig false "externChain" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Decl") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "externChain" ((PVar "reach") (PVar "declared") (PVar "item0")) (ELetGroup ((lgb "go" (clause ((PTuple (PVar "mid") (PTuple (PCon "DAttrib" PWild (PVar "d")) (PCon "DAttrib" PWild (PVar "s"))))) (EApp (EVar "go") (ETuple (EVar "mid") (ETuple (EVar "d") (EVar "s"))))) (clause ((PTuple (PVar "mid") (PTuple (PCon "DExtern" (PVar "ed")) (PCon "DExtern" (PVar "scoped"))))) (EIf (EApp (EApp (EVar "has") (EFieldAccess (EVar "scoped") "edName")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EFieldAccess (EVar "scoped") "edName")) (EListLit))))) (EVar "None"))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "item0"))))
+(DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "prelude") (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false true (PVar "scoped") (ELam ((PVar "unit")) (EApp (EApp (EVar "map") (EFieldAccess (EVar "unit") "scopeDecl")) (EFieldAccess (EVar "unit") "unitDecls")))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EVar "flatMap") (EVar "scoped")) (EVar "units"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EVar "dispatchedNames") (EVar "prelude")) (EVar "units"))))) (DoLet false false (PVar "declared") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "externs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "unit")) (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "routeName") (EVar "declared")) (EVar "unit"))) (EFieldAccess (EVar "unit") "unitDecls")))) (EVar "units"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "mid") (PVar "name") (PVar "key"))) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "key")) (EListLit))))) (EVar "None")))) (EVar "externs")))))
+(DTypeSig false "routeName" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ScopedUnit") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
+(DFunDef false "routeName" ((PVar "declared") (PVar "unit") (PVar "d0")) (ELetGroup ((lgb "record" (clause ((PVar "n") (PVar "key")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (ETuple (EFieldAccess (EVar "unit") "unitId") (EVar "n"))) (EVar "declared")))) (lgb "binding" (clause ((PVar "n")) (EApp (EApp (EVar "record") (EVar "n")) (EApp (EFieldAccess (EVar "unit") "scopeName") (EVar "n"))))) (lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EBlock (DoExpr (EApp (EVar "binding") (EVar "n"))) (DoExpr (EVar "None")))) (clause ((PCon "DLetGroup" PWild (PVar "bs"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EApp (EVar "binding") (EApp (EVar "letBindName") (EVar "b"))))) (EVar "bs"))) (DoExpr (EVar "None")))) (clause ((PCon "DExtern" (PVar "ed"))) (EBlock (DoLet false false (PVar "key") (EApp (EFieldAccess (EVar "unit") "scopeName") (EFieldAccess (EVar "ed") "edName"))) (DoExpr (EApp (EApp (EVar "record") (EFieldAccess (EVar "ed") "edName")) (EVar "key"))) (DoExpr (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "unit") "unitId") (EFieldAccess (EVar "ed") "edName") (EVar "key")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
 (DTypeSig false "chainTo" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "chainTo" ((PVar "reach") (PVar "n") (PVar "acc")) (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EVar "reach")) (arm (PCon "Some" (PLit (LString ""))) () (EBinOp "::" (EVar "n") (EVar "acc"))) (arm (PCon "Some" (PVar "from")) () (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "from")) (EBinOp "::" (EVar "n") (EVar "acc")))) (arm (PCon "None") () (EBinOp "::" (EVar "n") (EVar "acc")))))
 (DTypeSig false "filterReachable" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -640,7 +639,7 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "definedFnNamesInto" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))))
 (DFunDef false "definedFnNamesInto" ((PCons PWild (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
+(DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (ELam ((PVar "n")) (EApp (EApp (EVar "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies"))))) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
 (DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EVar "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
@@ -680,8 +679,11 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "isEmittingDecl" ((PRec "DInterface" () true)) (EVar "True"))
 (DFunDef false "isEmittingDecl" ((PCon "DLetGroup" PWild PWild)) (EVar "True"))
 (DFunDef false "isEmittingDecl" (PWild) (EVar "False"))
-(DTypeSig false "dispatchedNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "dispatchedNames" ((PVar "core") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "core") (EVar "modules"))) (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "indexLetGroups") (EVar "decls")) (EVar "bodies"))) (DoLet false false (PVar "classify") (EApp (EApp (EApp (EApp (EVar "dispatchOf") (EApp (EVar "ifaceMethodTable") (EVar "core"))) (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "declaredMethodNames")) (EVar "core")))) (EApp (EVar "ifaceMethodTable") (EVar "modules"))) (EApp (EApp (EVar "methodSpellings") (EApp (EVar "moduleAliases") (EVar "modules"))) (EApp (EVar "memberAliases") (EVar "modules"))))) (DoLet false false (PVar "moduleEntries") (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "modules"))) (DoLet false false (PVar "moduleRoots") (EApp (EApp (EVar "flatMap") (EVar "rootRefs")) (EVar "moduleEntries"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "entryRefs")) (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "core"))) (EVar "moduleRoots")))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispatchUntilStable") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EVar "modules")) (EVar "moduleRoots")) (EApp (EApp (EVar "filterMap") (EVar "onceNamed")) (EVar "moduleEntries")))) (DoExpr (EVar "seen"))))
+(DData Private "DispatchBodies" () ((variant "DispatchBodies" (ConNamed (field "defined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "functions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))))) (field "groups" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))))) (field "mentioned" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))) ())
+(DTypeSig false "dispatchUnit" (TyFun (TyCon "DispatchBodies") (TyFun (TyCon "Bool") (TyFun (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "dispatchUnit" ((PVar "index") (PVar "isModule") (PVar "unit")) (ELetGroup ((lgb "add" (clause ((PVar "table") (PVar "key") (PVar "d")) (EBlock (DoLet false true (PVar "read") (ELam (PWild) (EBlock (DoLet false false (PVar "refs") (EApp (EVar "declRefs") (EApp (EFieldAccess (EVar "unit") "scopeDecl") (EVar "d")))) (DoExpr (EIf (EVar "isModule") (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EVar "index") "mentioned")))) (EVar "refs")) (ELit LUnit))) (DoExpr (EVar "refs"))))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (EBinOp "::" (EVar "read") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "table")))) (EVar "table")))))) (lgb "visit" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "visit") (EVar "d"))) (clause ((PAs "d" (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "key") (EApp (EFieldAccess (EVar "unit") "scopeName") (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (ELit LUnit)) (EFieldAccess (EVar "index") "defined"))) (DoExpr (EApp (EApp (EApp (EVar "add") (EFieldAccess (EVar "index") "functions")) (EVar "key")) (EVar "d"))) (DoExpr (EVar "None")))) (clause ((PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "add") (EFieldAccess (EVar "index") "groups")) (EApp (EFieldAccess (EVar "unit") "scopeName") (EApp (EVar "letBindName") (EVar "b")))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b")))))) (EVar "binds"))) (DoExpr (EVar "None")))) (clause ((PAs "d" (POr (PRec "DImpl" () true) (PRec "DInterface" () true)))) (EApp (EVar "Some") (EApp (EFieldAccess (EVar "unit") "scopeDecl") (EVar "d")))) (clause ((PAs "d" (PCon "DUse" PWild PWild PWild))) (EApp (EVar "Some") (EVar "d"))) (clause (PWild) (EVar "None")))) (EApp (EApp (EVar "filterMap") (EVar "visit")) (EFieldAccess (EVar "unit") "unitDecls"))))
+(DTypeSig false "dispatchedNames" (TyFun (TyCon "ScopedUnit") (TyFun (TyApp (TyCon "List") (TyCon "ScopedUnit")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "dispatchedNames" ((PVar "prelude") (PVar "units")) (EBlock (DoLet false false (PVar "index") (ERecordCreate "DispatchBodies" ((fa "defined" (EApp (EVar "new") (ELit LUnit))) (fa "functions" (EApp (EVar "new") (ELit LUnit))) (fa "groups" (EApp (EVar "new") (ELit LUnit))) (fa "mentioned" (EApp (EVar "new") (ELit LUnit)))))) (DoLet false false (PVar "core") (EApp (EApp (EApp (EVar "dispatchUnit") (EVar "index")) (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "modules") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "dispatchUnit") (EVar "index")) (EVar "True"))) (EVar "units"))) (DoLet false false (PVar "classify") (EApp (EApp (EApp (EApp (EVar "dispatchOf") (EApp (EVar "ifaceMethodTable") (EVar "core"))) (EApp (EVar "nameSet") (EApp (EApp (EVar "flatMap") (EVar "declaredMethodNames")) (EVar "core")))) (EApp (EVar "ifaceMethodTable") (EVar "modules"))) (EApp (EApp (EVar "methodSpellings") (EApp (EVar "moduleAliases") (EVar "modules"))) (EApp (EVar "memberAliases") (EVar "modules"))))) (DoLet false false (PVar "moduleEntries") (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "modules"))) (DoLet false false (PVar "moduleRoots") (EApp (EApp (EVar "flatMap") (EVar "rootRefs")) (EVar "moduleEntries"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false true (PVar "refs") (ELam ((PVar "n")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "read")) (EApp (EVar "read") (ELit LUnit)))) (EBinOp "++" (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EFieldAccess (EVar "index") "groups")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EFieldAccess (EVar "index") "functions")))))) (DoLet false false (PVar "expand") (EApp (EApp (EApp (EVar "closure") (EFieldAccess (EVar "index") "defined")) (EVar "refs")) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EVar "index") "mentioned")))) (EVar "moduleRoots"))) (DoExpr (EApp (EVar "expand") (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EFieldAccess (EVar "index") "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "entryRefs")) (EApp (EApp (EVar "filterMap") (EVar "classify")) (EVar "core"))) (EVar "moduleRoots")))))))) (DoExpr (EApp (EApp (EApp (EVar "dispatchUntilStable") (EVar "index")) (EVar "expand")) (EApp (EApp (EVar "filterMap") (EVar "onceNamed")) (EVar "moduleEntries")))) (DoExpr (EVar "seen"))))
 (DData Private "DispatchEntry" () ((variant "DispatchRoot" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "DispatchOnce" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig false "entryRefs" (TyFun (TyCon "DispatchEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "entryRefs" ((PCon "DispatchRoot" (PVar "refs"))) (EVar "refs"))
@@ -698,15 +700,10 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "dispatchOn" ((PVar "ifaces") (PVar "methods") (PVar "declared") (PVar "spell") (PVar "iface") (PVar "own") (PVar "refs")) (EIf (EApp (EApp (EVar "has") (EVar "iface")) (EVar "ifaces")) (EApp (EVar "DispatchRoot") (EVar "refs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "get") (EVar "iface")) (EVar "declared")) (arm (PCon "Some" (PVar "names")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "has") (EVar "m")) (EVar "methods")))) (EBinOp "++" (EVar "names") (EVar "own"))) (EApp (EVar "DispatchRoot") (EVar "refs")) (EApp (EApp (EVar "DispatchOnce") (EApp (EVar "spell") (EBinOp "++" (EVar "names") (EVar "own")))) (EVar "refs")))) (arm (PCon "None") () (EApp (EVar "DispatchRoot") (EVar "refs")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareIfaceName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bareIfaceName" ((PVar "iface")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "iface")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "iface"))) (EVar "iface"))) (arm (PCon "None") () (EVar "iface"))))
-(DTypeSig false "dispatchUntilStable" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "BodyIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))))
-(DFunDef false "dispatchUntilStable" ((PVar "defined") (PVar "bodies") (PVar "seen") (PVar "modules") (PVar "named0") (PVar "queue0")) (ELetGroup ((lgb "go" (clause ((PVar "named") (PVar "pending")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "nameSet") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "reachedRefs") (EVar "seen"))) (EVar "modules")) (EVar "named")))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EApp (EVar "firedBy") (EVar "names"))) (EVar "pending")) (arm (PList) () (ELit LUnit)) (arm (PVar "fired") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EVar "refs"))))) (EVar "fired")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "fired")) (EVar "named"))) (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "isNone") (EApp (EApp (EVar "firedBy") (EVar "names")) (EVar "p"))))) (EVar "pending")))))))))))) (EApp (EApp (EVar "go") (EVar "named0")) (EVar "queue0"))))
+(DTypeSig false "dispatchUntilStable" (TyFun (TyCon "DispatchBodies") (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit")))))
+(DFunDef false "dispatchUntilStable" ((PVar "index") (PVar "expand")) (ELetGroup ((lgb "chosen" (clause () (EApp (EVar "firedBy") (EFieldAccess (EVar "index") "mentioned")))) (lgb "go" (clause ((PVar "pending")) (EMatch (EApp (EApp (EVar "filterMap") (EVar "chosen")) (EVar "pending")) (arm (PList) () (ELit LUnit)) (arm (PVar "fired") () (EBlock (DoLet false false (PVar "remaining") (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "isNone") (EApp (EVar "chosen") (EVar "p"))))) (EVar "pending"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EVar "index") "mentioned")))) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "fired")))) (DoExpr (EApp (EVar "expand") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EFieldAccess (EVar "index") "defined"))) (EVar "refs"))))) (EVar "fired")))) (DoExpr (EApp (EVar "go") (EVar "remaining"))))))))) (EVar "go")))
 (DTypeSig false "firedBy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "firedBy" ((PVar "names") (PTuple (PVar "spellings") (PVar "refs"))) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "names")))) (EVar "spellings")) (arm (PCons (PVar "n") PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "refs")))) (arm (PList) () (EVar "None"))))
-(DTypeSig false "reachedRefs" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reachedRefs" ((PVar "seen") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "reachedRefs") (EVar "seen")) (EVar "d")))
-(DFunDef false "reachedRefs" ((PVar "seen") (PAs "d" (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EApp (EVar "declRefs") (EVar "d")) (EListLit)))
-(DFunDef false "reachedRefs" ((PVar "seen") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EIf (EApp (EApp (EVar "has") (EApp (EVar "letBindName") (EVar "b"))) (EVar "seen")) (EApp (EVar "declRefs") (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b")))) (EListLit)))) (EVar "binds")))
-(DFunDef false "reachedRefs" (PWild PWild) (EListLit))
 (DTypeSig false "nameSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "nameSet" ((PVar "names")) (EApp (EVar "fromList") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit LUnit)))) (EVar "names"))))
 (DTypeSig false "declaredMethodNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -734,22 +731,16 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "memberAliasesOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "memberAliasesOf") (EVar "d")))
 (DFunDef false "memberAliasesOf" ((PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "local")) (ETuple (EVar "local") (EApp (EVar "useMemberOrigin") (EVar "m"))))) (EApp (EVar "useMemberAlias") (EVar "m"))))) (EVar "members")))
 (DFunDef false "memberAliasesOf" (PWild) (EListLit))
-(DTypeSig false "indexLetGroups" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "BodyIndex") (TyCon "Unit"))))
-(DFunDef false "indexLetGroups" ((PList) PWild) (ELit LUnit))
-(DFunDef false "indexLetGroups" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "bodies")) (EApp (EApp (EVar "indexLetGroups") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "bodies")))
-(DFunDef false "indexLetGroups" ((PCons (PCon "DLetGroup" (PVar "pub") (PVar "binds")) (PVar "rest")) (PVar "bodies")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "letBindName") (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b"))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies")))) (EVar "bodies")))))) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "indexLetGroups") (EVar "rest")) (EVar "bodies")))))
-(DFunDef false "indexLetGroups" ((PCons PWild (PVar "rest")) (PVar "bodies")) (EApp (EApp (EVar "indexLetGroups") (EVar "rest")) (EVar "bodies")))
-(DTypeSig false "closure" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "BodyIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))
-(DFunDef false "closure" ((PVar "defined") (PVar "bodies") (PVar "seen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple PWild (PList)) (PVar "stack"))) (EApp (EVar "go") (EVar "stack"))) (clause ((PCons (PTuple (PVar "from") (PCons (PVar "w") (PVar "ws"))) (PVar "stack"))) (EIf (EApp (EApp (EVar "has") (EVar "w")) (EVar "seen")) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (EVar "from")) (EVar "seen"))) (DoLet false false (PVar "refs") (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EApp (EApp (EVar "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "w")) (EVar "bodies"))))) (DoExpr (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "w") (EVar "refs")) (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "closure" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))
+(DFunDef false "closure" ((PVar "defined") (PVar "references") (PVar "seen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple PWild (PList)) (PVar "stack"))) (EApp (EVar "go") (EVar "stack"))) (clause ((PCons (PTuple (PVar "from") (PCons (PVar "w") (PVar "ws"))) (PVar "stack"))) (EIf (EApp (EApp (EVar "has") (EVar "w")) (EVar "seen")) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (EVar "from")) (EVar "seen"))) (DoLet false false (PVar "refs") (EApp (EApp (EVar "map") (EApp (EVar "canonRef") (EVar "defined"))) (EApp (EVar "references") (EVar "w")))) (DoExpr (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "w") (EVar "refs")) (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FieldAssign" true) (mem "UsePath" true) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "useMemberAlias" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ctorNames" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "scopeUnitNames" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "ScopedUnit" true) (mem "scopeUnitNames" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "fromList" false) (mem "setInPlace" false) (mem "has" false) (mem "getOr" false) (mem "get" false))))
-(DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
 (DTypeSig true "dceFilter" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "dceFilter" ((PVar "decls")) (EApp (EApp (EVar "filterReachable") (EApp (EVar "reachableNames") (EVar "decls"))) (EVar "decls")))
@@ -757,15 +748,9 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "reachedExternChains" ((PVar "builtins") (PVar "core") (PVar "modules")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "route"))) (ETuple (EVar "key") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))))) (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "EmittedRoots")) (EVar "builtins")) (EVar "core")) (EVar "modules"))))
 (DData Public "ReachRoots" () ((variant "EmittedRoots" (ConPos)) (variant "DispatchedRoots" (ConPos))) ())
 (DTypeSig true "reachedExternRoutes" (TyFun (TyCon "ReachRoots") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))))
-(DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PVar "units") (EMatch (EVar "builtins") (arm (PCon "Some" (PVar "b")) () (EBinOp "::" (EVar "b") (EVar "modules"))) (arm (PCon "None") () (EVar "modules")))) (DoLet false false (PTuple (PVar "scopedCore") (PVar "scopedModules")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EVar "scopedCore") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "scopedModules"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EVar "dispatchedNames") (EVar "scopedCore")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "scopedModules")))))) (DoLet false false (PVar "pairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PTuple (PVar "mid") (PVar "ds")) (PTuple PWild (PVar "scoped")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "mid") (EVar "p")))) (EApp (EApp (EVar "zip") (EVar "ds")) (EVar "scoped"))))) (EApp (EApp (EVar "zip") (EVar "units")) (EVar "scopedModules")))) (DoLet false false (PVar "declared") (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PTuple (PVar "d") (PVar "s")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sc") (PVar "n"))) (ETuple (EVar "sc") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "scopedNames") (EVar "d")) (EVar "s"))))) (EVar "pairs")))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "externChain") (EVar "reach")) (EVar "declared"))) (EVar "pairs")))))
-(DTypeSig false "scopedNames" (TyFun (TyCon "Decl") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "scopedNames" ((PCon "DAttrib" PWild (PVar "d")) (PCon "DAttrib" PWild (PVar "s"))) (EApp (EApp (EVar "scopedNames") (EVar "d")) (EVar "s")))
-(DFunDef false "scopedNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PCon "DFunDef" PWild (PVar "scoped") PWild PWild PWild PWild)) (EListLit (ETuple (EVar "scoped") (EVar "n"))))
-(DFunDef false "scopedNames" ((PCon "DExtern" (PVar "ed")) (PCon "DExtern" (PVar "scoped"))) (EListLit (ETuple (EFieldAccess (EVar "scoped") "edName") (EFieldAccess (EVar "ed") "edName"))))
-(DFunDef false "scopedNames" ((PCon "DLetGroup" PWild (PVar "bs")) (PCon "DLetGroup" PWild (PVar "scoped"))) (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "scoped"))) (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "bs"))))
-(DFunDef false "scopedNames" (PWild PWild) (EListLit))
-(DTypeSig false "externChain" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "Decl") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "externChain" ((PVar "reach") (PVar "declared") (PVar "item0")) (ELetGroup ((lgb "go" (clause ((PTuple (PVar "mid") (PTuple (PCon "DAttrib" PWild (PVar "d")) (PCon "DAttrib" PWild (PVar "s"))))) (EApp (EVar "go") (ETuple (EVar "mid") (ETuple (EVar "d") (EVar "s"))))) (clause ((PTuple (PVar "mid") (PTuple (PCon "DExtern" (PVar "ed")) (PCon "DExtern" (PVar "scoped"))))) (EIf (EApp (EApp (EVar "has") (EFieldAccess (EVar "scoped") "edName")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EFieldAccess (EVar "scoped") "edName")) (EListLit))))) (EVar "None"))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "item0"))))
+(DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "prelude") (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false true (PVar "scoped") (ELam ((PVar "unit")) (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "unit") "scopeDecl")) (EFieldAccess (EVar "unit") "unitDecls")))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EDictApp "flatMap") (EVar "scoped")) (EVar "units"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EVar "dispatchedNames") (EVar "prelude")) (EVar "units"))))) (DoLet false false (PVar "declared") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "externs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "unit")) (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "routeName") (EVar "declared")) (EVar "unit"))) (EFieldAccess (EVar "unit") "unitDecls")))) (EVar "units"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "mid") (PVar "name") (PVar "key"))) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "key")) (EListLit))))) (EVar "None")))) (EVar "externs")))))
+(DTypeSig false "routeName" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ScopedUnit") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
+(DFunDef false "routeName" ((PVar "declared") (PVar "unit") (PVar "d0")) (ELetGroup ((lgb "record" (clause ((PVar "n") (PVar "key")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (ETuple (EFieldAccess (EVar "unit") "unitId") (EVar "n"))) (EVar "declared")))) (lgb "binding" (clause ((PVar "n")) (EApp (EApp (EVar "record") (EVar "n")) (EApp (EFieldAccess (EVar "unit") "scopeName") (EVar "n"))))) (lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EBlock (DoExpr (EApp (EVar "binding") (EVar "n"))) (DoExpr (EVar "None")))) (clause ((PCon "DLetGroup" PWild (PVar "bs"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EApp (EVar "binding") (EApp (EVar "letBindName") (EVar "b"))))) (EVar "bs"))) (DoExpr (EVar "None")))) (clause ((PCon "DExtern" (PVar "ed"))) (EBlock (DoLet false false (PVar "key") (EApp (EFieldAccess (EVar "unit") "scopeName") (EFieldAccess (EVar "ed") "edName"))) (DoExpr (EApp (EApp (EVar "record") (EFieldAccess (EVar "ed") "edName")) (EVar "key"))) (DoExpr (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "unit") "unitId") (EFieldAccess (EVar "ed") "edName") (EVar "key")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
 (DTypeSig false "chainTo" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "chainTo" ((PVar "reach") (PVar "n") (PVar "acc")) (EMatch (EApp (EApp (EVar "get") (EVar "n")) (EVar "reach")) (arm (PCon "Some" (PLit (LString ""))) () (EBinOp "::" (EVar "n") (EVar "acc"))) (arm (PCon "Some" (PVar "from")) () (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "from")) (EBinOp "::" (EVar "n") (EVar "acc")))) (arm (PCon "None") () (EBinOp "::" (EVar "n") (EVar "acc")))))
 (DTypeSig false "filterReachable" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -782,7 +767,7 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "definedFnNamesInto" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest")) (PVar "s")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (ELit LUnit)) (EVar "s"))) (DoExpr (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))))
 (DFunDef false "definedFnNamesInto" ((PCons PWild (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "definedFnNamesInto") (EVar "rest")) (EVar "s")))
 (DTypeSig false "reachableNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
+(DFunDef false "reachableNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (ELam ((PVar "n")) (EApp (EApp (EDictApp "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies"))))) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EVar "valueRoots") (EVar "decls")) (EApp (EVar "emittingRoots") (EVar "decls"))))))))) (DoExpr (EVar "seen"))))
 (DTypeSig true "valueRoots" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "valueRoots" ((PVar "decls")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "totalScope") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "totalExpr") (EVar "scope")) (EListLit (EVar "n"))) (EVar "body")) (EVar "None") (EApp (EVar "Some") (EVar "n"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "valueBody")) (EVar "decls"))))))
 (DTypeSig false "valueBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Expr")))))
@@ -822,8 +807,11 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "isEmittingDecl" ((PRec "DInterface" () true)) (EVar "True"))
 (DFunDef false "isEmittingDecl" ((PCon "DLetGroup" PWild PWild)) (EVar "True"))
 (DFunDef false "isEmittingDecl" (PWild) (EVar "False"))
-(DTypeSig false "dispatchedNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "dispatchedNames" ((PVar "core") (PVar "modules")) (EBlock (DoLet false false (PVar "decls") (EBinOp "++" (EVar "core") (EVar "modules"))) (DoLet false false (PVar "defined") (EApp (EVar "definedFnNames") (EVar "decls"))) (DoLet false false (PVar "bodies") (EApp (EVar "functionBodies") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "indexLetGroups") (EVar "decls")) (EVar "bodies"))) (DoLet false false (PVar "classify") (EApp (EApp (EApp (EApp (EVar "dispatchOf") (EApp (EVar "ifaceMethodTable") (EVar "core"))) (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "declaredMethodNames")) (EVar "core")))) (EApp (EVar "ifaceMethodTable") (EVar "modules"))) (EApp (EApp (EVar "methodSpellings") (EApp (EVar "moduleAliases") (EVar "modules"))) (EApp (EVar "memberAliases") (EVar "modules"))))) (DoLet false false (PVar "moduleEntries") (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "modules"))) (DoLet false false (PVar "moduleRoots") (EApp (EApp (EDictApp "flatMap") (EVar "rootRefs")) (EVar "moduleEntries"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "entryRefs")) (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "core"))) (EVar "moduleRoots")))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispatchUntilStable") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EVar "modules")) (EVar "moduleRoots")) (EApp (EApp (EMethodRef "filterMap") (EVar "onceNamed")) (EVar "moduleEntries")))) (DoExpr (EVar "seen"))))
+(DData Private "DispatchBodies" () ((variant "DispatchBodies" (ConNamed (field "defined" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "functions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))))) (field "groups" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))))) (field "mentioned" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))) ())
+(DTypeSig false "dispatchUnit" (TyFun (TyCon "DispatchBodies") (TyFun (TyCon "Bool") (TyFun (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "dispatchUnit" ((PVar "index") (PVar "isModule") (PVar "unit")) (ELetGroup ((lgb "add" (clause ((PVar "table") (PVar "key") (PVar "d")) (EBlock (DoLet false true (PVar "read") (ELam (PWild) (EBlock (DoLet false false (PVar "refs") (EApp (EVar "declRefs") (EApp (EFieldAccess (EVar "unit") "scopeDecl") (EVar "d")))) (DoExpr (EIf (EVar "isModule") (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EMethodRef "index") "mentioned")))) (EVar "refs")) (ELit LUnit))) (DoExpr (EVar "refs"))))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (EBinOp "::" (EVar "read") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "table")))) (EVar "table")))))) (lgb "visit" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "visit") (EVar "d"))) (clause ((PAs "d" (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "key") (EApp (EFieldAccess (EVar "unit") "scopeName") (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "key")) (ELit LUnit)) (EFieldAccess (EMethodRef "index") "defined"))) (DoExpr (EApp (EApp (EApp (EMethodRef "add") (EFieldAccess (EMethodRef "index") "functions")) (EVar "key")) (EVar "d"))) (DoExpr (EVar "None")))) (clause ((PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EApp (EApp (EApp (EMethodRef "add") (EFieldAccess (EMethodRef "index") "groups")) (EApp (EFieldAccess (EVar "unit") "scopeName") (EApp (EVar "letBindName") (EVar "b")))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b")))))) (EVar "binds"))) (DoExpr (EVar "None")))) (clause ((PAs "d" (POr (PRec "DImpl" () true) (PRec "DInterface" () true)))) (EApp (EVar "Some") (EApp (EFieldAccess (EVar "unit") "scopeDecl") (EVar "d")))) (clause ((PAs "d" (PCon "DUse" PWild PWild PWild))) (EApp (EVar "Some") (EVar "d"))) (clause (PWild) (EVar "None")))) (EApp (EApp (EMethodRef "filterMap") (EVar "visit")) (EFieldAccess (EVar "unit") "unitDecls"))))
+(DTypeSig false "dispatchedNames" (TyFun (TyCon "ScopedUnit") (TyFun (TyApp (TyCon "List") (TyCon "ScopedUnit")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "dispatchedNames" ((PVar "prelude") (PVar "units")) (EBlock (DoLet false false (PVar "index") (ERecordCreate "DispatchBodies" ((fa "defined" (EApp (EVar "new") (ELit LUnit))) (fa "functions" (EApp (EVar "new") (ELit LUnit))) (fa "groups" (EApp (EVar "new") (ELit LUnit))) (fa "mentioned" (EApp (EVar "new") (ELit LUnit)))))) (DoLet false false (PVar "core") (EApp (EApp (EApp (EVar "dispatchUnit") (EMethodRef "index")) (EVar "False")) (EVar "prelude"))) (DoLet false false (PVar "modules") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "dispatchUnit") (EMethodRef "index")) (EVar "True"))) (EVar "units"))) (DoLet false false (PVar "classify") (EApp (EApp (EApp (EApp (EVar "dispatchOf") (EApp (EVar "ifaceMethodTable") (EVar "core"))) (EApp (EVar "nameSet") (EApp (EApp (EDictApp "flatMap") (EVar "declaredMethodNames")) (EVar "core")))) (EApp (EVar "ifaceMethodTable") (EVar "modules"))) (EApp (EApp (EVar "methodSpellings") (EApp (EVar "moduleAliases") (EVar "modules"))) (EApp (EVar "memberAliases") (EVar "modules"))))) (DoLet false false (PVar "moduleEntries") (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "modules"))) (DoLet false false (PVar "moduleRoots") (EApp (EApp (EDictApp "flatMap") (EVar "rootRefs")) (EVar "moduleEntries"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoLet false true (PVar "refs") (ELam ((PVar "n")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "read")) (EApp (EVar "read") (ELit LUnit)))) (EBinOp "++" (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EFieldAccess (EMethodRef "index") "groups")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EFieldAccess (EMethodRef "index") "functions")))))) (DoLet false false (PVar "expand") (EApp (EApp (EApp (EVar "closure") (EFieldAccess (EMethodRef "index") "defined")) (EVar "refs")) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EMethodRef "index") "mentioned")))) (EVar "moduleRoots"))) (DoExpr (EApp (EVar "expand") (EListLit (ETuple (ELit (LString "")) (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EFieldAccess (EMethodRef "index") "defined"))) (EBinOp "::" (ELit (LString "main")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "entryRefs")) (EApp (EApp (EMethodRef "filterMap") (EVar "classify")) (EVar "core"))) (EVar "moduleRoots")))))))) (DoExpr (EApp (EApp (EApp (EVar "dispatchUntilStable") (EMethodRef "index")) (EVar "expand")) (EApp (EApp (EMethodRef "filterMap") (EVar "onceNamed")) (EVar "moduleEntries")))) (DoExpr (EVar "seen"))))
 (DData Private "DispatchEntry" () ((variant "DispatchRoot" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "DispatchOnce" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig false "entryRefs" (TyFun (TyCon "DispatchEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "entryRefs" ((PCon "DispatchRoot" (PVar "refs"))) (EVar "refs"))
@@ -840,15 +828,10 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "dispatchOn" ((PVar "ifaces") (PVar "methods") (PVar "declared") (PVar "spell") (PVar "iface") (PVar "own") (PVar "refs")) (EIf (EApp (EApp (EVar "has") (EVar "iface")) (EVar "ifaces")) (EApp (EVar "DispatchRoot") (EVar "refs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "get") (EVar "iface")) (EVar "declared")) (arm (PCon "Some" (PVar "names")) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EVar "has") (EVar "m")) (EVar "methods")))) (EBinOp "++" (EVar "names") (EVar "own"))) (EApp (EVar "DispatchRoot") (EVar "refs")) (EApp (EApp (EVar "DispatchOnce") (EApp (EVar "spell") (EBinOp "++" (EVar "names") (EVar "own")))) (EVar "refs")))) (arm (PCon "None") () (EApp (EVar "DispatchRoot") (EVar "refs")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareIfaceName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "bareIfaceName" ((PVar "iface")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "iface")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "iface"))) (EVar "iface"))) (arm (PCon "None") () (EVar "iface"))))
-(DTypeSig false "dispatchUntilStable" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "BodyIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))))
-(DFunDef false "dispatchUntilStable" ((PVar "defined") (PVar "bodies") (PVar "seen") (PVar "modules") (PVar "named0") (PVar "queue0")) (ELetGroup ((lgb "go" (clause ((PVar "named") (PVar "pending")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "nameSet") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reachedRefs") (EVar "seen"))) (EVar "modules")) (EVar "named")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "firedBy") (EVar "names"))) (EVar "pending")) (arm (PList) () (ELit LUnit)) (arm (PVar "fired") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "closure") (EVar "defined")) (EVar "bodies")) (EVar "seen")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EVar "refs"))))) (EVar "fired")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "fired")) (EVar "named"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "isNone") (EApp (EApp (EVar "firedBy") (EVar "names")) (EVar "p"))))) (EVar "pending")))))))))))) (EApp (EApp (EVar "go") (EVar "named0")) (EVar "queue0"))))
+(DTypeSig false "dispatchUntilStable" (TyFun (TyCon "DispatchBodies") (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit")))))
+(DFunDef false "dispatchUntilStable" ((PVar "index") (PVar "expand")) (ELetGroup ((lgb "chosen" (clause () (EApp (EVar "firedBy") (EFieldAccess (EMethodRef "index") "mentioned")))) (lgb "go" (clause ((PVar "pending")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "chosen")) (EVar "pending")) (arm (PList) () (ELit LUnit)) (arm (PVar "fired") () (EBlock (DoLet false false (PVar "remaining") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "isNone") (EApp (EVar "chosen") (EVar "p"))))) (EVar "pending"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "setInPlace") (EVar "r")) (ELit LUnit)) (EFieldAccess (EMethodRef "index") "mentioned")))) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "fired")))) (DoExpr (EApp (EVar "expand") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EFieldAccess (EMethodRef "index") "defined"))) (EVar "refs"))))) (EVar "fired")))) (DoExpr (EApp (EVar "go") (EVar "remaining"))))))))) (EVar "go")))
 (DTypeSig false "firedBy" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "firedBy" ((PVar "names") (PTuple (PVar "spellings") (PVar "refs"))) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "names")))) (EVar "spellings")) (arm (PCons (PVar "n") PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "refs")))) (arm (PList) () (EVar "None"))))
-(DTypeSig false "reachedRefs" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "reachedRefs" ((PVar "seen") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "reachedRefs") (EVar "seen")) (EVar "d")))
-(DFunDef false "reachedRefs" ((PVar "seen") (PAs "d" (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild))) (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")) (EApp (EVar "declRefs") (EVar "d")) (EListLit)))
-(DFunDef false "reachedRefs" ((PVar "seen") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EIf (EApp (EApp (EVar "has") (EApp (EVar "letBindName") (EVar "b"))) (EVar "seen")) (EApp (EVar "declRefs") (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b")))) (EListLit)))) (EVar "binds")))
-(DFunDef false "reachedRefs" (PWild PWild) (EListLit))
 (DTypeSig false "nameSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "nameSet" ((PVar "names")) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ELit LUnit)))) (EVar "names"))))
 (DTypeSig false "declaredMethodNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -876,10 +859,5 @@ closure defined bodies seen xs0 = go xs0
 (DFunDef false "memberAliasesOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "memberAliasesOf") (EVar "d")))
 (DFunDef false "memberAliasesOf" ((PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "local")) (ETuple (EVar "local") (EApp (EVar "useMemberOrigin") (EVar "m"))))) (EApp (EVar "useMemberAlias") (EVar "m"))))) (EVar "members")))
 (DFunDef false "memberAliasesOf" (PWild) (EListLit))
-(DTypeSig false "indexLetGroups" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "BodyIndex") (TyCon "Unit"))))
-(DFunDef false "indexLetGroups" ((PList) PWild) (ELit LUnit))
-(DFunDef false "indexLetGroups" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "bodies")) (EApp (EApp (EVar "indexLetGroups") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "bodies")))
-(DFunDef false "indexLetGroups" ((PCons (PCon "DLetGroup" (PVar "pub") (PVar "binds")) (PVar "rest")) (PVar "bodies")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "letBindName") (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EListLit (EVar "b"))) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "n")) (EVar "bodies")))) (EVar "bodies")))))) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "indexLetGroups") (EVar "rest")) (EVar "bodies")))))
-(DFunDef false "indexLetGroups" ((PCons PWild (PVar "rest")) (PVar "bodies")) (EApp (EApp (EVar "indexLetGroups") (EVar "rest")) (EVar "bodies")))
-(DTypeSig false "closure" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "BodyIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))
-(DFunDef false "closure" ((PVar "defined") (PVar "bodies") (PVar "seen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple PWild (PList)) (PVar "stack"))) (EApp (EVar "go") (EVar "stack"))) (clause ((PCons (PTuple (PVar "from") (PCons (PVar "w") (PVar "ws"))) (PVar "stack"))) (EIf (EApp (EApp (EVar "has") (EVar "w")) (EVar "seen")) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (EVar "from")) (EVar "seen"))) (DoLet false false (PVar "refs") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EApp (EApp (EDictApp "flatMap") (EVar "declRefs")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "w")) (EVar "bodies"))))) (DoExpr (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "w") (EVar "refs")) (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "closure" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Unit"))))))
+(DFunDef false "closure" ((PVar "defined") (PVar "references") (PVar "seen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple PWild (PList)) (PVar "stack"))) (EApp (EVar "go") (EVar "stack"))) (clause ((PCons (PTuple (PVar "from") (PCons (PVar "w") (PVar "ws"))) (PVar "stack"))) (EIf (EApp (EApp (EVar "has") (EVar "w")) (EVar "seen")) (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack"))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "setInPlace") (EVar "w")) (EVar "from")) (EVar "seen"))) (DoLet false false (PVar "refs") (EApp (EApp (EMethodRef "map") (EApp (EVar "canonRef") (EVar "defined"))) (EApp (EVar "references") (EVar "w")))) (DoExpr (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "w") (EVar "refs")) (EBinOp "::" (ETuple (EVar "from") (EVar "ws")) (EVar "stack")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
