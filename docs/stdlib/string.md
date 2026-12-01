@@ -700,7 +700,7 @@ toUpperAscii : String -> String
 toUpperAscii s
 ```
 
-The string with every ASCII letter `a` to `z` in uppercase.
+The string with every lowercase ASCII letter in uppercase.
 
 Every other code point is unchanged, so `ß` stays `ß`.
 
@@ -733,7 +733,7 @@ toLowerAscii : String -> String
 toLowerAscii s
 ```
 
-The string with every ASCII letter `A` to `Z` in lowercase.
+The string with every uppercase ASCII letter in lowercase.
 
 Every other code point is unchanged, so `É` stays `É`.
 
