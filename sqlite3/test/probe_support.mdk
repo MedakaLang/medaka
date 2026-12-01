@@ -1,11 +1,12 @@
 {- | Runner support for the sqlite3 tests: build a probe program inside the
    project, run it, and run it again under valgrind memcheck.
 
-   A test under `medaka test` cannot link a call to an extern, so every check
-   that reaches C is a program under `test/probes/`, built here with the
-   project's own manifest (the project of the program being built supplies the
-   `[foreign-libraries]` search directories). A missing tool is a failed row
-   naming the tool, never a skipped one. -}
+   Every check that reaches C is a program under `test/probes/`, built here
+   with the project's own manifest (the project of the program being built
+   supplies the `[foreign-libraries]` search directories). A probe is a
+   program, not a test body, because it runs under valgrind (and, for one
+   case, strace), which a test body cannot be wrapped in. A missing tool is a failed row naming
+   the tool, never a skipped one. -}
 
 import list.{head, sort}
 import string.{join, lines, split, trim}

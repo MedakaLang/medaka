@@ -1,11 +1,12 @@
 {- | The two pure unit tests of the library, `lib/error_test.mdk` and
    `lib/value_test.mdk`, run as `medaka test` and graded by their pass counts.
 
-   They call no extern and need no tool, but a native gate row must run from
-   `sqlite3/test/` to be derived by the project's preflight arm, so this
-   runner spawns `medaka test` on each file. The count is the claim: a file
-   that stopped running its tests, or lost some, would still exit 0 with a
-   smaller count. -}
+   They call no extern, but their `medaka test` links the sqlite3 library,
+   because the project declares it, so the row's `prepare` builds the vendored
+   library first. A native gate row must run from `sqlite3/test/` to be
+   derived by the project's preflight arm, so this runner spawns `medaka test`
+   on each file. The count is the claim: a file that stopped running its
+   tests, or lost some, would still exit 0 with a smaller count. -}
 
 import string.{contains}
 import test.{Expectation, fail, pass}
