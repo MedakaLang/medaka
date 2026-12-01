@@ -92,9 +92,9 @@ import driver.loader.{
   LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
-  targetSearchRoots
+  targetSearchRoots, loadErrorMessage
 }
-import driver.package_graph.{entryDirOf, faultSites}
+import driver.package_graph.{entryDirOf, faultSites, faultManifests}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -145,7 +145,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{head, partition, sortBy, zipWith}
+import list.{partition, sortBy, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -1844,8 +1844,9 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       (map
         (b => if fst b == load.plEntry then (rootFile, snd b) else b)
         results)
-  let (manifests, documents) =
+  let (unplaced, documents) =
     partition (b => baseName (fst b) == "medaka.toml") files
+  let manifests = withFaultLines stdlibDir rootFile unplaced
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
@@ -1960,20 +1961,76 @@ targetJudgement stdlibDir file =
         Ok _ => ([(owner, [])], [])
         Err le =>
           let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
-          let fault = withLoc (targetFaultLoc path le) d
-          ([(owner, [(path, [fault])])], atEntry file False fault)
+          ([(owner, faultFiles le path d)], atEntry file False d)
 
--- Where a `[target]` fault is published on its manifest [path]: at its line, or
--- at the start of the file when the manifest cannot be read.
-targetFaultLoc : String -> LoadError -> Option Loc
-targetFaultLoc path (LoadPackages errs _) = do
-  err <- head errs
-  (_, line) <- head (faultSites err)
-  Some (Loc path line 0 line 0)
-targetFaultLoc _ _ = None
+-- Each fault of a failed load's packages as the diagnostic of the manifest it
+-- is in, at the start of the line it is at (a `Loc` line counts from 1), or of
+-- the manifest alone when the fault has no line.  A fault on two lines is
+-- stated on both.  Empty for a load error that is no package fault.
+placedFaults : LoadError -> List (String, Diag)
+placedFaults (LoadPackages errs notes) =
+  flatMap
+    (err =>
+      let text = loadErrorMessage (LoadPackages [err] notes)
+      match faultSites err
+        [] =>
+          map
+            (manifest => (manifest, mkDiag SevError RPackageManifest text None))
+            (faultManifests err)
+        sites =>
+          map
+            ((manifest, line) => (
+              manifest,
+              mkDiag
+                SevError
+                RPackageManifest
+                text
+                (Some (Loc manifest line 0 line 0)),
+            ))
+            sites)
+    errs
+placedFaults _ = []
 
-withLoc : Option Loc -> Diag -> Diag
-withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
+-- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
+-- [file]: its package faults on their manifests at their lines, anything else
+-- as [d] on [file].
+faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
+faultFiles le file d = match placedFaults le
+  [] => [(file, [d])]
+  placed => map ((manifest, p) => (manifest, [p])) placed
+
+-- A package fault the project load states on a manifest names no line; the
+-- package graph of the project does.
+withFaultLines : String ->
+  String ->
+  List (String, List Diag) ->
+  <IO> List (String, List Diag)
+withFaultLines stdlibDir rootFile manifests =
+  if any (b => any isUnplacedFault (snd b)) manifests then
+    let graph =
+      packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
+    optionOr manifests (placeFaultLines manifests graph)
+  else
+    manifests
+
+-- [manifests] with the unplaced package faults of a failed [graph] replaced by
+-- its placed ones; `None` when [graph] gives none.
+placeFaultLines : List (String, List Diag) ->
+  Result LoadError a ->
+  Option (List (String, List Diag))
+placeFaultLines manifests (Err le) = match placedFaults le
+  [] => None
+  placed =>
+    let kept =
+      map
+        (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
+        manifests
+    Some (kept ++ map ((manifest, p) => (manifest, [p])) placed)
+placeFaultLines _ (Ok _) = None
+
+isUnplacedFault : Diag -> Bool
+isUnplacedFault (Diag _ (Coded RPackageManifest) _ None _ _) = True
+isUnplacedFault _ = False
 
 -- [judged] with [faults] added to what the open document [uri] states.
 withDocFaults : String ->
@@ -2045,7 +2102,7 @@ graphJudgement stdlibDir uri text =
       ([(owner, withOverrideNotes (overrideNotesOf graph) [])], [])
     Err fault =>
       let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
-      ([(owner, [(file, [d])])], atEntry rootFile False d)
+      ([(owner, faultFiles fault file d)], atEntry rootFile False d)
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the

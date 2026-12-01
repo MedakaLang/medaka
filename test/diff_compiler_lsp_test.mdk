@@ -2210,6 +2210,142 @@ test "a manifest the disk repairs is cleared on a buffer that imports nothing" =
           ("no URI through ..", expectEqual [] (dotDotUris objs)),
         ])
 
+-- `app` depends on `dep`, whose manifest holds a refused line at its line 3.
+depFaultProject : String -> <FileWrite, IO> Result String Unit
+depFaultProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+  ]
+  layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
+    ("m.mdk", "export\ntwo : Int\ntwo = 2\n"),
+  ]
+
+-- `alpha` and `beta` each require `gamma` at another directory: the fault is at
+-- line 5 of `alpha`'s manifest and line 6 of `beta`'s.
+twoRootsProject : String -> <FileWrite, IO> Result String Unit
+twoRootsProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\nbeta = \"../beta\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/beta" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"beta\"\n\n\n[dependencies]\ngamma = \"../gamma2\"\n",
+    ),
+  ]
+  _ <- layOut "\{dir}/gamma1" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
+  layOut "\{dir}/gamma2" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
+
+faultDepImporter : String
+faultDepImporter = """import dep.m.{two}
+
+main = println (debug two)
+"""
+
+-- `app/main.mdk` holding [main] is opened in the project [lay] lays out under
+-- the scratch directory: each of [sites], a manifest below that directory and
+-- its 1-based line, has one diagnostic at that line and column 0, and the
+-- buffer has the fault once, at its start.
+faultLinesRow : (String -> <FileWrite, IO> Result String Unit) ->
+  String ->
+  List (String, Int) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+faultLinesRow lay main sites dir = match lay dir
+  Err e => fail e
+  Ok _ =>
+    let uri = "file://\{dir}/app/main.mdk"
+    let (errors, out) = drive [didOpenMsg uri main, bye]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs =>
+        let onBuffer =
+          filter
+            (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+            (onUri objs uri)
+        expectEach
+          ([
+              ("process", expectEqual [] errors),
+              (
+                "buffer at the start, once",
+                expectEqual
+                  [Some (coordRange 0 0 0)]
+                  (map (get "range") onBuffer),
+              ),
+            ]
+            ++ map
+              ((manifest, line) => (
+                manifest,
+                expectEqual
+                  [Some (coordRange (line - 1) 0 0)]
+                  (map
+                    (get "range")
+                    (onUri objs "file://\{realDir dir}/\{manifest}")),
+              ))
+              sites)
+
+test "a refused manifest line is published at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow
+      (dir => soloProject dir refusedManifest)
+      soloMain
+      [("app/medaka.toml", 3)])
+
+test "a refused manifest line is published at its line, for a buffer with a stdlib import" =
+  withScratchDir
+    (faultLinesRow
+      (dir => soloProject dir refusedManifest)
+      stdlibImporter
+      [("app/medaka.toml", 3)])
+
+test "a refused line in a dependency's manifest is published at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow depFaultProject soloMain [("dep/medaka.toml", 3)])
+
+test "a refused line in a dependency's manifest is published at its line, for a buffer that imports the dependency" =
+  withScratchDir
+    (faultLinesRow depFaultProject faultDepImporter [("dep/medaka.toml", 3)])
+
+test "a two-roots fault is published on each manifest at its line, for a buffer that imports nothing" =
+  withScratchDir
+    (faultLinesRow twoRootsProject soloMain [
+      ("alpha/medaka.toml", 5),
+      ("beta/medaka.toml", 6),
+    ])
+
+test "a manifest that cannot be read is published at the start of the manifest" = withScratchDir
+  (dir => match mkdirAll (dir ++ "/app/medaka.toml")
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let (errors, out) = drive [didOpenMsg uri soloMain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "no line",
+            expectEqual
+              [Some (coordRange 0 0 0)]
+              (map
+                (get "range")
+                (onUri objs "file://\{realDir dir}/app/medaka.toml")),
+          ),
+        ])
+
 -- A module with a type error, the same module fixed, and an importer of it.
 badUtil : String
 badUtil = """export

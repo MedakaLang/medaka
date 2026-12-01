@@ -3394,17 +3394,20 @@ svRealUri : String -> <FileRead> String
 svRealUri path = "file://" ++ resultOr path (canonicalizePath path)
 
 -- The package fault of a buffer that imports nothing: published on the
--- manifest at 0:0, and at 0:0 on the buffer, with the same message on both.
-svPackageFaultRows : String -> List Json -> String -> <FileRead> Expectation
-svPackageFaultRows app objs located =
+-- manifest at [at], the start of its line, and at 0:0 on the buffer, with the
+-- same message on both.
+svPackageFaultRows : String ->
+  List Json ->
+  String ->
+  String ->
+  <FileRead> Expectation
+svPackageFaultRows app objs at located =
   let manifest = svShown (svRealUri "\{app}/medaka.toml") objs
   let buffer = svShown "file://\{app}/main.mdk" objs
   expectAll [
     labelFail
-      "the manifest's fault is at 0:0"
-      (expectEqual
-        [("0:0", "R-PACKAGE-MANIFEST")]
-        (map svDropMessage manifest)),
+      "the manifest's fault is at its line"
+      (expectEqual [(at, "R-PACKAGE-MANIFEST")] (map svDropMessage manifest)),
     labelFail
       "the buffer carries the same fault at 0:0"
       (expectEqual [("0:0", "R-PACKAGE-MANIFEST")] (map svDropMessage buffer)),
@@ -3509,8 +3512,9 @@ test "server pins: a stdlib import resolves for a server started in a project wi
       (expectEqual [] (svShown "file://\{app}/main.mdk" objs)),
   ]))))
 
--- A refused manifest line is faulted at 0:0 on a buffer that imports nothing.
-test "server pins: a refused manifest line is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A refused manifest line is faulted at its line on the manifest and at 0:0 on a
+-- buffer that imports nothing.
+test "server pins: a refused manifest line is published at its line on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\nx = junk\n"
@@ -3521,10 +3525,12 @@ test "server pins: a refused manifest line is published on the manifest and at 0
     svPackageFaultRows
       app
       objs
+      "2:0"
       "medaka.toml:3: the line `x = junk` is not read")))
 
--- A missing path dependency is faulted at 0:0 on a buffer that imports nothing.
-test "server pins: a missing path dependency is published on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
+-- A missing path dependency is faulted at its line on the manifest and at 0:0 on
+-- a buffer that imports nothing.
+test "server pins: a missing path dependency is published at its line on the manifest and at 0:0 on a buffer that imports nothing" = withScratchDir
   (dir => needs (svApp
     dir
     "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
@@ -3535,6 +3541,7 @@ test "server pins: a missing path dependency is published on the manifest and at
     svPackageFaultRows
       app
       objs
+      "4:0"
       "medaka.toml:5: dependency `x` names a directory that does not exist")))
 
 -- A dependency reached as `../alpha` is published under its real
