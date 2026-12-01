@@ -146,7 +146,7 @@ static inline uint64_t mdk_vm_stack_inputs(const struct mdk_bc_shape *shape,
 
 static inline int mdk_vm_error(mdk_vm_fault *fault, uint32_t function,
                                size_t offset, const char *reason) {
-  if (fault) *fault = (mdk_vm_fault){reason, function, offset};
+  if (fault) *fault = (mdk_vm_fault){reason, function, offset, 0};
   return 0;
 }
 

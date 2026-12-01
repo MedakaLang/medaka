@@ -63,6 +63,7 @@ static long long error(const char *reason) {
 }
 
 static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
+  if (fault->stack_limit) mdk_vm_stack_overflow();
   char message[512];
   snprintf(message, sizeof(message), "%s: %s at %u:%zu", phase,
            fault->reason ? fault->reason : "VM failure", fault->function, fault->offset);
@@ -82,6 +83,7 @@ mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *argumen
                         limits, &result, &fault);
   if (program->arguments) mdk_args_scope_leave(&scope);
   if (!ok) {
+    if (fault.stack_limit) mdk_vm_stack_overflow();
     char message[512];
     snprintf(message, sizeof(message), "VM callback: %s at %u:%zu",
              fault.reason ? fault.reason : "execution failed", fault.function, fault.offset);

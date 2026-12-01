@@ -31,6 +31,7 @@ typedef struct {
   size_t frame_limit;
   size_t peak_words;
   size_t peak_frames;
+  int limit_hit;
 } mdk_vm_stack;
 
 int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);

@@ -67,7 +67,9 @@ a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
 Language entry points use an unlimited instruction budget, retaining their word
-and frame guards. Embedded callers can pass a nonzero instruction limit through
+and frame guards. Exhausting either guard reports `E-STACK-OVERFLOW` to a language
+program. An embedding receives a fault with `stack_limit` set and can recover.
+Embedded callers can pass a nonzero instruction limit through
 `mdk_vm_run` or `mdk_vm_apply` when they need a bounded execution.
 
 `test/diff_compiler_eval_scaling.sh` profiles tail recursion, non-tail depth and

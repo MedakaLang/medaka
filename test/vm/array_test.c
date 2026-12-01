@@ -56,8 +56,8 @@ int vm_array_tests(void) {
   const mdk_vm_limits limits = {100, 32, 1000};
   if (run(3, 0, limits, NULL) && run(0, 1, limits, NULL) &&
       run(3, 1, limits, "dynamic target is not a local VM callable") &&
-      run(3, 0, (mdk_vm_limits){100, 1, 1000}, "VM stack limit or allocation failure") &&
-      run(3, 0, (mdk_vm_limits){2, 32, 1000}, "VM stack limit or allocation failure") &&
+      run(3, 0, (mdk_vm_limits){100, 1, 1000}, "VM stack limit reached") &&
+      run(3, 0, (mdk_vm_limits){2, 32, 1000}, "VM stack limit reached") &&
       run(3, 0, (mdk_vm_limits){100, 32, 4}, "VM instruction limit reached")) return 0;
   fprintf(stderr, "VM array callback regression failed\n");
   return 1;

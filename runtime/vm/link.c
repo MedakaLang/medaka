@@ -838,7 +838,7 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
 mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
                                    const mdk_vm_export_index *exports, const mdk_vm_package *library,
                                    const mdk_vm_export_index *inputs, mdk_vm_fault *fault) {
-  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0};
+  if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0, 0};
   if (!bytes || length < 16 || !GC_is_init_called()) {
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
     return NULL;
