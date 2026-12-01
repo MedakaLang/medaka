@@ -1,0 +1,160 @@
+diff --git a/compiler/support/sexp_value.mdk b/compiler/support/sexp_value.mdk
+index e20f5d2650..7f7f498e64 100644
+--- a/compiler/support/sexp_value.mdk
++++ b/compiler/support/sexp_value.mdk
+@@ -177 +177 @@ data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
+-data OpenLists = Root | Parent Int (List SExp) OpenLists
++data OpenLists = Root | Next SexpCursor | Parent Int (List SExp) OpenLists
+@@ -204,0 +205 @@ readNodes input pos open items parents =
++      Next _ => failAt p "unbalanced close paren"
+@@ -246,3 +247,3 @@ keepNode input pos open items parents item =
+-  else
+-    let next = skipWsAt input.bytes input.size pos
+-    if next >= input.size then
++  else match parents
++    Next cur =>
++      cursorStep cur pos
+@@ -250,2 +251,6 @@ keepNode input pos open items parents item =
+-    else
+-      failAt next "trailing text after the first node"
++    _ =>
++      let next = skipWsAt input.bytes input.size pos
++      if next >= input.size then
++        Ok item
++      else
++        failAt next "trailing text after the first node"
+@@ -404,0 +410,14 @@ cursorSlice cur first start end
++-- Read one whole value from the cursor. Offsets refer to its original input.
++export
++cursorNode : SexpCursor -> SExp
++cursorNode cur =
++  if cursorFailed cur then
++    SList []
++  else
++    let input = SexpInput cur.scText cur.scBytes cur.scLen
++    match readNodes input cur.scPos.value (-1) [] (Next cur)
++      Ok node => node
++      Err e =>
++        cursorStep cur e.seOffset
++        cursorFail cur (SList [])
++
+diff --git a/compiler/support/sexp_value_test.mdk b/compiler/support/sexp_value_test.mdk
+index fb9dc5f79a..d55ca77e31 100644
+--- a/compiler/support/sexp_value_test.mdk
++++ b/compiler/support/sexp_value_test.mdk
+@@ -21,0 +22 @@ import support.sexp_value.{
++  cursorNode,
+@@ -182,0 +184,27 @@ test "a cursor advanced inside a codepoint decodes the remaining bytes" =
++test "a nested cursor value leaves the next sibling ready to read" =
++  let cur = cursorOf "(tag (é ()) end)"
++  cursorOpen cur
++  let tag = cursorAtom cur
++  let node = cursorNode cur
++  let last = cursorAtom cur
++  cursorClose cur
++  expectAll [
++    expectEqual "tag" tag,
++    expectEqual (SList [SAtom "é", SList []]) node,
++    expectEqual "end" last,
++    expectTrue (cursorAtEnd cur),
++  ]
++
++test "a malformed nested cursor value retains its original byte offset" =
++  let cur = cursorOf "(é (x ;))"
++  cursorOpen cur
++  let _ = cursorAtom cur
++  let first = cursorNode cur
++  let second = cursorNode cur
++  expectAll [
++    expectEqual (SList []) first,
++    expectEqual (SList []) second,
++    expectTrue (cursorFailed cur),
++    expectEqual 7 (cursorOffset cur),
++  ]
++
+diff --git a/compiler/types/module_interface_sexp.mdk b/compiler/types/module_interface_sexp.mdk
+index a5826346b8..67c924e29e 100644
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -60 +60,3 @@ import support.sexp_value.{
+-  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
++  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp,
++  cursorNode, cursorOf, cursorAtom, cursorOpen, cursorClose, cursorFail,
++  cursorList, cursorAtEnd, SexpCursor
+@@ -86 +88 @@ import types.runtime_types.{
+-  BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
++  BinderRow(..), RuntimeType(..), runtimeTypeFromName, runtimeTypeName
+@@ -111,4 +113 @@ factsFileCodec = ModuleFileCodec {
+-  mfDecode =
+-    key path text => mapErr Malformed (do
+-      node <- parseSExp text
+-      decSection key path node),
++  mfDecode = key path text => mapErr Malformed (readFactsSection key path text),
+@@ -116,0 +116,67 @@ factsFileCodec = ModuleFileCodec {
++readRowType : SexpCursor -> RuntimeType
++readRowType cur = match runtimeTypeFromName (cursorAtom cur)
++  Some ty => ty
++  None => cursorFail cur RTValue
++
++readRow : SexpCursor -> BinderRow
++readRow cur =
++  cursorOpen cur
++  let id = match stringToInt (cursorAtom cur)
++    Some ord => BinderId "" ord
++    None => cursorFail cur (BinderId "" 0)
++  let name = cursorAtom cur
++  let ty = readRowType cur
++  let ret = match cursorList readRowType cur
++    [] => None
++    [v] => Some v
++    _ => cursorFail cur None
++  let signed = match cursorAtom cur
++    "true" => True
++    "false" => False
++    _ => cursorFail cur False
++  cursorClose cur
++  BinderRow {
++    brId = id,
++    brName = name,
++    brType = ty,
++    brReturns = ret,
++    brSigned = signed,
++  }
++
++-- There are sixteen interface fields before the binders and three after them.
++readFields : SexpCursor -> Int -> List SExp
++readFields _ 0 = []
++readFields cur count =
++  let first = cursorNode cur
++  first :: readFields cur (count - 1)
++
++readFactsSection : ModuleKey ->
++  String ->
++  String ->
++  Result SexpError ModuleSection
++readFactsSection key path text =
++  let cur = cursorOf text
++  cursorOpen cur
++  let sectionTag = cursorAtom cur
++  let joins = cursorNode cur
++  cursorOpen cur
++  let interfaceTag = cursorAtom cur
++  let first = readFields cur 16
++  let binders = cursorList readRow cur
++  let rest = readFields cur 3
++  cursorClose cur
++  cursorClose cur
++  if sectionTag == "section"
++    && interfaceTag == "module-interface"
++    && cursorAtEnd cur then
++    let fields = SList (SAtom interfaceTag :: first ++ [SList []] ++ rest)
++    let section = SList [SAtom sectionTag, joins, fields]
++    do
++      value <- decSection key path section
++      let mi = value.msInterface
++      Ok ({ value | msInterface = { mi | miBinders = binders } })
++  else do
++    -- Qualified binder IDs and malformed input use the field-specific reader.
++    node <- parseSExp text
++    decSection key path node
++
