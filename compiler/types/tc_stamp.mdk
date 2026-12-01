@@ -34,8 +34,8 @@ import types.tc_types.{
   ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
   NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
   PendingBinder(..), PendingEntry(..), RecDictApp(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), SiteCtx(..), SiteKind(..), StampCtx(..),
-  StampStep(..), TcEnv(..), siteFor
+  ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..), SiteKind(..),
+  StampCtx(..), StampStep(..), TcEnv(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -710,18 +710,80 @@ runStampCtx saved ctx =
 
 -- The module's initialisation step, after its stamp steps: each I2 and I3 diagnostic
 -- a verdict of the module's, never a live one, and its order row placed.  [stamp] is
--- the record the drain entered for [ctx].  Every site answers unsolved, so the
--- graph keeps the edges the module's check gave it.
+-- the record the drain entered for [ctx].  The step reads each dispatch site's
+-- routes as the stamp steps left them.
 runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
 runInitStep stamp ctx = match ctx.scInit
   None => []
   Some step =>
-    let (diags, place) = step (_ => None)
+    let (diags, place) = step (solvedRoutesOf stamp.mcGraph ctx.scGoals)
     let cross = stamp.mcGraph.crossRun
     cross.initOrdersRef := place cross.initOrdersRef.value
     map
       (verdictFinding ctx.scModule False)
       (captureTypeErrors stamp (_ => each (recordTypeError stamp) diags))
+
+-- The routes the stamp steps wrote for the dispatch site [ev] of the module whose goals
+-- are [goals]: a method occurrence's dispatch, `requires` and method dictionaries (its
+-- `evCells` cell), an operator's or literal's route (its `siteCells` cell; a literal
+-- defaulted to `Float` takes no dictionary), and a constrained call's dictionaries (its
+-- `GKDictApp` goal).  `None` for a site no cell or goal of this graph answers under
+-- [ev]'s module and ordinal.
+export
+solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
+solvedRoutesOf gctx goals =
+  let calls = dictAppRoutes goals
+  let g = gctx.graphRun
+  ev => match ev
+    EvId _ n =>
+      let i = n - g.evBase
+      if n < 0 || i < 0 then
+        None
+      else
+        let inSites = _ => siteRoutes g.siteCells.value i ev
+        let inCalls = _ => callRoutes calls ev
+        orElseWith (cellRoutes g.evCells.value i ev) (_ =>
+          orElseWith (inSites ()) inCalls)
+
+cellRoutes : Array (Option EvCell) -> Int -> EvId -> Option (List Route)
+cellRoutes cells i (EvId mod n)
+  | i >= arrayLength cells = None
+  | otherwise = do
+    c <- arrayGetUnsafe i cells
+    match c.ecId
+      EvId mod2 n2 if n2 == n && mod2 == mod =>
+        Some (c.ecTag.value :: c.ecImpl.value ++ c.ecMeth.value)
+      _ => None
+
+siteRoutes : Array (Option (EvId, SiteCell)) ->
+  Int ->
+  EvId ->
+  Option (List Route)
+siteRoutes sites i (EvId mod n)
+  | i >= arrayLength sites = None
+  | otherwise = match arrayGetUnsafe i sites
+    Some (EvId mod2 n2, cell) if n2 == n && mod2 == mod => match cell
+      OpSite r => Some [r.value]
+      LitSite f r => match f.value
+        Some _ => Some []
+        None => Some [r.value]
+      HeadSite _ => None
+    _ => None
+
+callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
+callRoutes calls (EvId mod n) = match IdMap.get n calls
+  Some (mod2, routes) if mod2 == mod => Some routes
+  _ => None
+
+-- Each constrained call's dictionary routes among [goals], by its site's ordinal.
+dictAppRoutes : List Obligation -> Map Int (String, List Route)
+dictAppRoutes goals =
+  fold
+    (acc o => match (o.oPayload, o.oDest, o.oEv)
+      (GPDictApp _, EvRoutes rs, EvId mod n) => IdMap.set n (mod, rs.value) acc
+      _ => acc)
+    Tip
+    goals
 
 -- Publish this module's solved evidence, AFTER its stampers have run and
 -- read back out of the cells they wrote.  Deriving the table any other way would make

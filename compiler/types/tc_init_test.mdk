@@ -2,7 +2,8 @@
 -- values.  Each program is checked module by module in one graph with no prelude, the way
 -- `checkModuleFullDiags` ends a module's check, the graph is drained as a drive's end
 -- drains it (`drainStampQueue`), and the last module's marked tree is projected with
--- `initInputsAt` exactly as `tc_module` projects it.  A program uses no
+-- `initInputsAt` exactly as `tc_module` projects it, its graph narrowed by the routes
+-- the drain solved (`solvedRoutesOf`).  A program uses no
 -- prelude interface: it declares what it dispatches on, and a prelude function it calls
 -- is unbound here, which the graph treats as any other foreign value.
 --
@@ -14,12 +15,12 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Decl, Loc(..), Route(..)}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
 import frontend.resolve.{stampGraphTyOrigins}
-import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEqual, expectTrue}
 import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom, publicModuleExports}
@@ -40,33 +41,36 @@ import types.tc_init.{
   initOrder,
   initRulesAndOrder,
   mayReach,
+  narrowSolvedSites,
   orderOver,
 }
 import types.tc_mark_test.{installMarkSets}
 import types.tc_module.{checkModuleFullDiags}
-import types.tc_stamp.{drainStampQueue}
+import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
 import types.tc_test_support.{fresh}
-import types.tc_types.{ExportBinding(..), GraphCtx}
+import types.tc_types.{ExportBinding(..), GraphCtx, StampCtx(..)}
 
 -- ── the harness ──────────────────────────────────────────────────────────────
 
 -- The graph of the last of [mods] (id, source), the modules checked in order in one
 -- graph, the last one's imports binding the value names [imported].
 graphOf : List (String, String) -> List String -> InitGraph
-graphOf mods imported = initGraphOf (inputsOf mods imported)
+graphOf mods imported = snd (subjectOf parse mods imported)
 
 -- The inputs of the last of [mods], projected as `tc_module` projects them.
 inputsOf : List (String, String) -> List String -> InitInputs
-inputsOf = inputsOfParsed parse
+inputsOf mods imported = fst (subjectOf parse mods imported)
 
-inputsOfParsed : (String -> List Decl) ->
+-- The inputs of the last of [mods] and its graph, narrowed by the routes the drain
+-- solved as the module's initialisation step narrows it.
+subjectOf : (String -> List Decl) ->
   List (String, String) ->
   List String ->
-  InitInputs
-inputsOfParsed parser mods imported =
+  (InitInputs, InitGraph)
+subjectOf parser mods imported =
   let parsed = map (m => (fst m, desugar (parser (snd m)))) mods
   let stamped = snd (stampGraphTyOrigins [] (_ _ => None) [] parsed)
   let g = (fresh ()).mcGraph
@@ -87,7 +91,7 @@ subjectInputs : GraphCtx ->
   List (String, ExportBinding) ->
   List String ->
   List (String, List Decl) ->
-  InitInputs
+  (InitInputs, InitGraph)
 subjectInputs g seed0 imported xs0 = go seed0 xs0
   where
     go _ [] = panic "subjectInputs: no module"
@@ -99,16 +103,24 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
         checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest
         [] =>
+          let goals = match g.graphRun.stampCtxs.value
+            c :: _ => c.scGoals
+            [] => []
           let _ = drainStampQueue mctx
-          initInputsAt
-            mid
-            ms
-            b
-            marked
-            mctx
-            g.declEnvsRef.value
-            binopDispatchMethod
-            unopMethod
+          let inputs =
+            initInputsAt
+              mid
+              ms
+              b
+              marked
+              mctx
+              g.declEnvsRef.value
+              binopDispatchMethod
+              unopMethod
+          (
+            inputs,
+            narrowSolvedSites (solvedRoutesOf g goals) (initGraphOf inputs),
+          )
         _ =>
           let dictionaries =
             omFromNames
@@ -665,6 +677,225 @@ other = localVia Box
     expectEqual ["impl#0:Gives dispatch deref"] (edgesOf g "localVia"),
   ]
 
+-- ── solved sites (I3, "The graph") ──────────────────────────────────────────
+-- A site whose dictionaries the drain solved reaches only the local impls they are built
+-- from; a site whose dictionary is a parameter keeps every local impl of its closure.
+-- Each kind is shown solved to a local impl (a cycle, or for a literal its edge), solved
+-- to an imported impl (no edge) and unsolved inside a local function (the cycle goes
+-- through the function).
+
+-- What the solved-site cells import: an interface of each dispatching kind with an
+-- impl, and a call constrained on one of them.
+solvedLib : String
+solvedLib =
+  """
+  export interface Gives a where
+    give : a -> Int
+
+  export interface Eq a where
+    eq : a -> a -> Bool
+
+  export interface Num a where
+    fromInt : Int -> a
+
+  export impl Gives Int where
+    give n = n
+
+  export impl Eq Int where
+    eq _ _ = False
+
+  public export data Meter = Meter Int
+
+  export impl Num Meter where
+    fromInt n = Meter n
+
+  export
+  viaG : Gives a => a -> Int
+  viaG x = give x
+  """
+
+-- [body] after a module that imports [solvedLib] and declares `Box`, checked after it.
+solvedCycles : String -> List String
+solvedCycles body =
+  cyclesOf
+    [("lib", solvedLib), ("main", solvedMain ++ body)]
+    ["give", "viaG", "fromInt"]
+
+solvedEdges : String -> String -> List String
+solvedEdges body n =
+  edgesOf
+    (graphOf
+      [("lib", solvedLib), ("main", solvedMain ++ body)]
+      ["give", "viaG", "fromInt"])
+    n
+
+solvedMain : String
+solvedMain =
+  "import lib.{Gives, Eq, Num, Meter(..), give, viaG, fromInt}\n\ndata Box = Box\n\n"
+
+givesReads : String
+givesReads = "impl Gives Box where\n  give _ = total\n\n"
+
+test "a method solved to a local impl reaches it" =
+  expectEqual
+    ["total: total -> impl Gives Box -> total"]
+    (solvedCycles (givesReads ++ "total : Int\ntotal = give Box\n"))
+
+test "a method solved to an imported impl reaches no local impl" =
+  expectEqual
+    []
+    (solvedEdges (givesReads ++ "total : Int\ntotal = give 7\n") "total")
+
+test "a method whose dictionary is a parameter reaches every local impl" =
+  expectEqual
+    ["total: total -> pass -> impl Gives Box -> total"]
+    (solvedCycles
+      (givesReads
+        ++ "pass : Gives a => a -> Int\npass x = give x\n\ntotal : Int\ntotal = pass 7\n"))
+
+test "a constrained call solved to a local impl reaches it" =
+  expectEqual
+    ["total: total -> impl Gives Box -> total"]
+    (solvedCycles (givesReads ++ "total : Int\ntotal = viaG Box\n"))
+
+test "a constrained call solved to an imported impl reaches no local impl" =
+  expectEqual
+    []
+    (solvedEdges (givesReads ++ "total : Int\ntotal = viaG 7\n") "total")
+
+test "a constrained call whose dictionary is a parameter reaches every local impl" =
+  expectEqual
+    ["total: total -> pass -> impl Gives Box -> total"]
+    (solvedCycles
+      (givesReads
+        ++ "pass : Gives a => a -> Int\npass x = viaG x\n\ntotal : Int\ntotal = pass 7\n"))
+
+eqReads : String
+eqReads = "impl Eq Box where\n  eq _ _ = flag\n\n"
+
+test "an operator solved to a local impl reaches it" =
+  expectEqual
+    ["flag: flag -> impl Eq Box -> flag"]
+    (solvedCycles (eqReads ++ "flag : Bool\nflag = Box == Box\n"))
+
+test "an operator solved to an imported impl reaches no local impl" =
+  expectEqual
+    []
+    (solvedEdges (eqReads ++ "flag : Bool\nflag = 1 == 2\n") "flag")
+
+test "an operator whose dictionary is a parameter reaches every local impl" =
+  expectEqual
+    ["flag: flag -> same -> impl Eq Box -> flag"]
+    (solvedCycles
+      (eqReads
+        ++ "same : Eq a => a -> a -> Bool\nsame x y = x == y\n\nflag : Bool\nflag = same 1 2\n"))
+
+numReads : String
+numReads = "impl Num Box where\n  fromInt _ = seen\n\n"
+
+-- With no prelude a literal's `Num` is not the builtin class and the drain solves no
+-- literal, so this cell hands the narrowing the routes: the imported impl's word, then
+-- the local impl's.
+test "a literal solved to an imported impl reaches no local impl, to a local one it" =
+  let g =
+    graphOf
+      [
+        ("lib", solvedLib),
+        (
+          "main",
+          "\{solvedMain}\{numReads}seen : Box\nseen = Box\n\ncount : Meter\ncount = 3\n",
+        ),
+      ]
+      ["fromInt"]
+  let imported = _ => Some [RKey "lib::Num|Meter|" [] []]
+  let local = _ => Some (map (w => RKey w [] []) (omKeys g.igraphImplWords))
+  expectAll [
+    expectEqual [] (edgesOf (narrowSolvedSites imported g) "count"),
+    expectEqual
+      ["impl#0:Num operator deref"]
+      (edgesOf (narrowSolvedSites local g) "count"),
+  ]
+
+test "a literal whose dictionary is a parameter reaches every local impl" =
+  expectEqual
+    ["seen: seen -> wrap -> impl Num Box -> seen"]
+    (solvedCycles
+      (numReads
+        ++ "wrap : Num a => Unit -> a\nwrap _ = 5\n\nseen : Box\nseen = wrap ()\n"))
+
+test "a solved site reaches the local impl its requires dictionary selects" =
+  let lib =
+    """
+      export interface Gives a where
+        give : a -> Int
+
+      export interface Describe a where
+        describe : a -> Int
+
+      export impl Describe Int where
+        describe n = n
+
+      export impl Gives (List a) requires Describe a where
+        give _ = 0
+      """
+  let main =
+    "import lib.{Gives, Describe, give}\n\ndata Box = Box\n\nimpl Describe Box where\n  describe _ = total\n\n"
+  let g body = graphOf [("lib", lib), ("main", main ++ body)] ["give"]
+  expectAll [
+    expectEqual
+      ["impl#0:Describe closure deref"]
+      (edgesOf (g "total : Int\ntotal = give [Box]\n") "total"),
+    expectEqual [] (edgesOf (g "total : Int\ntotal = give [7]\n") "total"),
+  ]
+
+test "a solved site reaches the local impls of the supers its dictionary carries" =
+  let lib =
+    """
+      export interface P1 a where
+        p1 : a -> Int
+
+      export interface P2 a requires P1 a where
+        p2 : a -> Int
+
+      export interface P3 a requires P2 a where
+        p3 : a -> Int
+
+      export
+      viaP3 : P3 a => a -> Int
+      viaP3 x = p1 x
+      """
+  let main =
+    """
+      import lib.{P1, P2, P3, viaP3}
+
+      data Box = Box
+
+      impl P1 Box where
+        p1 _ = total
+
+      impl P2 Box where
+        p2 _ = 0
+
+      impl P3 Box where
+        p3 _ = 0
+
+      total : Int
+      total = viaP3 Box
+      """
+  let mods = [("lib", lib), ("main", main)]
+  expectAll [
+    expectEqual
+      [
+        "impl#0:P1 closure deref",
+        "impl#1:P2 closure deref",
+        "impl#2:P3 dispatch deref",
+      ]
+      (edgesOf (graphOf mods ["viaP3"]) "total"),
+    expectEqual
+      ["total: total -> impl P1 Box -> total"]
+      (cyclesOf mods ["viaP3"]),
+  ]
+
 -- ── the order (I1, I4, I6) ───────────────────────────────────────────────────
 
 test "initOrder is dependency-first with ties by source position" =
@@ -793,8 +1024,8 @@ purityOfParsed : (String -> List Decl) ->
   List String ->
   List String
 purityOfParsed parser mods imported =
-  let inputs = inputsOfParsed parser mods imported
-  map violationTag (checkInitRules inputs (initGraphOf inputs))
+  let (inputs, g) = subjectOf parser mods imported
+  map violationTag (checkInitRules inputs g)
 
 locatedParse : String -> List Decl
 locatedParse src = fst (parseWithPositionsLocated src)
@@ -964,8 +1195,8 @@ test "a value annotated with its row is rejected" =
 -- shortest one back to the value whose first hop is such an evaluation.
 cyclesOf : List (String, String) -> List String -> List String
 cyclesOf mods imported =
-  let inputs = inputsOf mods imported
-  flatMap cycleTag (checkInitRules inputs (initGraphOf inputs))
+  let (inputs, g) = subjectOf parse mods imported
+  flatMap cycleTag (checkInitRules inputs g)
 
 cycleTag : InitViolation -> List String
 cycleTag (CyclicValue name path _) = ["\{name}: \{joinWith " -> " path}"]
