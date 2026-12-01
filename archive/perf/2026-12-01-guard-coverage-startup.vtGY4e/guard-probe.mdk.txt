@@ -1,0 +1,32 @@
+import frontend.ast.{Decl, Loc(..)}
+import frontend.exhaust.{checkGuardExhaustivenessWith}
+import frontend.parser.{parseLocatedResult}
+import support.diag_codes.{codeText}
+import support.timer.{allocSnap}
+import string.{join}
+import types.interface_frame.{sha256Hex}
+
+locText : Option Loc -> String
+locText None = "-"
+locText (Some (Loc path a b c d)) =
+  join ":" [path, intToString a, intToString b, intToString c, intToString d]
+
+run : List Decl -> String -> <IO> Unit
+run prelude path = match readFile path
+  Err msg => panic msg
+  Ok text => match parseLocatedResult text
+    Err _ => println ("parse-error\t\t\t" ++ path)
+    Ok ds =>
+      let before = allocSnap ()
+      let w = checkGuardExhaustivenessWith (_ => False) prelude ds
+      let after = allocSnap ()
+      let rendered = join "\n" (map ((c, msg, loc) => join "\t" [codeText c, msg, locText loc]) w)
+      println (join "\t" ["ok", sha256Hex rendered, floatToString (after - before), path])
+
+main = match args ()
+  core :: files => match readFile core
+    Ok text => match parseLocatedResult text
+      Ok prelude => each (run prelude) files
+      Err _ => panic "bad prelude"
+    Err msg => panic msg
+  _ => panic "pass core and source files"

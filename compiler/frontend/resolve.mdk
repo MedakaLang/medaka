@@ -84,10 +84,10 @@ import frontend.ast.{
 }
 import support.ordmap.{
   OrdMap,
+  omDelete,
   omEmpty,
   omInsert,
   omHasKey,
-  omDelete,
   omLookup,
   omFromNames,
   omFromPairs,
@@ -179,9 +179,8 @@ import frontend.name_scope.{
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
-  namespaceBinding,
+  ambiguousSpaceImporters,
   occurrenceBinding,
-  ownCollisions,
   preludeNamesOf,
   scopeCollisions,
 }
@@ -833,7 +832,7 @@ builtInEffects = [
 ]
 
 checkEffect : Option Loc -> Env -> String -> List ResError
-checkEffect cur env e = match importAmbiguity env NsEffect e
+checkEffect cur env e = match ambiguousSpaceImporters env.bareScope NsEffect e
   Some mods => [AmbiguousEffect e mods cur]
   None =>
     if contains e builtInEffects || contains e env.effects then
@@ -847,9 +846,10 @@ checkEffect cur env e = match importAmbiguity env NsEffect e
 -- diagnostic visibility is a SET over the positions a name can be written in, and
 -- three copies of a guard is how one of them silently loses it.
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
-ambiguousTypeErrors env n loc = match importAmbiguity env NsType n
-  Some mods => [AmbiguousType n mods loc]
-  None => []
+ambiguousTypeErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsType n
+    Some mods => [AmbiguousType n mods loc]
+    None => []
 
 -- The CONSTRUCTOR peer, shared by the three constructor-occurrence positions
 -- (`checkPat`'s `PCon` arm, `recPatHead`, `recCreateHead`) for exactly the reason stated
@@ -923,9 +923,10 @@ ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
 -- The `Require` / `DImpl.iface` locators are a strict IMPROVEMENT on their
 -- co-located `UnknownInterface`, which passes a literal `None`.
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
-ambiguousIfaceErrors env n loc = match importAmbiguity env NsIface n
-  Some mods => [AmbiguousInterface n mods loc]
-  None => []
+ambiguousIfaceErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsIface n
+    Some mods => [AmbiguousInterface n mods loc]
+    None => []
 
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
@@ -1196,16 +1197,13 @@ checkVar cur env scope n
   -- unbound path below is never reached for it — the alias and the type both
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
-  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | (Some mid) <- aliasAbstractCtorMod env n =
+    [NoExportedConstructors (dottedBare n) mid cur]
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
   | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
-  -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
-  -- modules under one name (#674), or alias-qualified onto a name this module
-  -- declares — the expression peer of checkPat's PCon arm.
-  | ctorOccurrenceContested env n = ambiguousCtorErrors env n cur
-  | otherwise = []
+  | otherwise = ambiguousCtorErrors env n cur
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
 -- already-imported module (audit #5 — the user needs a selective import, not
@@ -1335,21 +1333,11 @@ ambigDecl env t =
 ambigMods : Env -> String -> List String
 ambigMods env n = bindingImporters env.bareScope NsValue n
 
--- The modules that brought the two or more declarations the imports bind [n]
--- to in [ns], a constructor, type, interface or effect-label namespace, when
--- they bind it ambiguously.  Each namespace is answered apart, so an interface
--- and a type of one spelling, which one file may declare, never contest each
--- other (`test/references_fixtures/iface_ty_collide`).
-importAmbiguity : Env -> Ns -> String -> Option (List String)
-importAmbiguity env ns n = match namespaceBinding env.bareScope ns n
-  Some (Ambiguous _ _) => Some (bindingImporters env.bareScope ns n)
-  _ => None
-
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
 -- onto, a table apart from the scope until it keys on `Ident` (#1319).
 ctorAmbiguity : Env -> String -> Option (List String)
-ctorAmbiguity env n = match importAmbiguity env NsCtor n
+ctorAmbiguity env n = match ambiguousSpaceImporters env.bareScope NsCtor n
   Some mods => Some mods
   None => lookupAssoc n env.strippedCtorAmbiguous
 
@@ -1369,16 +1357,6 @@ aliasShadowedCtorMod env n = lookupAssoc n env.ctorAliasShadow
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
 
--- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
--- own wording (`(..)` import path, #1311) rather than minting a second
--- message for the same underlying fact — the type is exported abstractly, and
--- `public export data` at the definition is the fix, however the occurrence
--- was spelled.
-aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
-aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [NoExportedConstructors (dottedBare n) mid cur]
-  None => []
-
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
 -- is no dot (never reached in practice — this is only called once
 -- `aliasAbstractCtorMod` has already matched a dotted key it minted itself).
@@ -1391,15 +1369,6 @@ splitDotted : String -> (String, String)
 splitDotted n = match splitOnChar '.' n
   [a, bare] => (a, bare)
   _ => ("", n)
-
--- Every way an occurrence of constructor `n` can be contested.  `checkVar` needs
--- this as a GUARD — its clause ladder decides whether to consult the sets at all,
--- and a guard naming only one of them silently drops the other's diagnostic —
--- while `checkPat`'s `PCon` arm and the record heads call `ambiguousCtorErrors`
--- outright.  Both must agree on the disjunction, so it is written once.
-ctorOccurrenceContested : Env -> String -> Bool
-ctorOccurrenceContested env n =
-  isSome (ctorAmbiguity env n) || isSome (aliasShadowedCtorMod env n)
 
 lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
@@ -2460,8 +2429,12 @@ whenL False _ = []
 --   - a name flagged by dupSignatureErrors is excluded from contiguityErrors'
 --     findings — the accurate "already defined at line NNN" message replaces
 --     the "must be contiguous" one for that name.
-buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
-buildErrors preludeDecls coreExp prog =
+buildErrors : NameScope ->
+  List Decl ->
+  ModuleExports ->
+  List Decl ->
+  List ResError
+buildErrors scope preludeDecls coreExp prog =
   let dupValErrs = dupValueBindingErrors prog
   let nullaryDupNames = map dvbName dupValErrs
   let sigDups =
@@ -2470,7 +2443,7 @@ buildErrors preludeDecls coreExp prog =
   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
   externWithBodyErrors (externNames prog) prog
     ++ duplicateErrors preludeDecls prog
-    ++ methodValueCollisions prog
+    ++ methodValueCollisions scope prog
     ++ coreUseErrors coreExp prog
     ++ sigDups
     ++ orphanSignatureErrors prog
@@ -2732,66 +2705,29 @@ ifaceDefaultArityErrors _ = []
 -- Phase 148: the clauses of a top-level value binding must be contiguous.  Two
 -- same-named DFunDef/DLetGroup clause-runs separated by an intervening clause-body
 -- decl are silently coalesced into one multi-clause function; flag the gap.
--- Walk decls tracking opened
--- (names in their current contiguous run of clause bodies) and closed (a run that
--- ended); reaching a closed name re-opens it AND is the error.  A clause-body decl
--- closes every open name it does not itself bind.  Type signatures (DTypeSig) are
--- TRANSPARENT — they neither open nor close a run, so the "all sigs, then all
--- defs" grouping of a mutually-recursive pair is accepted.
+-- Type signatures between clauses do not interrupt a run.
 contiguityErrors : List Decl -> List ResError
-contiguityErrors prog = contigGo omEmpty [] prog
+contiguityErrors prog = contigGo 0 omEmpty prog
 
--- closed = names whose run ended; opened = names in their current run.
---
--- `closed` is an OrdMap-backed SET, not a list: it accumulates every top-level
--- name in the file and is only ever probed for membership (order is irrelevant —
--- error order comes from `ns`).  As a list it made this walk O(N²) in both time
--- and allocation, since every decl rebuilt the whole accumulator (`unionStr`'s
--- `acc ++ [x]`, then a remove-all full copy).  That was ~100% of the resolve
--- stage's cost on a large file.  `opened` stays a list — by construction it never
--- holds more than a single decl's binders (opened2 ⊆ ns), so it is O(1)-sized.
-contigGo : OrdMap Unit -> List String -> List Decl -> List ResError
+-- The previous non-signature declaration is the only one whose clauses can
+-- continue here. Compare every member of a group against the same prior map.
+contigGo : Int -> OrdMap Int -> List Decl -> List ResError
 contigGo _ _ [] = []
-contigGo closed opened (d :: rest)
-  | isTransparentDecl d = contigGo closed opened rest
+contigGo position seen (d :: rest)
+  | isTransparentDecl d = contigGo position seen rest
   | otherwise =
-    let ns = declBinderNames d
-    -- close every open name not bound by this decl
-    let stillOpen = filterKeepOpen ns opened
-    let nowClosed = closeMissing opened stillOpen closed
-    -- process this decl's bound names against the closed set
-    let errs = newlyDuplicated (declLoc d) nowClosed ns
-    -- re-open the names this decl binds (whether fresh or re-opened)
-    let opened2 = unionStr stillOpen ns
-    -- a re-opened (previously closed) name leaves the closed set; harmless to keep,
-    -- but removing it avoids a second spurious flag on a third occurrence
-    let closed2 = deleteAllStr ns nowClosed
-    errs ++ contigGo closed2 opened2 rest
-
--- names from `opened` that are still bound by the current decl (stay open)
-filterKeepOpen : List String -> List String -> List String
-filterKeepOpen _ [] = []
-filterKeepOpen ns (o :: os)
-  | contains o ns = o :: filterKeepOpen ns os
-  | otherwise = filterKeepOpen ns os
-
--- add every `opened` name NOT in `stillOpen` to the closed set
-closeMissing : List String -> List String -> OrdMap Unit -> OrdMap Unit
-closeMissing [] _ closed = closed
-closeMissing (o :: os) stillOpen closed
-  | contains o stillOpen = closeMissing os stillOpen closed
-  | otherwise = closeMissing os stillOpen (omInsert o () closed)
-
--- drop every name in `ns` from the closed set
-deleteAllStr : List String -> OrdMap Unit -> OrdMap Unit
-deleteAllStr [] closed = closed
-deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
-
--- a bound name that is in the closed set is a non-contiguous re-appearance.
--- Stage B: carry the offending decl's source span (first ELoc in its body).
-newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
-newlyDuplicated loc closed ns =
-  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
+    let names = declBinderNames d
+    let reopened n = match omLookup n seen
+      None => False
+      Some previous => previous + 1 /= position
+    let repeated = filterList reopened names
+    let errs = match repeated
+      [] => []
+      ns =>
+        let loc = declLoc d
+        map (n => DuplicateBinding n loc) ns
+    let updated = fold (m n => omInsert n position m) seen names
+    errs ++ contigGo (position + 1) updated rest
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -2871,18 +2807,6 @@ stmtLoc (DoBind _ e) = firstExprLoc e
 stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
 stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
-
-unionStr : List String -> List String -> List String
-unionStr acc xs = unionStrGo acc [] xs
-
--- `fresh` holds the new names newest-first; `acc` is copied once, at the end.
-unionStrGo : List String -> List String -> List String -> List String
-unionStrGo acc fresh [] = acc ++ reverseL fresh
-unionStrGo acc fresh (x :: xs)
-  -- Bound: `fresh` holds names from one declaration's binders (see `contigGo`).
-  -- lint-disable-next-line rule-list-as-set
-  | contains x acc || contains x fresh = unionStrGo acc fresh xs
-  | otherwise = unionStrGo acc (x :: fresh) xs
 
 externWithBodyErrors : List String -> List Decl -> List ResError
 externWithBodyErrors _ [] = []
@@ -3029,14 +2953,18 @@ addIfaceMethods iname (m :: rest) seen
 -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
 -- module's own rung).  Imports never enter, so the single-file path reports it
 -- too.  The interface named is the first in source order to declare the method.
-methodValueCollisions : List Decl -> List ResError
-methodValueCollisions prog =
-  let ifaces = ownInterfaceMethods prog
-  flatMap
-    (c => match (c.ncRungs, firstDeclaringIface c.ncName ifaces)
-      ((RungOwn, RungOwn), Some i) => [DuplicateMethodValue c.ncName i c.ncLoc]
-      _ => [])
-    (ownCollisions prog)
+methodValueCollisions : NameScope -> List Decl -> List ResError
+methodValueCollisions scope prog = match scopeCollisions scope
+  [] => []
+  collisions =>
+    let ifaces = ownInterfaceMethods prog
+    let methodClash c = match c.ncRungs
+      (RungOwn, RungOwn) =>
+        map
+          (i => DuplicateMethodValue c.ncName i c.ncLoc)
+          (firstDeclaringIface c.ncName ifaces)
+      _ => None
+    filterMap methodClash collisions
 
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
@@ -3253,7 +3181,8 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors preludeDecls coreExp prog ++ flatMap (checkDecl env) prog)
+      (buildErrors scope preludeDecls coreExp prog
+        ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
@@ -3764,7 +3693,7 @@ keepAmbiguous sameMod ((n, mids) :: rest)
 -- constructor at exit 0.
 --
 -- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope (`importAmbiguity`), where
+-- A bare occurrence is decided by the module's scope, where
 -- an alias import binds no bare spelling: `import mb as B` alongside
 -- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
 -- strips mb's into the table unless `B.Node` is written -- and if it is
@@ -4317,11 +4246,6 @@ oneImportEffects known path =
 -- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
 -- prelude's names plus the module's plus its imports'), not from the prelude's.
 data PreludeScope = PreludeScope {
-  psTypes : List String,
-  psCtors : List String,
-  psIfaces : List (String, List String),
-  psValues : List String,
-  psFieldOwners : List (String, String),
   psValuesM : OrdMap Unit,
   psTypesM : OrdMap Unit,
   psCtorsM : OrdMap Unit,
@@ -4338,20 +4262,12 @@ preludeScopeMemoRef = Ref None
 
 preludeScopeOf : List Decl -> List Decl -> PreludeScope
 preludeScopeOf runtimeDecls preludeDecls =
-  let tys = dataRecordNames preludeDecls
-  let cts = ctorNames preludeDecls
-  let vls = preludeValueNames preludeDecls
   let coreExp = coreExports preludeDecls
   let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
-    psTypes = tys,
-    psCtors = cts,
-    psIfaces = interfaceList preludeDecls,
-    psValues = vls,
-    psFieldOwners = fieldOwnersOf preludeDecls,
-    psValuesM = omFromNames (externNames runtimeDecls ++ vls) omEmpty,
-    psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
-    psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
+    psValuesM = omFromNames coreExp.expValues externsM,
+    psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
+    psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
     psExternsM = externsM,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM primitiveConstructors coreExp,
@@ -4397,8 +4313,8 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   -- which gets no prelude names seeded into its own scope and so cannot resume
   -- from the shared maps.  It builds its three from `omEmpty` as before.
   let seed = not (programIsCore prog)
-  let pIfaces = whenL seed ps.psIfaces
-  let pFieldOwners = whenL seed ps.psFieldOwners
+  let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
+  let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
   let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
@@ -4560,7 +4476,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
     dedupResErrors
       (map
         (privateAmbiguity known subject)
-        (buildErrors preludeDecls ps.psCoreExports prog
+        (buildErrors scope preludeDecls ps.psCoreExports prog
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
           ++ flatMap (checkDecl env) prog))

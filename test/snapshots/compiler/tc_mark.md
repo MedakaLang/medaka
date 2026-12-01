@@ -1,5 +1,5 @@
 # META
-source_lines=1226
+source_lines=1242
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -714,23 +714,39 @@ unitDeclsOf prog =
 -- [prog] added to the declarations the units of one module id already hold: the prelude
 -- and a program module that carries the id `core` declare the one module's names.
 unitInto : OrdMap (List Decl) -> (String, List Decl) -> OrdMap (List Decl)
-unitInto m (k, prog) = omInsert k (prog ++ optionOr [] (omLookup k m)) m
+unitInto m (k, prog) =
+  let combined = match omLookup k m
+    None => prog
+    Some earlier => prog ++ earlier
+  omInsert k combined m
 
--- Whether some unit declares [i] in the namespace it says.  The tables are
--- built once, when the closure is.  A builtin constructor belongs to no unit:
--- the language provides it (`primitiveConstructors`).
+-- Installing the index releases the raw declarations held by this lookup.
+-- lint-disable-next-line rule-clone-type
+data UnitIndex = Unindexed (List Decl) | Indexed UnitDecls
+
+indexedUnit : Ref UnitIndex -> UnitDecls
+indexedUnit cell = match !cell
+  Indexed table => table
+  Unindexed decls =>
+    let table = unitDeclsOf decls
+    cell := Indexed table
+    table
+
+-- Only units named by a stamped reference need a declaration index. A builtin
+-- constructor belongs to no unit.
 declaredIn : List (String, List Decl) -> Ident -> Bool
 declaredIn units =
-  let tables = omMapValues unitDeclsOf (fold unitInto omEmpty units)
+  let tables =
+    omMapValues (ds => Ref (Unindexed ds)) (fold unitInto omEmpty units)
   (i@(Ident ns o n)) =>
     if ns == NsCtor && o == identOriginBuiltin then
       contains n primitiveConstructors
     else match omLookup (identModule i) tables
       None => False
-      Some d => match ns
-        NsValue => omHasKey n d.udValues
-        NsMethod => omHasKey n d.udMethods
-        NsCtor => omHasKey n d.udCtors
+      Some cell => match ns
+        NsValue => omHasKey n (indexedUnit cell).udValues
+        NsMethod => omHasKey n (indexedUnit cell).udMethods
+        NsCtor => omHasKey n (indexedUnit cell).udCtors
         _ => False
 
 -- What the program's module scopes answer, from the scope resolve built for each
@@ -1396,9 +1412,12 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "unitDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "UnitDecls")))
 (DFunDef false "unitDeclsOf" ((PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "prog"))) (DoExpr (ERecordCreate "UnitDecls" ((fa "udValues" (EVar "values")) (fa "udMethods" (EVar "methods")) (fa "udCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "declaredNames") (EVar "NsCtor")) (EVar "prog"))) (EVar "omEmpty"))))))))
 (DTypeSig false "unitInto" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "unitInto" ((PVar "m") (PTuple (PVar "k") (PVar "prog"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EVar "prog") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m")))
+(DFunDef false "unitInto" ((PVar "m") (PTuple (PVar "k") (PVar "prog"))) (EBlock (DoLet false false (PVar "combined") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "earlier")) () (EBinOp "++" (EVar "prog") (EVar "earlier"))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "combined")) (EVar "m")))))
+(DData Private "UnitIndex" () ((variant "Unindexed" (ConPos (TyApp (TyCon "List") (TyCon "Decl")))) (variant "Indexed" (ConPos (TyCon "UnitDecls")))) ())
+(DTypeSig false "indexedUnit" (TyFun (TyApp (TyCon "Ref") (TyCon "UnitIndex")) (TyCon "UnitDecls")))
+(DFunDef false "indexedUnit" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Indexed" (PVar "table")) () (EVar "table")) (arm (PCon "Unindexed" (PVar "decls")) () (EBlock (DoLet false false (PVar "table") (EApp (EVar "unitDeclsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "cell")) (EApp (EVar "Indexed") (EVar "table")))) (DoExpr (EVar "table"))))))
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Ident") (TyCon "Bool"))))
-(DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (EVar "unitDeclsOf")) (EApp (EApp (EApp (EVar "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udCtors"))) (arm PWild () (EVar "False"))))))))))
+(DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (ELam ((PVar "ds")) (EApp (EVar "Ref") (EApp (EVar "Unindexed") (EVar "ds"))))) (EApp (EApp (EApp (EVar "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cell")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udCtors"))) (arm PWild () (EVar "False"))))))))))
 (DTypeSig true "scopeAnswersOf" (TyFun (TyCon "ResolvedProgram") (TyCon "ScopeAnswers")))
 (DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
 (DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyCon "NameScope")))))
@@ -1643,9 +1662,12 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "unitDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "UnitDecls")))
 (DFunDef false "unitDeclsOf" ((PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "prog"))) (DoExpr (ERecordCreate "UnitDecls" ((fa "udValues" (EVar "values")) (fa "udMethods" (EVar "methods")) (fa "udCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "declaredNames") (EVar "NsCtor")) (EVar "prog"))) (EVar "omEmpty"))))))))
 (DTypeSig false "unitInto" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "unitInto" ((PVar "m") (PTuple (PVar "k") (PVar "prog"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EVar "prog") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m")))
+(DFunDef false "unitInto" ((PVar "m") (PTuple (PVar "k") (PVar "prog"))) (EBlock (DoLet false false (PVar "combined") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EVar "prog")) (arm (PCon "Some" (PVar "earlier")) () (EBinOp "++" (EVar "prog") (EVar "earlier"))))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "combined")) (EVar "m")))))
+(DData Private "UnitIndex" () ((variant "Unindexed" (ConPos (TyApp (TyCon "List") (TyCon "Decl")))) (variant "Indexed" (ConPos (TyCon "UnitDecls")))) ())
+(DTypeSig false "indexedUnit" (TyFun (TyApp (TyCon "Ref") (TyCon "UnitIndex")) (TyCon "UnitDecls")))
+(DFunDef false "indexedUnit" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Indexed" (PVar "table")) () (EVar "table")) (arm (PCon "Unindexed" (PVar "decls")) () (EBlock (DoLet false false (PVar "table") (EApp (EVar "unitDeclsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "cell")) (EApp (EVar "Indexed") (EVar "table")))) (DoExpr (EVar "table"))))))
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Ident") (TyCon "Bool"))))
-(DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (EVar "unitDeclsOf")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "d")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "d") "udCtors"))) (arm PWild () (EVar "False"))))))))))
+(DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (ELam ((PVar "ds")) (EApp (EVar "Ref") (EApp (EVar "Unindexed") (EVar "ds"))))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cell")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udCtors"))) (arm PWild () (EVar "False"))))))))))
 (DTypeSig true "scopeAnswersOf" (TyFun (TyCon "ResolvedProgram") (TyCon "ScopeAnswers")))
 (DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
 (DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyCon "NameScope")))))

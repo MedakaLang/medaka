@@ -1,0 +1,68 @@
+diff --git a/compiler/support/timer.mdk b/compiler/support/timer.mdk
+index 5bc9e4b292..f39beab8d8 100644
+--- a/compiler/support/timer.mdk
++++ b/compiler/support/timer.mdk
+@@ -245,0 +246,8 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
++
++export
++profileVmBoundary : String -> <IO> Unit
++profileVmBoundary label =
++  let t = now ()
++  let b = allocSnap ()
++  ePutStrLn
++    (stringJoin "\t" ["vm-boundary", label, floatToString t, floatToString b])
+diff --git a/compiler/tools/run_cmd.mdk b/compiler/tools/run_cmd.mdk
+index f5d88fda28..872ec2acf9 100644
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -21,2 +21,2 @@ import support.timer.{
+-  perfEnabled, now, emitPhase, emitPhaseAO, allocSnap, emitTotal, perfArm,
+-  emitAbortTotal, perfSinkOn
++  perfEnabled, now, profileVmBoundary, emitPhase, emitPhaseAO, allocSnap,
++  emitTotal, perfArm, emitAbortTotal, perfSinkOn
+@@ -227,0 +228 @@ runInvocation invocation sourcesMatch argv =
++  profileVmBoundary "start"
+@@ -264,0 +266 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "profile-roots"
+@@ -274,0 +277 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "read-prelude-and-entry"
+@@ -285,0 +289 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "load-imports"
+@@ -290,0 +295 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "prelude-syntax"
+@@ -291,0 +297 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "desugar-imports"
+@@ -292,0 +299 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "prelude-interfaces"
+@@ -305,0 +313 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "ownership"
+@@ -310,0 +319 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "package"
+@@ -319,0 +329 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "module-interfaces"
+@@ -330 +340,6 @@ runInvocation invocation sourcesMatch argv =
+-          (d => elaborateRun runAbort drove seededTrees d executionDriver)
++          (d =>
++            profileVmBoundary "resolved"
++            let analysis =
++              elaborateRun runAbort drove seededTrees d executionDriver
++            profileVmBoundary "typed"
++            analysis)
+@@ -339,0 +355 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "before-front"
+@@ -340,0 +357 @@ runInvocation invocation sourcesMatch argv =
++      profileVmBoundary "front"
+@@ -363,0 +381 @@ runInvocation invocation sourcesMatch argv =
++        profileVmBoundary "target"
+@@ -370,0 +389 @@ runInvocation invocation sourcesMatch argv =
++            profileVmBoundary "prepare-execution"
+diff --git a/compiler/tools/vm_run.mdk b/compiler/tools/vm_run.mdk
+index 235a3aed16..9072dc7156 100644
+--- a/compiler/tools/vm_run.mdk
++++ b/compiler/tools/vm_run.mdk
+@@ -0,0 +1 @@
++import support.timer.{profileVmBoundary}
+@@ -1144,0 +1146 @@ runVmProgram stdlibRoot link served checked reporting arguments = do
++  let _ = profileVmBoundary "before-lowering"
+@@ -1145,0 +1148 @@ runVmProgram stdlibRoot link served checked reporting arguments = do
++  let _ = profileVmBoundary "lowered-and-linked"
