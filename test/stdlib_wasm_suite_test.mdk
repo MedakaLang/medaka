@@ -48,11 +48,19 @@
      STDLIB_SUITE_ONLY=set medaka test --native \
        test/stdlib_wasm_suite_test.mdk -}
 
-import compiler_cli_test_support.{emitterBin, stdlibEntries, wasmEnvPrefix}
-import io.{getEnvOr}
+import compiler_cli_test_support.{
+  Selection(..),
+  emitterBin,
+  notSelected,
+  selection,
+  stdlibEntries,
+  underSelection,
+  unknownStems,
+  wasmEnvPrefix,
+}
 import json.{Json(..), get, asInt, asString, parse}
 import list.{filterMap, group, lookup, sort, zipWith}
-import string.{contains, join, lines, split, trim}
+import string.{contains, join, lines}
 import test.{Expectation(..), expectAtLeast, fail, pass}
 import test_process.{
   expectFloor,
@@ -389,53 +397,35 @@ clip limit text = stringSlice 0 (min limit (stringLength text)) text
 
 -- # Selection
 
-{- | The units `STDLIB_SUITE_ONLY` names: `Everything` when it is unset or
-   blank, else `Only value stems` with each comma-separated stem trimmed.
-   An empty stem (`set,`) is kept, so it is an unknown stem and fails loudly
-   rather than quietly selecting less than was typed. -}
-data Selection = Everything | Only String (List String)
-
-selection : Unit -> <Env "STDLIB_SUITE_ONLY"> Selection
-selection () =
-  let raw = getEnvOr "STDLIB_SUITE_ONLY" ""
-  if trim raw == "" then Everything else Only raw (map trim (split "," raw))
-
-unknownStems : List String -> List String
-unknownStems stems = filter (s => not (elem s rosterNames)) stems
-
 -- The roster rows to spawn: all, the selected ones, or none when a stem is
 -- unknown.
 spawnedNames : Selection -> List String
 spawnedNames Everything = rosterNames
 spawnedNames (Only _ stems) =
-  if isEmpty (unknownStems stems) then
+  if isEmpty (unknownStems rosterNames stems) then
     filter (n => elem n stems) rosterNames
   else
     []
-
-notSelected : String -> String
-notSelected raw = "not selected by STDLIB_SUITE_ONLY=\{raw}"
-
-unknownSelection : String -> List String -> Expectation
-unknownSelection raw bad =
-  Fail
-    "STDLIB_SUITE_ONLY=\{raw} names no roster row: \{debug bad}"
-    "every stem a roster row"
-    "unknown stem(s) \{debug bad}"
 
 {- | The verdict of a row that grades units: `problems` as ever when the whole
    roster ran, a failure naming the unknown stems, or a pass naming the
    selection when the selected units are clean. -}
 gradedProblems : String -> List String -> <Env "STDLIB_SUITE_ONLY"> Expectation
-gradedProblems what problems = match selection ()
-  Everything => expectNoProblems what problems
-  Only raw stems => match unknownStems stems
-    [] => match problems
-      [] =>
-        let said = "the selected units graded; the rest \{notSelected raw}"
-        Pass said said
-      _ => expectNoProblems what problems
-    bad => unknownSelection raw bad
+gradedProblems what problems =
+  let whole = expectNoProblems what problems
+  underSelection rosterNames whole identity (selectedProblems whole problems)
+
+-- The verdict of a graded row under a selection of known stems; the stems
+-- themselves do not change it.
+selectedProblems : Expectation ->
+  List String ->
+  String ->
+  List String ->
+  Expectation
+selectedProblems _ [] raw _ =
+  let said = "the selected units graded; the rest \{notSelected raw}"
+  Pass said said
+selectedProblems whole _ _ _ = whole
 
 {- | Every unit run once, side by side, memoised so each `test` below reads
    the same batch: a spawn read from two `test` declarations executes once. -}
@@ -651,18 +641,24 @@ unitsPassing () = count ((_, (_, report)) => report.passed > 0) (reported ())
 
 -- Under a selection the bar is the selected units that commit a floor above
 -- 0, not the whole roster's.
-test "the roster crosses the Wasm boundary" = match selection ()
-  Everything => expectAtLeast 81 (unitsPassing ())
-  Only raw stems => match unknownStems stems
-    [] =>
-      expectAtLeast
-        (count
-          (n => match lookup n roster |> flatMap floorOf
-            Some floor => floor > 0
-            None => False)
-          stems)
-        (unitsPassing ())
-    bad => unknownSelection raw bad
+test "the roster crosses the Wasm boundary" =
+  let passing = unitsPassing ()
+  underSelection
+    rosterNames
+    (expectAtLeast 81 passing)
+    identity
+    (committedFloors passing)
+
+-- The bar of a selection of known stems: that many units must pass.
+committedFloors : Int -> String -> List String -> Expectation
+committedFloors passing _ stems =
+  expectAtLeast
+    (count
+      (n => match lookup n roster |> flatMap floorOf
+        Some floor => floor > 0
+        None => False)
+      stems)
+    passing
 
 -- # Roster closure
 
