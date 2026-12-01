@@ -1711,12 +1711,40 @@ projectTrustedMods entry roots stdlibRoot mods =
     Some projectRoot =>
       let deps = readDeps projectRoot
       let trustedRoots =
-        if manifestAllowsInternal projectRoot then
-          map canonicalOrSelf (stdlibRoot :: roots)
-        else
-          [canonicalOrSelf stdlibRoot]
+        internalTrustedRoots
+          (manifestAllowsInternal projectRoot)
+          roots
+          stdlibRoot
       trustedModsGo deps roots stdlibRoot trustedRoots (map fst mods)
     None => stdlibTrustedMods [] roots stdlibRoot mods
+
+-- The roots whose modules may reference internal-only externs: `stdlibRoot`
+-- always, and the entry's own search `roots` when its project granted
+-- `allow-internal` ([granted]).  Realpath-canonicalized, as `trustedModsGo`
+-- compares them.
+internalTrustedRoots : Bool -> List String -> String -> <IO> List String
+internalTrustedRoots granted roots stdlibRoot =
+  if granted then
+    map canonicalOrSelf (stdlibRoot :: roots)
+  else
+    [canonicalOrSelf stdlibRoot]
+
+-- Is the single file [file], read by no load, a module that may reference
+-- internal-only externs?  It is when it lies under `stdlibRoot`, or when the
+-- project holding it grants `allow-internal` (a loose file with no
+-- `medaka.toml` is not granted).  The judgement `projectTrustedMods` makes for
+-- the entry of a one-module graph.
+export
+entryTrusted : String -> String -> <IO> Bool
+entryTrusted file stdlibRoot =
+  let dir = parentDir file
+  let granted = match findProjectRoot dir
+    Some projectRoot => manifestAllowsInternal projectRoot
+    None => False
+  underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
+    || contains
+      (canonicalOrSelf dir)
+      (internalTrustedRoots granted [dir] stdlibRoot)
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
