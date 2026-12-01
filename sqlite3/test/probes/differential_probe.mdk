@@ -7,8 +7,8 @@
    `id|class|payload`; `errors` runs the failing statements of the error
    corpus; `bulkwrite` and `bulkread` write and add up PROBE_ROWS rows of
    three columns in the database PROBE_DB. The runner `differential_test`
-   grades the output. A probe is a program because a test under
-   `medaka test` cannot link a call to an extern. -}
+   grades the output. A probe is a program because it runs under valgrind,
+   which a test body cannot be wrapped in. -}
 
 import io.{getEnvOr}
 import lib.db.{

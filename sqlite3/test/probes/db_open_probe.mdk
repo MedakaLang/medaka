@@ -5,8 +5,8 @@
    `trailingok`); each
    prints its rows to stdout and the runner `db_open_test` grades them, the
    files the case leaves in its working directory, and what the `sqlite3`
-   shell reads from them. A probe is a program because a test under
-   `medaka test` cannot link a call to an extern. -}
+   shell reads from them. A probe is a program because it runs under valgrind
+   and strace, which a test body cannot be wrapped in. -}
 
 import io.{getEnvOr}
 import lib.db.{
