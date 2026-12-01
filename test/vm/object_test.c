@@ -122,6 +122,46 @@ static int scalar_sequence(void) {
   return !ok;
 }
 
+static int integer_branch(unsigned comparison, int negate, int taken) {
+  const unsigned char code[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_JUMP, 10, 0, 0, 0,
+    MDK_BC_STORE_SLOT, 0, 0, 0, 0, MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_EQ, MDK_BC_KIND_INT, 0, 0, 0,
+    MDK_BC_BRANCH_FALSE, 41, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_NEGATE, MDK_BC_KIND_INT, 0, 0, 0, MDK_BC_RETURN
+  };
+  object b = make_object(code, sizeof(code), 1);
+  b.bytes[b.code + 25] = comparison;
+  if (negate) {
+    b.bytes[b.code + 5] = MDK_BC_NEGATE;
+    patch(&b, b.code + 6, MDK_BC_KIND_INT);
+  }
+  mdk_vm_fault fault;
+  mdk_vm_result result;
+  mdk_vm_program *p = mdk_vm_load(b.bytes, b.size, &fault);
+  if (!p) return 1;
+  unsigned steps = taken ? 10 : 9;
+  int ok = mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, steps}, &result, &fault);
+  if (ok) {
+    ok = result.value == (taken ? -83 : 85) && result.steps == steps && result.peak_words == 4;
+    mdk_vm_result_destroy(&result);
+  }
+  for (unsigned budget = 4; ok && budget <= 7; ++budget) {
+    size_t offset = taken && budget == 7 ? 41 : 5 * budget;
+    ok = !mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, budget}, &result, &fault) &&
+      fault.offset == offset && fault.reason && !strcmp(fault.reason, "VM instruction limit reached");
+  }
+  ok = ok && !mdk_vm_run(p, 0, (mdk_vm_limits){3, 1, steps}, &result, &fault) &&
+    fault.stack_limit && fault.offset == 20;
+  mdk_vm_program_destroy(p);
+  /* A jump directly to the branch must still check its own operand. */
+  b.bytes[b.code + 5] = MDK_BC_JUMP;
+  patch(&b, b.code + 6, 30);
+  if (!ok) fprintf(stderr, "integer branch %u (negate %d) changed result or limits\n", comparison, negate);
+  return !ok || run_fault(b, (mdk_vm_limits){4, 1, 10}, "branch operand is not Bool");
+}
+
 static int native_layout(object b, unsigned array_length) {
   mdk_vm_fault fault;
   mdk_vm_result result;
@@ -203,6 +243,11 @@ int vm_object_tests(void) {
   if (rejected(changed, "unsupported opcode")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_OPCODE_COUNT;
   if (rejected(changed, "unsupported opcode") || scalar_sequence()) return 1;
+  changed.bytes[changed.code] = MDK_BC_OPCODE_COUNT + 1;
+  if (rejected(changed, "unsupported opcode")) return 1;
+  if (integer_branch(MDK_BC_EQ, 0, 0) || integer_branch(MDK_BC_NE, 0, 1) ||
+      integer_branch(MDK_BC_LT, 1, 0) || integer_branch(MDK_BC_LE, 0, 0) ||
+      integer_branch(MDK_BC_GT, 1, 1) || integer_branch(MDK_BC_GE, 0, 0)) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_CLOSURE;
   if (rejected(changed, "truncated instruction")) return 1;
   changed = valid; changed.bytes[changed.constant + 1] = 8;

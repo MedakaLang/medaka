@@ -676,8 +676,11 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
       const unsigned char *binary = code + at + 10;
       if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
-          (p->constants[mdk_vm_u32(code + at + 6)].value & 1))
+          (p->constants[mdk_vm_u32(code + at + 6)].value & 1)) {
         code[at] = MDK_VM_SLOT_CONST_INT;
+        if (*binary >= MDK_BC_EQ && f->code_size - at >= 20 && code[at + 15] == MDK_BC_BRANCH_FALSE)
+          code[at] = MDK_VM_SLOT_INT_BRANCH;
+      }
     }
     at += 1 + 4 * operands;
   }
