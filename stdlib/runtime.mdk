@@ -361,6 +361,7 @@ extern vmLoadInput : VmSession ->
   Array (String, String, VmValue) ->
   <IO> Result String VmProgram
 extern vmRunValue : VmProgram -> Int -> <IO> Result String VmValue
+extern vmReadBinding : VmProgram -> Int -> <IO> Result String VmValue
 extern vmValueScalar : VmValue -> Int -> <IO> Result String String
 extern vmExecuteReported : ByteBlock ->
   List String ->

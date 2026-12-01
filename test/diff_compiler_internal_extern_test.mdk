@@ -46,6 +46,7 @@ test "VM session and saved-value primitives require explicit internal access" = 
       ("vmOpenSession", "probe args = vmOpenSession args"),
       ("vmLoadInput", "probe s bytes = vmLoadInput s bytes [||]"),
       ("vmRunValue", "probe p = vmRunValue p 0"),
+      ("vmReadBinding", "probe p = vmReadBinding p 0"),
       ("vmValueScalar", "probe v = vmValueScalar v 0"),
     ]
     expectEach

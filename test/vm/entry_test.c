@@ -506,6 +506,10 @@ static int session_handles(void) {
          is_error(mdk_vm_load_input(session, 1, empty), "invalid VM bytecode buffer") &&
          is_error(mdk_vm_load_input(session, bytes, 1), "invalid VM input bindings") &&
          is_error(mdk_vm_load_input(session, bytes, bad), "invalid VM input binding") &&
+         is_error(mdk_vm_read_binding(value, 1), "invalid VM program handle") &&
+         is_error(mdk_vm_read_binding(program, 0), "invalid VM binding reference") &&
+         is_error(mdk_vm_read_binding(program, -1), "invalid VM binding reference") &&
+         is_error(mdk_vm_read_binding(program, 1), "invalid VM binding reference") &&
          is_error(mdk_vm_run_value(value, 1), "invalid VM program handle") &&
          is_error(mdk_vm_value_scalar(program, 1), "invalid VM value handle") &&
          is_error(mdk_vm_value_scalar(value, -1), "invalid VM result kind");

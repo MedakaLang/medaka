@@ -394,6 +394,9 @@ The compiler can open a `VmSession` with `vmOpenSession arguments`.
 driver supplies as `(module, name, VmValue)` entries. The load checks the
 source session and module of each entry. `vmRunValue` executes a checked
 entry once and retains its result and source program in a scanned handle.
+`vmReadBinding` takes a reference index in that program. It can read an
+initialized strict global or return an unapplied top-level function as a
+closure. Both keep the defining program alive for later inputs.
 `vmValueScalar` renders that saved result with the driver’s checked scalar
 kind. Rendering and linking a saved value do not repeat its effects.
 
