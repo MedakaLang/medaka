@@ -225,7 +225,11 @@ in doubt, serial.
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
    before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
    `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
-   or add it in the UI.
+   or add it in the UI. An armed MR that never becomes a car, or whose car keeps
+   leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
+   for "conflicting files" means resync and re-arm (`mr.sh` does not read the
+   notes or say it was refused: MedakaLang/medaka#5506; a snapshot-only resync
+   is scriptable: MedakaLang/medaka#5507).
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one

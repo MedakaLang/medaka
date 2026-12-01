@@ -20,7 +20,7 @@ import frontend.ast.{
 import frontend.ast_walk.{ExprKind(..), childExprs}
 import hash_map.{HashMap, fromList, has}
 import frontend.parser.{Positions(..)}
-import list.{findMap, get, init, last, takeWhile, dropWhile}
+import list.{findMap, get, last, takeWhile, dropWhile, unsnoc}
 import support.util.{
   anyList, allList, filterList, initList, isEmptyL, isNonEmptyL, joinWith,
   listLen, startsWith
@@ -206,8 +206,8 @@ matchFindings _ _ _ _ = []
 -- constructor clauses before the last are the least a finding needs, so a
 -- shorter function is not read further.
 groupFindings : Env -> String -> List FunClause -> Option Loc -> List Finding
-groupFindings env name clauses loc = match (init clauses, last clauses)
-  (Some (initCs@(_ :: _ :: _)), Some (FunClause pats body)) =>
+groupFindings env name clauses loc = match unsnoc clauses
+  Some (initCs@(_ :: _ :: _), FunClause pats body) =>
     if allList irrefutable pats && not (mentionsVar name body) then
       firstPosition env name loc initCs pats body
     else

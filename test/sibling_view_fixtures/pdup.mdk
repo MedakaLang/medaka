@@ -1,0 +1,7 @@
+-- A subject that imports `weigh`'s interface without re-exporting it.
+import weigh.{Weighed}
+
+export data Pack = Pack Int
+
+export impl Weighed Pack where
+  weight (Pack n) = n * 10

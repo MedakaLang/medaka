@@ -1,0 +1,11 @@
+-- Imports a bare `weight` through its subject, which imports `weigh`, beside
+-- `gauge`'s interface with a method of the same spelling.  The import that names
+-- `weight` decides it.  Accepted.
+import test.{expectEqual}
+import pladder.{Crate(..), weight}
+import gauge.{Gauged}
+
+test "the import naming the method decides it" =
+  expectEqual 30 (weight (Crate 3))
+
+main = println (weight (Crate 3))

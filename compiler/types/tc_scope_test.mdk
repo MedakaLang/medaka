@@ -24,16 +24,18 @@ import frontend.ast.{
   UseMember(..),
   UsePath(..),
   Ns(..),
+  SiblingPair(..),
   ifaceIdentity,
   mkIdent,
 }
 import frontend.parser.{parse}
 import support.ordmap.{
-  omEmpty, omFromNames, omFromPairs, omInsert, omKeys, omLookup
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup
 }
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..), ppScheme}
 import types.registry.{spEmpty}
+import types.tc_decls.{declEnvModulesFrom}
 import types.tc_env.{addCtor, declEnvModule, envFor, lookupCtor, methodEnvGo}
 import types.tc_mono.{monoScheme, tconUnresolved}
 import types.tc_scope.{
@@ -66,7 +68,7 @@ import types.tc_types.{
   AliasKeyBinding(..),
   DeclEnvModule,
   DeclEnvs(..),
-  GraphCtx,
+  GraphCtx(..),
   MarkSets(..),
   MethodRow(..),
   ModuleCtx(..),
@@ -103,7 +105,11 @@ readerOf mods =
 graphOf : List Mod -> GraphCtx
 graphOf mods =
   let g = probeGraphCtx ()
-  let rows = map (m => rowOf g m) mods
+  withRows g (map (m => rowOf g m) mods)
+
+-- [g] with its method environment holding [rows].
+withRows : GraphCtx -> List DeclEnvModule -> GraphCtx
+withRows g rows =
   let empty = g.declEnvsRef.value
   g.declEnvsRef := { empty |
     deMethods = methodEnvGo g rows empty.deMethods,
@@ -392,14 +398,83 @@ test "a member alias is dropped when the module declares the local name itself" 
   let m = readTwo "import mb.{mth as loc}\nloc = 1\n"
   let kept = readTwo "import mb.{mth as loc}\n"
   expectAll [
-    expectEqual [] (map aliasKey (memberAliasCands m.mcGraph (readerProg m))),
+    expectEqual
+      []
+      (map aliasKey (memberAliasCands m.mcGraph "user" (readerProg m))),
     expectEqual
       ["loc"]
-      (map aliasKey (memberAliasCands kept.mcGraph (readerProg kept))),
+      (map aliasKey (memberAliasCands kept.mcGraph "user" (readerProg kept))),
   ]
 
 aliasKey : (String, String, String, a, Loc) -> String
 aliasKey (k, _, _, _, _) = k
+
+-- ── a test sibling reads its subject's full rows ──────────────────────────
+
+-- `ifc` declares `Sized`; `foo` imports it plainly and re-exports nothing; the
+-- last module imports `foo`'s `size` under a member alias.
+carriedMods : List Mod
+carriedMods = [
+  Mod 1 "ifc" """
+interface Sized a where
+  size : a -> Int
+""",
+  Mod 2 "foo" "import ifc.{Sized}\n",
+  carriedSibling,
+]
+
+carriedSibling : Mod
+carriedSibling = Mod 3 "foo_test" "import foo.{size as sz}\n"
+
+-- The graph of `carriedMods` whose test-sibling pairs are [siblings], with the
+-- subject's sibling ordinal set the way the drive sets it (`declEnvModulesFrom`).
+carriedGraph : List SiblingPair -> GraphCtx
+carriedGraph siblings =
+  let g0 = probeGraphCtx ()
+  let config = { g0.config.value | tcSibling = siblings }
+  let g = GraphCtx { g0 | config = Ref config }
+  withRows
+    g
+    (declEnvModulesFrom
+      g
+      1
+      (map
+        (m => match m
+          Mod _ mid _ => (mid, modDecls m))
+        carriedMods))
+
+fooSibling : List SiblingPair
+fooSibling = [SiblingPair { spSibling = "foo_test", spSubject = "foo" }]
+
+carriedReader : List Decl
+carriedReader = modDecls carriedSibling
+
+test "a member alias of a method its subject imports is a candidate row for the sibling only" =
+  let full = carriedGraph fooSibling
+  let exported = carriedGraph []
+  expectAll [
+    expectEqual
+      ["sz"]
+      (map aliasKey (memberAliasCands full "foo_test" carriedReader)),
+    expectEqual
+      []
+      (map aliasKey (memberAliasCands exported "foo_test" carriedReader)),
+    expectEqual [] (map aliasKey (memberAliasCands full "other" carriedReader)),
+  ]
+
+test "an interface its subject imports is nameable in the sibling only" =
+  let full = carriedGraph fooSibling
+  let exported = carriedGraph []
+  expectAll [
+    expectTrue
+      (omHasKey "size" (nameableIfaceMethodSet full "foo_test" carriedReader)),
+    expectFalse
+      (omHasKey
+        "size"
+        (nameableIfaceMethodSet exported "foo_test" carriedReader)),
+    expectFalse
+      (omHasKey "size" (nameableIfaceMethodSet full "other" carriedReader)),
+  ]
 
 -- ── the supply reads the module's scope ───────────────────────────────────
 
@@ -659,7 +734,10 @@ mineSrc = """interface Mine a where
 nameableKeys : String -> List String
 nameableKeys src =
   omKeys
-    (nameableIfaceMethodSet (nameableGraph src) (modDecls (Mod 3 "user" src)))
+    (nameableIfaceMethodSet
+      (nameableGraph src)
+      "user"
+      (modDecls (Mod 3 "user" src)))
 
 freshKeys : String -> List String
 freshKeys src =
@@ -667,7 +745,10 @@ freshKeys src =
     (omFromNames
       (flatMap
         snd
-        (nameableIfaceRows (nameableGraph src) (modDecls (Mod 3 "user" src))))
+        (nameableIfaceRows
+          (nameableGraph src)
+          "user"
+          (modDecls (Mod 3 "user" src))))
       omEmpty)
 
 test "the nameable set equals the from-scratch flattening of its rows" = expectAll

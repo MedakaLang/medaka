@@ -158,7 +158,7 @@ suites = [
   ("args", (44, EvalAndNative)),
   -- The Array interface impls and their doctest live in `core`, so their
   -- assertions count there.
-  ("array", (52, EvalAndNative)),
+  ("array", (66, EvalAndNative)),
   ("async", (10, Eval)),
   ("async_test", (2, NativeCapability)),
   ("process_async_test", (12, NativeCapability)),
@@ -219,8 +219,8 @@ suites = [
   ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
   ("json_decode_test", (12, EvalAndNative)),
-  ("list", (158, EvalAndNative)),
-  ("list_test", (7, EvalAndNative)),
+  ("list", (191, EvalAndNative)),
+  ("list_test", (12, EvalAndNative)),
   ("map_test", (33, EvalAndNative)),
   ("math", (61, EvalAndNative)),
   ("math_test", (19, EvalAndNative)),
@@ -476,7 +476,7 @@ floorExpectation name = match lookup name (results ())
 
 test "stdlib/args.mdk executed >= 44 assertions" = floorExpectation "args"
 
-test "stdlib/array.mdk executed >= 52 assertions" = floorExpectation "array"
+test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
 
 test "stdlib/async.mdk executed >= 10 assertions" = floorExpectation "async"
 
@@ -593,9 +593,9 @@ test "stdlib/json_decode.mdk executed >= 1 assertions" =
 test "stdlib/json_decode_test.mdk executed >= 12 assertions" =
   floorExpectation "json_decode_test"
 
-test "stdlib/list.mdk executed >= 158 assertions" = floorExpectation "list"
+test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
 
-test "stdlib/list_test.mdk executed >= 7 assertions" =
+test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"
 
 test "stdlib/map_test.mdk executed >= 33 assertions" =

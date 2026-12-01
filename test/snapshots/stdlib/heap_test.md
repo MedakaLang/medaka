@@ -1,5 +1,5 @@
 # META
-source_lines=350
+source_lines=359
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/heap.mdk`.
@@ -189,14 +189,23 @@ prop "a heap of Down pops the maximum first" (xs : List Int) =
 
 -- # One hundred thousand elements
 
+-- The chunk size of `tabulate`, which is also in `map_test.mdk` and
+-- `list_test.mdk` with a chunk size of its own.
+chunk : Int
+chunk = 200
+
 -- The list `[f 0, ..., f (n - 1)]`, built in chunks so no call goes deeper
--- than one chunk and the chunk loop.
+-- than one chunk and the chunk loop. Identical to `map_test.mdk`'s copy apart
+-- from the chunk size: one shared copy would need a new stdlib export, because
+-- no module both test files import can hold it.
 tabulate : Int -> (Int -> a) -> List a
-tabulate n f = chunksFrom ((n - 1) / 200 * 200) []
+-- lint-disable-next-line rule-duplicate-body
+tabulate n f = chunksFrom ((n - 1) / chunk * chunk) []
   where
     chunksFrom lo acc
       | lo < 0 = acc
-      | otherwise = chunksFrom (lo - 200) (fillDown lo (min n (lo + 200)) acc)
+      | otherwise =
+        chunksFrom (lo - chunk) (fillDown lo (min n (lo + chunk)) acc)
     fillDown lo hi acc =
       if hi <= lo then acc else fillDown lo (hi - 1) (f (hi - 1) :: acc)
 
@@ -387,8 +396,10 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DProp false "append is associative" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int"))) (pp "zs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "fromList") (EVar "ys"))) (DoLet false false (PVar "c") (EApp (EVar "fromList") (EVar "zs"))) (DoExpr (EBinOp "==" (EBinOp "++" (EBinOp "++" (EVar "a") (EVar "b")) (EVar "c")) (EBinOp "++" (EVar "a") (EBinOp "++" (EVar "b") (EVar "c")))))))
 (DProp false "empty is the identity for append" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EVar "empty") (EVar "a")) (EVar "a")) (EBinOp "==" (EBinOp "++" (EVar "a") (EVar "empty")) (EVar "a"))))))
 (DProp false "a heap of Down pops the maximum first" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "Down")) (EVar "xs")))) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "Down")) (EVar "xs")))))
+(DTypeSig false "chunk" (TyCon "Int"))
+(DFunDef false "chunk" () (ELit (LInt 200)))
 (DTypeSig false "tabulate" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (ELit (LInt 200)))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "lo") (ELit (LInt 200))))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (ELit (LInt 200))) (ELit (LInt 200)))) (EListLit))))
+(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (EVar "chunk"))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunk")))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "chunk")) (EVar "chunk"))) (EListLit))))
 (DTypeSig false "big" (TyCon "Int"))
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "bigSum" (TyCon "Int"))
@@ -454,8 +465,10 @@ test "a heap of Down of 100000 elements pops the largest first" =
 (DProp false "append is associative" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int"))) (pp "zs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "b") (EApp (EVar "fromList") (EVar "ys"))) (DoLet false false (PVar "c") (EApp (EVar "fromList") (EVar "zs"))) (DoExpr (EBinOp "==" (EBinOp "++" (EBinOp "++" (EVar "a") (EVar "b")) (EVar "c")) (EBinOp "++" (EVar "a") (EBinOp "++" (EVar "b") (EVar "c")))))))
 (DProp false "empty is the identity for append" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EMethodRef "empty") (EVar "a")) (EVar "a")) (EBinOp "==" (EBinOp "++" (EVar "a") (EMethodRef "empty")) (EVar "a"))))))
 (DProp false "a heap of Down pops the maximum first" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "Down")) (EVar "xs")))) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EVar "Down")) (EVar "xs")))))
+(DTypeSig false "chunk" (TyCon "Int"))
+(DFunDef false "chunk" () (ELit (LInt 200)))
 (DTypeSig false "tabulate" (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (ELit (LInt 200)))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "lo") (ELit (LInt 200))))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (ELit (LInt 200))) (ELit (LInt 200)))) (EListLit))))
+(DFunDef false "tabulate" ((PVar "n") (PVar "f")) (ELetGroup ((lgb "chunksFrom" (clause ((PVar "lo") (PVar "acc")) (EIf (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "chunksFrom") (EBinOp "-" (EVar "lo") (EVar "chunk"))) (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "lo") (EVar "chunk")))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "fillDown" (clause ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (EVar "acc") (EApp (EApp (EApp (EVar "fillDown") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "f") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc"))))))) (EApp (EApp (EVar "chunksFrom") (EBinOp "*" (EBinOp "/" (EBinOp "-" (EVar "n") (ELit (LInt 1))) (EVar "chunk")) (EVar "chunk"))) (EListLit))))
 (DTypeSig false "big" (TyCon "Int"))
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "bigSum" (TyCon "Int"))

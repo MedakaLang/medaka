@@ -1,5 +1,5 @@
 # META
-source_lines=914
+source_lines=998
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `Array a`.
@@ -702,6 +702,33 @@ findIndexGo pred arr i0 n = go i0
       else
         go (i + 1)
 
+{- | The index of the first element for which `pred` is false.
+
+   When `pred` holds for a prefix of the array and fails for the rest, this is
+   the length of that prefix: `length arr` when `pred` holds throughout, `0`
+   for an empty array. So on a sorted array `partitionPoint (< x)` is the
+   lower bound of `x` and `partitionPoint (<= x)` its upper bound. `pred` is
+   called `O(log n)` times. When `pred` does not partition the array, the
+   result is some index from `0` to `length arr`, and not a particular one.
+
+   > partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
+   2
+   > partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
+   4 -}
+export
+partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int
+partitionPoint pred arr = partitionPointGo pred arr 0 (arrayLength arr)
+
+partitionPointGo : (a -> <e> Bool) -> Array a -> Int -> Int -> <e> Int
+partitionPointGo pred arr lo0 hi0 = go lo0 hi0
+  where
+    go lo hi =
+      if lo >= hi then
+        lo
+      else
+        let mid = lo + (hi - lo) / 2
+        if pred (arrayGetUnsafe mid arr) then go (mid + 1) hi else go lo mid
+
 {- `elem`, `sum`, and `product` are *not* defined here either: the generic
    `Foldable` versions in core (`elem : (Foldable t, Eq a) => …`,
    `sum`/`product : (Foldable t, Num a) => …`) dispatch over `impl Foldable
@@ -796,7 +823,7 @@ mapWithIndex f arr =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────
 
--- Ascending-order check for props below.
+-- Ascending-order check for props below, over `Array`; `list.isSorted` takes a list.
 isSortedArr : Ord a => Array a -> Bool
 isSortedArr arr = isSortedArrGo arr 0 (arrayLength arr)
 
@@ -916,6 +943,63 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
   eq (toList (sliceClamped lo hi arr)) (map snd (filter inRange pairs))
     && eq (toList (take lo arr)) (map snd (filter (p => fst p < lo) pairs))
     && eq (toList (drop lo arr)) (map snd (filter (p => fst p >= lo) pairs))
+
+-- LAW: `partitionPoint (< x)` and `partitionPoint (<= x)` on a sorted array
+-- are the lower and upper bound of `x`: everything before the index passes
+-- the predicate and everything from it on fails.
+prop "partitionPoint (< x) is the lower bound on a sorted array" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let i = partitionPoint (< x) sorted
+  all (< x) (take i sorted) && all (>= x) (drop i sorted)
+
+prop "partitionPoint (<= x) is the upper bound on a sorted array" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let i = partitionPoint (<= x) sorted
+  all (<= x) (take i sorted) && all (> x) (drop i sorted)
+
+prop "partitionPoint stays within 0 and length for a predicate that does not partition" (xs : List Int) =
+  let arr = fromList xs
+  let inRange = i => i >= 0 && i <= length arr
+  inRange (partitionPoint (x => x % 3 == 0) arr)
+    && inRange (partitionPoint isOdd arr)
+    && inRange (partitionPoint (< 0) (reverse (sort arr)))
+
+prop "partitionPoint on empty, one-element, all-true and all-false arrays" (x : Int) (xs : List Int) =
+  let arr = fromList xs
+  partitionPoint (_ => False) (fromList ([] : List Int)) == 0
+    && partitionPoint (_ => True) (fromList ([] : List Int)) == 0
+    && partitionPoint (_ => True) (singleton x) == 1
+    && partitionPoint (_ => False) (singleton x) == 0
+    && partitionPoint (_ => True) arr == length arr
+    && partitionPoint (_ => False) arr == 0
+
+-- Largest `k` with `2 ^ k <= n`, for `n >= 1`.
+log2Floor : Int -> Int
+log2Floor n = go 0 n
+  where
+    go k m = if m <= 1 then k else go (k + 1) (m / 2)
+
+-- Calls to a counting predicate are tallied in `calls`.
+countingLt : Ref Int -> Int -> Int -> Bool
+countingLt calls x y =
+  calls := !calls + 1
+  y < x
+
+prop "partitionPoint calls the predicate at most floor(log2 n) + 2 times" (xs : List Int) (x : Int) =
+  let sorted = sort (fromList xs)
+  let calls = Ref 0
+  let _ = partitionPoint (countingLt calls x) sorted
+  !calls <= log2Floor (max 1 (length sorted)) + 2
+
+-- At the size where a list walk would pass the interpreter's frame cap: the
+-- search is logarithmic and the array comes from `range` without a list.
+prop "partitionPoint over 100000 elements finds the bound in at most 18 calls" =
+  let big = 100000
+  let half = big / 2
+  let callBound = 18
+  let calls = Ref 0
+  let i = partitionPoint (countingLt calls half) (range 0 big)
+  i == half && !calls <= callBound
 # DESUGAR
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Filterable" false) (mem "Option" false))))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Array") (TyVar "a"))))
@@ -1013,6 +1097,10 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
 (DFunDef false "findIndex" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "findIndexGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "findIndexGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "findIndexGo" ((PVar "pred") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EVar "Some") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "partitionPoint" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int")))))
+(DFunDef false "partitionPoint" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "partitionPointGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
+(DTypeSig false "partitionPointGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int")))))))
+(DFunDef false "partitionPointGo" ((PVar "pred") (PVar "arr") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "lo") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "arr"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))
@@ -1045,6 +1133,16 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
 (DProp false "filter agrees with List filter" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "arr")))) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))))))
 (DProp false "filterMap agrees with List filterMap" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "f") (ELam ((PVar "x")) (EIf (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "*" (EVar "x") (ELit (LInt 2)))) (EVar "None")))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EApp (EApp (EVar "filterMap") (EVar "f")) (EVar "arr")))) (EApp (EApp (EVar "filterMap") (EVar "f")) (EVar "xs"))))))
 (DProp false "take, drop and sliceClamped agree with an index filter" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "lo" (TyCon "Int")) (pp "hi" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "pairs") (EApp (EVar "toList") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EVar "arr")))) (EVar "arr")))) (DoLet false false (PVar "inRange") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "fst") (EVar "p")) (EVar "lo")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EVar "hi"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "arr")))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (EVar "inRange")) (EVar "pairs")))) (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EApp (EApp (EVar "take") (EVar "lo")) (EVar "arr")))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EVar "lo")))) (EVar "pairs"))))) (EApp (EApp (EVar "eq") (EApp (EVar "toList") (EApp (EApp (EVar "drop") (EVar "lo")) (EVar "arr")))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EBinOp ">=" (EApp (EVar "fst") (EVar "p")) (EVar "lo")))) (EVar "pairs"))))))))
+(DProp false "partitionPoint (< x) is the lower bound on a sorted array" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EVar "sorted"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "take") (EVar "i")) (EVar "sorted"))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "sorted")))))))
+(DProp false "partitionPoint (<= x) is the upper bound on a sorted array" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EVar "sorted"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "take") (EVar "i")) (EVar "sorted"))) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "sorted")))))))
+(DProp false "partitionPoint stays within 0 and length for a predicate that does not partition" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "inRange") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<=" (EVar "i") (EApp (EVar "length") (EVar "arr")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "arr"))) (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (EVar "isOdd")) (EVar "arr")))) (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "reverse") (EApp (EVar "sort") (EVar "arr")))))))))
+(DProp false "partitionPoint on empty, one-element, all-true and all-false arrays" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EApp (EVar "fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EApp (EVar "fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EApp (EVar "singleton") (EVar "x"))) (ELit (LInt 1)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EApp (EVar "singleton") (EVar "x"))) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EVar "arr")) (EApp (EVar "length") (EVar "arr")))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EVar "arr")) (ELit (LInt 0)))))))
+(DTypeSig false "log2Floor" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "log2Floor" ((PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "k") (PVar "m")) (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 1))) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "/" (EVar "m") (ELit (LInt 2)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "n"))))
+(DTypeSig false "countingLt" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "countingLt" ((PVar "calls") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "<" (EVar "y") (EVar "x")))))
+(DProp false "partitionPoint calls the predicate at most floor(log2 n) + 2 times" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EVar "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "x"))) (EVar "sorted"))) (DoExpr (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EBinOp "+" (EApp (EVar "log2Floor") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EVar "length") (EVar "sorted")))) (ELit (LInt 2)))))))
+(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (ELit (LInt 100000))) (DoLet false false (PVar "half") (EBinOp "/" (EVar "big") (ELit (LInt 2)))) (DoLet false false (PVar "callBound") (ELit (LInt 18))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "half"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "big")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (EVar "half")) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EVar "callBound"))))))
 # MARK
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Filterable" false) (mem "Option" false))))
 (DTypeSig true "singleton" (TyFun (TyVar "a") (TyApp (TyCon "Array") (TyVar "a"))))
@@ -1142,6 +1240,10 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
 (DFunDef false "findIndex" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "findIndexGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
 (DTypeSig false "findIndexGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Int"))))))))
 (DFunDef false "findIndexGo" ((PVar "pred") (PVar "arr") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr"))) (EApp (EVar "Some") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "partitionPoint" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Int")))))
+(DFunDef false "partitionPoint" ((PVar "pred") (PVar "arr")) (EApp (EApp (EApp (EApp (EVar "partitionPointGo") (EVar "pred")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))))
+(DTypeSig false "partitionPointGo" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int")))))))
+(DFunDef false "partitionPointGo" ((PVar "pred") (PVar "arr") (PVar "lo0") (PVar "hi0")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "lo") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 2))))) (DoExpr (EIf (EApp (EVar "pred") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "arr"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (EVar "lo0")) (EVar "hi0"))))
 (DTypeSig true "foldWithIndex" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldWithIndex" ((PVar "f") (PVar "z") (PVar "arr")) (EApp (EApp (EApp (EApp (EApp (EVar "foldWithIndexGo") (EVar "f")) (EVar "arr")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "z")))
 (DTypeSig false "foldWithIndexGo" (TyFun (TyFun (TyVar "b") (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))))) (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyVar "b") (TyEffect () (Some "e") (TyVar "b"))))))))
@@ -1174,3 +1276,13 @@ prop "take, drop and sliceClamped agree with an index filter" (xs : List Int) (l
 (DProp false "filter agrees with List filter" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "arr")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "xs"))))))
 (DProp false "filterMap agrees with List filterMap" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "f") (ELam ((PVar "x")) (EIf (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "*" (EVar "x") (ELit (LInt 2)))) (EVar "None")))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "filterMap") (EVar "f")) (EVar "arr")))) (EApp (EApp (EMethodRef "filterMap") (EVar "f")) (EVar "xs"))))))
 (DProp false "take, drop and sliceClamped agree with an index filter" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "lo" (TyCon "Int")) (pp "hi" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "pairs") (EApp (EMethodRef "toList") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EVar "arr")))) (EVar "arr")))) (DoLet false false (PVar "inRange") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "fst") (EVar "p")) (EVar "lo")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EVar "hi"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "arr")))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (EVar "inRange")) (EVar "pairs")))) (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EApp (EApp (EVar "take") (EVar "lo")) (EVar "arr")))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EVar "lo")))) (EVar "pairs"))))) (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "toList") (EApp (EApp (EVar "drop") (EVar "lo")) (EVar "arr")))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EBinOp ">=" (EApp (EVar "fst") (EVar "p")) (EVar "lo")))) (EVar "pairs"))))))))
+(DProp false "partitionPoint (< x) is the lower bound on a sorted array" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EDictApp "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EVar "sorted"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "take") (EVar "i")) (EVar "sorted"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "sorted")))))))
+(DProp false "partitionPoint (<= x) is the upper bound on a sorted array" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EDictApp "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EVar "sorted"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "take") (EVar "i")) (EVar "sorted"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "x")))) (EApp (EApp (EVar "drop") (EVar "i")) (EVar "sorted")))))))
+(DProp false "partitionPoint stays within 0 and length for a predicate that does not partition" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoLet false false (PVar "inRange") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<=" (EVar "i") (EApp (EMethodRef "length") (EVar "arr")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "%" (EVar "x") (ELit (LInt 3))) (ELit (LInt 0))))) (EVar "arr"))) (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (EVar "isOdd")) (EVar "arr")))) (EApp (EVar "inRange") (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "reverse") (EApp (EDictApp "sort") (EVar "arr")))))))))
+(DProp false "partitionPoint on empty, one-element, all-true and all-false arrays" ((pp "x" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "fromList") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EApp (EVar "fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EApp (EVar "fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EApp (EVar "singleton") (EVar "x"))) (ELit (LInt 1)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EApp (EVar "singleton") (EVar "x"))) (ELit (LInt 0)))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "True"))) (EVar "arr")) (EApp (EMethodRef "length") (EVar "arr")))) (EBinOp "==" (EApp (EApp (EVar "partitionPoint") (ELam (PWild) (EVar "False"))) (EVar "arr")) (ELit (LInt 0)))))))
+(DTypeSig false "log2Floor" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "log2Floor" ((PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "k") (PVar "m")) (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 1))) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "/" (EVar "m") (ELit (LInt 2)))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "n"))))
+(DTypeSig false "countingLt" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "countingLt" ((PVar "calls") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EBinOp "<" (EVar "y") (EVar "x")))))
+(DProp false "partitionPoint calls the predicate at most floor(log2 n) + 2 times" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "sorted") (EApp (EDictApp "sort") (EApp (EVar "fromList") (EVar "xs")))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false PWild (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "x"))) (EVar "sorted"))) (DoExpr (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EBinOp "+" (EApp (EVar "log2Floor") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EMethodRef "length") (EVar "sorted")))) (ELit (LInt 2)))))))
+(DProp false "partitionPoint over 100000 elements finds the bound in at most 18 calls" () (EBlock (DoLet false false (PVar "big") (ELit (LInt 100000))) (DoLet false false (PVar "half") (EBinOp "/" (EVar "big") (ELit (LInt 2)))) (DoLet false false (PVar "callBound") (ELit (LInt 18))) (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "i") (EApp (EApp (EVar "partitionPoint") (EApp (EApp (EVar "countingLt") (EVar "calls")) (EVar "half"))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "big")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "i") (EVar "half")) (EBinOp "<=" (EUnOp "!" (EVar "calls")) (EVar "callBound"))))))

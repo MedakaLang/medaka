@@ -1,5 +1,5 @@
 # META
-source_lines=1092
+source_lines=1094
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -305,6 +305,8 @@ emptyMethodEnv = MethodEnv {
   meExports = omEmpty,
   meIfaceExports = omEmpty,
   meCoreIfaceSet = omEmpty,
+  meSubjectExports = omEmpty,
+  meSubjectIfaceExports = omEmpty,
 }
 
 -- The configuration before any drive has built one: no IO join, no profile, nothing
@@ -1135,7 +1137,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyClassEnv" (TyCon "ClassEnv"))
 (DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")))))
 (DTypeSig true "emptyMethodEnv" (TyCon "MethodEnv"))
-(DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")))))
+(DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")) (fa "meSubjectExports" (EVar "omEmpty")) (fa "meSubjectIfaceExports" (EVar "omEmpty")))))
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
 (DFunDef false "emptyTcConfig" () (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EListLit)) (fa "tcIoJoinProfile" (ELit (LString ""))) (fa "tcStdlibOwned" (EVar "omEmpty")) (fa "tcFlatEntryIsStdlib" (EVar "False")) (fa "tcOwnershipKnown" (EVar "False")) (fa "tcKey" (ELit (LString "\n\n"))) (fa "tcSibling" (EListLit)))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
@@ -1284,7 +1286,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyClassEnv" (TyCon "ClassEnv"))
 (DFunDef false "emptyClassEnv" () (ERecordCreate "ClassEnv" ((fa "ceRows" (EListLit)) (fa "ceByKey" (EVar "regEmpty")))))
 (DTypeSig true "emptyMethodEnv" (TyCon "MethodEnv"))
-(DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")))))
+(DFunDef false "emptyMethodEnv" () (ERecordCreate "MethodEnv" ((fa "meByName" (EVar "omEmpty")) (fa "meExports" (EVar "omEmpty")) (fa "meIfaceExports" (EVar "omEmpty")) (fa "meCoreIfaceSet" (EVar "omEmpty")) (fa "meSubjectExports" (EVar "omEmpty")) (fa "meSubjectIfaceExports" (EVar "omEmpty")))))
 (DTypeSig false "emptyTcConfig" (TyCon "TcConfig"))
 (DFunDef false "emptyTcConfig" () (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EListLit)) (fa "tcIoJoinProfile" (ELit (LString ""))) (fa "tcStdlibOwned" (EVar "omEmpty")) (fa "tcFlatEntryIsStdlib" (EVar "False")) (fa "tcOwnershipKnown" (EVar "False")) (fa "tcKey" (ELit (LString "\n\n"))) (fa "tcSibling" (EListLit)))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
