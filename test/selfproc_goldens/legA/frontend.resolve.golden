@@ -190,8 +190,8 @@ implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
 importAmbiguity : Env -> Ns -> String -> Option (List String)
 importChoices : String -> List String -> String
 importNameErrors : UsePath -> ModuleExports -> List ResError
-importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
-importNamesIn : (ModuleExports -> Map String Unit) -> Map String ModuleExports -> UsePath -> List String
+importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
+importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
 importOwnNameErrors : NameScope -> List ResError
 importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
 importedCtorDeclsStep : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
@@ -201,7 +201,7 @@ importedEffects : Map String ModuleExports -> List Decl -> List String
 importedIfaceMethods : Map String ModuleExports -> List Decl -> List (String, List String)
 importedModuleValueSets : Map String ModuleExports -> List Decl -> List (String, List String)
 importedNames : List Decl -> List String
-importedNamesMM : UsePath -> ModuleExports -> (List String, List ResError)
+importedNamesMM : UsePath -> ModuleExports -> (List (String, Bool), List ResError)
 importedTyOrigin : (String, String) -> (String, TyConOrigin)
 importedTypeOrigins : Map String (List (String, String)) -> UsePath -> List (String, String)
 importedTypeOriginsFrom : UsePath -> List (String, String) -> List (String, String)
@@ -285,7 +285,7 @@ ownersOf : String -> Map String (List String) -> List String
 ownsAnyField : String -> List (String, String) -> Bool
 padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
-pathNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
+pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
 patsBindings : List Pat -> List String
 ppResError : ResError -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
@@ -301,7 +301,7 @@ provMidsOf : String -> Map String (List String) -> List String
 provToPairs : Map String (List String) -> List (String, List String)
 provenanceOver : (UsePath -> String -> String) -> List (UsePath, List (String, String, List String)) -> Map String (List String)
 pubErr : ModuleExports -> String -> List ResError
-pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
+pubErrExpanded : ModuleExports -> (String, String, Loc, Bool) -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 publicIfaceMethodVals : List Decl -> Env -> List String
 realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
@@ -431,6 +431,7 @@ topClauseArityErrors : List Decl -> List ResError
 tupleCtorTyNames : List String
 tyOriginScope : Map String TyConOrigin -> Map String (List (String, String)) -> String -> List Decl -> Map String TyConOrigin
 typeDeclaredIn : String -> String -> (String, String)
+typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeOriginExports : Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unionStr : List String -> List String -> List String
