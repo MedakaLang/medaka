@@ -384,8 +384,9 @@ public export data ResError =
   | MisplacedAuthorityBinder String (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
   -- module that is neither in the standard library nor compiled with
-  -- `--allow-internal` (see internalExterns / Env.internalGuard)
-  | InternalExternAccess String (Option Loc)
+  -- `--allow-internal` (see internalExterns / Env.internalGuard); the class says
+  -- which remedy applies where the module stands
+  | InternalExternAccess String TrustClass (Option Loc)
   -- beta mutability model (P0-5): a bare reassignment `x = e` of an existing
   -- binding. Bindings are immutable; `=` (without `let`) is not a declaration.
   -- Carries the reassigned name + span. Mutation lives on `Ref`/`:=`.
@@ -473,7 +474,7 @@ resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
-resErrorLoc (InternalExternAccess _ l) = l
+resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
@@ -505,6 +506,7 @@ public export data Env = Env {
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
   internalGuard : OrdMap Unit,
+  internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
   localValues : OrdMap Unit,  -- this file's own top-level value names only — never
@@ -558,12 +560,39 @@ export
 moduleTrusted : Bool -> List String -> String -> Bool
 moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
--- The internal-extern guard list for a module given whether internal access is
--- permitted (a trusted module / `--allow-internal`): empty ⇒ no restriction.
+-- Where a module stands when it may not reference an internal-only extern:
+-- a module of the entry's own project, a dependency's module, or a module of
+-- no project.  The class picks the remedy `ppResError` prints.
+public export data TrustClass =
+  | TrustOwnProject
+  | TrustDependency
+  | TrustNoProject
+
+-- The class of every module of a graph: the entry's [TrustClass] for a module
+-- of its own roots, and `TrustDependency` for each of the module ids listed.
+public export data TrustClasses = TrustClasses TrustClass (List String)
+
+-- The class of [mid] under [classes].
 export
-internalGuardFor : Bool -> List String
-internalGuardFor True = []
-internalGuardFor False = internalExterns
+moduleClass : TrustClasses -> String -> TrustClass
+moduleClass (TrustClasses own deps) mid =
+  if contains mid deps then TrustDependency else own
+
+-- The internal-extern guard of a module: its class and the externs it may not
+-- reference.
+export data InternalGuard = InternalGuard TrustClass (List String)
+
+-- The guard of a module of class [cls], given whether internal access is
+-- permitted (a trusted module / `--allow-internal`): no externs ⇒ no restriction.
+export
+internalGuardFor : Bool -> TrustClass -> InternalGuard
+internalGuardFor True cls = InternalGuard cls []
+internalGuardFor False cls = InternalGuard cls internalExterns
+
+-- No restriction on any module, whose class is never read.
+export
+openGuard : InternalGuard
+openGuard = InternalGuard TrustNoProject []
 
 -- The guard a module's own declarations leave standing, given its own value
 -- names. An own top-level definition spelled like a primitive answers at rung 2
@@ -1157,7 +1186,8 @@ checkVar cur env scope n
   | scopeMem n scope = []
   -- internal-only extern referenced (shadowed by neither a local nor an own
   -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
-  | omHasKey n env.internalGuard = [InternalExternAccess n cur]
+  | omHasKey n env.internalGuard =
+    [InternalExternAccess n env.internalClass cur]
   -- `Alias.Ctor` where the aliased module exports `Ctor`'s type ABSTRACTLY
   -- (#3313), checked BEFORE the `lookupValue` split below: `env.imported`
   -- binds the dotted spelling once a TYPE of that name is exported (a type
@@ -1646,7 +1676,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
       []
       []
       []
-      []
+      openGuard
   let beforeLookup = isNone !env.sugValuesMemo
   let suggestion = suggestNameFuzzy env (Scope [] omEmpty) "widgetish"
   expectAll [
@@ -1665,7 +1695,7 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
       []
       []
       []
-      []
+      openGuard
   let beforeLookup = isNone !env.sugTypesMemo
   let suggestion = suggestTypeFuzzy env "widgetish"
   expectAll [
@@ -2361,9 +2391,9 @@ buildEnv : NameScope ->
   List Decl ->
   List Decl ->
   List Decl ->
-  List String ->
+  InternalGuard ->
   Env
-buildEnv scope runtimeDecls preludeDecls prog internalGuard =
+buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
   let seed = not (programIsCore prog)
   let pTypes = whenL seed (dataRecordNames preludeDecls)
   let pCtors = whenL seed (ctorNames preludeDecls)
@@ -2405,7 +2435,8 @@ buildEnv scope runtimeDecls preludeDecls prog internalGuard =
     strippedCtorAmbiguous = [],
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
-    internalGuard = moduleGuard internalGuard ownM prog,
+    internalGuard = moduleGuard guardedNames ownM prog,
+    internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
     localValues = ownM,
@@ -3073,7 +3104,7 @@ resErrorSexp (FieldNotInRecord f r _) =
   "(FieldNotInRecord \{escStr f} \{escStr r})"
 resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
-resErrorSexp (InternalExternAccess n _) =
+resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
@@ -3182,13 +3213,13 @@ resErrorDedupKey e =
 export
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgram runtimeDecls preludeDecls prog =
-  resolveProgramG2 [] runtimeDecls preludeDecls prog
+  resolveProgramG2 openGuard runtimeDecls preludeDecls prog
 
 -- Like resolveProgram but flags references to internal-only externs listed in
 -- `internalGuard` (empty ⇒ unrestricted).  The single-file `medaka check` error
--- path passes `internalGuardFor allowInternal`.
+-- path passes `internalGuardFor allowInternal cls`.
 export
-resolveProgramG2 : List String ->
+resolveProgramG2 : InternalGuard ->
   List Decl ->
   List Decl ->
   List Decl ->
@@ -3200,7 +3231,7 @@ resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
 -- The single-file resolve of [prog] as the module [name], which is not `""`: the
 -- module's scope is keyed by it.  A single file builds no exports (nothing after it
 -- reads them), and the only surface its imports bring is core's.
-fileModule : List String ->
+fileModule : InternalGuard ->
   List Decl ->
   List Decl ->
   String ->
@@ -3235,6 +3266,16 @@ importChoices n ms =
     [only] => only
     lastChoice :: earlier =>
       "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
+
+-- The remedy of an internal-extern error where the module stands: the manifest
+-- key of its own project, or nothing to apply when it is a dependency's module.
+internalRemedy : TrustClass -> String
+internalRemedy TrustOwnProject =
+  "add `allow-internal = true` to the project's `medaka.toml`"
+internalRemedy TrustDependency =
+  "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
+internalRemedy TrustNoProject =
+  "add a `medaka.toml` with `allow-internal = true` next to the file"
 
 -- Human-readable message for a ResError.
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
@@ -3378,8 +3419,8 @@ ppResError (AmbiguousEffect n mods _) =
   "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; import only one of those modules here"
 ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
-ppResError (InternalExternAccess n _) =
-  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; pass `--allow-internal` to override"
+ppResError (InternalExternAccess n cls _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
 -- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
 -- program shape that compiled before (two interfaces sharing a method name at
 -- DISJOINT receivers ran fine), so the message must not pretend the program was
@@ -3444,7 +3485,7 @@ resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
-resErrorCode (InternalExternAccess _ _) = RInternalExtern
+resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
@@ -4346,9 +4387,9 @@ buildEnvMM : NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
-  List String ->
+  InternalGuard ->
   (Env, List ResError)
-buildEnvMM scope ps known prog internalGuard =
+buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
@@ -4399,7 +4440,8 @@ buildEnvMM scope ps known prog internalGuard =
     strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
-    internalGuard = moduleGuard internalGuard ownM prog,
+    internalGuard = moduleGuard guardedNames ownM prog,
+    internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
     localValues = ownM,
@@ -4475,7 +4517,15 @@ resolveModule : List Decl ->
   (ModuleExports, List ResError)
 resolveModule runtimeDecls preludeDecls known modId prog =
   let (exp, errs, _) =
-    resolveModuleG [] None None runtimeDecls preludeDecls known modId prog
+    resolveModuleG
+      openGuard
+      None
+      None
+      runtimeDecls
+      preludeDecls
+      known
+      modId
+      prog
   (exp, errs)
 
 -- Like resolveModule but with an explicit internal-extern guard list for this
@@ -4486,7 +4536,7 @@ resolveModule runtimeDecls preludeDecls known modId prog =
 -- they never carry a name the subject withholds.  Beside the exports and the
 -- errors it returns the module's scope, which its imports are judged by.
 export
-resolveModuleG : List String ->
+resolveModuleG : InternalGuard ->
   Option (String, List Decl) ->
   Option (Int, Int) ->
   List Decl ->
@@ -4590,11 +4640,13 @@ reexportLeaks exported full (path, loc) =
 -- The per-graph inputs of the multi-module resolve walk.  A module is trusted
 -- (no internal-extern restriction) when `rwAllowInternal` is set OR its modId is
 -- in `rwTrusted` (the stdlib-owned modules, per the loader's owning-root);
--- untrusted modules get the `internalExterns` guard list.  `rwSibling` is the
+-- untrusted modules get the `internalExterns` guard list, with the class
+-- `rwClasses` gives them for the remedy.  `rwSibling` is the
 -- graph's test sibling pairs.
 public export data ResolveWalk = ResolveWalk {
   rwAllowInternal : Bool,
   rwTrusted : List String,
+  rwClasses : TrustClasses,
   rwSibling : List SiblingPair,
   rwPreludeKey : Option (Int, Int),
   rwRuntime : List Decl,
@@ -4686,6 +4738,7 @@ openWalk : List Decl -> List Decl -> ResolveWalk
 openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwAllowInternal = True,
   rwTrusted = [],
+  rwClasses = TrustClasses TrustNoProject [],
   rwSibling = [],
   rwPreludeKey = None,
   rwRuntime = runtimeDecls,
@@ -4720,7 +4773,7 @@ resolveFile walk name prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted name
   assembleResolved walk [
     fileModule
-      (internalGuardFor trusted)
+      (internalGuardFor trusted (moduleClass walk.rwClasses name))
       walk.rwRuntime
       walk.rwPrelude
       name
@@ -4760,7 +4813,7 @@ resolveModuleIn walk subject known mid prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
     resolveModuleG
-      (internalGuardFor trusted)
+      (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey
       walk.rwRuntime

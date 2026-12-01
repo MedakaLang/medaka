@@ -542,7 +542,7 @@ defaultDriveInputs = DriveInputs {
 -- flattened the program into one anonymous decl list), so the entry's ownership
 -- arrives as its own Bool.
 --
--- NOT `projectTrustedMods` (`driver/loader.mdk`): that predicate answers a different
+-- NOT `projectTrust` (`driver/loader.mdk`): that predicate answers a different
 -- question (may module M *reference* an internal-only extern?) and is opt-in-able
 -- from any `medaka.toml` via `allow-internal` (#1713).  Routing this through it would
 -- let a user exempt their own externs from the stamp by writing one manifest line.

@@ -1,5 +1,5 @@
 # META
-source_lines=2651
+source_lines=2717
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -46,6 +46,7 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import frontend.visibility.{useModId}
+import frontend.resolve.{TrustClass(..), TrustClasses(..)}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),
@@ -1687,8 +1688,10 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 --
 -- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
 -- that wrote down that it wants unsafe array kernels.  A third-party dep may
--- not, and a LOOSE single file with no `medaka.toml` may not (pass
--- `--allow-internal` to override either).
+-- not, and a LOOSE single file with no `medaka.toml` may not.  The error a
+-- module outside the boundary gets names the remedy of where it stands
+-- (`TrustClass`): the manifest key, a dependency's never-allowed, a manifest to
+-- write.  `--allow-internal` lifts the guard on the verbs that take it.
 --
 -- [#42] Trusting ONLY `stdlibRoot` is not available: checking or building a
 -- compiler-project file would flag its own sibling modules' legitimate kernel
@@ -1715,23 +1718,57 @@ joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 -- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
 -- RELATIVE while the physical dir is absolute) so the comparison is
 -- spelling-independent.
+--
+-- Also the class of each module that is not trusted, from the same judgement of
+-- its home root: a module of the entry's own roots is the entry's class, a
+-- module of any other root is a dependency's.
 export
-projectTrustedMods : String ->
+projectTrust : String ->
   List String ->
   String ->
   List (String, List Decl) ->
-  <IO> List String
-projectTrustedMods entry roots stdlibRoot mods =
+  <IO> (List String, TrustClasses)
+projectTrust entry roots stdlibRoot mods =
   match findProjectRoot (parentDir (entryFileOf roots entry))
     Some projectRoot =>
-      let deps = readDeps projectRoot
       let trustedRoots =
         internalTrustedRoots
           (manifestAllowsInternal projectRoot)
           roots
           stdlibRoot
-      trustedModsGo deps roots stdlibRoot trustedRoots (map fst mods)
-    None => stdlibTrustedMods [] roots stdlibRoot mods
+      trustAndClasses
+        TrustOwnProject
+        (judgedModsGo
+          (readDeps projectRoot)
+          roots
+          stdlibRoot
+          trustedRoots
+          (map fst mods))
+    None =>
+      trustAndClasses
+        TrustNoProject
+        (judgedModsGo
+          []
+          roots
+          stdlibRoot
+          [canonicalOrSelf stdlibRoot]
+          (map fst mods))
+
+trustAndClasses : TrustClass ->
+  List ModuleJudgement ->
+  (List String, TrustClasses)
+trustAndClasses own judged = (
+  map (j => j.mjMod) (filter (j => j.mjTrusted) judged),
+  TrustClasses own (map (j => j.mjMod) (filter (j => j.mjForeign) judged)),
+)
+
+-- The class of the single file [file], read by no load: its project's, or no
+-- project's.  The one-module twin of the classes `projectTrust` derives.
+export
+entryClass : String -> <IO> TrustClass
+entryClass file = match findProjectRoot (parentDir file)
+  Some _ => TrustOwnProject
+  None => TrustNoProject
 
 -- The roots whose modules may reference internal-only externs: `stdlibRoot`
 -- always, and the entry's own search `roots` when its project granted
@@ -1747,7 +1784,7 @@ internalTrustedRoots granted roots stdlibRoot =
 -- Is the single file [file], read by no load, a module that may reference
 -- internal-only externs?  It is when it lies under `stdlibRoot`, or when the
 -- project holding it grants `allow-internal` (a loose file with no
--- `medaka.toml` is not granted).  The judgement `projectTrustedMods` makes for
+-- `medaka.toml` is not granted).  The judgement `projectTrust` makes for
 -- the entry of a one-module graph.
 export
 entryTrusted : String -> String -> <IO> Bool
@@ -1763,10 +1800,10 @@ entryTrusted file stdlibRoot =
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
--- 🚨 THIS IS NOT `projectTrustedMods` AND MUST NOT BE MERGED WITH IT, even though
--- both walk `trustedModsGo`.  They answer different questions and have different
--- opt-out surfaces:
---   `projectTrustedMods` — "may module M REFERENCE an internal-only extern?"
+-- This is not `projectTrust` and must not be merged with it, even though both
+-- walk the same home-root judgement.  They answer different questions and have
+-- different opt-out surfaces:
+--   `projectTrust` — "may module M REFERENCE an internal-only extern?"
 --     Trusts `stdlibRoot` AND, when the entry project's manifest says
 --     `allow-internal = true`, the entry project's own roots (#1713/#42).
 --   `stdlibOwnedMods`    — "did the STDLIB write this module's `extern`
@@ -1781,7 +1818,7 @@ entryTrusted file stdlibRoot =
 -- checking, building, or opening the compiler.
 --
 -- Same re-resolution and both-sides realpath canonicalization as
--- `projectTrustedMods` above, for the same "two spellings, one physical dir" reason.
+-- `projectTrust` above, for the same "two spellings, one physical dir" reason.
 export
 stdlibOwnedMods : String ->
   List String ->
@@ -1865,6 +1902,14 @@ manifestLintInternal : String -> <IO> Bool
 manifestLintInternal root =
   resultOr False (lintInternalOf (manifestLinesAt root))
 
+-- One module's verdict from `judgedModsGo`: whether it is trusted, and whether
+-- its home is a root of neither the entry nor the stdlib (a dependency's).
+data ModuleJudgement = ModuleJudgement {
+  mjMod : String,
+  mjTrusted : Bool,
+  mjForeign : Bool,
+}
+
 -- A module is trusted when the root of its home is a trusted root, or
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
 -- trusts a nested stdlib module (`stdlib/crypto/hmac.mdk`) checked as the
@@ -1876,18 +1921,39 @@ trustedModsGo : List (String, String) ->
   List String ->
   List String ->
   <IO> List String
-trustedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
+trustedModsGo deps roots stdlibRoot trustedRoots xs0 =
+  map
+    (j => j.mjMod)
+    (filter
+      (j => j.mjTrusted)
+      (judgedModsGo deps roots stdlibRoot trustedRoots xs0))
+
+-- `trustedModsGo`'s walk, keeping each module's home judged against the entry's
+-- own `roots` as well, in the same pass.  A module whose home is none of
+-- `roots`, `stdlibRoot` or under it belongs to another package.
+judgedModsGo : List (String, String) ->
+  List String ->
+  String ->
+  List String ->
+  List String ->
+  <IO> List ModuleJudgement
+judgedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
   where
+    ownRoots = map canonicalOrSelf (stdlibRoot :: roots)
     go [] = []
     go (m :: ms) =
       let rest = go ms
       match moduleHomeOf deps roots m
         Some (path, homeRoot) =>
-          if contains (canonicalOrSelf homeRoot) trustedRoots
-            || underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf path) then
-            m :: rest
-          else
-            rest
+          let home = canonicalOrSelf homeRoot
+          let inStdlib =
+            underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf path)
+          ModuleJudgement {
+              mjMod = m,
+              mjTrusted = contains home trustedRoots || inStdlib,
+              mjForeign = not (contains home ownRoots || inStdlib),
+            }
+            :: rest
         None => rest
 
 -- The file the module keyed `key` was read from and the root of its home, as
@@ -2663,6 +2729,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "moduleKey" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClass" true) (mem "TrustClasses" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
@@ -3011,8 +3078,12 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "joinArrow" ((PList)) (ELit (LString "")))
 (DFunDef false "joinArrow" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "joinArrow" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "stringConcat") (EListLit (EVar "x") (ELit (LString " → ")) (EApp (EVar "joinArrow") (EVar "xs")))))
-(DTypeSig true "projectTrustedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "projectTrustedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "projectRoot"))) (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "trustedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
+(DTypeSig true "projectTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
+(DFunDef false "projectTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustOwnProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods"))))))) (arm (PCon "None") () (EApp (EApp (EVar "trustAndClasses") (EVar "TrustNoProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods")))))))
+(DTypeSig false "trustAndClasses" (TyFun (TyCon "TrustClass") (TyFun (TyApp (TyCon "List") (TyCon "ModuleJudgement")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses")))))
+(DFunDef false "trustAndClasses" ((PVar "own") (PVar "judged")) (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EVar "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjTrusted"))) (EVar "judged"))) (EApp (EApp (EVar "TrustClasses") (EVar "own")) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EVar "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjForeign"))) (EVar "judged"))))))
+(DTypeSig true "entryClass" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "TrustClass"))))
+(DFunDef false "entryClass" ((PVar "file")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EVar "file"))) (arm (PCon "Some" PWild) () (EVar "TrustOwnProject")) (arm (PCon "None") () (EVar "TrustNoProject"))))
 (DTypeSig false "internalTrustedRoots" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "internalTrustedRoots" ((PVar "granted") (PVar "roots") (PVar "stdlibRoot")) (EIf (EVar "granted") (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))))
 (DTypeSig true "entryTrusted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
@@ -3035,8 +3106,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "siteRootOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "lintInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
+(DData Private "ModuleJudgement" () ((variant "ModuleJudgement" (ConNamed (field "mjMod" (TyCon "String")) (field "mjTrusted" (TyCon "Bool")) (field "mjForeign" (TyCon "Bool"))))) ())
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EVar "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjTrusted"))) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EVar "xs0")))))
+(DTypeSig false "judgedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ModuleJudgement")))))))))
+(DFunDef false "judgedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "ownRoots" (clause () (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EBlock (DoLet false false (PVar "home") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (DoLet false false (PVar "inStdlib") (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EBinOp "::" (ERecordCreate "ModuleJudgement" ((fa "mjMod" (EVar "m")) (fa "mjTrusted" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "home")) (EVar "trustedRoots")) (EVar "inStdlib"))) (fa "mjForeign" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "home")) (EVar "ownRoots")) (EVar "inStdlib")))))) (EVar "rest"))))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "moduleHomeOf" ((PVar "deps") (PVar "roots") (PVar "key")) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EApp (EVar "Some") (EVar "home"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "declaredContext") (EVar "deps")) (EVar "roots"))) (EVar "key")) (arm (PCon "Found" (PVar "path") (PVar "root")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "root")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -3164,6 +3238,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "moduleKey" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClass" true) (mem "TrustClasses" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
@@ -3512,8 +3587,12 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "joinArrow" ((PList)) (ELit (LString "")))
 (DFunDef false "joinArrow" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "joinArrow" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "stringConcat") (EListLit (EVar "x") (ELit (LString " → ")) (EApp (EVar "joinArrow") (EVar "xs")))))
-(DTypeSig true "projectTrustedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "projectTrustedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "projectRoot"))) (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "trustedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
+(DTypeSig true "projectTrust" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses"))))))))
+(DFunDef false "projectTrust" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EBlock (DoLet false false (PVar "trustedRoots") (EApp (EApp (EApp (EVar "internalTrustedRoots") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot"))) (DoExpr (EApp (EApp (EVar "trustAndClasses") (EVar "TrustOwnProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods"))))))) (arm (PCon "None") () (EApp (EApp (EVar "trustAndClasses") (EVar "TrustNoProject")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods")))))))
+(DTypeSig false "trustAndClasses" (TyFun (TyCon "TrustClass") (TyFun (TyApp (TyCon "List") (TyCon "ModuleJudgement")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "TrustClasses")))))
+(DFunDef false "trustAndClasses" ((PVar "own") (PVar "judged")) (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjTrusted"))) (EVar "judged"))) (EApp (EApp (EVar "TrustClasses") (EVar "own")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjForeign"))) (EVar "judged"))))))
+(DTypeSig true "entryClass" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "TrustClass"))))
+(DFunDef false "entryClass" ((PVar "file")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EVar "file"))) (arm (PCon "Some" PWild) () (EVar "TrustOwnProject")) (arm (PCon "None") () (EVar "TrustNoProject"))))
 (DTypeSig false "internalTrustedRoots" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "internalTrustedRoots" ((PVar "granted") (PVar "roots") (PVar "stdlibRoot")) (EIf (EVar "granted") (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))))
 (DTypeSig true "entryTrusted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
@@ -3536,8 +3615,11 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "manifestSiteRoot" ((PVar "root")) (EApp (EApp (EVar "mapErr") (EApp (EVar "keyFaultText") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "siteRootOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
 (DTypeSig true "manifestLintInternal" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "manifestLintInternal" ((PVar "root")) (EApp (EApp (EVar "resultOr") (EVar "False")) (EApp (EVar "lintInternalOf") (EApp (EVar "manifestLinesAt") (EVar "root")))))
+(DData Private "ModuleJudgement" () ((variant "ModuleJudgement" (ConNamed (field "mjMod" (TyCon "String")) (field "mjTrusted" (TyCon "Bool")) (field "mjForeign" (TyCon "Bool"))))) ())
 (DTypeSig false "trustedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (EVar "trustedRoots")) (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (EBinOp "::" (EVar "m") (EVar "rest")) (EVar "rest"))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "trustedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjTrusted"))) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "trustedRoots")) (EVar "xs0")))))
+(DTypeSig false "judgedModsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ModuleJudgement")))))))))
+(DFunDef false "judgedModsGo" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "trustedRoots") (PVar "xs0")) (ELetGroup ((lgb "ownRoots" (clause () (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ms"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "moduleHomeOf") (EVar "deps")) (EVar "roots")) (EVar "m")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "homeRoot"))) () (EBlock (DoLet false false (PVar "home") (EApp (EVar "canonicalOrSelf") (EVar "homeRoot"))) (DoLet false false (PVar "inStdlib") (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EBinOp "::" (ERecordCreate "ModuleJudgement" ((fa "mjMod" (EVar "m")) (fa "mjTrusted" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "home")) (EVar "trustedRoots")) (EVar "inStdlib"))) (fa "mjForeign" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "home")) (EVar "ownRoots")) (EVar "inStdlib")))))) (EVar "rest"))))) (arm (PCon "None") () (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "moduleHomeOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "moduleHomeOf" ((PVar "deps") (PVar "roots") (PVar "key")) (EMatch (EApp (EVar "loadedHomeOf") (EVar "key")) (arm (PCon "Some" (PVar "home")) () (EApp (EVar "Some") (EVar "home"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "declaredContext") (EVar "deps")) (EVar "roots"))) (EVar "key")) (arm (PCon "Found" (PVar "path") (PVar "root")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "root")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))

@@ -8,7 +8,9 @@ import string.{contains, join}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
+import frontend.resolve.{
+  TrustClass(..), openWalk, resolveFile, resolvedErrors, ppResError
+}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
@@ -99,7 +101,7 @@ test "a binding whose initialiser aborts is reported with its location" = expect
 
 -- The resolve errors the session module gets for one internal-extern line,
 -- under the walk a session of trust [trusted] resolves with.
-internalLineErrors : Bool -> List Decl -> List Decl -> List String
+internalLineErrors : (Bool, TrustClass) -> List Decl -> List Decl -> List String
 internalLineErrors trusted rd cd =
   let user =
     desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
@@ -116,11 +118,13 @@ test "the session module may use an internal extern only when it is trusted" =
       let rd = desugar (parse r)
       let cd = desugar (parse c)
       expectAll [
-        expectEqual [] (internalLineErrors True rd cd),
-        expectEqual 1 (length (internalLineErrors False rd cd)),
+        expectEqual [] (internalLineErrors (True, TrustNoProject) rd cd),
+        expectEqual
+          1
+          (length (internalLineErrors (False, TrustNoProject) rd cd)),
         expectTextContainsAll
           ["`arrayGetUnsafe` is an internal-only primitive"]
-          (join "\n" (internalLineErrors False rd cd)),
+          (join "\n" (internalLineErrors (False, TrustNoProject) rd cd)),
       ]
     _ => expectEqual "readable" "unreadable"
 

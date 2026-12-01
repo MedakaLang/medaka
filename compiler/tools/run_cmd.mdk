@@ -32,8 +32,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetSearchRoots, dropPathTriple, modIdToPath, projectTrustedMods,
-  stdlibOwnership
+  targetSearchRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -292,7 +291,7 @@ runInvocation invocation sourcesMatch argv =
       let coreD = desugaredPrelude csrc
       let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
       takeShippedPrelude (deferredInto jsonMode) prelude
-      let trusted = projectTrustedMods target roots stdlibDir mods
+      let (trusted, classes) = projectTrust target roots stdlibDir mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
       let inputs = preludeDriveInputs
@@ -334,6 +333,7 @@ runInvocation invocation sourcesMatch argv =
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
             fiTrusted = trusted,
+            fiClasses = classes,
             fiRuntimeSrc = rsrc,
             fiCoreSrc = csrc,
             fiPolicy = NeverDriveRejected,

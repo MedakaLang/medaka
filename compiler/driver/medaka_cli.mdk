@@ -124,11 +124,12 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
+import frontend.resolve.{TrustClass, TrustClasses}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership
+  modIdToPath, findProjectRoot, projectTrust, stdlibOwnership
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -704,7 +705,8 @@ runCheckCmd argv =
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
                   let mods = map dropPathTriple modsWithPath
-                  let trusted = projectTrustedMods target roots stdlibDir mods
+                  let (trusted, classes) =
+                    projectTrust target roots stdlibDir mods
                   -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
                   -- #1713 reference-trust set above.  Different predicate, deliberately: this
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
@@ -722,6 +724,7 @@ runCheckCmd argv =
                     typesMode
                     allowInternal
                     trusted
+                    classes
                     roots
                     rsrc
                     csrc
@@ -759,7 +762,7 @@ runCheckCmd argv =
 -- `runCheck`/`checkModulesEntryLines` directly) keep dumping unconditionally.
 --
 -- BUGFIX (internal-extern noise on stdlib/compiler self-checks): `trusted`
--- (projectTrustedMods, owning-root based) lifts the guard for EVERY module
+-- (projectTrust, owning-root based) lifts the guard for EVERY module
 -- count, so `medaka check` on a bare stdlib file (e.g. `stdlib/array.mdk`, no
 -- non-core imports ⇒ the single-file arm) does not flag its OWN legitimate
 -- internal-extern calls unless the flag is passed every time.
@@ -769,6 +772,7 @@ checkRoute : DriveInputs ->
   Bool ->
   Bool ->
   List String ->
+  TrustClasses ->
   List String ->
   String ->
   String ->
@@ -776,7 +780,7 @@ checkRoute : DriveInputs ->
   String ->
   List (String, String, List Decl) ->
   <IO> Unit
-checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target modsWithPath =
+checkRoute inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
   let program = match modsWithPath
@@ -788,6 +792,7 @@ checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target mo
     fiInputs = inputs,
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
+    fiClasses = classes,
     fiRuntimeSrc = rsrc,
     fiCoreSrc = csrc,
     fiPolicy = NeverDriveRejected,
@@ -2737,7 +2742,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let csrc = prelude.pnCoreSrc
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
-  let trusted = projectTrustedMods target roots stdlibDir mods
+  let (trusted, classes) = projectTrust target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
   let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
@@ -2760,6 +2765,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
         },
         fiAllowInternal = False,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
@@ -3582,7 +3588,7 @@ replUsageLine = stringConcat [
 -- The working directory's project, judged before the prompt: a fault stops
 -- the start as `check` words it, and the bit says whether the session may
 -- reference internal-only externs (`judgeReplProject`).
-judgeReplCwd : String -> <IO> Bool
+judgeReplCwd : String -> <IO> (Bool, TrustClass)
 judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
