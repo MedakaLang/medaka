@@ -1,5 +1,5 @@
 # META
-source_lines=490
+source_lines=489
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
@@ -164,12 +164,11 @@ nativeRendered backend target tsrc tests = match makeTempDir ()
     results
 
 -- ── the scratch project ─────────────────────────────────────────────────────
--- The manifest is what carries trusted-root status to the copy, so a module
--- whose tests use internal-only externs still builds; `native_doctest.mdk`
--- documents the measurement behind that rule.  It also carries the target
--- project's own `[dependencies]`, without which the probe cannot resolve a
--- cross-project import the interpreter arm resolves fine — see
--- `scratchProbeManifest`.
+-- The copy's internal externs are not judged here: `medaka test` judged them
+-- at the target's real path before the probe is built, as `native_doctest.mdk`
+-- says of its own copy.  The manifest carries the target project's own
+-- `[dependencies]`, without which the probe cannot resolve a cross-project
+-- import the interpreter arm resolves fine — see `scratchProbeManifest`.
 
 -- Named `ts_<basename>` so the copy cannot claim the same module id as the
 -- original (which the loader would then have to choose between).
