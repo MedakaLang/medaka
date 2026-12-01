@@ -1,14 +1,15 @@
 -- Unit tests for the clang profile a build's link takes (build_cmd.mdk's
 -- `profileClang`): which opt flag, and whether ThinLTO detection runs.  Also
 -- the static-libgc link flags (`gcStaticLibs`), their shared-library fallback
--- (`gcSharedLibs`), and the scratch-directory candidates
--- (`scratchCandidatesFrom`).
+-- (`gcSharedLibs`), the scratch-directory candidates
+-- (`scratchCandidatesFrom`), and the missing-library text (`missingLibMsg`).
 
 import test.{expectAll, expectEqual}
 import driver.build_cmd.{
   BuildProfile(..), profileClang, gcStaticLibs, gcSharedLibs,
-  scratchCandidatesFrom
+  scratchCandidatesFrom, missingLibMsg
 }
+import driver.link_libraries.{ForeignLib(..), OtherLine(..), Remedy(..)}
 
 test "a normal build keeps the opt level it was given and runs LTO detection" = expectAll
   [
@@ -75,3 +76,37 @@ test "an explicit TMPDIR is the only candidate, with no fallback to /tmp" =
   expectEqual
     ["/home/u/scratch"]
     (scratchCandidatesFrom "/home/u/scratch" "/var/tmp/medaka-scratch")
+
+-- The library `v` of a dependency's line at /d/p/medaka.toml:5 with no
+-- directory to offer, and [also] its other lines.
+hiddenLib : List OtherLine -> ForeignLib
+hiddenLib also = ForeignLib {
+  flName = "v",
+  flDir = "",
+  flManifest = "/d/p/medaka.toml",
+  flLine = 5,
+  flRemedy = NoRemedy,
+  flAlso = also,
+}
+
+test "a missing library a dependency declares names each other dependency line after the deciding one" = expectAll
+  [
+    expectEqual
+      "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; it is declared at /d/p/medaka.toml:5; point the key `v` under [foreign-libraries] in /d/app/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`; it is also declared at /d/q/medaka.toml:5 (`qv`); it is also declared at /d/r/medaka.toml:7"
+      (missingLibMsg
+        "/d/app/medaka.toml"
+        (hiddenLib [
+          OtherLine {
+            olManifest = "/d/q/medaka.toml",
+            olLine = 5,
+            olDir = "qv",
+          },
+          OtherLine { olManifest = "/d/r/medaka.toml", olLine = 7, olDir = "" },
+        ])),
+    expectEqual
+      "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; it is declared at /d/p/medaka.toml:5; point the key `v` under [foreign-libraries] in /d/app/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`"
+      (missingLibMsg "/d/app/medaka.toml" (hiddenLib [])),
+    expectEqual
+      "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; point the key `v` under [foreign-libraries] in /d/p/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`"
+      (missingLibMsg "/d/p/medaka.toml" (hiddenLib [])),
+  ]

@@ -276,6 +276,28 @@ export
 controlIn : String -> Option Int
 controlIn value = map charCode (find isControlChar (charsOf value))
 
+{- | [text] with each control character (`controlIn`) spelled as TOML spells it
+   in a string, and every other character as it is, `"` and `\` included, so a
+   line of a manifest prints without a raw control byte.
+
+   > controlsEscaped "a\u{1b}b = \"c\""
+   "a\\u001bb = \"c\""
+
+   > controlsEscaped "k = \"v\""
+   "k = \"v\"" -}
+export
+controlsEscaped : String -> String
+controlsEscaped text = stringConcat (map spelled (charsOf text))
+  where
+    spelled c =
+      if isControlChar c then
+        unquoted (display (TString (fromChars [c])))
+      else
+        fromChars [c]
+    unquoted quoted = match stripPrefix "\"" quoted
+      Some rest => optionOr rest (stripSuffix "\"" rest)
+      None => quoted
+
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
 export

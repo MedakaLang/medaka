@@ -31,7 +31,10 @@ import driver.loader.{
   mintImported,
   readDeps,
 }
+import driver.loader.{PackageNotes(..), packageErrorText}
 import driver.package_graph.{
+  PackageError(..),
+  Unread(..),
   ImportTarget(..),
   contextOf,
   packageGraphOf,
@@ -939,3 +942,34 @@ test "a nested package named like a key the importer declares is offered a key o
         expectEqual "add a line" (remedyFor dir app app "\{app}/sub/bar"),
       ),
     ]))
+
+-- The text of a refused line of /m/medaka.toml at line 4.
+unreadText : String -> String -> String
+unreadText text why =
+  packageErrorText
+    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    (UnreadLine Unread {
+      urManifest = "/m/medaka.toml",
+      urLine = 4,
+      urText = text,
+      urReason = why,
+      urOpens = None,
+    })
+
+test "a refused line prints a control byte of its text and reason escaped, and any other line as it is" = expectEach
+  [
+    (
+      "an ESC in the key, in the line and in the reason",
+      expectEqual
+        "/m/medaka.toml:4: the line `k\\u001bx = bad` is not read (key 'k\\u001bx' is not a bare key). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+        (unreadText "k\u{1b}x = bad" "key 'k\u{1b}x' is not a bare key"),
+    ),
+    (
+      "a quote and a backslash are not escaped",
+      expectEqual
+        "/m/medaka.toml:4: the line `k = \"a\\b\" x` is not read (trailing content after value for key 'k': x). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+        (unreadText
+          "  k = \"a\\b\" x  "
+          "trailing content after value for key 'k': x"),
+    ),
+  ]

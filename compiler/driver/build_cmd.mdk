@@ -49,7 +49,8 @@ import driver.loader.{
 }
 import driver.package_graph.{PackageGraph, entryDirOf, graphPackages}
 import driver.link_libraries.{
-  ForeignLib(..), LinkPlan(..), Remedy(..), emptyLinkPlan, linkPlanOf
+  ForeignLib(..), LinkPlan(..), OtherLine(..), Remedy(..), emptyLinkPlan,
+  linkPlanOf
 }
 import support.manifest.{keyValueLine}
 import support.path.{
@@ -1759,7 +1760,9 @@ foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
 -- [rootManifest] that fixes it — instead of clang's bare `ld: library not found
 -- for -lfoo`.  A library a dependency declares is searched for in no directory
 -- of its own, so the edit is a root line: the dependency's directory spelled
--- from the root project when there is one (`flRemedy`).
+-- from the root project when there is one (`flRemedy`).  Each other dependency
+-- line of the name (`flAlso`) is named after it, since the deciding line is
+-- not the only one a user may mean to change.
 missingLibMsg : String -> ForeignLib -> String
 missingLibMsg rootManifest lib =
   let name = lib.flName
@@ -1781,7 +1784,14 @@ missingLibMsg rootManifest lib =
         "\{declaredAt}, a package in the package cache, whose directory is not yours to point into; \{pointAt}"
       WriteDir dir =>
         "\{declaredAt}, whose directory is not searched; write `\{keyValueLine name dir}` under [foreign-libraries] in \{rootManifest}"
-  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}"
+  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}\{joinWith "" (map alsoClause lib.flAlso)}"
+
+-- `; it is also declared at <manifest>:<line> (`dir`)`, the directory left out
+-- when the line wrote none.
+alsoClause : OtherLine -> String
+alsoClause o =
+  let dir = if o.olDir == "" then "" else " (`\{o.olDir}`)"
+  "; it is also declared at \{o.olManifest}:\{intToString o.olLine}\{dir}"
 
 -- ---- build provenance (`medaka build --stamp-build`, issue #2960) ---------
 -- runtime/medaka_rt.c defines mdk_build_{fingerprint,commit,date}_str WEAK and

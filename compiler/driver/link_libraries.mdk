@@ -25,10 +25,11 @@ import driver.package_graph.{
   PackageGraph, graphPackages, joinPathL, packageCacheRoot
 }
 import driver.manifest_keys.{Declared(..), foreignLibrariesOf, keyFaultText}
-import support.manifest.{keyValueLine, readManifestAt}
+import support.manifest.{controlIn, keyValueLine, readManifestAt}
 import support.path.{canonicalOrSelf, relativeBetween}
 import support.util.{startsWith}
 import set as Set
+import map as M
 
 -- What to tell the user to write in the root's line for a library a
 -- dependency declares: the dependency's directory spelled from the root
@@ -46,13 +47,25 @@ public export data Remedy =
 -- the root's when it declares the name, else the first declaring package's in
 -- reach order, spelled as the graph's faults spell that manifest.  `flRemedy`
 -- is `NoRemedy` for a library the root declares and for a dependency's line
--- with no directory.
+-- with no directory.  `flAlso` is the other dependency lines of the name, in
+-- reach order, which the deciding line hides; it is empty for a root line,
+-- whose hidden lines the root's own edit settles.
 public export data ForeignLib = ForeignLib {
   flName : String,
   flDir : String,
   flManifest : String,
   flLine : Int,
   flRemedy : Remedy,
+  flAlso : List OtherLine,
+} deriving (Eq, Debug)
+
+-- A dependency's line of a library name that another line decided: its
+-- manifest and line as `flManifest` and `flLine` spell them, and the
+-- directory the line wrote (`""` for none).
+public export data OtherLine = OtherLine {
+  olManifest : String,
+  olLine : Int,
+  olDir : String,
 } deriving (Eq, Debug)
 
 -- The libraries of one link, one per name in link order, and the notes to
@@ -85,14 +98,44 @@ linkPlanOf g = match graphPackages g
         ((dir, ds) => (dir, filter (d => not (Set.has d.dcName rootNames)) ds))
         theirs
     let remedyAt = remedyFrom (canonicalOrSelf root)
+    let hidden = linesByName kept
     Ok LinkPlan {
       lpLibs =
-        firstOfEach
-          (map (rootLib root) own
-            ++ flatMap ((dir, ds) => map (dependencyLib remedyAt dir) ds) kept),
+        map
+          (alsoDeclared hidden)
+          (firstOfEach
+            (map (rootLib root) own
+              ++ flatMap
+                ((dir, ds) => map (dependencyLib remedyAt dir) ds)
+                kept)),
       lpNotes =
         flatMap ((dir, ds) => flatMap (unusedDirNote root remedyAt dir) ds) kept,
     }
+
+-- The dependency lines of [kept] by library name, each name's lines in reach
+-- order.
+linesByName : List (String, List Declared) -> M.Map String (List OtherLine)
+linesByName kept =
+  foldRight
+    ((dir, d) m => M.insertWith (++) d.dcName [otherLine dir d] m)
+    (M.fromList [])
+    (flatMap ((dir, ds) => map (d => (dir, d)) ds) kept)
+
+otherLine : String -> Declared -> OtherLine
+otherLine dir d = OtherLine {
+  olManifest = "\{dir}/medaka.toml",
+  olLine = d.dcLine,
+  olDir = d.dcValue,
+}
+
+-- [lib] with the lines of its name in [hidden] that did not decide it.
+alsoDeclared : M.Map String (List OtherLine) -> ForeignLib -> ForeignLib
+alsoDeclared hidden lib = { lib |
+  flAlso =
+    filter
+      (o => not (o.olManifest == lib.flManifest && o.olLine == lib.flLine))
+      (M.getOr [] lib.flName hidden),
+}
 
 -- The lines of each package directory of [dirs], in order, or the first fault.
 declaredIn : List String -> <IO> Result String (List (String, List Declared))
@@ -119,6 +162,7 @@ rootLib root d = ForeignLib {
   flManifest = "\{root}/medaka.toml",
   flLine = d.dcLine,
   flRemedy = NoRemedy,
+  flAlso = [],
 }
 
 -- A library the dependency at [dir] declares and the root does not.
@@ -132,6 +176,7 @@ dependencyLib remedyAt dir d = ForeignLib {
   flManifest = "\{dir}/medaka.toml",
   flLine = d.dcLine,
   flRemedy = remedyAt dir d.dcValue,
+  flAlso = [],
 }
 
 -- The note for a line of the dependency at [dir] whose directory is not
@@ -162,7 +207,9 @@ nameADirectory root name =
 
 -- What the root's line for the library of a dependency's line [value], read in
 -- the package at [dir], is to say (`Remedy`): the directory spelled from the
--- root project (canonically [rootCanon]) when [value] is absolute or found.
+-- root project (canonically [rootCanon]) when [value] is absolute or found,
+-- and holds no control character: the reader refuses the line that would
+-- write one.
 remedyFrom : String -> String -> String -> <IO> Remedy
 remedyFrom rootCanon dir value =
   let pkg = canonicalOrSelf dir
@@ -171,9 +218,15 @@ remedyFrom rootCanon dir value =
   else if inPackageCache pkg then
     CacheEntry
   else if startsWith "/" value then
-    WriteDir value
+    writable value
   else
-    WriteDir (relativeBetween rootCanon (canonicalOrSelf (joinPathL pkg value)))
+    writable (relativeBetween rootCanon (canonicalOrSelf (joinPathL pkg value)))
+
+-- `WriteDir [to]`, or `NoRemedy` when [to] holds a control character.
+writable : String -> Remedy
+writable to = match controlIn to
+  Some _ => NoRemedy
+  None => WriteDir to
 
 -- Whether the canonical directory [pkg] lies in the package cache.
 inPackageCache : String -> <IO> Bool
