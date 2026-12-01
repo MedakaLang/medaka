@@ -16,7 +16,7 @@ carriedTypeCtorsFrom : ModuleExports -> List String -> List (String, List String
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
-coreValueRows : List Decl -> List (String, ValueDecl)
+coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorNames : List Decl -> List String
 dataRecordNames : List Decl -> List String
 declExportsCtors : Decl -> Bool

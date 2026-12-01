@@ -1,0 +1,29 @@
+import frontend.parser.{parseLocatedResult}
+import frontend.visibility.{ModuleExports(..), coreExports, valueOriginRows}
+import map.{entries}
+import types.interface_frame.{sha256Hex}
+import support.timer.{allocSnap}
+import string.{join}
+
+surface : ModuleExports -> String
+surface exp = sha256Hex (join "\n" [
+  debug exp.expValues, debug exp.expTypes, debug exp.expAbstractData,
+  debug exp.expCtors, debug exp.expTypeCtors, debug exp.expFieldOwners,
+  debug exp.expInterfaces, debug exp.expIfaceMethods, debug exp.expIfaceOrigins,
+  debug exp.expTypeOrigins, debug exp.expCtorOrigins, debug (valueOriginRows exp),
+  debug exp.expEffects, debug exp.expEffectOrigins, debug exp.expAbstractCtors,
+  debug exp.expNewtypeCtors, debug (entries exp.nameSet), debug (entries exp.ctorTypes),
+  debug (entries exp.ctorSet), debug (entries exp.typeSet), debug (entries exp.ifaceSet),
+])
+
+check path = match readFile path
+  Err reason => panic reason
+  Ok text => match parseLocatedResult text
+    Err _ => println ("parse-error\t0\t" ++ path)
+    Ok decls =>
+      let before = allocSnap ()
+      let exp = coreExports decls
+      let after = allocSnap ()
+      println (surface exp ++ "\t" ++ floatToString (after - before) ++ "\t" ++ path)
+
+main = each check (args ())
