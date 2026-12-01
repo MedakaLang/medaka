@@ -1,11 +1,18 @@
 import frontend.ast.{Decl(..), UsePath(..), UseMember(..), noDeclLoc}
+import frontend.desugar.{desugarIn}
+import frontend.resolve.{
+  ResolveWalk, ResError, ResolvedModule, ResolvedProgram, assembleResolved,
+  resolveModuleIn, resolvedModuleErrors, resolvedExports
+}
+import frontend.visibility.{ModuleExports}
+import types.module_interface.{freshModuleSerial}
 import frontend.name_scope.{declaredValueSets}
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), encodeObject
 }
 import bytes as B
 import array as A
-import list.{indexed}
+import list.{indexed, reverse}
 import ir.core_ir.{LinkedBinding(..), LinkedRows, linkedRowsOf}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import types.private_mangle.{mangledName}
@@ -19,17 +26,69 @@ data Binding = Binding {
   savedValue : VmValue,
 }
 
+data History = History {
+  walk : ResolveWalk,
+  terminal : ResolvedModule,
+  known : OrdMap ModuleExports,
+  past : List ResolvedModule,
+  keys : List String,
+}
+
 export data ReplSession = ReplSession {
   machine : VmSession,
   symbols : OrdMap Binding,
   scope : OrdMap Binding,
+  history : History,
 }
 
 export
-openSession : List String -> <IO> Result String ReplSession
-openSession args = do
+openSession : ResolveWalk -> List String -> <IO> Result String ReplSession
+openSession walk args = do
   machine <- vmOpenSession args
-  Ok (ReplSession machine omEmpty omEmpty)
+  let end = resolveModuleIn walk None omEmpty "@repl-check" []
+  Ok (ReplSession machine omEmpty omEmpty (History walk end omEmpty [] []))
+
+export data ReplInput = ReplInput {
+  prior : ReplSession,
+  owner : String,
+  resolved : History,
+}
+
+export
+prepareInput : ReplSession ->
+  String ->
+  List Decl ->
+  Result (List ResError) ReplInput
+prepareInput state source parsed =
+  let h = state.history
+  let owner = "@repl" ++ intToString (freshModuleSerial ())
+  let local = inputDecls state (desugarIn owner parsed)
+  let m = resolveModuleIn h.walk None h.known owner local
+  match resolvedModuleErrors m
+    [] =>
+      let known = match resolvedExports m
+        Some exports => omInsert owner exports h.known
+        None => h.known
+      let next =
+        { h | known = known, past = m :: h.past, keys = source :: h.keys }
+      Ok (ReplInput state owner next)
+    errors => Err errors
+
+export
+inputOwner : ReplInput -> String
+inputOwner input = input.owner
+
+-- The empty terminal puts this input through the ordinary dependency recording
+-- step. A later input can then use its published types.
+export
+inputProgram : ReplInput -> ResolvedProgram
+inputProgram input =
+  let h = input.resolved
+  assembleResolved h.walk (reverse (h.terminal :: h.past))
+
+export
+inputKeys : ReplInput -> List (Option String)
+inputKeys input = reverse (None :: map Some input.resolved.keys)
 
 export
 bindingScheme : String -> ReplSession -> Option PubScheme
@@ -64,11 +123,16 @@ inputBinding _ _ = None
 
 -- The two tables change together only after every requested value is available.
 export
-acceptDeclarations : ReplSession ->
+acceptDeclarations : ReplInput ->
   BytecodeObject ->
   List (String, PubScheme) ->
   <IO> Result String ReplSession
-acceptDeclarations state object names = do
+acceptDeclarations input object names = do
+  let state = input.prior
+  _ <- if object.moduleName == input.owner then
+    Ok ()
+  else
+    Err "compiled object belongs to a different REPL input"
   let functions = arrayFromList object.functions
   let index acc (i, ref) = match ref
     GlobalDefinition name => omInsert name i acc
@@ -93,7 +157,7 @@ acceptDeclarations state object names = do
     value <- vmReadBinding program i
     Ok (name, Binding owner symbol scheme value)
   saved <- traverse read exports
-  Ok (fold install state saved)
+  Ok (fold install { state | history = input.resolved } saved)
 
 install : ReplSession -> (String, Binding) -> ReplSession
 install current (name, b) = { current |
