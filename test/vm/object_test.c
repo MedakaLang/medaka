@@ -241,10 +241,12 @@ int vm_object_tests(void) {
   if (rejected(changed, "constant index out of bounds")) return 1;
   changed = valid; changed.bytes[changed.code] = MDK_BC_FIELD_UPDATE;
   if (rejected(changed, "unsupported opcode")) return 1;
-  changed = valid; changed.bytes[changed.code] = MDK_BC_OPCODE_COUNT;
-  if (rejected(changed, "unsupported opcode") || scalar_sequence()) return 1;
-  changed.bytes[changed.code] = MDK_BC_OPCODE_COUNT + 1;
-  if (rejected(changed, "unsupported opcode")) return 1;
+  changed = valid;
+  for (unsigned opcode = MDK_BC_OPCODE_COUNT; opcode <= UINT8_MAX; ++opcode) {
+    changed.bytes[changed.code] = (unsigned char)opcode;
+    if (rejected(changed, "unsupported opcode")) return 1;
+  }
+  if (scalar_sequence()) return 1;
   if (integer_branch(MDK_BC_EQ, 0, 0) || integer_branch(MDK_BC_NE, 0, 1) ||
       integer_branch(MDK_BC_LT, 1, 0) || integer_branch(MDK_BC_LE, 0, 0) ||
       integer_branch(MDK_BC_GT, 1, 1) || integer_branch(MDK_BC_GE, 0, 0)) return 1;

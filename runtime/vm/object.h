@@ -9,7 +9,10 @@
 #include "../medaka_runtime.h"
 
 /* Only the loader's private, validated code image can contain these opcodes. */
-enum { MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH, MDK_VM_DISPATCH_COUNT };
+enum {
+  MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH,
+  MDK_VM_SLOT_INT_CALL, MDK_VM_DISPATCH_COUNT
+};
 _Static_assert(MDK_VM_DISPATCH_COUNT - 1 <= UINT8_MAX, "VM dispatch opcodes fit a byte");
 
 typedef struct {

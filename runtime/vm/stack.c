@@ -58,9 +58,7 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
     stack->frames = frames;
     stack->frame_capacity = capacity;
   }
-  stack->frames[stack->frame_count++] = frame;
-  if (stack->frame_count > stack->peak_frames)
-    stack->peak_frames = stack->frame_count;
+  mdk_vm_stack_frame_reserved(stack, frame);
   return 1;
 }
 
