@@ -1,8 +1,6 @@
 import frontend.runtime_constructors.{namedRuntimeCtor}
 import support.symbol_encoding.{encodePair}
-import types.symbol_origins.{
-  SymbolOrigins, emptyOrigins, unitOrigins, mergeOrigins
-}
+import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
 --
 -- The gap-tolerant / multi-module emit drivers FLATTEN every module's decls into
@@ -324,7 +322,7 @@ mangleUnitsEvFor siblings coreDecls modules =
     _ :: rest => rest
   let origins =
     fold
-      (acc (mid, (rm, decls)) => mergeOrigins acc (unitOrigins mid rm decls))
+      (acc (mid, (rm, decls)) => addUnitOrigins acc mid rm decls)
       emptyOrigins
       units
   (coreOut, modsOut, origins)

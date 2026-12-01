@@ -6,14 +6,19 @@ import frontend.ast.{
 }
 import support.ordmap.{omEmpty, omLookup, omSize}
 import types.symbol_origins.{
-  SymbolOrigin(..), SymbolOrigins(..), unitOrigins, mergeOrigins,
+  SymbolOrigin(..), SymbolOrigins(..), emptyOrigins, addUnitOrigins,
   functionOrigin, originKey, singleProgramOrigins
 }
 
 test "unit definitions retain owner-qualified constructor origins" =
-  let first = unitOrigins "a" omEmpty (parse "data A = Cons | Nil\nf = 1\n")
-  let second = unitOrigins "b" omEmpty (parse "data B = Cons | Nil\ng = 2\n")
-  let origins = mergeOrigins first second
+  let first =
+    addUnitOrigins
+      emptyOrigins
+      "a"
+      omEmpty
+      (parse "data A = Cons | Nil\nf = 1\n")
+  let origins =
+    addUnitOrigins first "b" omEmpty (parse "data B = Cons | Nil\ng = 2\n")
   let a = optionOr omEmpty (omLookup "A" origins.constructors)
   let b = optionOr omEmpty (omLookup "B" origins.constructors)
   expectAll [
@@ -53,7 +58,7 @@ test "attributes and let groups preserve no-ID definitions" =
     ],
     DFunDef False "other" [] body noDeclLoc noBinderId,
   ]
-  let origins = unitOrigins "unit" omEmpty decls
+  let origins = addUnitOrigins emptyOrigins "unit" omEmpty decls
   expectAll [
     expectEqual
       (ModuleOrigin "unit" "attributed")
@@ -83,22 +88,21 @@ implDecl iface ifaceOrigin ty tyOrigin = DImpl {
 test "an orphan impl is owned by the module that writes it" =
   let orphan =
     implDecl "Display" (OriginModule "core") "Box" (OriginModule "other")
-  let origins = unitOrigins "main" omEmpty [orphan]
+  let origins = addUnitOrigins emptyOrigins "main" omEmpty [orphan]
   expectEqual (Some "main") (omLookup "core::Display|other.Box|" origins.impls)
 
 test "a library impl is owned by the library module" =
   let decl =
     implDecl "Display" (OriginModule "core") "Int" (OriginModule "core")
-  let origins = unitOrigins "core" omEmpty [DAttrib [AttrNoInline] decl]
+  let origins =
+    addUnitOrigins emptyOrigins "core" omEmpty [DAttrib [AttrNoInline] decl]
   expectEqual (Some "core") (omLookup "core::Display|Int|" origins.impls)
 
 test "same-named types in two modules key distinct impls" =
   let first = implDecl "Sh" (OriginModule "i") "T" (OriginModule "a")
   let second = implDecl "Sh" (OriginModule "i") "T" (OriginModule "b")
-  let origins =
-    mergeOrigins
-      (unitOrigins "a" omEmpty [first])
-      (unitOrigins "b" omEmpty [second])
+  let prior = addUnitOrigins emptyOrigins "a" omEmpty [first]
+  let origins = addUnitOrigins prior "b" omEmpty [second]
   expectAll [
     expectEqual (Some "a") (omLookup "i::Sh|a.T|" origins.impls),
     expectEqual (Some "b") (omLookup "i::Sh|b.T|" origins.impls),
