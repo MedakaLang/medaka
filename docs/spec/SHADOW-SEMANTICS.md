@@ -55,7 +55,7 @@ open for these hub shapes.
   `let`, local `let rec`); (2) the module's own top-level declarations, including the
   methods of interfaces it declares; (3) explicit imports (`import m.{x}`, or
   `import m.{y as x}` binding `x`); (4) wildcard imports (`import m.*`: every exported
-  value and every method of every exported interface); (5) the prelude (its values and its
+  value and every method of every exported interface); (5) the prelude (its values, the runtime catalog's `extern` names as values (`Ident NsValue runtime n`), and its
   interface methods alike: a name only the prelude binds as a function is that function at
   rung 5, and no import of an interface name changes that). `import m.{I}` (an interface
   name) and `import m as A` bind no bare method name. Record fields are not
