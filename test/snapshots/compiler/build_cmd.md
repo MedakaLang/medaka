@@ -1,5 +1,5 @@
 # META
-source_lines=2602
+source_lines=2586
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -43,10 +43,8 @@ import driver.interface_files.{
 }
 import support.timer.{perfEnabled, now, emitPhase}
 import driver.loader.{
-  findProjectRoot,
   findProjectRootOrSelf,
   loadErrorMessage,
-  manifestSiteRoot,
   packageFaultsOf,
   packageGraphOfTyped,
   readDeps,
@@ -1269,13 +1267,12 @@ data EntryPlace = EntryPlace {
 }
 
 -- What `build` judges before any target-specific step, on either target: the
--- graph of the packages and the project's `site-root`, for a `build` whose
--- emitter child runs the front gate ([frontGate] `Some`).  A fault of the
--- packages is the status `check` prints for it, `site-root`'s is the reader's
--- own sentence; each ends the build alone.  The `--json` route leaves both to
--- the child, whose envelope carries the packages' fault (`R-PACKAGE-MANIFEST`):
--- printing it here would turn it into `R-BUILD-FAILED`.  `Ok None` = no graph
--- to plan from.
+-- graph of the packages, with every key of their manifests (`site-root` and
+-- `[foreign-libraries]` among them), for a `build` whose emitter child runs the
+-- front gate ([frontGate] `Some`).  A fault is the status `check` prints for
+-- it, and ends the build.  The `--json` route leaves it to the child, whose
+-- envelope carries it (`R-PACKAGE-MANIFEST`): printing it here would turn it
+-- into `R-BUILD-FAILED`.  `Ok None` = no graph to plan from.
 judgedFirst : Option GateAsk ->
   EntryPlace ->
   <IO> Result String (Option PackageGraph)
@@ -1285,25 +1282,12 @@ judgedFirst (Some ask) place =
   match packageGraphOfTyped roots place.epInput
     Err fault =>
       if ask.askDiagJson then Ok None else Err (loadErrorMessage fault)
-    Ok (_, g) =>
-      if ask.askDiagJson then
-        Ok (Some g)
-      else match siteRootFault place.epHome
-        Some why => Err "error: \{why}"
-        None => Ok (Some g)
-
--- The reason the entry's project cannot name its `site-root`, the read the
--- emitter children make (`entries/entry_support.mdk`) before they stamp trap sites.
-siteRootFault : String -> <IO> Option String
-siteRootFault inputHome = do
-  projectRoot <- findProjectRoot inputHome
-  match manifestSiteRoot projectRoot
-    Err why => Some why
-    Ok _ => None
+    Ok (_, g) => Ok (Some g)
 
 -- The directory of the build's root package, which the provenance stamp reads,
--- and the plan of the link.  A value that cannot name a directory, or a library
--- the linker does not find, is its own error.
+-- and the plan of the link.  A library the linker does not find is its own
+-- error; a line that cannot name a library or a directory is the graph's fault,
+-- and the plan's own reading of it is a refusal the graph has already made.
 linkInputsOf : Option GateAsk ->
   BuildPaths ->
   String ->
@@ -2615,7 +2599,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "manifestSiteRoot" false) (mem "packageFaultsOf" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false) (mem "graphPackages" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "Remedy" true) (mem "emptyLinkPlan" false) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
@@ -2807,9 +2791,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Private "EntryPlace" () ((variant "EntryPlace" (ConNamed (field "epStdlibDir" (TyCon "String")) (field "epInput" (TyCon "String")) (field "epHome" (TyCon "String"))))) ())
 (DTypeSig false "judgedFirst" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageGraph")))))))
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
-(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))) (EMatch (EApp (EVar "siteRootFault") (EFieldAccess (EVar "place") "epHome")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g")))))))))))
-(DTypeSig false "siteRootFault" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "siteRootFault" ((PVar "inputHome")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EVar "inputHome"))) (ELam ((PVar "projectRoot")) (EMatch (EApp (EVar "manifestSiteRoot") (EVar "projectRoot")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (EVar "why"))) (arm (PCon "Ok" PWild) () (EVar "None"))))))
+(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
 (DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EBlock (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoExpr (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EFieldAccess (EVar "place") "epHome")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan")))))))))))))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
@@ -2936,7 +2918,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "linkVmRuntime" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "manifestSiteRoot" false) (mem "packageFaultsOf" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false) (mem "graphPackages" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true) (mem "LinkPlan" true) (mem "Remedy" true) (mem "emptyLinkPlan" false) (mem "linkPlanOf" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
@@ -3128,9 +3110,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DData Private "EntryPlace" () ((variant "EntryPlace" (ConNamed (field "epStdlibDir" (TyCon "String")) (field "epInput" (TyCon "String")) (field "epHome" (TyCon "String"))))) ())
 (DTypeSig false "judgedFirst" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageGraph")))))))
 (DFunDef false "judgedFirst" ((PCon "None") PWild) (EApp (EVar "Ok") (EVar "None")))
-(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))) (EMatch (EApp (EVar "siteRootFault") (EFieldAccess (EVar "place") "epHome")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g")))))))))))
-(DTypeSig false "siteRootFault" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "siteRootFault" ((PVar "inputHome")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "findProjectRoot") (EVar "inputHome"))) (ELam ((PVar "projectRoot")) (EMatch (EApp (EVar "manifestSiteRoot") (EVar "projectRoot")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (EVar "why"))) (arm (PCon "Ok" PWild) () (EVar "None"))))))
+(DFunDef false "judgedFirst" ((PCon "Some" (PVar "ask")) (PVar "place")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EFieldAccess (EVar "place") "epStdlibDir")) (EFieldAccess (EVar "place") "epInput"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EFieldAccess (EVar "place") "epInput")) (arm (PCon "Err" (PVar "fault")) () (EIf (EFieldAccess (EVar "ask") "askDiagJson") (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault"))))) (arm (PCon "Ok" (PTuple PWild (PVar "g"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "g"))))))))
 (DTypeSig false "linkInputsOf" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "EntryPlace") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LinkPlan")))))))))
 (DFunDef false "linkInputsOf" ((PVar "frontGate") (PVar "paths") (PVar "tmpDir") (PVar "place")) (EBlock (DoLet false false (PVar "cc") (EFieldAccess (EVar "paths") "bpCc")) (DoExpr (EMatch (EApp (EApp (EVar "judgedFirst") (EVar "frontGate")) (EVar "place")) (arm (PCon "Err" (PVar "status")) () (EApp (EVar "Err") (EVar "status"))) (arm (PCon "Ok" (PCon "None")) () (EApp (EVar "Ok") (ETuple (EFieldAccess (EVar "place") "epHome") (EVar "emptyLinkPlan")))) (arm (PCon "Ok" (PCon "Some" (PVar "g"))) () (EBlock (DoLet false false (PVar "root") (EMatch (EApp (EVar "graphPackages") (EVar "g")) (arm (PCons (PVar "r") PWild) () (EVar "r")) (arm (PList) () (EFieldAccess (EVar "place") "epHome")))) (DoExpr (EMatch (EApp (EVar "linkPlanOf") (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "plan")) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "plan") "lpLibs"))) (EApp (EVar "isNone") (EApp (EVar "probeClang") (EVar "cc")))) (EApp (EVar "Err") (EApp (EVar "clangMissingError") (EVar "cc"))) (EMatch (EApp (EApp (EApp (EApp (EVar "foreignLibErr") (EVar "cc")) (EVar "tmpDir")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EFieldAccess (EVar "plan") "lpLibs")) (arm (PCon "Some" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "root") (EVar "plan")))))))))))))))
 (DTypeSig false "runBuildWasm" (TyFun (TyCon "BuildPaths") (TyFun (TyCon "BuildOptions") (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))

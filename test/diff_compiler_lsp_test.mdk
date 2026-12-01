@@ -2346,6 +2346,29 @@ test "a manifest that cannot be read is published at the start of the manifest" 
           ),
         ])
 
+-- The `[target]` reader and the package graph both judge these manifests; the
+-- server states each fault once per file.  A manifest that cannot be read has
+-- no line, so its one diagnostic is at the start of its first line.
+test "a [target] fault and an unreadable manifest are each published once per file" = withScratchDir
+  (dir => expectEach [
+    (
+      "unknown [target] profile",
+      faultLinesRow
+        (d => unknownTargetProject d soloMain)
+        soloMain
+        [("app/medaka.toml", 5)]
+        "\{dir}/target",
+    ),
+    (
+      "unreadable manifest",
+      faultLinesRow
+        (d => mkdirAll "\{d}/app/medaka.toml")
+        soloMain
+        [("app/medaka.toml", 1)]
+        "\{dir}/unread",
+    ),
+  ])
+
 -- A module with a type error, the same module fixed, and an importer of it.
 badUtil : String
 badUtil = """export

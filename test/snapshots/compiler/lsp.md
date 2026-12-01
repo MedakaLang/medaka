@@ -1,5 +1,5 @@
 # META
-source_lines=2953
+source_lines=2948
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -1948,24 +1948,19 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is the manifest's fault, published
--- at its line and owned by its project; the document is given the same fault
--- at the start of its first line, as a package fault is.  The file is analyzed
--- under no profile.
+-- A manifest whose `[target]` cannot be read leaves the file under no profile;
+-- the fault is the package graph's, which the analysis publishes on the
+-- manifest and the document, so this owner states its manifest clean.
 targetJudgement : String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
 targetJudgement stdlibDir file =
-  let selected = carryManifestProfile stdlibDir file
+  bestEffort
+    "the package graph states the fault the profile could not be read for"
+    (carryManifestProfile stdlibDir file)
   match manifestPathOf stdlibDir file
     None => ([], [])
-    Some path =>
-      let owner = OwnerTarget (dirOf path)
-      match selected
-        Ok _ => ([(owner, [])], [])
-        Err le =>
-          let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
-          ([(owner, faultFiles le path d)], atEntry file False d)
+    Some path => ([(OwnerTarget (dirOf path), [])], [])
 
 -- Each fault of a failed load's packages as the diagnostic of the manifest it
 -- is in, at the start of the line it is at (a `Loc` line counts from 1), or of
@@ -3377,7 +3372,7 @@ unit = ()
 (DTypeSig false "publishFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))))))
 (DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PTuple (PVar "target") (PVar "atDoc")) (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EApp (EApp (EApp (EVar "withDocFaults") (EVar "uri")) (EVar "atDoc")) (EVar "judged")))))))
 (DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path")))) (DoExpr (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (ETuple (EListLit (ETuple (EVar "owner") (EListLit))) (EListLit))) (arm (PCon "Err" (PVar "le")) () (EBlock (DoLet false false (PTuple PWild PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "file")) (EVar "le"))) (DoExpr (ETuple (EListLit (ETuple (EVar "owner") (EApp (EApp (EApp (EVar "faultFiles") (EVar "le")) (EVar "path")) (EVar "d")))) (EApp (EApp (EApp (EVar "atEntry") (EVar "file")) (EVar "False")) (EVar "d"))))))))))))))
+(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph states the fault the profile could not be read for"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file")))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (ETuple (EListLit (ETuple (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path"))) (EListLit))) (EListLit)))))))
 (DTypeSig false "placedFaults" (TyFun (TyCon "LoadError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))))
 (DFunDef false "placedFaults" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EListLit (EVar "err"))) (EVar "notes")))) (DoExpr (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PList) () (EApp (EApp (EVar "map") (ELam ((PVar "manifest")) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EVar "None"))))) (EApp (EVar "faultManifests") (EVar "err")))) (arm (PVar "sites") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "manifest") (PVar "line"))) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "manifest")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))) (EVar "sites")))))))) (EVar "errs")))
 (DFunDef false "placedFaults" (PWild) (EListLit))
@@ -3915,7 +3910,7 @@ unit = ()
 (DTypeSig false "publishFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))))))
 (DFunDef false "publishFor" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "docs")) (EBlock (DoLet false false (PTuple (PVar "target") (PVar "atDoc")) (EApp (EApp (EVar "targetJudgement") (EVar "stdlibDir")) (EApp (EVar "pathOfUri") (EVar "uri")))) (DoLet false false (PCon "Analysis" (PVar "judged") (PVar "sources") (PVar "kept")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyzeDocument") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "uri")) (EVar "text")) (EVar "docs"))) (DoExpr (EApp (EApp (EApp (EVar "publishJudged") (EApp (EApp (EApp (EVar "docsKeep") (EVar "uri")) (EVar "kept")) (EVar "docs"))) (EVar "sources")) (EBinOp "++" (EVar "target") (EApp (EApp (EApp (EVar "withDocFaults") (EVar "uri")) (EVar "atDoc")) (EVar "judged")))))))
 (DTypeSig false "targetJudgement" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Owner") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))) (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoLet false false (PVar "selected") (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path")))) (DoExpr (EMatch (EVar "selected") (arm (PCon "Ok" PWild) () (ETuple (EListLit (ETuple (EVar "owner") (EListLit))) (EListLit))) (arm (PCon "Err" (PVar "le")) () (EBlock (DoLet false false (PTuple PWild PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "file")) (EVar "le"))) (DoExpr (ETuple (EListLit (ETuple (EVar "owner") (EApp (EApp (EApp (EVar "faultFiles") (EVar "le")) (EVar "path")) (EVar "d")))) (EApp (EApp (EApp (EVar "atEntry") (EVar "file")) (EVar "False")) (EVar "d"))))))))))))))
+(DFunDef false "targetJudgement" ((PVar "stdlibDir") (PVar "file")) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph states the fault the profile could not be read for"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "file")))) (DoExpr (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "file")) (arm (PCon "None") () (ETuple (EListLit) (EListLit))) (arm (PCon "Some" (PVar "path")) () (ETuple (EListLit (ETuple (EApp (EVar "OwnerTarget") (EApp (EVar "dirOf") (EVar "path"))) (EListLit))) (EListLit)))))))
 (DTypeSig false "placedFaults" (TyFun (TyCon "LoadError") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))))
 (DFunDef false "placedFaults" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "err")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "loadErrorMessage") (EApp (EApp (EVar "LoadPackages") (EListLit (EVar "err"))) (EVar "notes")))) (DoExpr (EMatch (EApp (EVar "faultSites") (EVar "err")) (arm (PList) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "manifest")) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EVar "None"))))) (EApp (EVar "faultManifests") (EVar "err")))) (arm (PVar "sites") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "manifest") (PVar "line"))) (ETuple (EVar "manifest") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RPackageManifest")) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "manifest")) (EVar "line")) (ELit (LInt 0))) (EVar "line")) (ELit (LInt 0)))))))) (EVar "sites")))))))) (EVar "errs")))
 (DFunDef false "placedFaults" (PWild) (EListLit))
