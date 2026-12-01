@@ -17,7 +17,7 @@ import test.{
 }
 import frontend.ast.{Route(..), TyConOrigin(..)}
 import types.effect_rows.{pureRow}
-import types.evidence.{EvidenceBinderId, ScopeId, SolverEvidence(..)}
+import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..)}
 import types.scopes.{ScopeOwner(..), binderAt, freshScope}
 import types.tc_mono_test.{MTy(..), genClosed}

@@ -18,11 +18,11 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   DynCtx,
   dynFor,
-  ExistentialScope,
+  ExistentialScope(..),
   GraphCtx,
   ModuleCtx,
-  PendingBinder,
-  RecordInfo,
+  PendingBinder(..),
+  RecordInfo(..),
   TcEnv,
 }
 import types.tc_mono.{
@@ -631,7 +631,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PendingBinder" false) (mem "RecordInfo" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "litType" false) (mem "monoScheme" false) (mem "recordAuthCells" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))
@@ -782,7 +782,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PendingBinder" false) (mem "RecordInfo" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "litType" false) (mem "monoScheme" false) (mem "recordAuthCells" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))

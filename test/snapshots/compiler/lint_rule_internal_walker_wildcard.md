@@ -12,7 +12,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   variantArity,
   ConPayload(..),
@@ -470,7 +470,7 @@ siblingOf r x =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -611,7 +611,7 @@ siblingOf r x =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))

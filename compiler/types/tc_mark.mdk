@@ -17,7 +17,7 @@ import types.tc_types.{
   GraphCtx(..),
   MarkSets(..),
   SiteCell(..),
-  ArgRw,
+  ArgRw(..),
   MarkCtx(..),
   ModuleCtx(..),
   ModuleMarking(..),

@@ -3,10 +3,10 @@ source_lines=432
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-passthrough-arm: a two-arm `match` over an Option/Result with a verbatim `None => None` / `Err e => Err e` arm. Bind in a `do` block instead.
-
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{
-  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc, Pat(..)
+  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc(..),
+  Pat(..)
 }
 import frontend.ast_walk.{
   BodyOwner(..), DeclBody(..), ExprKind(..), childExprs, declBodies
@@ -437,7 +437,7 @@ deleteLines facts path (lo, hi) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" false) (mem "Pat" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false))))
@@ -553,7 +553,7 @@ deleteLines facts path (lo, hi) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" false) (mem "Pat" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false))))

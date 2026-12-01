@@ -132,7 +132,7 @@ import tools.doctest.{
   Example,
   ExResult(..),
   exResultJsonFields,
-  RunResult,
+  RunResult(..),
   Engine(..),
   engineName,
   exampleInput,

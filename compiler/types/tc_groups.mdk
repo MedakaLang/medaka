@@ -24,7 +24,7 @@ import types.tc_types.{
   ConstraintReg,
   DynCtx,
   GraphCtx,
-  ImplRow,
+  ImplRow(..),
   ModuleCtx,
   ReqWalk,
   ScopedMember,

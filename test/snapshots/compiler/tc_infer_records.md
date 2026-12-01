@@ -22,8 +22,8 @@ import types.tc_types.{
   DynCtx,
   GraphCtx,
   ModuleCtx,
-  RecordInfo,
-  RecordSubst,
+  RecordInfo(..),
+  RecordSubst(..),
 }
 import types.tc_mono.{
   authCellsIn,
@@ -1273,7 +1273,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
@@ -1454,7 +1454,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))

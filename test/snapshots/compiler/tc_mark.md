@@ -21,7 +21,7 @@ import types.tc_types.{
   GraphCtx(..),
   MarkSets(..),
   SiteCell(..),
-  ArgRw,
+  ArgRw(..),
   MarkCtx(..),
   ModuleCtx(..),
   ModuleMarking(..),
@@ -1230,7 +1230,7 @@ finishModuleMarking mm env grouped prog =
     (rebuildGroupDecls grouped prog)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" false) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false) (mem "withAliasMethodNames" false))))
@@ -1477,7 +1477,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "finishModuleMarking" ((PVar "mm") (PVar "env") (PVar "grouped") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "markTailDecls") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EFieldAccess (EVar "mm") "mmCtx")) (EFieldAccess (EFieldAccess (EVar "mm") "mmDictSet") "value")) (EApp (EVar "grantNameIn") (EVar "env"))) (EApp (EApp (EVar "rebuildGroupDecls") (EVar "grouped")) (EVar "prog"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" false) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false) (mem "withAliasMethodNames" false))))

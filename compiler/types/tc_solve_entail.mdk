@@ -52,10 +52,10 @@ import types.tc_types.{
   WalkMemo(..),
   GraphCtx,
   ImplEnv,
-  ImplRow,
-  KeyEntry,
+  ImplRow(..),
+  KeyEntry(..),
   ModuleCtx,
-  ReqWalk,
+  ReqWalk(..),
 }
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}

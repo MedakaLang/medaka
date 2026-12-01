@@ -64,7 +64,7 @@ import types.repr.{
 }
 import types.tc_types.{
   DeclaringBinder(..),
-  KeyEntry,
+  KeyEntry(..),
   Kind(..),
   MethodBodyKind(..),
   RecordInfo,

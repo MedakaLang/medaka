@@ -17,7 +17,7 @@
 import frontend.ast.{
   Decl(..),
   Expr,
-  PropParam,
+  PropParam(..),
   Ty(..),
 }
 import eval.eval.{
@@ -33,7 +33,7 @@ import tools.prop_plan.{
   prependBefore,
   PlanEnv(..),
   PlanError,
-  PlanModule,
+  PlanModule(..),
   TypeKey(..),
   GenPlan(..),
   CustomPlan(..),

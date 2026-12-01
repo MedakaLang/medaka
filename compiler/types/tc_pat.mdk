@@ -14,11 +14,11 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   DynCtx,
   dynFor,
-  ExistentialScope,
+  ExistentialScope(..),
   GraphCtx,
   ModuleCtx,
-  PendingBinder,
-  RecordInfo,
+  PendingBinder(..),
+  RecordInfo(..),
   TcEnv,
 }
 import types.tc_mono.{

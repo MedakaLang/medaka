@@ -126,7 +126,7 @@ import lib.select.{
   Join,
   JoinKind(..),
   SetOp(..),
-  Compound,
+  Compound(..),
   setOpSql,
   runCompound,
   selectFromAs,

@@ -47,7 +47,7 @@ import types.evidence.{
   EvidenceBinderId(..),
   PrerequisiteEvidence(..),
   RequestInstanceId(..),
-  ScopeId,
+  ScopeId(..),
   SolverEvidence(..),
 }
 import types.disposition.{

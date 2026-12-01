@@ -8,7 +8,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   variantArity,
   ConPayload(..),

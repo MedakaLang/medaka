@@ -32,11 +32,11 @@ import types.tc_types.{
   MethodPredicateSlot,
   MethodReturnRequest,
   ModuleCtx,
-  PassEvidence,
-  PassMethod,
-  PendingEntry,
+  PassEvidence(..),
+  PassMethod(..),
+  PendingEntry(..),
   PendingMethodDict,
-  RecDictApp,
+  RecDictApp(..),
 }
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}

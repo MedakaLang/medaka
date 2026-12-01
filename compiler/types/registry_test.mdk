@@ -49,7 +49,7 @@ import types.registry.{
   lenKey,
   ordKey,
   MultiRegistry,
-  RegKey,
+  RegKey(..),
   Registry,
   headBucketKey,
   headKeyIdent,

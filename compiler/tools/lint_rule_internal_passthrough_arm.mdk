@@ -1,8 +1,8 @@
 -- lint rule rule-passthrough-arm: a two-arm `match` over an Option/Result with a verbatim `None => None` / `Err e => Err e` arm. Bind in a `do` block instead.
-
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{
-  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc, Pat(..)
+  Arm(..), Decl, DoStmt(..), Expr(..), FunClause(..), LetBind(..), Loc(..),
+  Pat(..)
 }
 import frontend.ast_walk.{
   BodyOwner(..), DeclBody(..), ExprKind(..), childExprs, declBodies

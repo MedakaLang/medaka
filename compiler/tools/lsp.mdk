@@ -69,7 +69,7 @@ import driver.interface_files.{
   seedSessionFacts
 }
 import driver.diagnostics.{
-  Diag,
+  Diag(..),
   DiagId(..),
   diagIdIsSyntax,
   Severity(..),
@@ -155,9 +155,9 @@ import frontend.ast.{
   ExternDecl(..),
   Ty(..),
   Loc(..),
-  Variant,
+  Variant(..),
   ConPayload(..),
-  LetBind,
+  LetBind(..),
   UsePath(..),
 }
 

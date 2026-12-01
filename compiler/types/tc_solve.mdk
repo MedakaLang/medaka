@@ -55,7 +55,7 @@ import types.tc_types.{
   GivenEntry,
   GraphCtx,
   ImplEnv,
-  ImplRow,
+  ImplRow(..),
   LocalAbs,
   MethodPredicateSlot,
   MethodPredicateTemplate,
@@ -65,9 +65,9 @@ import types.tc_types.{
   MethodTrackedInstantiation,
   ModuleCtx,
   NumAnchorTestObservation,
-  PendingEntry,
+  PendingEntry(..),
   PendingMethodDict,
-  RecDictApp,
+  RecDictApp(..),
   ReqWalk,
 }
 import types.tc_mono.{

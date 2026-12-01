@@ -46,7 +46,7 @@ import types.solver_contract.{
   Wanted(..),
 }
 import types.evidence_complete.{
-  Inner,
+  Inner(..),
   innerNone,
 }
 import support.ordmap.{

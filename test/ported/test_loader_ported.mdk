@@ -138,7 +138,7 @@ test "phase 134 dict-arity no collision render 99" =
 -- The explicit import binds the bare names to the standalones (SHADOW-SEMANTICS L2
 -- rung 3); the Foldable methods are reached through the alias `C` (L8).
 
-import boxmod.{Box, toList, isEmpty}
+import boxmod.{Box(..), toList, isEmpty}
 import core as C
 
 b112 : Box Int Int

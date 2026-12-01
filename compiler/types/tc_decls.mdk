@@ -46,7 +46,7 @@ import types.tc_types.{
   GraphCtx,
   ModuleBindings(..),
   ModuleCtx,
-  RecordInfo,
+  RecordInfo(..),
   TcEnv,
 }
 import types.tc_mono.{

@@ -46,8 +46,8 @@ import types.tc_types.{
   MethodSchemeRow,
   MethodTrackedInstantiation,
   ModuleCtx,
-  PendingEntry,
-  RecDictApp,
+  PendingEntry(..),
+  RecDictApp(..),
   TcEnv,
   ValueScheme,
 }

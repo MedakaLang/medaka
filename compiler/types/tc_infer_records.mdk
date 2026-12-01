@@ -18,8 +18,8 @@ import types.tc_types.{
   DynCtx,
   GraphCtx,
   ModuleCtx,
-  RecordInfo,
-  RecordSubst,
+  RecordInfo(..),
+  RecordSubst(..),
 }
 import types.tc_mono.{
   authCellsIn,
