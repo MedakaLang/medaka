@@ -1,7 +1,3 @@
 export
-same : Eq a => a -> a -> Bool
-same x y = x == y
-
-export
 eqViaOrd : Ord a => a -> a -> Bool
 eqViaOrd x y = x == y
