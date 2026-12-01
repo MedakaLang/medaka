@@ -1,6 +1,7 @@
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
-  ReplInput, ReplSession, prepareInput, inputProgram, inputKeys, inputOwner
+  ReplInput, ReplSession, prepareInput, inputProgram, inputSteps, inputOwner,
+  acceptExpression, prepareExpression
 }
 import backend.bc_emit.{emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -13,17 +14,16 @@ import types.capability_manifest.{
   EntryKey(..)
 }
 import frontend.parser.{parseLocated}
+import frontend.ast.{Decl(..)}
 import frontend.resolve.{keyedWalk, resolvedModules, ppResError}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), ElabResult(..)}
-import types.serve_policy.{StepKeys(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesChainReport, tcMsg}
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
-import types.publish.{PubScheme, TcReport, ppPubScheme}
+import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
 import ir.core_ir.{LinkedRows}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
-import support.ordmap.{omEmpty}
 import list.{lookup, init}
 import string.{join}
 import test.{expectEqual}
@@ -37,7 +37,7 @@ entryIndex i (f :: fs) =
 -- exclusively the current module and the typed rows of its session imports.
 phrase : ReplInput ->
   LinkedRows ->
-  Result String (BytecodeObject, Int, List (String, PubScheme))
+  Result String (BytecodeObject, Int, List (String, PubScheme), CheckedProgram)
 phrase input rows = do
   let owner = inputOwner input
   let graph = inputProgram input
@@ -51,12 +51,12 @@ phrase input rows = do
       inputs
       False
       "runtime phrases"
-      (RecordingWithFiles (inputKeys input) omEmpty)
+      (inputSteps input)
       graph
   let errors =
     flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
-  _ <- match report.trChecked
-    Some _ => Ok ()
+  checked <- match report.trChecked
+    Some proof => Ok proof
     None =>
       Err (join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
   let marked = (elab : ElabResult).erModules
@@ -93,7 +93,7 @@ phrase input rows = do
   let pub = match lookup owner report.trDiagnostics
     Some (schemes, _, _) => filter ((name, _) => name /= "main") schemes
     None => []
-  Ok (obj, (outputs : DriveOutputs).doServedModules, pub)
+  Ok (obj, (outputs : DriveOutputs).doServedModules, pub, checked)
 
 unit : ReplSession -> String -> Result String ReplInput
 unit scope source =
@@ -106,17 +106,17 @@ runInputs _ = do
   let walk = keyedWalk [] [] (85671, 85672)
   s0 <- openSession walk []
   p <- unit s0 "x = 41\nmain = ()\n"
-  (o1, n1, names1) <- phrase p (sessionRows s0)
+  (o1, n1, names1, _) <- phrase p (sessionRows s0)
   other <- unit s0 "x = 0\nmain = ()\n"
   _ <- match acceptDeclarations other o1 names1
     Err "compiled object belongs to a different REPL input" => Ok ()
     _ => Err "a different input accepted the object"
   s1 <- acceptDeclarations p o1 names1
   q <- unit s1 "old = let bias = x in (n => bias+n)\nmain = ()\n"
-  (o2, n2, names2) <- phrase q (sessionRows s1)
+  (o2, n2, names2, _) <- phrase q (sessionRows s1)
   s2 <- acceptDeclarations q o2 names2
   r <- unit s2 "x = 100\nmain = ()\n"
-  (o3, n3, names3) <- phrase r (sessionRows s2)
+  (o3, n3, names3, _) <- phrase r (sessionRows s2)
   s3 <- acceptDeclarations r o3 names3
   _ <- match unit s3 "main = missingName\n"
     Err _ => Ok ()
@@ -130,7 +130,7 @@ runInputs _ = do
     Ok ()
   else
     Err "lost published x scheme"
-  (o4, n4, _) <- phrase t (sessionRows s3)
+  (o4, n4, _, _) <- phrase t (sessionRows s3)
   program <- loadInput s3 o4
   index <- entryIndex 0 o4.functions
   value <- vmRunValue program index
@@ -146,7 +146,7 @@ checkPublication src = do
   let walk = keyedWalk rt [] (85673, 85674)
   s0 <- openSession walk []
   pending <- unit s0 src
-  (obj, _, names) <- phrase pending (sessionRows s0)
+  (obj, _, names, _) <- phrase pending (sessionRows s0)
   next <- acceptDeclarations pending obj names
   match bindingScheme "saved" next
     None => Err "missing saved binding"
@@ -164,3 +164,59 @@ test "a saved cell with a concrete element type retains its scheme" =
 
 test "saving a polymorphic identity function preserves its quantified type" =
   expectEqual (Ok "a -> a") (checkPublication "saved x = x\nmain = ()\n")
+
+evaluate : ReplSession ->
+  String ->
+  <IO> Result String (ReplSession, VmValue, Int)
+evaluate scope source = do
+  input <- match parseLocated source
+    [DFunDef _ "main" [] body site _] =>
+      mapErr
+        (errors => join "\n" (map ppResError errors))
+        (prepareExpression scope source site body)
+    _ => Err "expected expression"
+  (code, served, _, checked) <- phrase input (sessionRows scope)
+  (next, value) <- acceptExpression input code checked
+  Ok (next, value, served)
+
+savedExpressions : Unit ->
+  <IO> Result String (List String, List Int, Option String)
+savedExpressions _ = do
+  let rt =
+    parseLocated
+      "export\nextern Ref : a -> Ref a\nextern setRef : Ref a -> a -> Unit\n"
+  s0 <- openSession (keyedWalk rt [] (85675, 85676)) []
+  start <- unit s0 "counter = Ref 0\nmain = ()\n"
+  (obj, _, names, _) <- phrase start (sessionRows s0)
+  s1 <- acceptDeclarations start obj names
+  let run scope source = do
+    (next, value, served) <- evaluate scope source
+    text <- vmValueScalar value 0
+    Ok (next, text, served)
+  (s2, x, n2) <- run s1 "main =\n  counter := !counter + 1\n  !counter + 40\n"
+  (s3, y, n3) <- run s2 "main = it + !counter\n"
+  (s4, z, n4) <- run s3 "main = it + it\n"
+  Ok ([x, y, z], [n2, n3, n4], map ppPubScheme (bindingScheme "it" s4))
+
+test "reading an effectful expression result uses its saved value exactly once" =
+  expectEqual
+    (Ok (["41", "42", "84"], [1, 2, 3], Some "Int"))
+    (savedExpressions ())
+
+test "an expression yielding a mutable cell cannot publish a weak element type" =
+  let rt = parseLocated "export\nextern Ref : a -> Ref a\n"
+  let observed = do
+    s0 <- openSession (keyedWalk rt [] (85677, 85678)) []
+    (next, _, _) <- evaluate s0 "main = Ref []\n"
+    Ok (map ppPubScheme (bindingScheme "it" next))
+  expectEqual
+    (Err "add a type annotation before saving this expression")
+    observed
+
+test "saving a function retains the effect on calling it" =
+  let rt = parseLocated "export\nextern putStrLn : String -> <IO> Unit\n"
+  let observed = do
+    s0 <- openSession (keyedWalk rt [] (85679, 85680)) []
+    (s1, _, _) <- evaluate s0 "main = (s => putStrLn s)\n"
+    Ok (map ppPubScheme (bindingScheme "it" s1))
+  expectEqual (Ok (Some "String -> <IO> Unit")) observed
