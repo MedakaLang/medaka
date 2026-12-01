@@ -1,7 +1,7 @@
+import tools.repl_compile.{checkInput}
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
-  ReplInput, ReplSession, prepareInput, inputProgram, inputSteps, inputOwner,
-  acceptExpression, prepareExpression
+  ReplInput, ReplSession, prepareInput, acceptExpression, prepareExpression
 }
 import backend.bc_emit.{emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -9,22 +9,17 @@ import backend.bc_object.{BytecodeObject, FunctionCode}
 import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
-import types.capability_manifest.{
-  ManifestRequirement(..), ManifestSelector(..), InvocationProtocol(..),
-  EntryKey(..)
-}
 import frontend.parser.{parseLocated}
 import frontend.ast.{Decl(..)}
-import frontend.resolve.{keyedWalk, resolvedModules, ppResError}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..), ElabResult(..)}
-import types.typecheck.{defaultDriveInputs, elaborateModulesChainReport, tcMsg}
+import frontend.resolve.{keyedWalk, ppResError}
+import types.typecheck.{defaultDriveInputs, tcMsg}
 import types.private_mangle.{mangleUnitsEv}
-import types.program_facts.{factsOfElab, withSymbolOrigins}
+import types.program_facts.{withSymbolOrigins}
 import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
 import ir.core_ir.{LinkedRows}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
-import list.{lookup, init}
+import list.{lookup}
 import string.{join}
 import test.{expectEqual}
 
@@ -39,42 +34,18 @@ phrase : ReplInput ->
   LinkedRows ->
   Result String (BytecodeObject, Int, List (String, PubScheme), CheckedProgram)
 phrase input rows = do
-  let owner = inputOwner input
-  let graph = inputProgram input
-  let syntax = optionOr [] (init (resolvedModules graph))
-  let key = EntryKey owner "main"
-  let inputs = { defaultDriveInputs |
-    diManifestRequests = [ExactEntry key HostInvocation],
-  }
-  let (elab, report, outputs) =
-    elaborateModulesChainReport
-      inputs
-      False
-      "runtime phrases"
-      (inputSteps input)
-      graph
-  let errors =
-    flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
-  checked <- match report.trChecked
-    Some proof => Ok proof
-    None =>
-      Err (join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
-  let marked = (elab : ElabResult).erModules
-  let nonempty = map fst (filter ((_, ds) => not (isEmpty ds)) marked)
-  _ <- if nonempty == [owner] then
-    Ok ()
-  else
-    Err ("unexpected emitted modules " ++ debug nonempty)
-  let units =
-    map
-      ((mid, ds) =>
-        if mid == owner then
-          (mid, optionOr [] (lookup mid marked))
-        else
-          (mid, ds))
-      syntax
-  let (coreD, renamed, origins) = mangleUnitsEv elab.erCore units
-  let facts = withSymbolOrigins origins (factsOfElab elab)
+  typed <- mapErr
+    (report =>
+      let errors =
+        flatMap
+          ((_, (_, es, _)) => map tcMsg es)
+          (report : TcReport).trDiagnostics
+      join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
+    (checkInput defaultDriveInputs input)
+  let owner = typed.code.inputOwner
+  let (coreD, renamed, origins) =
+    mangleUnitsEv typed.code.inputCore typed.code.inputModules
+  let facts = withSymbolOrigins origins typed.code.inputFacts
   let cp =
     lowerProgramEmitLinked
       rows
@@ -86,14 +57,11 @@ phrase input rows = do
     display
     (emitProgramObjectLinked
       selected
-      (CheckedEntry key HostInvocation)
+      typed.code.inputRequirement
       owner
       cp
       (buildEmitPlan VmBackend PreludeFreeRuntime cp))
-  let pub = match lookup owner report.trDiagnostics
-    Some (schemes, _, _) => filter ((name, _) => name /= "main") schemes
-    None => []
-  Ok (obj, (outputs : DriveOutputs).doServedModules, pub, checked)
+  Ok (obj, typed.served, typed.published, typed.checked)
 
 unit : ReplSession -> String -> Result String ReplInput
 unit scope source =
