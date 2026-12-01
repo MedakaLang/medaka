@@ -16,9 +16,6 @@
 extern const mdk_vm_package mdk_pkg;
 /* A package defines no program ABI symbol: the host is the program. */
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
-/* The host is the program, so it owns the runtime's site table hook: empty here,
-   and joined with the object's file table by the loader. */
-const char *const *mdk_site_files;
 #else
 /* The table and initialiser come from the compiled native half. */
 extern const mdk_vm_native_export mdk_vm_export_table[];

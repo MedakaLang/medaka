@@ -1,6 +1,5 @@
--- Sibling test for `compiler/backend/llvm_emit.mdk`'s site-file table linkage
--- ([P-TEST-SIBLING]): a program that loads a bytecode object installs the
--- object's file table into `mdk_site_files`, so the table it defines is writable.
+-- A bytecode host retains writable linkage for runtimes that install linked
+-- file paths in its site table.
 
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}

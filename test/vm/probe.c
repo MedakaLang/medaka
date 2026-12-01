@@ -21,6 +21,10 @@ int vm_extern_tests(void);
 int vm_entry_tests(void);
 int vm_sequence_tests(void);
 int vm_file_bound_tests(void);
+/* The native binary owns the first two packed file ids. */
+static const char *const own_table[] = {"cli/one.mdk", "cli/two.mdk", NULL};
+const char *const *const mdk_site_files = own_table;
+
 int vm_package_load_tests(void);
 int vm_stdin_tests(void);
 int vm_host_query_tests(void);
