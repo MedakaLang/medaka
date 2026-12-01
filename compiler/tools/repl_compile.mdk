@@ -1,7 +1,9 @@
 import tools.vm_run.{VmCompileInput(..)}
-import frontend.resolve.{resolvedModules, resolvedRuntime}
-import list.{init, lookup}
-import tools.repl_session.{ReplInput, inputOwner, inputProgram, inputSteps}
+import frontend.resolve.{resolvedRuntime}
+import list.{lookup}
+import tools.repl_session.{
+  ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps
+}
 import types.capability_manifest.{
   EntryKey(..), InvocationProtocol(..), ManifestSelector(..),
   ManifestRequirement(..)
@@ -36,19 +38,14 @@ checkInput settings input =
   match report.trChecked
     None => Err report
     Some proof =>
-      let syntax = optionOr [] (init (resolvedModules graph))
       let current = optionOr [] (lookup owner (elab : ElabResult).erModules)
-      let units =
-        map
-          ((mid, decls) => (mid, if mid == owner then current else decls))
-          syntax
       Ok TypedInput {
         code = VmCompileInput {
           inputOwner = owner,
           inputRequirement = CheckedEntry key HostInvocation,
           inputRuntime = resolvedRuntime graph,
           inputCore = elab.erCore,
-          inputModules = units,
+          inputModules = inputCodeUnits input current,
           inputFacts =
             factsOfElabSources
               checkedFfiExternTypeNamesModules

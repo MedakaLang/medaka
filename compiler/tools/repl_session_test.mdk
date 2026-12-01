@@ -1,7 +1,9 @@
 import tools.repl_compile.{checkInput}
+import frontend.visibility.{useModuleIds}
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
-  ReplInput, ReplSession, prepareInput, acceptExpression, prepareExpression
+  ReplInput, ReplSession, inputOwner, inputCodeUnits, prepareInput,
+  acceptExpression, prepareExpression
 }
 import backend.bc_emit.{emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -220,3 +222,24 @@ test "200 consecutive results check only the current result dependency" =
     final <- fold advance (Ok s1) [2..=200]
     Ok (map ppPubScheme (bindingScheme "it" final))
   expectEqual (Ok (Some "Int")) observed
+
+test "compiled value modules shed their private imports while type declarations keep their scope" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85685, 85686)) []
+    let declare scope source = do
+      input <- unit scope source
+      (obj, _, names, _) <- phrase input (sessionRows scope)
+      next <- acceptDeclarations input obj names
+      Ok (inputOwner input, next)
+    (base, s1) <- declare s0 "offset = 41\nmain = ()\n"
+    (plain, s2) <- declare s1 "add n = n + offset\nmain = ()\n"
+    (mixed, s3) <- declare
+      s2
+      "type Count = Int\nanswer : Count\nanswer = add 1\nmain = ()\n"
+    final <- unit s3 "main = answer\n"
+    let units = inputCodeUnits final []
+    let imports mid = map useModuleIds (lookup mid units)
+    (_, result, _) <- evaluate s3 "main = answer\n"
+    text <- vmValueScalar result 0
+    Ok (text, imports plain, map (elem base) (imports mixed))
+  expectEqual (Ok ("42", Some [], Some True)) observed
