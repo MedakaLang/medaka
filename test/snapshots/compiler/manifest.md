@@ -1,5 +1,5 @@
 # META
-source_lines=479
+source_lines=501
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -280,6 +280,28 @@ export
 controlIn : String -> Option Int
 controlIn value = map charCode (find isControlChar (charsOf value))
 
+{- | [text] with each control character (`controlIn`) spelled as TOML spells it
+   in a string, and every other character as it is, `"` and `\` included, so a
+   line of a manifest prints without a raw control byte.
+
+   > controlsEscaped "a\u{1b}b = \"c\""
+   "a\\u001bb = \"c\""
+
+   > controlsEscaped "k = \"v\""
+   "k = \"v\"" -}
+export
+controlsEscaped : String -> String
+controlsEscaped text = stringConcat (map spelled (charsOf text))
+  where
+    spelled c =
+      if isControlChar c then
+        unquoted (display (TString (fromChars [c])))
+      else
+        fromChars [c]
+    unquoted quoted = match stripPrefix "\"" quoted
+      Some rest => optionOr rest (stripSuffix "\"" rest)
+      None => quoted
+
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
 export
@@ -532,6 +554,8 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EVar "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EVar "map") (EVar "charCode")) (EApp (EApp (EVar "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EApp (EVar "unquoted") (EApp (EVar "display") (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "\""))) (EVar "quoted")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "\""))) (EVar "rest")))) (arm (PCon "None") () (EVar "quoted")))))) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))
@@ -621,6 +645,8 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "afterTriple" ((PVar "basic") (PVar "cs")) (ELetGroup ((lgb "quote" (clause () (EIf (EVar "basic") (ELit (LChar "\"")) (ELit (LChar "'"))))) (lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "&&" (EVar "basic") (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EVar "rest"))) (EIf (EBinOp "==" (EVar "c") (EVar "quote")) (EBlock (DoLet false false (PVar "more") (EApp (EMethodRef "length") (EApp (EApp (EVar "L.takeWhile") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "quote")))) (EVar "rest")))) (DoExpr (EIf (EBinOp ">=" (EVar "more") (ELit (LInt 2))) (EApp (EVar "Some") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest"))) (EApp (EVar "go") (EApp (EApp (EVar "L.drop") (EVar "more")) (EVar "rest")))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "cs"))))
 (DTypeSig true "controlIn" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EApp (EApp (EDictApp "find") (EVar "isControlChar")) (EApp (EVar "charsOf") (EVar "value")))))
+(DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EApp (EVar "unquoted") (EApp (EMethodRef "display") (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "\""))) (EVar "quoted")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "optionOr") (EVar "rest")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "\""))) (EVar "rest")))) (arm (PCon "None") () (EVar "quoted")))))) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "charsOf") (EVar "text"))))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))

@@ -76,7 +76,7 @@ import driver.package_graph.{
 import string as Str
 import list.{head, last, take}
 import support.manifest.{
-  ManifestLine(..), Opener(..), codePointText, readManifestAt
+  ManifestLine(..), Opener(..), codePointText, controlsEscaped, readManifestAt
 }
 import driver.manifest_keys.{
   KeyFault(..),
@@ -606,7 +606,7 @@ packageErrorText _ (UnreadLine u) =
   let at = "\{u.urManifest}:\{intToString u.urLine}"
   match u.urOpens
     None =>
-      "\{at}: the line `\{Str.trimAscii u.urText}` is not read (\{u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
+      "\{at}: the line `\{controlsEscaped (Str.trimAscii u.urText)}` is not read (\{controlsEscaped u.urReason}). Write it as `key = \"value\"`, an integer, `true`, `false` or an array of strings, on one line."
     Some opens =>
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
 packageErrorText _ (ManifestUnread manifest line why) =
