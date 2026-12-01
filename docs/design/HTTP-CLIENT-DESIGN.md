@@ -538,12 +538,15 @@ inherit:
   only at run time (D21 does not add an existential). The type pins the host and
   not the port: the dial uses the origin's own port on every hop, and a redirect
   to another port is delivered and not followed.
-- A host **name** dials only the first address the runtime starts a connect to
-  (`localhost` on a server that listens on IPv4 only fails with
-  `ConnectFailed` where curl and Node succeed), name resolution is outside
-  every budget, and `stdlib/net.mdk`'s `connect` has no bound. The three are
-  stdlib or runtime limits, drafted as issue files in the sprint directory and
-  not fixed, since phase 2 may change nothing outside `httpc/`.
+- A host **name** is dialled one address at a time, the next when one
+  refuses, within the connect budget. Phase 2 shipped with the runtime's
+  non-blocking connect trying only the first address, so `localhost` on a
+  server that listens on IPv4 only failed with `ConnectFailed`; the runtime
+  fix that walks the list followed it. The walk is sequential, so a first address that never
+  answers spends the connect budget. Name resolution is outside every budget,
+  and `stdlib/net.mdk`'s `connect` has no bound: those two are stdlib limits,
+  drafted as issue files in the sprint directory and not fixed, since phase 2
+  may change nothing outside `httpc/`.
 - Excess bytes after a complete response are discarded (phase 5 must keep or
   refuse that, since the PDS refuses them today); a send that fails is
   `TransportFailed` even when the server had answered; a blocking call made from
@@ -594,4 +597,4 @@ overturned in one line.
 | D18 | the transport is a closed sum with a TLS arm added in phase 4 | two cases, both known; a record of functions carries no authority index |
 | D19 | no proxy from the environment | a destination chosen by the environment is `Net` at top; the TLS design's D10 |
 | D20 | the PDS keeps its loopback egress | `pds/shell/egress.mdk` states it as containment |
-| D21 | the blocking calls are `runAsync` of the async ones, both dialling through `net_async.connectWithin`; an unpinned call's origin is an `Origin *`, with no existential | the connect budget needs a bounded dial and `net.connect` has none; one loop and one exchange for both; the cost is the first-address-only dial (phase 2 review) |
+| D21 | the blocking calls are `runAsync` of the async ones, both dialling through `net_async.connectWithin`; an unpinned call's origin is an `Origin *`, with no existential | the connect budget needs a bounded dial and `net.connect` has none; one loop and one exchange for both; the cost was the first-address-only dial (phase 2 review), since fixed in the runtime, which leaves a sequential walk of the addresses |

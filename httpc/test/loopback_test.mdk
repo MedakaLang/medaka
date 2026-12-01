@@ -26,7 +26,7 @@ import lib.error.{HttpError}
 import lib.origin.{httpAt}
 import lib.request.{Method(..), Request, request, withBody}
 import lib.response.{Response}
-import list.{replicate, sort}
+import list.{replicate}
 import net as N
 import process.{
   ExitStatus(..),
@@ -270,12 +270,12 @@ outcomeName got = match reply got
   Ok (code, _) => "status \{intToString code}"
   Err name => name
 
--- A listener on each address of `localhost` in turn: a dial that tried every
--- address would reach both, and one that dials the first address only
--- reaches one of them, whichever order the resolver gives. A name that does
--- not resolve to two addresses, or an address nothing can listen on, skips
--- the row with its reason.
-test "a host name dials only the first address it resolves to, so a peer on another of its addresses is not reached" =
+-- A listener on each address of `localhost` in turn: a dial that tries the
+-- next address when one refuses reaches both, and one that dials the first
+-- address only reaches one of them, whichever order the resolver gives. A
+-- name that does not resolve to two addresses, or an address nothing can
+-- listen on, skips the row with its reason.
+test "a host name is reached on whichever of its addresses has the listener" =
   match N.resolve "localhost"
     Err why => skipped "localhost does not resolve here: \{why}"
     Ok (first :: second :: _) =>
@@ -285,8 +285,8 @@ test "a host name dials only the first address it resolves to, so a peer on anot
         Err why => skipped why
         Ok outcomes =>
           expectEqual
-            (Ok ["BudgetSpent SilenceBudget", "ConnectFailed"])
-            (map sort (traverse (outcome => outcome) outcomes))
+            (Ok ["BudgetSpent SilenceBudget", "BudgetSpent SilenceBudget"])
+            (traverse (outcome => outcome) outcomes)
     Ok _ => skipped "localhost resolves to one address here"
 
 -- # A peer in another process
