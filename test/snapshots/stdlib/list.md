@@ -1,5 +1,5 @@
 # META
-source_lines=1358
+source_lines=1498
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `List a`.
@@ -211,6 +211,49 @@ init (x :: xs) = map (x :: _) (init xs)
 -- > init ([] : List Int)
 -- None
 
+{- | Everything except the last element, then the last element, or `None`
+   when the list is empty. The mirror of `uncons`.
+
+   > unsnoc [1, 2, 3]
+   Some ([1, 2], 3)
+   > unsnoc [1]
+   Some ([], 1) -}
+export
+unsnoc : List a -> Option (List a, a)
+unsnoc [] = None
+unsnoc (x :: xs) = Some (unsnocChunks [] x xs)
+
+-- Elements a walk visits in one run of calls. The interpreter has no tail-call
+-- optimisation and caps the call depth at 25000, so a walk that must reach
+-- 100000 elements returns to its chunk loop after this many.
+walkChunk : Int
+walkChunk = 250
+
+-- Splits the list into reversed chunks (`done` holds them newest first), then
+-- joins them, so no call runs deeper than a chunk or the chunk loop.
+unsnocChunks : List (List a) -> a -> List a -> (List a, a)
+unsnocChunks done x ys = match unsnocRun [] walkChunk x ys
+  (cur, final, []) => (unsnocJoin (cur :: done) [], final)
+  (cur, newest, rest) => unsnocChunks (cur :: done) newest rest
+
+-- `cur` holds the elements before `x`, newest first; stops after `k` elements.
+unsnocRun : List a -> Int -> a -> List a -> (List a, a, List a)
+unsnocRun cur _ x [] = (cur, x, [])
+unsnocRun cur 0 x ys = (cur, x, ys)
+unsnocRun cur k x (y :: ys) = unsnocRun (x :: cur) (k - 1) y ys
+
+unsnocJoin : List (List a) -> List a -> List a
+unsnocJoin [] acc = acc
+unsnocJoin (chunk :: older) acc = unsnocJoin older (reverseOnto chunk acc)
+
+-- `ys` (a reversed chunk) read back to front, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto [] acc = acc
+reverseOnto (y :: ys) acc = reverseOnto ys (y :: acc)
+
+-- > unsnoc ([] : List Int)
+-- None
+
 {- | The element at index `i`, counting from `0`, or `None` when `i` is out
    of range.
 
@@ -239,10 +282,7 @@ get i (_ :: xs) = get (i - 1) xs
    [3, 2, 1] -}
 export
 reverse : List a -> List a
-reverse xs = go xs []
-  where
-    go [] acc = acc
-    go (y :: ys) acc = go ys (y :: acc)
+reverse xs = reverseOnto xs []
 
 {- | The list with `sep` placed between each pair of adjacent elements.
 
@@ -926,6 +966,64 @@ export
 sort : Ord a => List a -> List a
 sort xs = sortBy compare xs
 
+{- | Whether every element is related to the next by `rel`.
+
+   `True` for an empty or one-element list. The relation is a `Bool`, not an
+   `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
+   called on adjacent pairs from left to right and not again after the first
+   `False`.
+
+   > isSortedBy (<) [1, 2, 2]
+   False
+   > isSortedBy (>=) [3, 2, 2, 1]
+   True -}
+export
+isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool
+isSortedBy _ [] = True
+isSortedBy rel (x :: rest) = isSortedByChunks rel x rest
+
+-- One chunk at a time (`walkChunk` calls deep), so a long list stays within the
+-- interpreter's call depth.
+isSortedByChunks : (a -> a -> <e> Bool) -> a -> List a -> <e> Bool
+isSortedByChunks rel prev ys = match isSortedByRun rel walkChunk prev ys
+  (False, _, _) => False
+  (True, _, []) => True
+  (True, newest, rest) => isSortedByChunks rel newest rest
+
+-- Whether `prev` and the next `k` elements ascend by `rel`, with the last one
+-- reached and the elements after it.
+isSortedByRun : (a -> a -> <e> Bool) ->
+  Int ->
+  a ->
+  List a ->
+  <e> (Bool, a, List a)
+isSortedByRun _ _ prev [] = (True, prev, [])
+isSortedByRun _ 0 prev ys = (True, prev, ys)
+isSortedByRun rel k prev (y :: ys) =
+  if rel prev y then isSortedByRun rel (k - 1) y ys else (False, prev, [])
+
+-- > isSortedBy (<) [1, 2, 3]
+-- True
+-- > isSortedBy (<) ([] : List Int)
+-- True
+-- > isSortedBy (<) [7]
+-- True
+
+{- | Whether each element is less than or equal to the next.
+
+   Equal neighbours are allowed. `True` for an empty or one-element list.
+
+   > isSorted [1, 2, 2, 3]
+   True
+   > isSorted [2, 1]
+   False -}
+export
+isSorted : Ord a => List a -> Bool
+isSorted xs = isSortedBy lte xs
+
+-- > isSorted ([] : List Int)
+-- True
+
 {- | A value ordered in reverse.
 
    Comparing two `Down` values compares the wrapped values the other way
@@ -1229,12 +1327,6 @@ unzip3 ((x, y, z) :: rest) =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────────
 
--- Ascending check used by the sort properties below.
-isSorted : Ord a => List a -> Bool
-isSorted [] = True
-isSorted [_] = True
-isSorted (x :: y :: rest) = lte x y && isSorted (y :: rest)
-
 -- The double reverse is the property subject: `xs` in its place would make
 -- `eq xs xs` a tautology, so the prop keeps both reversals.
 -- lint-disable-next-line rule-double-reverse
@@ -1360,6 +1452,54 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
   eq (elemIndices k []) (findIndicesRef (== k) [])
     && eq (elemIndices k [k]) [0]
     && eq (elemIndices k xs) (findIndicesRef (== k) xs)
+
+prop "unsnoc is None exactly on the empty list" (xs : List Int) =
+  isNone (unsnoc xs) == isEmpty xs
+
+prop "unsnoc splits the list into its init and last" (xs : List Int) =
+  match unsnoc xs
+    None => isEmpty xs
+    Some (front, final) => eq (front ++ [final]) xs
+
+prop "unsnoc agrees with init and last" (xs : List Int) =
+  let pair = (init xs, last xs)
+  match unsnoc xs
+    None => eq pair (None, None)
+    Some (front, final) => eq pair (Some front, Some final)
+
+-- Reference model for `isSortedBy (<)`: the pairwise strict check, written without it.
+strictAscentRef : List Int -> Bool
+strictAscentRef [] = True
+strictAscentRef [_] = True
+strictAscentRef (x :: y :: rest) = x < y && strictAscentRef (y :: rest)
+
+prop "isSortedBy (<) agrees with the hand-written strict ascent check" (xs : List Int) =
+  isSortedBy (<) xs == strictAscentRef xs
+    && isSortedBy (<) (sort xs) == strictAscentRef (sort xs)
+
+prop "isSortedBy is True for the empty and one-element lists" (x : Int) =
+  isSortedBy (a b => False) ([] : List Int) && isSortedBy (a b => False) [x]
+
+-- Each call of `rel` appends its pair to the log held in `seen`.
+loggingLt : Ref (List (Int, Int)) -> Int -> Int -> Bool
+loggingLt seen x y =
+  seen := (x, y) :: !seen
+  x < y
+
+prop "isSortedBy calls rel on adjacent pairs left to right and stops at the first False" (xs : List Int) =
+  let seen = Ref []
+  let result = isSortedBy (loggingLt seen) xs
+  let pairs = zip xs (drop 1 xs)
+  let (good, rest) = span (p => fst p < snd p) pairs
+  eq (reverse !seen) (good ++ take 1 rest) && result == isEmpty rest
+
+prop "isSorted holds for every sorted list" (xs : List Int) = isSorted (sort xs)
+
+prop "isSorted allows equal neighbours" (x : Int) (n : Int) =
+  isSorted (replicate (abs n % 20) x)
+
+prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
+  isSorted xs == isSortedBy (<=) xs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Option" false) (mem "Result" false))))
@@ -1397,12 +1537,29 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DFunDef false "init" ((PList)) (EVar "None"))
 (DFunDef false "init" ((PCons (PVar "_x") (PList))) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "init" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EVar "init") (EVar "xs"))))
+(DTypeSig true "unsnoc" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")))))
+(DFunDef false "unsnoc" ((PList)) (EVar "None"))
+(DFunDef false "unsnoc" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "unsnocChunks") (EListLit)) (EVar "x")) (EVar "xs"))))
+(DTypeSig false "walkChunk" (TyCon "Int"))
+(DFunDef false "walkChunk" () (ELit (LInt 250)))
+(DTypeSig false "unsnocChunks" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))))
+(DFunDef false "unsnocChunks" ((PVar "done") (PVar "x") (PVar "ys")) (EMatch (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EListLit)) (EVar "walkChunk")) (EVar "x")) (EVar "ys")) (arm (PTuple (PVar "cur") (PVar "final") (PList)) () (ETuple (EApp (EApp (EVar "unsnocJoin") (EBinOp "::" (EVar "cur") (EVar "done"))) (EListLit)) (EVar "final"))) (arm (PTuple (PVar "cur") (PVar "newest") (PVar "rest")) () (EApp (EApp (EApp (EVar "unsnocChunks") (EBinOp "::" (EVar "cur") (EVar "done"))) (EVar "newest")) (EVar "rest")))))
+(DTypeSig false "unsnocRun" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))))))
+(DFunDef false "unsnocRun" ((PVar "cur") PWild (PVar "x") (PList)) (ETuple (EVar "cur") (EVar "x") (EListLit)))
+(DFunDef false "unsnocRun" ((PVar "cur") (PLit (LInt 0)) (PVar "x") (PVar "ys")) (ETuple (EVar "cur") (EVar "x") (EVar "ys")))
+(DFunDef false "unsnocRun" ((PVar "cur") (PVar "k") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EBinOp "::" (EVar "x") (EVar "cur"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")))
+(DTypeSig false "unsnocJoin" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "unsnocJoin" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "reverseOnto") (EVar "chunk")) (EVar "acc"))))
+(DTypeSig false "reverseOnto" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "reverseOnto" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "reverseOnto" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "reverseOnto") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "get" (PWild (PList)) (EVar "None"))
 (DFunDef false "get" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "get" ((PVar "i") (PCons PWild (PVar "xs"))) (EApp (EApp (EVar "get") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "reverse" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverse" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
+(DFunDef false "reverse" ((PVar "xs")) (EApp (EApp (EVar "reverseOnto") (EVar "xs")) (EListLit)))
 (DTypeSig true "intersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "intersperse" (PWild (PList)) (EListLit))
 (DFunDef false "intersperse" (PWild (PList (PVar "x"))) (EListLit (EVar "x")))
@@ -1533,6 +1690,17 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DFunDef false "sortMergeAll" ((PVar "cmp") (PVar "rs")) (EApp (EApp (EVar "sortMergeAll") (EVar "cmp")) (EApp (EApp (EVar "sortMergePairs") (EVar "cmp")) (EVar "rs"))))
 (DTypeSig true "sort" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "sort" ((PVar "xs")) (EApp (EApp (EVar "sortBy") (EVar "compare")) (EVar "xs")))
+(DTypeSig true "isSortedBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool")))))
+(DFunDef false "isSortedBy" (PWild (PList)) (EVar "True"))
+(DFunDef false "isSortedBy" ((PVar "rel") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "isSortedByChunks") (EVar "rel")) (EVar "x")) (EVar "rest")))
+(DTypeSig false "isSortedByChunks" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
+(DFunDef false "isSortedByChunks" ((PVar "rel") (PVar "prev") (PVar "ys")) (EMatch (EApp (EApp (EApp (EApp (EVar "isSortedByRun") (EVar "rel")) (EVar "walkChunk")) (EVar "prev")) (EVar "ys")) (arm (PTuple (PCon "False") PWild PWild) () (EVar "False")) (arm (PTuple (PCon "True") PWild (PList)) () (EVar "True")) (arm (PTuple (PCon "True") (PVar "newest") (PVar "rest")) () (EApp (EApp (EApp (EVar "isSortedByChunks") (EVar "rel")) (EVar "newest")) (EVar "rest")))))
+(DTypeSig false "isSortedByRun" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyCon "Bool") (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "isSortedByRun" (PWild PWild (PVar "prev") (PList)) (ETuple (EVar "True") (EVar "prev") (EListLit)))
+(DFunDef false "isSortedByRun" (PWild (PLit (LInt 0)) (PVar "prev") (PVar "ys")) (ETuple (EVar "True") (EVar "prev") (EVar "ys")))
+(DFunDef false "isSortedByRun" ((PVar "rel") (PVar "k") (PVar "prev") (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EVar "rel") (EVar "prev")) (EVar "y")) (EApp (EApp (EApp (EApp (EVar "isSortedByRun") (EVar "rel")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")) (ETuple (EVar "False") (EVar "prev") (EListLit))))
+(DTypeSig true "isSorted" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DFunDef false "isSorted" ((PVar "xs")) (EApp (EApp (EVar "isSortedBy") (EVar "lte")) (EVar "xs")))
 (DData Public "Down" ("a") ((variant "Down" (ConPos (TyVar "a")))) ())
 (DImpl true "Eq" ((TyApp (TyCon "Down") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Down" (PVar "$der$a0")) (PCon "Down" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DImpl true "Debug" ((TyApp (TyCon "Down") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Down" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Down ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -1604,10 +1772,6 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DTypeSig true "unzip3" (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyVar "c")))))
 (DFunDef false "unzip3" ((PList)) (ETuple (EListLit) (EListLit) (EListLit)))
 (DFunDef false "unzip3" ((PCons (PTuple (PVar "x") (PVar "y") (PVar "z")) (PVar "rest"))) (ELet false (PTuple (PVar "xs") (PVar "ys") (PVar "zs")) (EApp (EVar "unzip3") (EVar "rest")) (ETuple (EBinOp "::" (EVar "x") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")) (EBinOp "::" (EVar "z") (EVar "zs")))))
-(DTypeSig false "isSorted" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "isSorted" ((PList)) (EVar "True"))
-(DFunDef false "isSorted" ((PList PWild)) (EVar "True"))
-(DFunDef false "isSorted" ((PCons (PVar "x") (PCons (PVar "y") (PVar "rest")))) (EBinOp "&&" (EApp (EApp (EVar "lte") (EVar "x")) (EVar "y")) (EApp (EVar "isSorted") (EBinOp "::" (EVar "y") (EVar "rest")))))
 (DProp false "reverse is an involution" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "xs")))) (EVar "xs")))
 (DProp false "take n ++ drop n recovers the list" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))) (EVar "xs")))
 (DProp false "splitAt agrees with take/drop" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EApp (EVar "splitAt") (EVar "n")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "eq") (EVar "a")) (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (EApp (EApp (EVar "eq") (EVar "b")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))))))
@@ -1643,6 +1807,21 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DProp false "break agrees with a plain reference on all, none, mixed, [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "none") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EApp (EVar "break") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "break") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EVar "xs")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EVar "none"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EVar "none")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k")))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EListLit (EVar "k"))))))))
 (DProp false "findIndices agrees with a plain reference on all, none, mixed, [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "none") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "xs")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "none"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "none")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k")))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k"))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 1))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 3))))))))
 (DProp false "elemIndices agrees with the plain findIndices reference on [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EApp (EVar "elemIndices") (EVar "k")) (EListLit))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "k")))) (EListLit))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "elemIndices") (EVar "k")) (EListLit (EVar "k")))) (EListLit (ELit (LInt 0))))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "elemIndices") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "k")))) (EVar "xs")))))
+(DProp false "unsnoc is None exactly on the empty list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isNone") (EApp (EVar "unsnoc") (EVar "xs"))) (EApp (EVar "isEmpty") (EVar "xs"))))
+(DProp false "unsnoc splits the list into its init and last" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EMatch (EApp (EVar "unsnoc") (EVar "xs")) (arm (PCon "None") () (EApp (EVar "isEmpty") (EVar "xs"))) (arm (PCon "Some" (PTuple (PVar "front") (PVar "final"))) () (EApp (EApp (EVar "eq") (EBinOp "++" (EVar "front") (EListLit (EVar "final")))) (EVar "xs")))))
+(DProp false "unsnoc agrees with init and last" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "pair") (ETuple (EApp (EVar "init") (EVar "xs")) (EApp (EVar "last") (EVar "xs")))) (DoExpr (EMatch (EApp (EVar "unsnoc") (EVar "xs")) (arm (PCon "None") () (EApp (EApp (EVar "eq") (EVar "pair")) (ETuple (EVar "None") (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "front") (PVar "final"))) () (EApp (EApp (EVar "eq") (EVar "pair")) (ETuple (EApp (EVar "Some") (EVar "front")) (EApp (EVar "Some") (EVar "final")))))))))
+(DTypeSig false "strictAscentRef" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "strictAscentRef" ((PList)) (EVar "True"))
+(DFunDef false "strictAscentRef" ((PList PWild)) (EVar "True"))
+(DFunDef false "strictAscentRef" ((PCons (PVar "x") (PCons (PVar "y") (PVar "rest")))) (EBinOp "&&" (EBinOp "<" (EVar "x") (EVar "y")) (EApp (EVar "strictAscentRef") (EBinOp "::" (EVar "y") (EVar "rest")))))
+(DProp false "isSortedBy (<) agrees with the hand-written strict ascent check" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")) (EApp (EVar "strictAscentRef") (EVar "xs"))) (EBinOp "==" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EVar "sort") (EVar "xs"))) (EApp (EVar "strictAscentRef") (EApp (EVar "sort") (EVar "xs"))))))
+(DProp false "isSortedBy is True for the empty and one-element lists" ((pp "x" (TyCon "Int"))) (EBinOp "&&" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "a") (PVar "b")) (EVar "False"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "a") (PVar "b")) (EVar "False"))) (EListLit (EVar "x")))))
+(DTypeSig false "loggingLt" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "loggingLt" ((PVar "seen") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "<" (EVar "x") (EVar "y")))))
+(DProp false "isSortedBy calls rel on adjacent pairs left to right and stops at the first False" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "isSortedBy") (EApp (EVar "loggingLt") (EVar "seen"))) (EVar "xs"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zip") (EVar "xs")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "xs")))) (DoLet false false (PTuple (PVar "good") (PVar "rest")) (EApp (EApp (EVar "span") (ELam ((PVar "p")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EApp (EVar "snd") (EVar "p"))))) (EVar "pairs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))) (EBinOp "++" (EVar "good") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "rest")))) (EBinOp "==" (EVar "result") (EApp (EVar "isEmpty") (EVar "rest")))))))
+(DProp false "isSorted holds for every sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "isSorted") (EApp (EVar "sort") (EVar "xs"))))
+(DProp false "isSorted allows equal neighbours" ((pp "x" (TyCon "Int")) (pp "n" (TyCon "Int"))) (EApp (EVar "isSorted") (EApp (EApp (EVar "replicate") (EBinOp "%" (EApp (EVar "abs") (EVar "n")) (ELit (LInt 20)))) (EVar "x"))))
+(DProp false "isSorted agrees with isSortedBy (<=)" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isSorted") (EVar "xs")) (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<=" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Option" false) (mem "Result" false))))
@@ -1680,12 +1859,29 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DFunDef false "init" ((PList)) (EVar "None"))
 (DFunDef false "init" ((PCons (PVar "_x") (PList))) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "init" ((PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EVar "init") (EVar "xs"))))
+(DTypeSig true "unsnoc" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a")))))
+(DFunDef false "unsnoc" ((PList)) (EVar "None"))
+(DFunDef false "unsnoc" ((PCons (PVar "x") (PVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "unsnocChunks") (EListLit)) (EVar "x")) (EVar "xs"))))
+(DTypeSig false "walkChunk" (TyCon "Int"))
+(DFunDef false "walkChunk" () (ELit (LInt 250)))
+(DTypeSig false "unsnocChunks" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a"))))))
+(DFunDef false "unsnocChunks" ((PVar "done") (PVar "x") (PVar "ys")) (EMatch (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EListLit)) (EVar "walkChunk")) (EVar "x")) (EVar "ys")) (arm (PTuple (PVar "cur") (PVar "final") (PList)) () (ETuple (EApp (EApp (EVar "unsnocJoin") (EBinOp "::" (EVar "cur") (EVar "done"))) (EListLit)) (EVar "final"))) (arm (PTuple (PVar "cur") (PVar "newest") (PVar "rest")) () (EApp (EApp (EApp (EVar "unsnocChunks") (EBinOp "::" (EVar "cur") (EVar "done"))) (EVar "newest")) (EVar "rest")))))
+(DTypeSig false "unsnocRun" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))))))))
+(DFunDef false "unsnocRun" ((PVar "cur") PWild (PVar "x") (PList)) (ETuple (EVar "cur") (EVar "x") (EListLit)))
+(DFunDef false "unsnocRun" ((PVar "cur") (PLit (LInt 0)) (PVar "x") (PVar "ys")) (ETuple (EVar "cur") (EVar "x") (EVar "ys")))
+(DFunDef false "unsnocRun" ((PVar "cur") (PVar "k") (PVar "x") (PCons (PVar "y") (PVar "ys"))) (EApp (EApp (EApp (EApp (EVar "unsnocRun") (EBinOp "::" (EVar "x") (EVar "cur"))) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")))
+(DTypeSig false "unsnocJoin" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "unsnocJoin" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "unsnocJoin" ((PCons (PVar "chunk") (PVar "older")) (PVar "acc")) (EApp (EApp (EVar "unsnocJoin") (EVar "older")) (EApp (EApp (EVar "reverseOnto") (EVar "chunk")) (EVar "acc"))))
+(DTypeSig false "reverseOnto" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "reverseOnto" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "reverseOnto" ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "reverseOnto") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc"))))
 (DTypeSig true "get" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "get" (PWild (PList)) (EVar "None"))
 (DFunDef false "get" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "get" ((PVar "i") (PCons PWild (PVar "xs"))) (EApp (EApp (EVar "get") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))
 (DTypeSig true "reverse" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverse" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "y") (PVar "ys")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "ys")) (EBinOp "::" (EVar "y") (EVar "acc")))))) (EApp (EApp (EVar "go") (EVar "xs")) (EListLit))))
+(DFunDef false "reverse" ((PVar "xs")) (EApp (EApp (EVar "reverseOnto") (EVar "xs")) (EListLit)))
 (DTypeSig true "intersperse" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "intersperse" (PWild (PList)) (EListLit))
 (DFunDef false "intersperse" (PWild (PList (PVar "x"))) (EListLit (EVar "x")))
@@ -1816,6 +2012,17 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DFunDef false "sortMergeAll" ((PVar "cmp") (PVar "rs")) (EApp (EApp (EVar "sortMergeAll") (EVar "cmp")) (EApp (EApp (EVar "sortMergePairs") (EVar "cmp")) (EVar "rs"))))
 (DTypeSig true "sort" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "sort" ((PVar "xs")) (EApp (EApp (EVar "sortBy") (EMethodRef "compare")) (EVar "xs")))
+(DTypeSig true "isSortedBy" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool")))))
+(DFunDef false "isSortedBy" (PWild (PList)) (EVar "True"))
+(DFunDef false "isSortedBy" ((PVar "rel") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "isSortedByChunks") (EVar "rel")) (EVar "x")) (EVar "rest")))
+(DTypeSig false "isSortedByChunks" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyCon "Bool"))))))
+(DFunDef false "isSortedByChunks" ((PVar "rel") (PVar "prev") (PVar "ys")) (EMatch (EApp (EApp (EApp (EApp (EVar "isSortedByRun") (EVar "rel")) (EVar "walkChunk")) (EVar "prev")) (EVar "ys")) (arm (PTuple (PCon "False") PWild PWild) () (EVar "False")) (arm (PTuple (PCon "True") PWild (PList)) () (EVar "True")) (arm (PTuple (PCon "True") (PVar "newest") (PVar "rest")) () (EApp (EApp (EApp (EVar "isSortedByChunks") (EVar "rel")) (EVar "newest")) (EVar "rest")))))
+(DTypeSig false "isSortedByRun" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyCon "Bool")))) (TyFun (TyCon "Int") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect () (Some "e") (TyTuple (TyCon "Bool") (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))))))
+(DFunDef false "isSortedByRun" (PWild PWild (PVar "prev") (PList)) (ETuple (EVar "True") (EVar "prev") (EListLit)))
+(DFunDef false "isSortedByRun" (PWild (PLit (LInt 0)) (PVar "prev") (PVar "ys")) (ETuple (EVar "True") (EVar "prev") (EVar "ys")))
+(DFunDef false "isSortedByRun" ((PVar "rel") (PVar "k") (PVar "prev") (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EVar "rel") (EVar "prev")) (EVar "y")) (EApp (EApp (EApp (EApp (EVar "isSortedByRun") (EVar "rel")) (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "y")) (EVar "ys")) (ETuple (EVar "False") (EVar "prev") (EListLit))))
+(DTypeSig true "isSorted" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DFunDef false "isSorted" ((PVar "xs")) (EApp (EApp (EVar "isSortedBy") (EMethodRef "lte")) (EVar "xs")))
 (DData Public "Down" ("a") ((variant "Down" (ConPos (TyVar "a")))) ())
 (DImpl true "Eq" ((TyApp (TyCon "Down") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Down" (PVar "$der$a0")) (PCon "Down" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DImpl true "Debug" ((TyApp (TyCon "Down") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Down" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Down ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -1887,10 +2094,6 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DTypeSig true "unzip3" (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")) (TyApp (TyCon "List") (TyVar "c")))))
 (DFunDef false "unzip3" ((PList)) (ETuple (EListLit) (EListLit) (EListLit)))
 (DFunDef false "unzip3" ((PCons (PTuple (PVar "x") (PVar "y") (PVar "z")) (PVar "rest"))) (ELet false (PTuple (PVar "xs") (PVar "ys") (PVar "zs")) (EApp (EVar "unzip3") (EVar "rest")) (ETuple (EBinOp "::" (EVar "x") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")) (EBinOp "::" (EVar "z") (EVar "zs")))))
-(DTypeSig false "isSorted" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "isSorted" ((PList)) (EVar "True"))
-(DFunDef false "isSorted" ((PList PWild)) (EVar "True"))
-(DFunDef false "isSorted" ((PCons (PVar "x") (PCons (PVar "y") (PVar "rest")))) (EBinOp "&&" (EApp (EApp (EMethodRef "lte") (EVar "x")) (EVar "y")) (EApp (EDictApp "isSorted") (EBinOp "::" (EVar "y") (EVar "rest")))))
 (DProp false "reverse is an involution" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "xs")))) (EVar "xs")))
 (DProp false "take n ++ drop n recovers the list" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))) (EVar "xs")))
 (DProp false "splitAt agrees with take/drop" ((pp "n" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PTuple (PVar "a") (PVar "b")) (EApp (EApp (EVar "splitAt") (EVar "n")) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EVar "a")) (EApp (EApp (EVar "take") (EVar "n")) (EVar "xs"))) (EApp (EApp (EMethodRef "eq") (EVar "b")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "xs")))))))
@@ -1926,3 +2129,18 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
 (DProp false "break agrees with a plain reference on all, none, mixed, [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "none") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "break") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "break") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EVar "xs"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EVar "xs")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EVar "none"))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EVar "none")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "break") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k")))) (EApp (EApp (EVar "spanRef") (ELam ((PVar "x")) (EApp (EVar "not") (EBinOp ">" (EVar "x") (EVar "k"))))) (EListLit (EVar "k"))))))))
 (DProp false "findIndices agrees with a plain reference on all, none, mixed, [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "none") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "x")) (EVar "True"))) (EVar "xs"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "x")) (EVar "False"))) (EVar "xs")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "xs")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "none"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EVar "none")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k")))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "k")))) (EListLit (EVar "k"))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "findIndices") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 1))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 3))))))))
 (DProp false "elemIndices agrees with the plain findIndices reference on [] and singletons" ((pp "k" (TyCon "Int")) (pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EApp (EDictApp "elemIndices") (EVar "k")) (EListLit))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "k")))) (EListLit))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EDictApp "elemIndices") (EVar "k")) (EListLit (EVar "k")))) (EListLit (ELit (LInt 0))))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EDictApp "elemIndices") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "findIndicesRef") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "k")))) (EVar "xs")))))
+(DProp false "unsnoc is None exactly on the empty list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "isNone") (EApp (EVar "unsnoc") (EVar "xs"))) (EApp (EMethodRef "isEmpty") (EVar "xs"))))
+(DProp false "unsnoc splits the list into its init and last" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EMatch (EApp (EVar "unsnoc") (EVar "xs")) (arm (PCon "None") () (EApp (EMethodRef "isEmpty") (EVar "xs"))) (arm (PCon "Some" (PTuple (PVar "front") (PVar "final"))) () (EApp (EApp (EMethodRef "eq") (EBinOp "++" (EVar "front") (EListLit (EVar "final")))) (EVar "xs")))))
+(DProp false "unsnoc agrees with init and last" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "pair") (ETuple (EApp (EVar "init") (EVar "xs")) (EApp (EVar "last") (EVar "xs")))) (DoExpr (EMatch (EApp (EVar "unsnoc") (EVar "xs")) (arm (PCon "None") () (EApp (EApp (EMethodRef "eq") (EVar "pair")) (ETuple (EVar "None") (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "front") (PVar "final"))) () (EApp (EApp (EMethodRef "eq") (EVar "pair")) (ETuple (EApp (EVar "Some") (EVar "front")) (EApp (EVar "Some") (EVar "final")))))))))
+(DTypeSig false "strictAscentRef" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "strictAscentRef" ((PList)) (EVar "True"))
+(DFunDef false "strictAscentRef" ((PList PWild)) (EVar "True"))
+(DFunDef false "strictAscentRef" ((PCons (PVar "x") (PCons (PVar "y") (PVar "rest")))) (EBinOp "&&" (EBinOp "<" (EVar "x") (EVar "y")) (EApp (EVar "strictAscentRef") (EBinOp "::" (EVar "y") (EVar "rest")))))
+(DProp false "isSortedBy (<) agrees with the hand-written strict ascent check" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs")) (EApp (EVar "strictAscentRef") (EVar "xs"))) (EBinOp "==" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EApp (EDictApp "sort") (EVar "xs"))) (EApp (EVar "strictAscentRef") (EApp (EDictApp "sort") (EVar "xs"))))))
+(DProp false "isSortedBy is True for the empty and one-element lists" ((pp "x" (TyCon "Int"))) (EBinOp "&&" (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "a") (PVar "b")) (EVar "False"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "a") (PVar "b")) (EVar "False"))) (EListLit (EVar "x")))))
+(DTypeSig false "loggingLt" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "loggingLt" ((PVar "seen") (PVar "x") (PVar "y")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (ETuple (EVar "x") (EVar "y")) (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "<" (EVar "x") (EVar "y")))))
+(DProp false "isSortedBy calls rel on adjacent pairs left to right and stops at the first False" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "isSortedBy") (EApp (EVar "loggingLt") (EVar "seen"))) (EVar "xs"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zip") (EVar "xs")) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "xs")))) (DoLet false false (PTuple (PVar "good") (PVar "rest")) (EApp (EApp (EVar "span") (ELam ((PVar "p")) (EBinOp "<" (EApp (EVar "fst") (EVar "p")) (EApp (EVar "snd") (EVar "p"))))) (EVar "pairs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EVar "reverse") (EUnOp "!" (EVar "seen")))) (EBinOp "++" (EVar "good") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "rest")))) (EBinOp "==" (EVar "result") (EApp (EMethodRef "isEmpty") (EVar "rest")))))))
+(DProp false "isSorted holds for every sorted list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EDictApp "isSorted") (EApp (EDictApp "sort") (EVar "xs"))))
+(DProp false "isSorted allows equal neighbours" ((pp "x" (TyCon "Int")) (pp "n" (TyCon "Int"))) (EApp (EDictApp "isSorted") (EApp (EApp (EVar "replicate") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "n")) (ELit (LInt 20)))) (EVar "x"))))
+(DProp false "isSorted agrees with isSortedBy (<=)" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EDictApp "isSorted") (EVar "xs")) (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<=" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "xs"))))

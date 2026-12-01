@@ -207,6 +207,49 @@ init (x :: xs) = map (x :: _) (init xs)
 -- > init ([] : List Int)
 -- None
 
+{- | Everything except the last element, then the last element, or `None`
+   when the list is empty. The mirror of `uncons`.
+
+   > unsnoc [1, 2, 3]
+   Some ([1, 2], 3)
+   > unsnoc [1]
+   Some ([], 1) -}
+export
+unsnoc : List a -> Option (List a, a)
+unsnoc [] = None
+unsnoc (x :: xs) = Some (unsnocChunks [] x xs)
+
+-- Elements a walk visits in one run of calls. The interpreter has no tail-call
+-- optimisation and caps the call depth at 25000, so a walk that must reach
+-- 100000 elements returns to its chunk loop after this many.
+walkChunk : Int
+walkChunk = 250
+
+-- Splits the list into reversed chunks (`done` holds them newest first), then
+-- joins them, so no call runs deeper than a chunk or the chunk loop.
+unsnocChunks : List (List a) -> a -> List a -> (List a, a)
+unsnocChunks done x ys = match unsnocRun [] walkChunk x ys
+  (cur, final, []) => (unsnocJoin (cur :: done) [], final)
+  (cur, newest, rest) => unsnocChunks (cur :: done) newest rest
+
+-- `cur` holds the elements before `x`, newest first; stops after `k` elements.
+unsnocRun : List a -> Int -> a -> List a -> (List a, a, List a)
+unsnocRun cur _ x [] = (cur, x, [])
+unsnocRun cur 0 x ys = (cur, x, ys)
+unsnocRun cur k x (y :: ys) = unsnocRun (x :: cur) (k - 1) y ys
+
+unsnocJoin : List (List a) -> List a -> List a
+unsnocJoin [] acc = acc
+unsnocJoin (chunk :: older) acc = unsnocJoin older (reverseOnto chunk acc)
+
+-- `ys` (a reversed chunk) read back to front, in front of `acc`.
+reverseOnto : List a -> List a -> List a
+reverseOnto [] acc = acc
+reverseOnto (y :: ys) acc = reverseOnto ys (y :: acc)
+
+-- > unsnoc ([] : List Int)
+-- None
+
 {- | The element at index `i`, counting from `0`, or `None` when `i` is out
    of range.
 
@@ -235,10 +278,7 @@ get i (_ :: xs) = get (i - 1) xs
    [3, 2, 1] -}
 export
 reverse : List a -> List a
-reverse xs = go xs []
-  where
-    go [] acc = acc
-    go (y :: ys) acc = go ys (y :: acc)
+reverse xs = reverseOnto xs []
 
 {- | The list with `sep` placed between each pair of adjacent elements.
 
@@ -922,6 +962,64 @@ export
 sort : Ord a => List a -> List a
 sort xs = sortBy compare xs
 
+{- | Whether every element is related to the next by `rel`.
+
+   `True` for an empty or one-element list. The relation is a `Bool`, not an
+   `Ordering`, so strictly ascending is `isSortedBy (<)`. An effectful `rel` is
+   called on adjacent pairs from left to right and not again after the first
+   `False`.
+
+   > isSortedBy (<) [1, 2, 2]
+   False
+   > isSortedBy (>=) [3, 2, 2, 1]
+   True -}
+export
+isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool
+isSortedBy _ [] = True
+isSortedBy rel (x :: rest) = isSortedByChunks rel x rest
+
+-- One chunk at a time (`walkChunk` calls deep), so a long list stays within the
+-- interpreter's call depth.
+isSortedByChunks : (a -> a -> <e> Bool) -> a -> List a -> <e> Bool
+isSortedByChunks rel prev ys = match isSortedByRun rel walkChunk prev ys
+  (False, _, _) => False
+  (True, _, []) => True
+  (True, newest, rest) => isSortedByChunks rel newest rest
+
+-- Whether `prev` and the next `k` elements ascend by `rel`, with the last one
+-- reached and the elements after it.
+isSortedByRun : (a -> a -> <e> Bool) ->
+  Int ->
+  a ->
+  List a ->
+  <e> (Bool, a, List a)
+isSortedByRun _ _ prev [] = (True, prev, [])
+isSortedByRun _ 0 prev ys = (True, prev, ys)
+isSortedByRun rel k prev (y :: ys) =
+  if rel prev y then isSortedByRun rel (k - 1) y ys else (False, prev, [])
+
+-- > isSortedBy (<) [1, 2, 3]
+-- True
+-- > isSortedBy (<) ([] : List Int)
+-- True
+-- > isSortedBy (<) [7]
+-- True
+
+{- | Whether each element is less than or equal to the next.
+
+   Equal neighbours are allowed. `True` for an empty or one-element list.
+
+   > isSorted [1, 2, 2, 3]
+   True
+   > isSorted [2, 1]
+   False -}
+export
+isSorted : Ord a => List a -> Bool
+isSorted xs = isSortedBy lte xs
+
+-- > isSorted ([] : List Int)
+-- True
+
 {- | A value ordered in reverse.
 
    Comparing two `Down` values compares the wrapped values the other way
@@ -1225,12 +1323,6 @@ unzip3 ((x, y, z) :: rest) =
 
 -- ── Properties (executed by `medaka test`) ──────────────────────────────────
 
--- Ascending check used by the sort properties below.
-isSorted : Ord a => List a -> Bool
-isSorted [] = True
-isSorted [_] = True
-isSorted (x :: y :: rest) = lte x y && isSorted (y :: rest)
-
 -- The double reverse is the property subject: `xs` in its place would make
 -- `eq xs xs` a tautology, so the prop keeps both reversals.
 -- lint-disable-next-line rule-double-reverse
@@ -1356,3 +1448,51 @@ prop "elemIndices agrees with the plain findIndices reference on [] and singleto
   eq (elemIndices k []) (findIndicesRef (== k) [])
     && eq (elemIndices k [k]) [0]
     && eq (elemIndices k xs) (findIndicesRef (== k) xs)
+
+prop "unsnoc is None exactly on the empty list" (xs : List Int) =
+  isNone (unsnoc xs) == isEmpty xs
+
+prop "unsnoc splits the list into its init and last" (xs : List Int) =
+  match unsnoc xs
+    None => isEmpty xs
+    Some (front, final) => eq (front ++ [final]) xs
+
+prop "unsnoc agrees with init and last" (xs : List Int) =
+  let pair = (init xs, last xs)
+  match unsnoc xs
+    None => eq pair (None, None)
+    Some (front, final) => eq pair (Some front, Some final)
+
+-- Reference model for `isSortedBy (<)`: the pairwise strict check, written without it.
+strictAscentRef : List Int -> Bool
+strictAscentRef [] = True
+strictAscentRef [_] = True
+strictAscentRef (x :: y :: rest) = x < y && strictAscentRef (y :: rest)
+
+prop "isSortedBy (<) agrees with the hand-written strict ascent check" (xs : List Int) =
+  isSortedBy (<) xs == strictAscentRef xs
+    && isSortedBy (<) (sort xs) == strictAscentRef (sort xs)
+
+prop "isSortedBy is True for the empty and one-element lists" (x : Int) =
+  isSortedBy (a b => False) ([] : List Int) && isSortedBy (a b => False) [x]
+
+-- Each call of `rel` appends its pair to the log held in `seen`.
+loggingLt : Ref (List (Int, Int)) -> Int -> Int -> Bool
+loggingLt seen x y =
+  seen := (x, y) :: !seen
+  x < y
+
+prop "isSortedBy calls rel on adjacent pairs left to right and stops at the first False" (xs : List Int) =
+  let seen = Ref []
+  let result = isSortedBy (loggingLt seen) xs
+  let pairs = zip xs (drop 1 xs)
+  let (good, rest) = span (p => fst p < snd p) pairs
+  eq (reverse !seen) (good ++ take 1 rest) && result == isEmpty rest
+
+prop "isSorted holds for every sorted list" (xs : List Int) = isSorted (sort xs)
+
+prop "isSorted allows equal neighbours" (x : Int) (n : Int) =
+  isSorted (replicate (abs n % 20) x)
+
+prop "isSorted agrees with isSortedBy (<=)" (xs : List Int) =
+  isSorted xs == isSortedBy (<=) xs

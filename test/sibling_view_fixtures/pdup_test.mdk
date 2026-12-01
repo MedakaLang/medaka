@@ -1,0 +1,9 @@
+-- Binds one local to one method declaration through two imports: its subject,
+-- which imports `weigh`, and `weigh` itself.  Accepted.
+import test.{expectEqual}
+import pdup.{Pack(..), weight as wt}
+import weigh.{weight as wt}
+
+test "two imports of one declaration" = expectEqual 40 (wt (Pack 4))
+
+main = println (wt (Pack 4))

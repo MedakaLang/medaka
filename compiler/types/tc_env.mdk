@@ -107,6 +107,11 @@ import types.tc_types.{
   MethodEntry,
 }
 import frontend.visibility.{
+  ExportView(..),
+  plainUsePaths,
+  subjectOf,
+  viewFor,
+  writtenImportsOf,
   useModId,
   pubUsePaths,
   declExportsIn,
@@ -1373,20 +1378,42 @@ methodEnvGo gctx (m :: rest) env =
   let ifaceRow =
     ifaceMethodRows m.demDecls
       ++ reexportedIfaceMethods env.meIfaceExports m.demDecls
+  let exportRow =
+    declMethodIdents m.demDecls ++ reexportedMethodIdents env m.demDecls
+  let carried =
+    if isSome m.demSiblingOrd then siblingCarriedPaths m.demDecls else []
   methodEnvGo gctx rest MethodEnv {
     meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
-    meExports =
-      omInsert
-        m.demId
-        (declMethodIdents m.demDecls ++ reexportedMethodIdents env m.demDecls)
-        env.meExports,
+    meExports = omInsert m.demId exportRow env.meExports,
     meIfaceExports = omInsert m.demId ifaceRow env.meIfaceExports,
     meCoreIfaceSet =
       if m.demId == "core" then
         namesToSet (flatMap snd ifaceRow) omEmpty
       else
         env.meCoreIfaceSet,
+    meSubjectExports =
+      insertUnlessEmpty
+        m.demId
+        exportRow
+        (flatMap (reexportedMethodIdentsOf env) carried)
+        env.meSubjectExports,
+    meSubjectIfaceExports =
+      insertUnlessEmpty
+        m.demId
+        ifaceRow
+        (flatMap (reexportedIfaceMethodsOf env.meIfaceExports) carried)
+        env.meSubjectIfaceExports,
   }
+
+-- [idx] with [mid]'s row [own] ++ [extra], unless [extra] adds nothing: a subject
+-- whose plain imports carry nothing reads its exported row.
+insertUnlessEmpty : String ->
+  List a ->
+  List a ->
+  OrdMap (List a) ->
+  OrdMap (List a)
+insertUnlessEmpty _ _ [] idx = idx
+insertUnlessEmpty mid own extra idx = omInsert mid (own ++ extra) idx
 
 methodRowsInto : GraphCtx ->
   Int ->
@@ -1469,12 +1496,6 @@ methodPreludeRow : String -> List MethodRow -> Option MethodRow
 methodPreludeRow n cs = do
   ident <- mkIdent NsMethod (OriginModule "core") n
   methodRowById ident cs
-
--- The graph's method-identity index (`meExports`); `omEmpty` before a driver built
--- `DeclEnvs`.
-export
-methodExportsIndex : GraphCtx -> Unit -> OrdMap (List (String, Ident))
-methodExportsIndex gctx _ = gctx.declEnvsRef.value.deMethods.meExports
 
 -- The DISCRIMINATING (receiver) typaram(s) of an interface — its FIRST typaram.
 -- A multi-param interface (`FromEntries c e`) dispatches on its head/receiver
@@ -3627,6 +3648,41 @@ reexportedMethodIdentsOf env path =
             (optionOr [] (omLookup mid env.meIfaceExports))
             src
 
+-- The paths whose rows a test subject's full view adds to its exported one: its
+-- written plain imports (`frontend.visibility.carriedPaths FullView`, less the
+-- `export import`s the exported row already carries).  Each carries what an
+-- `export import` of the same path would.  The alias imports the typechecker
+-- synthesizes (`deAliasMethodImports`) are not the subject's scope, so they carry
+-- nothing.
+siblingCarriedPaths : List Decl -> List UsePath
+siblingCarriedPaths decls = plainUsePaths (writtenImportsOf decls)
+
+-- The method rows importer [importer] reads of module [mid], under
+-- `viewFor`: [mid]'s `meExports` row, or its `meSubjectExports` row when
+-- [importer] is [mid]'s test sibling.
+export
+importerMethodRows : GraphCtx -> String -> String -> List (String, Ident)
+importerMethodRows gctx importer mid =
+  let menv = gctx.declEnvsRef.value.deMethods
+  match viewFor gctx.config.value.tcSibling importer mid
+    ExportedView => optionOr [] (omLookup mid menv.meExports)
+    FullView => match omLookup mid menv.meSubjectExports
+      Some rows => rows
+      None => optionOr [] (omLookup mid menv.meExports)
+
+-- The interface-row index importer [importer] reads: `meIfaceExports`, with its
+-- test subject's row under the full view when [importer] is a sibling.
+export
+importerIfaceIndex : GraphCtx -> String -> OrdMap (List (String, List String))
+importerIfaceIndex gctx importer =
+  let menv = gctx.declEnvsRef.value.deMethods
+  let full subject = match omLookup subject menv.meSubjectIfaceExports
+    Some row => omInsert subject row menv.meIfaceExports
+    None => menv.meIfaceExports
+  match subjectOf gctx.config.value.tcSibling importer
+    None => menv.meIfaceExports
+    Some subject => full subject
+
 reexportRenamed : (String, String) ->
   List (String, Ident) ->
   List (String, Ident)
@@ -3708,6 +3764,16 @@ reexportedMethodNames : List (String, List String) ->
   List String
 reexportedMethodNames acc ifaces ds =
   flatMap (reexportedMethodsOf acc ifaces) (pubUsePaths ds)
+
+-- The method names a test subject's full view adds, by the same per-path rule: what
+-- its sibling's alias of it carries beyond the exported view.
+export
+siblingCarriedMethodNames : List (String, List String) ->
+  OrdMap (List (String, List String)) ->
+  List Decl ->
+  List String
+siblingCarriedMethodNames acc ifaces ds =
+  flatMap (reexportedMethodsOf acc ifaces) (siblingCarriedPaths ds)
 
 reexportedMethodsOf : List (String, List String) ->
   OrdMap (List (String, List String)) ->

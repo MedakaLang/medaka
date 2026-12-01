@@ -43,6 +43,7 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
+import list.{isSortedBy}
 import path.{normalize}
 import fs.{mkdirAll}
 import io.{runCommandOk}
@@ -1618,25 +1619,21 @@ hasOndemand : List String -> Bool
 hasOndemand [] = False
 hasOndemand (t :: ts) = tierPartOf t == "ondemand" || hasOndemand ts
 
--- Sorted-and-unique in one predicate: strictly ascending.  Sorted keeps a
--- registry diff readable as a change of fact; unique stops one run being
--- declared twice, which would let a duplicate stand in for a missing tier.
-strictlyAscending : List String -> Bool
-strictlyAscending [] = True
-strictlyAscending (_ :: []) = True
-strictlyAscending (a :: b :: rest) = a < b && strictlyAscending (b :: rest)
-
 invalidTiersViolations : List Gate -> List String
 invalidTiersViolations [] = []
 invalidTiersViolations (g :: gs) =
   gateTiersErrors g ++ invalidTiersViolations gs
 
+-- Tiers must be sorted and unique, which strictly ascending says in one
+-- predicate.  Sorted keeps a registry diff readable as a change of fact; unique
+-- stops one run being declared twice, which would let a duplicate stand in for
+-- a missing tier.
 gateTiersErrors : Gate -> List String
 gateTiersErrors g
   | isEmptyStrs g.tiers = [
     "\{g.name}: tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]",
   ]
-  | not (strictlyAscending g.tiers) =
+  | not (isSortedBy (<) g.tiers) =
     ["\{g.name}: tiers \{joinWith " " g.tiers} is not sorted and unique"]
   | hasOndemand g.tiers && listLen g.tiers > 1 = [
     "\{g.name}: tiers \{joinWith " " g.tiers} mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all",

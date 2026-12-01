@@ -1,5 +1,5 @@
 # META
-source_lines=3829
+source_lines=3826
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -47,6 +47,7 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
+import list.{isSortedBy}
 import path.{normalize}
 import fs.{mkdirAll}
 import io.{runCommandOk}
@@ -1622,25 +1623,21 @@ hasOndemand : List String -> Bool
 hasOndemand [] = False
 hasOndemand (t :: ts) = tierPartOf t == "ondemand" || hasOndemand ts
 
--- Sorted-and-unique in one predicate: strictly ascending.  Sorted keeps a
--- registry diff readable as a change of fact; unique stops one run being
--- declared twice, which would let a duplicate stand in for a missing tier.
-strictlyAscending : List String -> Bool
-strictlyAscending [] = True
-strictlyAscending (_ :: []) = True
-strictlyAscending (a :: b :: rest) = a < b && strictlyAscending (b :: rest)
-
 invalidTiersViolations : List Gate -> List String
 invalidTiersViolations [] = []
 invalidTiersViolations (g :: gs) =
   gateTiersErrors g ++ invalidTiersViolations gs
 
+-- Tiers must be sorted and unique, which strictly ascending says in one
+-- predicate.  Sorted keeps a registry diff readable as a change of fact; unique
+-- stops one run being declared twice, which would let a duplicate stand in for
+-- a missing tier.
 gateTiersErrors : Gate -> List String
 gateTiersErrors g
   | isEmptyStrs g.tiers = [
     "\{g.name}: tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]",
   ]
-  | not (strictlyAscending g.tiers) =
+  | not (isSortedBy (<) g.tiers) =
     ["\{g.name}: tiers \{joinWith " " g.tiers} is not sorted and unique"]
   | hasOndemand g.tiers && listLen g.tiers > 1 = [
     "\{g.name}: tiers \{joinWith " " g.tiers} mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all",
@@ -3837,6 +3834,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -4151,15 +4149,11 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "hasOndemand" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "hasOndemand" ((PList)) (EVar "False"))
 (DFunDef false "hasOndemand" ((PCons (PVar "t") (PVar "ts"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "tierPartOf") (EVar "t")) (ELit (LString "ondemand"))) (EApp (EVar "hasOndemand") (EVar "ts"))))
-(DTypeSig false "strictlyAscending" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "strictlyAscending" ((PList)) (EVar "True"))
-(DFunDef false "strictlyAscending" ((PCons PWild (PList))) (EVar "True"))
-(DFunDef false "strictlyAscending" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "strictlyAscending") (EBinOp "::" (EVar "b") (EVar "rest")))))
 (DTypeSig false "invalidTiersViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidTiersViolations" ((PList)) (EListLit))
 (DFunDef false "invalidTiersViolations" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EVar "gateTiersErrors") (EVar "g")) (EApp (EVar "invalidTiersViolations") (EVar "gs"))))
 (DTypeSig false "gateTiersErrors" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "gateTiersErrors" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "tiers")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]")))) (EIf (EApp (EVar "not") (EApp (EVar "strictlyAscending") (EFieldAccess (EVar "g") "tiers"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " is not sorted and unique")))) (EIf (EBinOp "&&" (EApp (EVar "hasOndemand") (EFieldAccess (EVar "g") "tiers")) (EBinOp ">" (EApp (EVar "listLen") (EFieldAccess (EVar "g") "tiers")) (ELit (LInt 1)))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "tierTokensErrors") (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "gateTiersErrors" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "tiers")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "g") "tiers"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " is not sorted and unique")))) (EIf (EBinOp "&&" (EApp (EVar "hasOndemand") (EFieldAccess (EVar "g") "tiers")) (EBinOp ">" (EApp (EVar "listLen") (EFieldAccess (EVar "g") "tiers")) (ELit (LInt 1)))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "tierTokensErrors") (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "migrationClassOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "migrationClassOk" ((PVar "m")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "m") (ELit (LString "native-wrap"))) (EBinOp "==" (EVar "m") (ELit (LString "native-rewrite")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:trust-anchor")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:instrumentation")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:external-harness")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:interactive-handle")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:concurrent-spawn")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:detached-process")))) (EBinOp "==" (EVar "m") (ELit (LString "split-first")))) (EBinOp "==" (EVar "m") (ELit (LString "inverted-polarity")))) (EBinOp "==" (EVar "m") (ELit (LString "done")))))
 (DTypeSig false "migrationClassNames" (TyCon "String"))
@@ -4612,6 +4606,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "stringify" false) (mem "parse" false "parseJson") (mem "get" false "jsonGet") (mem "asInt" false "jsonAsInt"))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("list") ((mem "isSortedBy" false))))
 (DUse false (UseGroup ("path") ((mem "normalize" false))))
 (DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -4926,15 +4921,11 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "hasOndemand" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "hasOndemand" ((PList)) (EVar "False"))
 (DFunDef false "hasOndemand" ((PCons (PVar "t") (PVar "ts"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "tierPartOf") (EVar "t")) (ELit (LString "ondemand"))) (EApp (EVar "hasOndemand") (EVar "ts"))))
-(DTypeSig false "strictlyAscending" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "strictlyAscending" ((PList)) (EVar "True"))
-(DFunDef false "strictlyAscending" ((PCons PWild (PList))) (EVar "True"))
-(DFunDef false "strictlyAscending" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "strictlyAscending") (EBinOp "::" (EVar "b") (EVar "rest")))))
 (DTypeSig false "invalidTiersViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidTiersViolations" ((PList)) (EListLit))
 (DFunDef false "invalidTiersViolations" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EVar "gateTiersErrors") (EVar "g")) (EApp (EVar "invalidTiersViolations") (EVar "gs"))))
 (DTypeSig false "gateTiersErrors" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "gateTiersErrors" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "tiers")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]")))) (EIf (EApp (EVar "not") (EApp (EVar "strictlyAscending") (EFieldAccess (EVar "g") "tiers"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " is not sorted and unique")))) (EIf (EBinOp "&&" (EApp (EVar "hasOndemand") (EFieldAccess (EVar "g") "tiers")) (EBinOp ">" (EApp (EVar "listLen") (EFieldAccess (EVar "g") "tiers")) (ELit (LInt 1)))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "tierTokensErrors") (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "gateTiersErrors" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "tiers")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isSortedBy") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "<" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "g") "tiers"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " is not sorted and unique")))) (EIf (EBinOp "&&" (EApp (EVar "hasOndemand") (EFieldAccess (EVar "g") "tiers")) (EBinOp ">" (EApp (EVar "listLen") (EFieldAccess (EVar "g") "tiers")) (ELit (LInt 1)))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": tiers "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EFieldAccess (EVar "g") "tiers")))) (ELit (LString " mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "tierTokensErrors") (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "migrationClassOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "migrationClassOk" ((PVar "m")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "m") (ELit (LString "native-wrap"))) (EBinOp "==" (EVar "m") (ELit (LString "native-rewrite")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:trust-anchor")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:instrumentation")))) (EBinOp "==" (EVar "m") (ELit (LString "shell:external-harness")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:interactive-handle")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:concurrent-spawn")))) (EBinOp "==" (EVar "m") (ELit (LString "blocked:detached-process")))) (EBinOp "==" (EVar "m") (ELit (LString "split-first")))) (EBinOp "==" (EVar "m") (ELit (LString "inverted-polarity")))) (EBinOp "==" (EVar "m") (ELit (LString "done")))))
 (DTypeSig false "migrationClassNames" (TyCon "String"))

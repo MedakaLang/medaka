@@ -15,4 +15,5 @@ visibility.tools.refindex	12
 visibility.types.interface_sexp	2
 visibility.types.tc_decls	2
 visibility.types.tc_decls_types	4
-visibility.types.typecheck	4
+visibility.types.tc_scope	2
+visibility.types.typecheck	2

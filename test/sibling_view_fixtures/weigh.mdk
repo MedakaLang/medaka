@@ -1,0 +1,3 @@
+-- An interface outside core, for subjects that import it without re-exporting it.
+export interface Weighed a where
+  weight : a -> Int
