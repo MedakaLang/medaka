@@ -1,0 +1,45 @@
+"""Build the isolated registration probe from the selected Medaka checkout."""
+import argparse
+from pathlib import Path
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("checkout", type=Path)
+parser.add_argument("output", type=Path)
+args = parser.parse_args()
+runtime = args.checkout / "runtime"
+source = (runtime / "medaka_rt.c").read_text()
+registry = source[source.index("struct mdk_static_segment {"):
+                  source.index("/* Initial heap to pre-expand")]
+includes = """
+#include "medaka_runtime.h"
+#include <limits.h>
+#include <stdint.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+"""
+main = """
+int main(int argc, char **argv) {
+  if (argc != 2) return 1;
+  FILE *fp = fopen(argv[1], "rb");
+  if (!fp || fseek(fp, 0, SEEK_END)) return 1;
+  long size = ftell(fp);
+  if (size <= 0 || size % sizeof(struct mdk_static_cell) || fseek(fp, 0, SEEK_SET)) return 1;
+  struct mdk_static_cell *rows = malloc(size);
+  if (!rows || fread(rows, 1, size, fp) != (size_t)size) return 1;
+  fclose(fp);
+  size_t count = (size_t)size / sizeof(*rows);
+  mdk_register_static_cells(rows, count);
+  for (size_t i = 0; i < count; ++i) {
+    if (mdk_static_cell_bytes(rows[i].address) != 8 * rows[i].words) return 1;
+    if (mdk_static_cell_bytes((void *)((uintptr_t)rows[i].address + 1))) return 1;
+  }
+  free(rows);
+  return 0;
+}
+"""
+subprocess.run(["clang-21", "-std=c11", "-O2", "-g", "-fno-inline-functions",
+                "-I", str(runtime), "-x", "c", "-", "-o", str(args.output)],
+               input=includes + registry + main, text=True, check=True)
