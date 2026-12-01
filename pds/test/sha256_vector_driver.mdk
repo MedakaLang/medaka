@@ -35,7 +35,7 @@ import bytes.{Bytes}
 import crypto.sha256.{sha256}
 import hex.{decode, encode}
 import list.{replicate, reverse}
-import string.{contains, toInt, toLower, trim}
+import string.{contains, toInt, toLowerAscii, trim}
 import io.{readLines}
 
 -- ── Record parsing ───────────────────────────────────────────────────
@@ -78,7 +78,7 @@ applyLine line acc = match splitKV line
     if key == "Len" then
       (ParseAcc { acc | lenBits = toInt value }, None)
     else if key == "Msg" then
-      (ParseAcc { acc | msgHex = Some (toLower value) }, None)
+      (ParseAcc { acc | msgHex = Some (toLowerAscii value) }, None)
     else if key == "Repeat" then match toInt value
       Some n => (ParseAcc { acc | repeatN = n }, None)
       None => (acc, None)
@@ -88,7 +88,7 @@ applyLine line acc = match splitKV line
         Some Record {
           lenBits = lb,
           msgHex = mh,
-          mdHex = toLower value,
+          mdHex = toLowerAscii value,
           repeatN = acc.repeatN,
         },
       )
@@ -149,9 +149,9 @@ goMonte (line :: rest) seed acc = match splitKV line
   None => goMonte rest seed acc
   Some (key, value) =>
     if key == "Seed" then
-      goMonte rest (Some (toLower value)) acc
+      goMonte rest (Some (toLowerAscii value)) acc
     else if key == "MD" then
-      goMonte rest seed (toLower value :: acc)
+      goMonte rest seed (toLowerAscii value :: acc)
     else
       goMonte rest seed acc
 

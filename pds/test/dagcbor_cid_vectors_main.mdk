@@ -8,7 +8,7 @@ import bytes.{Bytes, fromU8Array}
 import mut_bytes as MB
 import hex.{decode}
 import io.{readLines}
-import string.{contains, split, startsWith, toUpper}
+import string.{contains, split, startsWith, toUpperAscii}
 import lib.cid.{
   Cid,
   cidForDagCbor,
@@ -147,7 +147,7 @@ runMalformed () =
   let canonicalCid =
     "bafyreidj5idub6mapiupjwjsyyxhyhedxycv4vihfsicm2vt46o7morwlm"
   let upperBody =
-    "b" ++ toUpper (stringSlice 1 (stringLength canonicalCid) canonicalCid)
+    "b" ++ toUpperAscii (stringSlice 1 (stringLength canonicalCid) canonicalCid)
   let checks = [
     rejectContains
       "shortest-integer-positive"

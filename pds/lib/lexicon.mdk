@@ -49,7 +49,7 @@ import set as S
 import set.{Set}
 import regex.{Regex, isFullMatch, mustCompile}
 import string.{
-  contains, endsWith, indexOf, join, split, startsWith, toInt, toLower
+  contains, endsWith, indexOf, join, split, startsWith, toInt, toLowerAscii
 }
 import string.{utf8ByteLength}
 import lib.atsyntax.{
@@ -801,21 +801,21 @@ dropOne _ [] = []
 variantsTail : Set String -> List String -> Bool
 variantsTail seen (first :: rest)
   | isVariant first =
-    if S.has (toLower first) seen then
+    if S.has (toLowerAscii first) seen then
       False
     else
-      variantsTail (S.insert (toLower first) seen) rest
+      variantsTail (S.insert (toLowerAscii first) seen) rest
   | otherwise = extensionsTail (S.fromList []) (first :: rest)
 variantsTail _ [] = True
 
 extensionsTail : Set String -> List String -> Bool
 extensionsTail seen (first :: rest)
   | isExtensionSingleton first =
-    if S.has (toLower first) seen || not (startsExtension rest) then
+    if S.has (toLowerAscii first) seen || not (startsExtension rest) then
       False
     else
       extensionsTail
-        (S.insert (toLower first) seen)
+        (S.insert (toLowerAscii first) seen)
         (dropWhile isExtensionPayload rest)
   | otherwise = isPrivateSingleton first && privateUseTail rest
 extensionsTail _ [] = True

@@ -1513,7 +1513,7 @@ likeMatchStar tc tn ti0 pc pn pi = go ti0
 -- ---------------------------------------------------------------------------
 -- ASCII-only case fold.  SQLite's built-in `LIKE`/`UPPER`/`LOWER` fold ONLY
 -- `a`-`z`/`A`-`Z`, so `upper('café')` stays `'café'` in real sqlite.  The
--- stdlib's `string.toUpper`/`toLower` are ASCII-only too, but they are `String`
+-- stdlib's `string.toUpperAscii`/`toLowerAscii` are ASCII-only too, but they are `String`
 -- functions; this fold is per `Char` and shares `asciiLowerCode` with the other
 -- ASCII-only folds.  Verified against `sqlite3`; see findings.
 -- ---------------------------------------------------------------------------

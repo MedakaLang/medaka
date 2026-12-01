@@ -58,7 +58,7 @@ import bytes.{Bytes, encodeUtf8}
 import hex.{decode, encode}
 import io.{readLines}
 import list.{lookup, sort, zip}
-import string.{contains, join, split, startsWith, toLower}
+import string.{contains, join, split, startsWith, toLowerAscii}
 import lib.car.{carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode}
@@ -254,7 +254,9 @@ call server store target =
 
 hasCarMediaType : Bytes -> Bool
 hasCarMediaType bytes =
-  contains "content-type: application/vnd.ipld.car" (toLower (headText bytes))
+  contains
+    "content-type: application/vnd.ipld.car"
+    (toLowerAscii (headText bytes))
 
 -- ── the emitted CAR's own header ────────────────────────────────────────────
 

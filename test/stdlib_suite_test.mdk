@@ -32,9 +32,27 @@
    This module lists a directory and spawns subprocesses, so it runs under
    `medaka test --native`. `Makefile`'s `test:` target invokes it that way,
    and `test/CI-COVERAGE-TOOLS.txt` records why it is reached there rather
-   than through a `test/gates.toml` row. -}
+   than through a `test/gates.toml` row.
 
-import compiler_cli_test_support.{stdlibEntries}
+   `STDLIB_SUITE_ONLY=<stem>[,<stem>...]` spawns and grades only the named
+   rows, with the stems spelled as the roster spells them (`set`,
+   `set_test`, `crypto/hmac`); every other floor and zero-pin row passes with
+   a message naming the selection. A stem that is no `suites` or
+   `zeroAssertionModules` row fails every floor row naming it, spawning
+   nothing. Unset or blank, the whole roster runs. The roster-closure rows
+   spawn nothing and always run whole. Grading one module's floor:
+
+     STDLIB_SUITE_ONLY=set,set_test medaka test --native \
+       test/stdlib_suite_test.mdk --filter 'stdlib/set' -}
+
+import compiler_cli_test_support.{
+  Selection(..),
+  notSelected,
+  selection,
+  stdlibEntries,
+  underSelection,
+  unknownStems,
+}
 import io.{readLines}
 import list.{lookup, zipWith}
 import test.{Expectation(..)}
@@ -236,7 +254,7 @@ suites = [
   -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
-  ("random_state_test", (3, EvalAndNative)),
+  ("random_state_test", (4, EvalAndNative)),
   ("random_test", (26, EvalAndNative)),
   ("regex", (94, EvalAndNative)),
   ("regex_test", (10, EvalAndNative)),
@@ -436,6 +454,29 @@ moduleRows =
       ((name, engine) => (ZeroPinRow, name, 0, engine))
       zeroAssertionModules
 
+-- The stems `STDLIB_SUITE_ONLY` may name: every `suites` and
+-- `zeroAssertionModules` row.
+stemRoster : List String
+stemRoster = rosterNames ++ zeroAssertionNames
+
+selectedRow : Selection -> (RowKind, String, Int, Engine) -> Bool
+selectedRow Everything _ = True
+selectedRow (Only _ stems) (_, name, _, _) = elem name stems
+
+{- | The verdict a row takes without reading the batch: `Some` a failure
+   under an unknown stem, `Some` a pass when `name` is unselected, `None`
+   when the row is graded from the batch. -}
+selectionVerdict : String -> <Env "STDLIB_SUITE_ONLY"> Option Expectation
+selectionVerdict name =
+  underSelection stemRoster None Some (unselectedVerdict name)
+
+unselectedVerdict : String -> String -> List String -> Option Expectation
+unselectedVerdict name raw stems =
+  if elem name stems then
+    None
+  else
+    Some (Pass (notSelected raw) (notSelected raw))
+
 {- | Every module run exactly once, all of them in one batch of spawns,
    shared by every assertion below — `graded` memoizes the batch in a
    once-cell, so a spawn read from two `test` decls executes once, not
@@ -443,14 +484,23 @@ moduleRows =
 gradedCell : Ref (Option (List (RowKind, (String, (Int, Result String Int)))))
 gradedCell = Ref None
 
-graded : Unit -> <Exec, IO> List (RowKind, (String, (Int, Result String Int)))
+graded : Unit ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (RowKind, (String, (Int, Result String Int)))
 graded () = match !gradedCell
   Some v => v
   None =>
+    let sel = selection ()
+    let rows = match sel
+      Everything => moduleRows
+      Only _ stems =>
+        if isEmpty (unknownStems stemRoster stems) then
+          filter (selectedRow sel) moduleRows
+        else
+          []
     let v =
-      let spawns = flatMap moduleSpawns moduleRows
+      let spawns = flatMap moduleSpawns rows
       gradeRows
-        moduleRows
+        rows
         (zipWith
           ((name, _) counted => (name, counted))
           spawns
@@ -459,21 +509,25 @@ graded () = match !gradedCell
     v
 
 -- The `graded` rows of one kind, in roster order.
-gradedOfKind : RowKind -> <Exec, IO> List (String, (Int, Result String Int))
+gradedOfKind : RowKind ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (String, (Int, Result String Int))
 gradedOfKind kind = map snd (filter ((k, _) => k == kind) (graded ()))
 
 -- Every rostered module's floor and graded count.
-results : Unit -> <Exec, IO> List (String, (Int, Result String Int))
+results : Unit ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (String, (Int, Result String Int))
 results () = gradedOfKind SuiteRow
 
 {- | Grades one module's floor. The message names the module and both
    numbers on a miss; a run that failed outright reports the spawn's own
    text instead, so a broken assertion inside a module is never mistaken for
    a count that merely fell short. -}
-floorExpectation : String -> <Exec, IO> Expectation
-floorExpectation name = match lookup name (results ())
-  None => Fail "stdlib/\{name}.mdk has no `results` entry" "" ""
-  Some (floor, counted) => expectFloor "stdlib/\{name}.mdk" floor counted
+floorExpectation : String -> <Exec, IO, Env "STDLIB_SUITE_ONLY"> Expectation
+floorExpectation name = match selectionVerdict name
+  Some verdict => verdict
+  None => match lookup name (results ())
+    None => Fail "stdlib/\{name}.mdk has no `results` entry" "" ""
+    Some (floor, counted) => expectFloor "stdlib/\{name}.mdk" floor counted
 
 test "stdlib/args.mdk executed >= 44 assertions" = floorExpectation "args"
 
@@ -551,7 +605,8 @@ test "stdlib/file_test.mdk executed >= 16 assertions" =
 
 test "stdlib/fs.mdk executed >= 8 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_test.mdk executed >= 103 assertions" = floorExpectation "fs_test"
+test "stdlib/fs_test.mdk executed >= 103 assertions" =
+  floorExpectation "fs_test"
 
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
@@ -633,7 +688,7 @@ test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
 test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
   floorExpectation "random_secure_test"
 
-test "stdlib/random_state_test.mdk executed >= 3 assertions" =
+test "stdlib/random_state_test.mdk executed >= 4 assertions" =
   floorExpectation "random_state_test"
 
 test "stdlib/random_test.mdk executed >= 26 assertions" =
@@ -705,25 +760,28 @@ test "stdlib/vector_test.mdk executed >= 25 assertions" =
 
 -- # The zero-assertion pins
 
-zeroResults : Unit -> <Exec, IO> List (String, Result String Int)
+zeroResults : Unit ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (String, Result String Int)
 zeroResults () =
   map ((name, (_, counted)) => (name, counted)) (gradedOfKind ZeroPinRow)
 
 {- | Grades one exempt-because-empty module: its count must be exactly 0,
    never merely at least 0. A module that has grown an assertion fails here
    with the count to commit as its new floor. -}
-zeroExpectation : String -> <Exec, IO> Expectation
-zeroExpectation name = match lookup name (zeroResults ())
-  None => Fail "stdlib/\{name}.mdk has no `zeroResults` entry" "" ""
-  Some (Err e) => Fail e "0 assertions" "spawn/run error"
-  Some (Ok ran) =>
-    if ran == 0 then
-      Pass "0 assertions" "0 assertions"
-    else
-      Fail
-        "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
-        "0 assertions"
-        "\{intToString ran} assertions"
+zeroExpectation : String -> <Exec, IO, Env "STDLIB_SUITE_ONLY"> Expectation
+zeroExpectation name = match selectionVerdict name
+  Some verdict => verdict
+  None => match lookup name (zeroResults ())
+    None => Fail "stdlib/\{name}.mdk has no `zeroResults` entry" "" ""
+    Some (Err e) => Fail e "0 assertions" "spawn/run error"
+    Some (Ok ran) =>
+      if ran == 0 then
+        Pass "0 assertions" "0 assertions"
+      else
+        Fail
+          "stdlib/\{name}.mdk now runs \{intToString ran} assertions, but it is an `exempt` row, so no floor protects them — move it into `suites` with \{intToString ran} as its floor"
+          "0 assertions"
+          "\{intToString ran} assertions"
 
 test "stdlib/crypto/sha1.mdk runs 0 assertions" = zeroExpectation "crypto/sha1"
 
@@ -751,10 +809,11 @@ ranCountOf : (String, (Int, Result String Int)) -> Int
 ranCountOf (_, (_, Ok n)) = n
 ranCountOf (_, (_, Err _)) = 0
 
-totalRan : Unit -> <Exec, IO> Int
+totalRan : Unit -> <Exec, IO, Env "STDLIB_SUITE_ONLY"> Int
 totalRan () = sum (map ranCountOf (results ()))
 
-test "stdlib in-language suite ran at least one assertion" =
+anythingRan : Unit -> <Exec, IO, Env "STDLIB_SUITE_ONLY"> Expectation
+anythingRan () =
   if totalRan () > 0 then
     Pass "> 0 assertions" "\{intToString (totalRan ())} assertions"
   else
@@ -762,6 +821,22 @@ test "stdlib in-language suite ran at least one assertion" =
       "no assertions ran at all across the stdlib in-language suite"
       "> 0 assertions"
       "0 assertions"
+
+-- Under a selection the count is over the selected `suites` rows only, and a
+-- selection holding no `suites` row (a zero-assertion pin alone) has nothing
+-- to count.
+test "stdlib in-language suite ran at least one assertion" =
+  let ran = anythingRan ()
+  underSelection stemRoster ran identity (unlessNoSuites ran)
+
+-- The bar of a selection of known stems: the count when it names a `suites`
+-- row, else a pass.
+unlessNoSuites : Expectation -> String -> List String -> Expectation
+unlessNoSuites ran raw stems =
+  if any (s => elem s rosterNames) stems then
+    ran
+  else
+    Pass (notSelected raw) (notSelected raw)
 
 {- # Roster closure
 

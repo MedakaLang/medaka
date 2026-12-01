@@ -1,5 +1,5 @@
 # META
-source_lines=5735
+source_lines=5751
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3419,21 +3419,34 @@ rngStep ref =
 rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
--- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (medaka_rt.c) EXACTLY:
--- `lo > hi` answers `lo`, and every other span, up to the full range's 2^63,
--- draws `lo + next % span`.  The span and the sum are computed in `U64`, so no
--- 63-bit Int op is ever asked to hold a value it cannot (issues #98, #3451).
+-- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
+-- $mdk_random_int (compiler/backend/wasm_preamble.mdk) EXACTLY:
+-- `lo > hi` answers `lo` without drawing, and every other span, up to the full
+-- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
+-- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
+-- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
+-- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
+-- a value it cannot.
 pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
-pRandomInt draw (VInt lo) (VInt hi) =
-  let loU = U64.truncate lo
-  let rangeU = U64.truncate hi - loU + 1
-  if hi < lo then
-    VInt lo
-  else
-    let rem = draw () % rangeU
-    -- `lo + rem` lies in [lo, hi], so its signed 64-bit reading fits `Int` and
-    -- bits 63 and 62 agree: the low 63 bits are the number.
-    VInt (U64.toIntTruncating (loU + rem))
+pRandomInt draw (VInt lo) (VInt hi)
+  | hi < lo = VInt lo
+  -- `lo + below span` lies in [lo, hi], so its signed 64-bit reading fits `Int`
+  -- and bits 63 and 62 agree: the low 63 bits are the number.
+  | otherwise =
+    VInt (U64.toIntTruncating (loU + below (U64.truncate hi - loU + 1)))
+  where
+    loU = U64.truncate lo
+
+    below span =
+      let mask =
+        fold
+          (m s => U64.bitOr m (U64.shiftRight m s))
+          (span - 1)
+          [1, 2, 4, 8, 16, 32]
+      let go _ =
+        let v = U64.bitAnd (draw ()) mask
+        if v < span then v else go ()
+      go ()
 pRandomInt _ _ _ = panic "randomInt: expected Int Int"
 
 pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
@@ -3446,10 +3459,13 @@ pRandomFloat draw _ =
   let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
   VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
 
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
+-- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
+-- (compiler/backend/wasm_preamble.mdk).
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
-pRandomChar draw _ =
-  VChar
-    (charToStr (charFromCodeUnsafe (32 + U64.toIntTruncating (draw () % 95))))
+pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
+  VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
+  _ => panic "randomChar: expected Int"
 
 charFromCodeUnsafe : Int -> Char
 -- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
@@ -6860,14 +6876,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "rngDraw" (TyFun (TyCon "Unit") (TyCon "U64")))
 (DFunDef false "rngDraw" (PWild) (EApp (EVar "rngStep") (EVar "rngU64Ref")))
 (DTypeSig false "pRandomInt" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "loU") (EApp (EVar "U64.truncate") (EVar "lo"))) (DoLet false false (PVar "rangeU") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EBlock (DoLet false false (PVar "rem") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (EVar "rangeU"))) (DoExpr (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EVar "rem"))))))))))
+(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (ELetGroup ((lgb "loU" (clause () (EApp (EVar "U64.truncate") (EVar "lo")))) (lgb "below" (clause ((PVar "span")) (EBlock (DoLet false false (PVar "mask") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "s")) (EApp (EApp (EVar "U64.bitOr") (EVar "m")) (EApp (EApp (EVar "U64.shiftRight") (EVar "m")) (EVar "s"))))) (EBinOp "-" (EVar "span") (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)) (ELit (LInt 16)) (ELit (LInt 32))))) (DoLet false true (PVar "go") (ELam (PWild) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (EVar "mask"))) (DoExpr (EIf (EBinOp "<" (EVar "v") (EVar "span")) (EVar "v") (EApp (EVar "go") (ELit LUnit))))))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EApp (EVar "below") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "pRandomInt" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "randomInt: expected Int Int"))))
 (DTypeSig false "pRandomBool" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomBool" ((PVar "draw") PWild) (EApp (EVar "VBool") (EBinOp "==" (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 1))) (ELit (LInt 1)))))
 (DTypeSig false "pRandomFloat" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomFloat" ((PVar "draw") PWild) (EBlock (DoLet false false (PVar "bits") (EApp (EVar "U64.toIntTruncating") (EApp (EApp (EVar "U64.shiftRight") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 11))))) (DoExpr (EApp (EVar "VFloat") (EBinOp "-" (EBinOp "*" (EBinOp "*" (EApp (EVar "intToFloat") (EVar "bits")) (EBinOp "/" (ELit (LFloat 1.0)) (EApp (EVar "intToFloat") (ELit (LInt 9007199254740992))))) (ELit (LFloat 2.0))) (ELit (LFloat 1.0)))))))
 (DTypeSig false "pRandomChar" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EApp (EVar "U64.toIntTruncating") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (ELit (LInt 95)))))))))
+(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EMatch (EApp (EApp (EApp (EVar "pRandomInt") (EVar "draw")) (EApp (EVar "VInt") (ELit (LInt 0)))) (EApp (EVar "VInt") (ELit (LInt 94)))) (arm (PCon "VInt" (PVar "n")) () (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EVar "n")))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "randomChar: expected Int"))))))
 (DTypeSig false "charFromCodeUnsafe" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "charFromCodeUnsafe" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar " "))) (EApp (EVar "charFromCode") (EVar "n"))))
 (DTypeSig false "pSetSeed" (TyFun (TyApp (TyCon "Ref") (TyCon "U64")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
@@ -8719,14 +8735,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "rngDraw" (TyFun (TyCon "Unit") (TyCon "U64")))
 (DFunDef false "rngDraw" (PWild) (EApp (EVar "rngStep") (EVar "rngU64Ref")))
 (DTypeSig false "pRandomInt" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "loU") (EApp (EVar "U64.truncate") (EVar "lo"))) (DoLet false false (PVar "rangeU") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EBlock (DoLet false false (PVar "rem") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (EVar "rangeU"))) (DoExpr (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EMethodRef "rem"))))))))))
+(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (ELetGroup ((lgb "loU" (clause () (EApp (EVar "U64.truncate") (EVar "lo")))) (lgb "below" (clause ((PVar "span")) (EBlock (DoLet false false (PVar "mask") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "s")) (EApp (EApp (EVar "U64.bitOr") (EVar "m")) (EApp (EApp (EVar "U64.shiftRight") (EVar "m")) (EVar "s"))))) (EBinOp "-" (EVar "span") (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)) (ELit (LInt 16)) (ELit (LInt 32))))) (DoLet false true (PVar "go") (ELam (PWild) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (EVar "mask"))) (DoExpr (EIf (EBinOp "<" (EVar "v") (EVar "span")) (EVar "v") (EApp (EVar "go") (ELit LUnit))))))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EApp (EVar "below") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "pRandomInt" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "randomInt: expected Int Int"))))
 (DTypeSig false "pRandomBool" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomBool" ((PVar "draw") PWild) (EApp (EVar "VBool") (EBinOp "==" (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 1))) (ELit (LInt 1)))))
 (DTypeSig false "pRandomFloat" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomFloat" ((PVar "draw") PWild) (EBlock (DoLet false false (PVar "bits") (EApp (EVar "U64.toIntTruncating") (EApp (EApp (EVar "U64.shiftRight") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 11))))) (DoExpr (EApp (EVar "VFloat") (EBinOp "-" (EBinOp "*" (EBinOp "*" (EApp (EVar "intToFloat") (EVar "bits")) (EBinOp "/" (ELit (LFloat 1.0)) (EApp (EVar "intToFloat") (ELit (LInt 9007199254740992))))) (ELit (LFloat 2.0))) (ELit (LFloat 1.0)))))))
 (DTypeSig false "pRandomChar" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EApp (EVar "U64.toIntTruncating") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (ELit (LInt 95)))))))))
+(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EMatch (EApp (EApp (EApp (EVar "pRandomInt") (EVar "draw")) (EApp (EVar "VInt") (ELit (LInt 0)))) (EApp (EVar "VInt") (ELit (LInt 94)))) (arm (PCon "VInt" (PVar "n")) () (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EVar "n")))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "randomChar: expected Int"))))))
 (DTypeSig false "charFromCodeUnsafe" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "charFromCodeUnsafe" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar " "))) (EApp (EVar "charFromCode") (EVar "n"))))
 (DTypeSig false "pSetSeed" (TyFun (TyApp (TyCon "Ref") (TyCon "U64")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))

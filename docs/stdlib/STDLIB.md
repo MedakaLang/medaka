@@ -559,7 +559,9 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `trimLeft : String -> String` — strip leading whitespace
 - ✅ `trimRight : String -> String` — strip trailing whitespace
 - ✅ `toUpper : String -> String` — wraps `stringToUpper` (ASCII-only byte-wise uppercasing; a non-ASCII codepoint passes through unchanged — issue #417)
+- ✅ `toUpperAscii : String -> String` — the ASCII-letters-only uppercasing under its exact name; a non-ASCII codepoint passes through unchanged
 - ✅ `toLower : String -> String` — wraps `stringToLower`
+- ✅ `toLowerAscii : String -> String` — the ASCII-letters-only lowercasing under its exact name; a non-ASCII codepoint passes through unchanged
 - ✅ `capitalize : String -> String` — uppercase first char, leave the rest alone
 - ✅ `replace : String -> String -> String -> String` — `replace old new s` — replace the first occurrence
 - ✅ `replaceAll : String -> String -> String -> String` — replace every non-overlapping occurrence
