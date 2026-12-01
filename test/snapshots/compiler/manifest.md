@@ -1,5 +1,5 @@
 # META
-source_lines=501
+source_lines=515
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -455,6 +455,20 @@ inTargetKey _ = False
 inTarget : String -> Bool
 inTarget section = section == "target" || startsWith "target." section
 
+-- Whether [section] is `[dependencies]`, whose keys are dependency names.
+export
+isDependenciesSection : String -> Bool
+isDependenciesSection section = section == "dependencies"
+
+-- Whether the keys of [section] are names, not settings: `[dependencies]` and
+-- `[foreign-libraries]`.  A key the compiler reads from every other section
+-- (`site-root`, `allow-internal`) is not read here, where a package or a
+-- library may be called by it.
+export
+holdsNames : String -> Bool
+holdsNames section =
+  isDependenciesSection section || section == "foreign-libraries"
+
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
 export
@@ -585,6 +599,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
 (DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DTypeSig true "isDependenciesSection" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
@@ -676,6 +694,10 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "inTargetKey" (PWild) (EVar "False"))
 (DTypeSig false "inTarget" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "inTarget" ((PVar "section")) (EBinOp "||" (EBinOp "==" (EVar "section") (ELit (LString "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "target."))) (EVar "section"))))
+(DTypeSig true "isDependenciesSection" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
 (DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
 (DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))

@@ -33,6 +33,9 @@ import driver.loader.{
 }
 import driver.loader.{PackageNotes(..), packageErrorText}
 import driver.package_graph.{
+  DepLine(..),
+  DepSource(..),
+  FormFault(..),
   PackageError(..),
   Unread(..),
   ImportTarget(..),
@@ -41,6 +44,7 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import support.manifest.{Opener(..)}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.content_digest.{sha256Hex}
 import support.util.{contains, joinWith, orElseOpt, sortUniqS, startsWith}
@@ -971,5 +975,68 @@ test "a refused line prints a control byte of its text and reason escaped, and a
         (unreadText
           "  k = \"a\\b\" x  "
           "trailing content after value for key 'k': x"),
+    ),
+  ]
+
+-- The text of a fault of /m/medaka.toml, with no package named.
+faultText : PackageError -> String
+faultText err =
+  packageErrorText
+    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    err
+
+-- The line of dependency [name] at /m/medaka.toml:4 that [form] refuses.
+badLine : String -> FormFault -> PackageError
+badLine name form =
+  BadForm
+    DepLine {
+      dlManifest = "/m/medaka.toml",
+      dlLine = 4,
+      dlName = name,
+      dlPath = "../nope",
+      dlSource = BadSource form,
+      dlRoot = "/m/../nope",
+    }
+    form
+
+test "a fault prints no control byte: the key a multi-line opener opens and a dependency name are escaped" = expectEach
+  [
+    (
+      "the key of a multi-line string",
+      expectEqual
+        "/m/medaka.toml:4: `k\\nmedaka check: ok, 0 errors\\r` opens a multi-line string, which medaka.toml does not read; write it on one line. The lines after it are not read."
+        (faultText
+          (UnreadLine Unread {
+            urManifest = "/m/medaka.toml",
+            urLine = 4,
+            urText = "x",
+            urReason = "r",
+            urOpens = Some (OpensString "k\nmedaka check: ok, 0 errors\r"),
+          })),
+    ),
+    (
+      "the key of a multi-line array",
+      expectEqual
+        "/m/medaka.toml:4: `k\\u001bx` opens a multi-line array, which medaka.toml does not read; write it on one line. The lines after it are not read."
+        (faultText
+          (UnreadLine Unread {
+            urManifest = "/m/medaka.toml",
+            urLine = 4,
+            urText = "x",
+            urReason = "r",
+            urOpens = Some (OpensArray "k\u{1b}x"),
+          })),
+    ),
+    (
+      "a dependency name that is not one segment",
+      expectEqual
+        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+        (faultText (badLine "d\nFAKE" NotAName)),
+    ),
+    (
+      "a name without a control byte prints as it is",
+      expectEqual
+        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+        (faultText (badLine "d.e" DottedName)),
     ),
   ]

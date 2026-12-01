@@ -89,7 +89,7 @@ hiddenLib also = ForeignLib {
   flAlso = also,
 }
 
-test "a missing library a dependency declares names each other dependency line after the deciding one" = expectAll
+test "a missing library names each other dependency line after the deciding one, whether the root or a dependency decided" = expectAll
   [
     expectEqual
       "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; it is declared at /d/p/medaka.toml:5; point the key `v` under [foreign-libraries] in /d/app/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`; it is also declared at /d/q/medaka.toml:5 (`qv`); it is also declared at /d/r/medaka.toml:7"
@@ -109,4 +109,16 @@ test "a missing library a dependency declares names each other dependency line a
     expectEqual
       "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; point the key `v` under [foreign-libraries] in /d/p/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`"
       (missingLibMsg "/d/p/medaka.toml" (hiddenLib [])),
+    expectEqual
+      "error [B-FFI-LIB-NOT-FOUND]: foreign library `v` not found in the linker's default search path; point the key `v` under [foreign-libraries] in /d/p/medaka.toml at the directory holding it, such as `v = \"vendor/lib\"`; it is also declared at /d/q/medaka.toml:5 (`qv`); it is also declared at /d/r/medaka.toml:7"
+      (missingLibMsg
+        "/d/p/medaka.toml"
+        (hiddenLib [
+          OtherLine {
+            olManifest = "/d/q/medaka.toml",
+            olLine = 5,
+            olDir = "qv",
+          },
+          OtherLine { olManifest = "/d/r/medaka.toml", olLine = 7, olDir = "" },
+        ])),
   ]

@@ -115,6 +115,7 @@ overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
 ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
+packageErrorBody : PackageNotes -> PackageError -> String
 packageErrorText : PackageNotes -> PackageError -> String
 packageFaultsOf : String -> List String -> <IO> Option LoadError
 packageGraphOfTyped : List String -> String -> <IO> Result LoadError (String, PackageGraph)

@@ -1,5 +1,5 @@
 # META
-source_lines=212
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/manifest_keys.mdk — the value of each key the compiler reads
@@ -27,6 +27,7 @@ import support.manifest.{
   controlCharText,
   controlIn,
   controlNameText,
+  holdsNames,
   keyValueLine,
   linesOfKey,
   notAString,
@@ -102,10 +103,10 @@ firstValue inSection key ls = match linesOfKey inSection key ls
 faultAt : Int -> String -> KeyFault
 faultAt n why = KeyFault { kfLine = Some n, kfReason = why }
 
--- Every section but `[dependencies]`, whose keys are dependency names: a
--- package may be named `allow-internal`.
-outsideDependencies : String -> Bool
-outsideDependencies section = section /= "dependencies"
+-- Every section whose keys are settings: not `[dependencies]` or
+-- `[foreign-libraries]`, whose keys are names (`holdsNames`).
+outsideNames : String -> Bool
+outsideNames section = not (holdsNames section)
 
 -- The `name` of the `[package]` section, if it states one.
 export
@@ -120,11 +121,11 @@ packageNameOf ls = match firstValue (== "package") "name" ls
   None => Ok None
 
 -- The directory `site-root` names, if the manifest names one, read in every
--- section but `[dependencies]`.  A value that is not a string, or holds a
+-- section but those whose keys are names.  A value that is not a string, or holds a
 -- control character (`controlIn`), is a fault.
 export
 siteRootOf : List ManifestLine -> Result KeyFault (Option String)
-siteRootOf ls = match firstValue outsideDependencies "site-root" ls
+siteRootOf ls = match firstValue outsideNames "site-root" ls
   Some (n, TString dir) => match controlIn dir
     Some code => Err (faultAt n (controlCharText "site-root" code))
     None => Ok (Some dir)
@@ -158,14 +159,12 @@ nameWithoutControl (Some name) = match controlIn name
   None => Ok (Some name)
 
 -- Whether the manifest grants `allow-internal`, read in every section but
--- `[dependencies]`.  Only the boolean `true` grants it, `false` declines, and
+-- those whose keys are names.  Only the boolean `true` grants it, `false` declines, and
 -- any other value is a fault.
 export
 allowsInternalOf : List ManifestLine -> Result KeyFault Bool
 allowsInternalOf ls =
-  booleanKey
-    "allow-internal"
-    (firstValue outsideDependencies "allow-internal" ls)
+  booleanKey "allow-internal" (firstValue outsideNames "allow-internal" ls)
 
 -- Whether the manifest switches on the linter's internal-scope rules, read as
 -- `allow-internal` is but in `[lint]` only: `internal` is too common a word to
@@ -217,7 +216,7 @@ declaredAs n k v = match (controlIn k, v)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "errs" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
@@ -241,19 +240,19 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "firstValue" ((PVar "inSection") (PVar "key") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "linesOfKey") (EVar "inSection")) (EVar "key")) (EVar "ls")) (arm (PCons (PCon "KeyLine" (PVar "n") PWild PWild (PVar "v") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "v")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "faultAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "KeyFault"))))
 (DFunDef false "faultAt" ((PVar "n") (PVar "why")) (ERecordCreate "KeyFault" ((fa "kfLine" (EApp (EVar "Some") (EVar "n"))) (fa "kfReason" (EVar "why")))))
-(DTypeSig false "outsideDependencies" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "outsideDependencies" ((PVar "section")) (EBinOp "/=" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig false "outsideNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "outsideNames" ((PVar "section")) (EApp (EVar "not") (EApp (EVar "holdsNames") (EVar "section"))))
 (DTypeSig true "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageNameOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "name")))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "name"))) (ELit (LString "the package's name, such as `name = \"app\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "siteRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideDependencies")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "targetOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))
 (DFunDef false "targetOf" ((PVar "ls")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "targetProfile") (EVar "ls"))) (ELam ((PVar "profile")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "nameWithoutControl") (EVar "profile"))) (ELam ((PVar "named")) (EApp (EApp (EVar "selectProfile") (EVar "None")) (EVar "named"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (ERecordCreate "KeyFault" ((fa "kfLine" (EApp (EVar "targetLine") (EVar "ls"))) (fa "kfReason" (EVar "why")))))) (EVar "read")))))
 (DTypeSig false "nameWithoutControl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nameWithoutControl" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "nameWithoutControl" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EVar "controlIn") (EVar "name")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`profile` holds a control character (")) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a name cannot hold; write the profile name without the escape"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name"))))))
 (DTypeSig true "allowsInternalOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool"))))
-(DFunDef false "allowsInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "allow-internal"))) (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideDependencies")) (ELit (LString "allow-internal"))) (EVar "ls"))))
+(DFunDef false "allowsInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "allow-internal"))) (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "allow-internal"))) (EVar "ls"))))
 (DTypeSig true "lintInternalOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool"))))
 (DFunDef false "lintInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "internal"))) (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "lint"))))) (ELit (LString "internal"))) (EVar "ls"))))
 (DTypeSig false "booleanKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool")))))
@@ -271,7 +270,7 @@ declaredAs n k v = match (controlIn k, v)
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "errs" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
@@ -295,19 +294,19 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "firstValue" ((PVar "inSection") (PVar "key") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "linesOfKey") (EVar "inSection")) (EVar "key")) (EVar "ls")) (arm (PCons (PCon "KeyLine" (PVar "n") PWild PWild (PVar "v") PWild) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "v")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "faultAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "KeyFault"))))
 (DFunDef false "faultAt" ((PVar "n") (PVar "why")) (ERecordCreate "KeyFault" ((fa "kfLine" (EApp (EVar "Some") (EVar "n"))) (fa "kfReason" (EVar "why")))))
-(DTypeSig false "outsideDependencies" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "outsideDependencies" ((PVar "section")) (EBinOp "/=" (EVar "section") (ELit (LString "dependencies"))))
+(DTypeSig false "outsideNames" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "outsideNames" ((PVar "section")) (EApp (EVar "not") (EApp (EVar "holdsNames") (EVar "section"))))
 (DTypeSig true "packageNameOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageNameOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls")) (arm (PCon "Some" (PTuple PWild (PCon "TString" (PVar "name")))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name")))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "name"))) (ELit (LString "the package's name, such as `name = \"app\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "siteRootOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideDependencies")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
+(DFunDef false "siteRootOf" ((PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "site-root"))) (EVar "ls")) (arm (PCon "Some" (PTuple (PVar "n") (PCon "TString" (PVar "dir")))) () (EMatch (EApp (EVar "controlIn") (EVar "dir")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlCharText") (ELit (LString "site-root"))) (EVar "code"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "dir")))))) (arm (PCon "Some" (PTuple (PVar "n") PWild)) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (ELit (LString "site-root"))) (ELit (LString "a directory, such as `site-root = \"..\"`")))))) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None")))))
 (DTypeSig true "targetOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))
 (DFunDef false "targetOf" ((PVar "ls")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "targetProfile") (EVar "ls"))) (ELam ((PVar "profile")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "nameWithoutControl") (EVar "profile"))) (ELam ((PVar "named")) (EApp (EApp (EVar "selectProfile") (EVar "None")) (EVar "named"))))))) (DoExpr (EApp (EApp (EVar "mapErr") (ELam ((PVar "why")) (ERecordCreate "KeyFault" ((fa "kfLine" (EApp (EVar "targetLine") (EVar "ls"))) (fa "kfReason" (EVar "why")))))) (EVar "read")))))
 (DTypeSig false "nameWithoutControl" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nameWithoutControl" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
 (DFunDef false "nameWithoutControl" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EVar "controlIn") (EVar "name")) (arm (PCon "Some" (PVar "code")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`profile` holds a control character (")) (EApp (EVar "$core.display") (EApp (EVar "codePointText") (EVar "code")))) (ELit (LString "), which a name cannot hold; write the profile name without the escape"))))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "name"))))))
 (DTypeSig true "allowsInternalOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool"))))
-(DFunDef false "allowsInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "allow-internal"))) (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideDependencies")) (ELit (LString "allow-internal"))) (EVar "ls"))))
+(DFunDef false "allowsInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "allow-internal"))) (EApp (EApp (EApp (EVar "firstValue") (EVar "outsideNames")) (ELit (LString "allow-internal"))) (EVar "ls"))))
 (DTypeSig true "lintInternalOf" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool"))))
 (DFunDef false "lintInternalOf" ((PVar "ls")) (EApp (EApp (EVar "booleanKey") (ELit (LString "internal"))) (EApp (EApp (EApp (EVar "firstValue") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "lint"))))) (ELit (LString "internal"))) (EVar "ls"))))
 (DTypeSig false "booleanKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Bool")))))

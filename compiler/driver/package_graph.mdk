@@ -56,6 +56,7 @@ import support.manifest.{
   ManifestLine(..),
   Opener,
   controlIn,
+  isDependenciesSection,
   lineKey,
   readManifestAt,
   readManifestText,
@@ -337,11 +338,6 @@ scanDeps cache dir ls = go "" ls
       Some name =>
         [depLine n name (Str.trimAscii text) (BadSource OtherSpelling)]
       None => []
-
--- Whether [section] is `[dependencies]`.
-export
-isDependenciesSection : String -> Bool
-isDependenciesSection section = section == "dependencies"
 
 -- The name of the table a header opens: its section, or for an element of an
 -- array of tables the section without the element's index.

@@ -92,6 +92,10 @@ test "allow-internal is granted by the boolean true, declined by false, and any 
       "[dependencies]\nallow-internal = \"../x\""
       (Ok False),
     allowRow
+      "a library named allow-internal is no opt-in and no fault"
+      "[foreign-libraries]\nallow-internal = \"x\""
+      (Ok False),
+    allowRow
       "a key after a multi-line string is not read"
       "[package]\ndescription = \"\"\"\nallow-internal = true\n\"\"\""
       (Ok False),
@@ -224,6 +228,20 @@ test "site-root takes a string, and the first occurrence decides" = expectEach [
   (
     "a dependency named site-root is none",
     expectEqual (Ok None) (siteRootIn "[dependencies]\nsite-root = \"../x\""),
+  ),
+  (
+    "a library named site-root is none",
+    expectEqual
+      (Ok None)
+      (siteRootIn "[foreign-libraries]\nsite-root = \"vendor\""),
+  ),
+  (
+    "a library named site-root holding an integer is none",
+    expectEqual (Ok None) (siteRootIn "[foreign-libraries]\nsite-root = 5"),
+  ),
+  (
+    "an integer under [package] is a fault",
+    expectEqual (notString 2) (siteRootIn "[package]\nsite-root = 5"),
   ),
   (
     "an escaped NUL is a fault",
@@ -400,6 +418,23 @@ test "the judges report every faulty key in line order, the root's keys in the r
               b = 5
               [lint]
               internal = 5"""))),
+    ),
+    (
+      "a library named site-root is judged as a library only: one fault",
+      expectEqual
+        [
+          at
+            2
+            "`site-root` is not a string; write a search directory, such as `site-root = \"vendor/lib\"`, or `\"\"` for none",
+        ]
+        (rootKeyFaults (readManifestText "[foreign-libraries]\nsite-root = 5")),
+    ),
+    (
+      "a library named allow-internal is a valid library line",
+      expectEqual
+        []
+        (rootKeyFaults
+          (readManifestText "[foreign-libraries]\nallow-internal = \"x\"")),
     ),
     (
       "allow-internal is the entry project's",

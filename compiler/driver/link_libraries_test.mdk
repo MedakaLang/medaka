@@ -226,7 +226,9 @@ test "the root's libraries come first, then each dependency's in reach order, ea
     expectEqual
       (Ok LinkPlan {
         lpLibs = [
-          lib "z" "" app 9 NoRemedy,
+          withAlso
+            [OtherLine { olManifest = r, olLine = 6, olDir = "" }]
+            (lib "z" "" app 9 NoRemedy),
           lib "y" "" p 8 NoRemedy,
           withAlso
             [OtherLine { olManifest = q, olLine = 5, olDir = "" }]
@@ -290,14 +292,16 @@ test "the root's libraries come first, then each dependency's in reach order, ea
         ),
       ]))
 
-test "the root's line decides a name, and a dependency's directory is never searched but draws a note" = withScratchDir
+test "the root's line decides a name and names the dependency line of it, and a dependency's directory is never searched but draws a note" = withScratchDir
   (dir =>
     let app = "\{dir}/app/medaka.toml"
     let p = "\{dir}/app/../p/medaka.toml"
     expectEqual
       (Ok LinkPlan {
         lpLibs = [
-          lib "t" "\{dir}/app/vendor" app 8 NoRemedy,
+          withAlso
+            [OtherLine { olManifest = p, olLine = 5, olDir = "pv" }]
+            (lib "t" "\{dir}/app/vendor" app 8 NoRemedy),
           lib "u" "" p 6 (WriteDir "../p/uv"),
           lib "n" "" p 7 NoRemedy,
         ],
@@ -476,12 +480,21 @@ test "a library two dependencies declare names the deciding line and each other 
         ),
       ]))
 
-test "a name the root declares hides every dependency line, and keeps no other line" = withScratchDir
+test "a name the root declares is decided by the root line and names each dependency line of it in reach order" = withScratchDir
   (dir =>
     let app = "\{dir}/app/medaka.toml"
+    let p = "\{dir}/app/../p/medaka.toml"
+    let q = "\{dir}/app/../q/medaka.toml"
     expectEqual
       (Ok LinkPlan {
-        lpLibs = [lib "v" "" app 9 NoRemedy],
+        lpLibs = [
+          withAlso
+            [
+              OtherLine { olManifest = p, olLine = 5, olDir = "" },
+              OtherLine { olManifest = q, olLine = 5, olDir = "qv" },
+            ]
+            (lib "v" "" app 9 NoRemedy),
+        ],
         lpNotes = [],
       })
       (planIn dir [
@@ -517,7 +530,7 @@ test "a name the root declares hides every dependency line, and keeps no other l
           name = "q"
 
           [foreign-libraries]
-          v = ""
+          v = "qv"
           """,
         ),
       ]))
@@ -650,7 +663,15 @@ test "a dependency cycle back to the root reads the root once" = withScratchDir
     expectEqual
       (Ok LinkPlan {
         lpLibs = [
-          lib "a" "" "\{dir}/app/medaka.toml" 8 NoRemedy,
+          withAlso
+            [
+              OtherLine {
+                olManifest = "\{dir}/app/../p/medaka.toml",
+                olLine = 9,
+                olDir = "x",
+              },
+            ]
+            (lib "a" "" "\{dir}/app/medaka.toml" 8 NoRemedy),
           lib "b" "" "\{dir}/app/../p/medaka.toml" 8 NoRemedy,
         ],
         lpNotes = [],
