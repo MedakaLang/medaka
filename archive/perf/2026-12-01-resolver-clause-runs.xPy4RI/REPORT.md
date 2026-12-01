@@ -4,7 +4,7 @@ The resolver now checks clause adjacency using the previous declaration position
 
 ## Resolver measurements
 
-Compare against commit `0474b38737ef4e01eb5b22ce398ab96a35b838b6`. Copy the [entry](probe.mdk.txt) to `compiler/entries/measure_resolver_inputs_test.mdk` in each checkout and build it with `medaka build`. Give the executable the entry directory, entry path and stdlib path. The probe counts allocations and time around `resolveGraph`. The user instruction counter covers the process, including loading and desugaring. Each arm ran seven times with a 256 MiB initial heap. Generated inputs define N distinct identity functions followed by `main = fun0 5`. [Stage samples](samples.tsv)
+Compare against commit `0474b38737ef4e01eb5b22ce398ab96a35b838b6`. Copy the [entry](probe.mdk.txt) into each checkout’s `compiler/entries/` directory under the name `measure_resolver_inputs_test.mdk` and build it with `medaka build`. Give the executable the entry directory, entry path and stdlib path. The probe counts allocations and time around `resolveGraph`. The user instruction counter covers the process, including loading and desugaring. Each arm ran seven times with a 256 MiB initial heap. Generated inputs define N distinct identity functions followed by `main = fun0 5`. [Stage samples](samples.tsv)
 
 | Input | Bytes allocated by resolver, parent → change | Process instructions, millions, parent → change |
 |---|---:|---:|

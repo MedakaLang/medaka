@@ -84,6 +84,7 @@ import frontend.ast.{
 }
 import support.ordmap.{
   OrdMap,
+  omDelete,
   omEmpty,
   omInsert,
   omHasKey,
@@ -5305,7 +5306,7 @@ tyOriginScope : OrdMap TyConOrigin ->
 -- The precedence argument below applies to each namespace independently, because
 -- the keys are disjoint by construction.
 tyOriginScope base known mid prog =
-  let paths = usePathsOf prog
+  let paths = if omSize known == 0 then [] else usePathsOf prog
   let wildPaths = filterList isWildPath paths
   let namedPaths = filterList (p => not (isWildPath p)) paths
   -- Every label any import installs, and every head a wildcard binds, under
@@ -6488,15 +6489,18 @@ stampGraphTyOrigins sibling reference coreDecls modules =
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
   let subjectOf = importerSubject sibling modules
+  let record known mid rows = match rows
+    [] => omDelete mid known
+    _ => omInsert mid rows known
   let go known ms = match ms
     [] => []
     (mid, prog) :: rest =>
       let seen = match subjectOf mid
         None => known
         Some (subject, sprog) =>
-          omInsert subject (originsUnder FullView known subject sprog) known
+          record known subject (originsUnder FullView known subject sprog)
       (mid, stampOneModule base seen mid (reference mid) prog)
-        :: go (omInsert mid (typeOriginExports known mid prog) known) rest
+        :: go (record known mid (typeOriginExports known mid prog)) rest
   (coreS, go omEmpty modules)
 
 -- Both identity layers for ONE module, in one place so the prelude pass above and
