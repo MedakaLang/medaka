@@ -56,6 +56,7 @@ import frontend.resolve.{
   resolvedModuleErrors,
   resolveFile,
   resolveGraph,
+  resolveGraphWithCheckedLibraries,
   resolveModuleIn,
   resolvedCore,
   resolvedErrorsByFile,
@@ -991,6 +992,8 @@ frontNamedFile (mid, path, raw) =
 -- single file resolve rejects is never driven, under any policy.
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
 -- it rejects is not driven (`check`, `run`, `check-policy`, `manifest`).
+-- `CheckedLibraryBodies` accepts body checks from this load's verified
+-- interfaces. The linked VM still needs the resolver's scopes and exports.
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
@@ -1004,6 +1007,7 @@ frontNamedFile (mid, path, raw) =
 -- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
+  | CheckedLibraryBodies (List String)
   | DriveUnblocked String ChainSteps
   | DriveUnblockedOf String ChainSteps ResolvedProgram
   | ResolvedByGate ResolvedProgram
@@ -1126,16 +1130,18 @@ frontEnd exportsFor drive fi = match fi.fiProgram
             (foldServeKey steps (resolvedPreludeKey resolved) chainKey)
             (driveIn resolved)
             buckets
+    let accepted resolved =
+      let byFile =
+        hintResErrorPairs
+          exportsFor
+          (resolvedErrorsByFile (map modIdToPath mods) resolved)
+      match anyList (p => not (isEmpty (snd p))) byFile
+        True => undrivenOutput (map resolveBucket byFile)
+        False => drivenUnserved resolved
     match fi.fiPolicy
-      NeverDriveRejected =>
-        let resolved = resolveGraph walk pairs
-        let byFile =
-          hintResErrorPairs
-            exportsFor
-            (resolvedErrorsByFile (map modIdToPath mods) resolved)
-        match anyList (p => not (isEmpty (snd p))) byFile
-          True => undrivenOutput (map resolveBucket byFile)
-          False => drivenUnserved resolved
+      NeverDriveRejected => accepted (resolveGraph walk pairs)
+      CheckedLibraryBodies libs =>
+        accepted (resolveGraphWithCheckedLibraries libs walk pairs)
       DriveUnblocked chainKey steps =>
         unblocked
           chainKey
