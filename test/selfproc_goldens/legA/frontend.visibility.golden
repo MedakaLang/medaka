@@ -1,5 +1,6 @@
 addProvenance : Map String (List String) -> String -> String -> Map String (List String)
 aliasImportSites : List Decl -> List AliasSite
+aliasMethodLoc : Loc -> Loc
 bindsNonCtorExport : ModuleExports -> String -> Bool
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 buildSurface : ExportView -> ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports

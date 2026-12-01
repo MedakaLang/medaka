@@ -240,8 +240,8 @@ importFormIn _ _ = NoBareImport
 -- `import m as A`.  That import exists so the elaborated tree has the origin name the
 -- alias-qualified spelling resolves to after inference; the source never wrote it, and
 -- an alias binds no bare method name (docs/spec/SYNTAX.md § "Import aliasing"), so it
--- must not witness a declaration on rung 1 or 2.  It is recognised by carrying the
--- alias import's own module path and location.
+-- must not witness a declaration on rung 1 or 2. Its module path and
+-- `aliasMethodLoc` identify the synthesized group.
 export
 writtenImportsOf : List Decl -> List Decl
 writtenImportsOf prog = match aliasImportSites prog
@@ -268,8 +268,15 @@ aliasImportSites (_ :: rest) = aliasImportSites rest
 isAliasMethodImport : List AliasSite -> Decl -> Bool
 isAliasMethodImport sites (DAttrib _ d) = isAliasMethodImport sites d
 isAliasMethodImport sites (DUse _ (UseGroup quals _) loc) =
-  anyList (s => s.asQuals == quals && s.asLoc == loc) sites
+  anyList (s => s.asQuals == quals && aliasMethodLoc s.asLoc == loc) sites
 isAliasMethodImport _ _ = False
+
+-- An unlocated tree gives every written import the same placeholder span.
+-- Its synthesized group needs a distinct site. The members retain the alias site.
+export
+aliasMethodLoc : Loc -> Loc
+aliasMethodLoc (Loc _ 1 0 1 0) = Loc "<typecheck:alias-method>" 1 0 1 0
+aliasMethodLoc loc = loc
 
 -- The public interface of a resolved module
 -- (exp_fields is dropped — consumers only read field OWNERS).
