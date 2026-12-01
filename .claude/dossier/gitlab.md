@@ -94,7 +94,7 @@ timings into `test/gate_cost_baseline.json`. In full runs the GitLab shards took
   users, !6 (armed the same way) sat green and unmerged on its merged-results pipeline (`refs/merge-requests/6/merge`)
   with no car. A `PUT /merge_requests/6/merge` with `auto_merge=true`, sent with the owner's token, created the car;
   a `refs/merge-requests/6/train` pipeline ran, passed, and the MR merged. `mr.sh land` now sends that call itself
-  when a token file is set; with no token it reports STUCK, and the UI's "Add to merge train" is the way out (not
+  when a token file is set; with no token it reports STUCK (it also reports STUCK, and says "no token", when the token is set and the car keeps being removed for a conflict: MedakaLang/medaka#5506), and the UI's "Add to merge train" is the way out (not
   tried). Not established: whether enforcement for all users is what stopped the push-option merge, or whether
   arming never reaches the train whatever the setting. Never infer the train from the setting: an MR merged with
   no `/train` pipeline bypassed it. A failed train pipeline cannot be retried and drops the MR (re-add it), and a
