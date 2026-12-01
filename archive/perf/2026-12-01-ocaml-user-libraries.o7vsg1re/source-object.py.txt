@@ -1,0 +1,56 @@
+from pathlib import Path
+import csv
+import os
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+root = Path(tempfile.mkdtemp(prefix="ocaml-source-object-", dir=sys.argv[1])).resolve()
+print(root, flush=True)
+env = {k: v for k, v in os.environ.items() if not k.startswith(("OCAML", "CAML"))}
+common = ["ocaml", "-noinit", "-noprompt", "-I", str(root)]
+cases = {}
+for size in [1, 128]:
+    modules = [f"lib_{letter}{size}" for letter in "abcd"]
+    for module in modules:
+        (root / f"{module}.ml").write_text("".join(
+            f"let f{i} x = x + 1\n" for i in range(size)
+        ))
+        subprocess.run(["ocamlc", "-c", module + ".ml"], cwd=root, env=env, check=True)
+    client = "let () = print_int (0" + "".join(
+        " |> " + module.capitalize() + ".f0" for module in modules
+    ) + "); print_newline ()\n"
+    for mode, directive, ext in [("source", "mod_use", "ml"), ("objects", "load", "cmo")]:
+        main = root / f"{mode}{size}.ml"
+        main.write_text("".join(f'#{directive} "{m}.{ext}";;\n' for m in modules) + client)
+        cases[(size, mode)] = common + [main.name]
+
+order = list(cases)
+rng = random.Random(4792)
+with (root / "samples.tsv").open("w") as stream:
+    w = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    w.writerow(["metric", "lap", "size", "mode", "value"])
+    for metric, reps in [("ms", 31), ("instructions", 9)]:
+        values = {k: [] for k in order}
+        for lap in range(-2, reps):
+            rng.shuffle(order)
+            for key in order:
+                cmd = cases[key]
+                if metric == "instructions":
+                    cmd = ["perf", "stat", "-x,", "-e", "instructions:u", "-o", "counter", "--", *cmd]
+                before = time.monotonic_ns()
+                run = subprocess.run(cmd, capture_output=True, env=env, cwd=root, check=True)
+                elapsed = (time.monotonic_ns() - before) / 1e6
+                assert run.stdout == b"4\n" and not run.stderr, run
+                value = elapsed if metric == "ms" else int(next(
+                    row.split(",")[0] for row in (root / "counter").read_text().splitlines()
+                    if "instructions:u" in row))
+                if lap >= 0:
+                    values[key].append(value)
+                    w.writerow([metric, lap, *key, value])
+            stream.flush()
+        for key in sorted(values):
+            print(key, metric, statistics.median(values[key]), flush=True)
