@@ -2806,6 +2806,7 @@ data LibraryArchive = LibraryArchive {
 docLibraryArchives : List (String, LibraryArchive)
 docLibraryArchives = [
   ("not-found", LibraryArchive "dep/vendor" False),
+  ("not-found-also", LibraryArchive "q/vendor" False),
   ("root-line", LibraryArchive "dep/vendor" False),
   ("unused-dir", LibraryArchive "libpath" True),
 ]
