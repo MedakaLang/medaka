@@ -8,7 +8,8 @@
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
 import list.{drop, sort, take}
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Attr(..), Decl(..), Loc(..)}
+import frontend.parser.{parse}
 import support.ordmap.{omEmpty, omFromNames}
 import types.publish.{TcDiag(..), tcCode}
 import types.tc_diag.{pushTypeError}
@@ -23,9 +24,23 @@ import types.tc_stamp.{
   drainStampQueue,
   enqueueStampCtx,
   isLiveSpan,
+  prependInterfaces,
   spanKeys,
   verdictFinding,
 }
+
+test "the interface prefix preserves attributes and the order across modules" =
+  let first = prependInterfaces [] (parse (unanswered "First"))
+  let next =
+    parse
+      (stringJoin "\n" ["@deprecated", unanswered "Middle", unanswered "Last"])
+  let describe d = match d
+    DInterface { name } => name
+    DAttrib [AttrDeprecated None] (DInterface { name }) => "deprecated \{name}"
+    _ => "other declaration"
+  expectEqual
+    ["Last", "deprecated Middle", "First"]
+    (map describe (prependInterfaces first next))
 
 -- ── the stamp queue and its drain ─────────────────────────────────────────
 

@@ -1,0 +1,116 @@
+diff --git a/compiler/support/sexp_value.mdk b/compiler/support/sexp_value.mdk
+index e20f5d265..92de71f07 100644
+--- a/compiler/support/sexp_value.mdk
++++ b/compiler/support/sexp_value.mdk
+@@ -172,7 +172,49 @@ quotedText text b i j esc
+
+ -- ── the tree reader ─────────────────────────────────────────────────────────
+
+-data SexpInput = SexpInput { text : String, bytes : ByteBlock, size : Int }
++-- A previously parsed list in this input. Only immutable syntax is shared.
++data ReadSpan = NoSpan | ReadSpan Int Int SExp
++
++data SexpInput = SexpInput {
++  text : String,
++  bytes : ByteBlock,
++  size : Int,
++  spans : Array ReadSpan,
++}
++
++-- Four bytes choose a slot. The full span must match before a node is reused.
++spanSlot : ByteBlock -> Int -> Int
++spanSlot bytes p =
++  (byteBlockGetUnsafe (p + 1) bytes * 29
++      + byteBlockGetUnsafe (p + 4) bytes * 13
++      + byteBlockGetUnsafe (p + 7) bytes * 7
++      + byteBlockGetUnsafe (p + 10) bytes)
++    % 512
++
++sameSpan : ByteBlock -> Int -> Int -> Int -> Bool
++sameSpan bytes p q remaining
++  | remaining <= 0 = True
++  | byteBlockGetUnsafe p bytes /= byteBlockGetUnsafe q bytes = False
++  | otherwise = sameSpan bytes (p + 1) (q + 1) (remaining - 1)
++
++-- Bounding both the table and the comparison keeps a miss independent of tree depth.
++rememberSpan : SexpInput -> Int -> Int -> SExp -> Unit
++rememberSpan input start end node =
++  let size = end - start
++  if input.size >= 4096 && size >= 11 && size <= 128 then
++    arraySetUnsafe
++      (spanSlot input.bytes start)
++      (ReadSpan start size node)
++      input.spans
++
++readSpan : SexpInput -> Int -> ReadSpan
++readSpan input p =
++  if input.size < 4096 || p + 11 > input.size then
++    NoSpan
++  else match arrayGetUnsafe (spanSlot input.bytes p) input.spans
++    hit@(ReadSpan pos size _) if p + size <= input.size
++      && sameSpan input.bytes p pos size => hit
++    _ => NoSpan
+
+ data OpenLists = Root | Parent Int (List SExp) OpenLists
+
+@@ -198,12 +240,16 @@ readNodes input pos open items parents =
+     if isOpenByte c then
+       if p + 1 < n && isCloseByte (byteBlockGetUnsafe (p + 1) bytes) then
+         keepNode input (p + 2) open items parents (SList [])
+-      else
+-        readNodes input (p + 1) p [] (Parent open items parents)
++      else match readSpan input p
++        ReadSpan _ size node =>
++          keepNode input (p + size) open items parents node
++        NoSpan => readNodes input (p + 1) p [] (Parent open items parents)
+     else if isCloseByte c then match parents
+       Root => failAt p "unbalanced close paren"
+       Parent outer before rest =>
+-        keepNode input (p + 1) outer before rest (SList (reverse items))
++        let node = SList (reverse items)
++        rememberSpan input open (p + 1) node
++        keepNode input (p + 1) outer before rest node
+     else if isQuoteByte c then match scanQuote bytes n (p + 1) False
+       (e, esc) =>
+         if e >= 0 then
+@@ -254,7 +300,9 @@ export
+ parseSExp : String -> Result SexpError SExp
+ parseSExp text =
+   let bytes = byteBlockFromString text
+-  readNodes (SexpInput text bytes (byteBlockLength bytes)) 0 (-1) [] Root
++  let n = byteBlockLength bytes
++  let cache = arrayMake (if n < 4096 then 0 else 512) NoSpan
++  readNodes (SexpInput text bytes n cache) 0 (-1) [] Root
+
+ -- ── the cursor ──────────────────────────────────────────────────────────────
+ -- A decoder reads values straight off the bytes, with no `SExp` in between.
+diff --git a/compiler/support/sexp_value_test.mdk b/compiler/support/sexp_value_test.mdk
+index fb9dc5f79..488202d59 100644
+--- a/compiler/support/sexp_value_test.mdk
++++ b/compiler/support/sexp_value_test.mdk
+@@ -23,8 +23,25 @@ import support.sexp_value.{
+   cursorList,
+ }
+ import list.{reverse}
++import string as S
+ import test.{expectAll, expectEqual, expectErr, expectTrue, expectFalse}
+
++test "repeated lists agree on all bytes and keep later error offsets" =
++  let prefix = S.repeat 4096 " "
++  let a = "(abcdefghijk first)"
++  let b = "(abcdefghijk other)"
++  let node x = SList [SAtom "abcdefghijk", SAtom x]
++  let valid = "\{prefix}(\{a} \{a} \{b} \{b})"
++  let bad = "\{prefix}(\{a} \{a} (abcdefghijk bad;"
++  expectAll [
++    expectEqual
++      (Ok (SList [node "first", node "first", node "other", node "other"]))
++      (parseSExp valid),
++    expectEqual
++      (S.byteLength bad - 1, "unexpected character inside a bare atom")
++      (failure "bad atom" (parseSExp bad)),
++  ]
++
+ -- One atom per escape class.
+ classAtoms : List String
+ classAtoms = [

@@ -1,5 +1,5 @@
 # META
-source_lines=2160
+source_lines=2121
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -180,6 +180,7 @@ import support.util.{
 import list.{drop, elemIndex, range, replicate, reverse, take}
 import types.runtime_grants.{fileGrantExterns}
 import types.chain_key.{isConstrainedTy}
+import frontend.ast_walk.{mapDeclBodies}
 import frontend.desugar.{mapChildren, mapProg}
 import map as IdMap
 
@@ -289,46 +290,6 @@ wholeDomainExpr st (EVar n) = match omLookup n fileGrantExterns
   None => EVar n
 -- every other node: its children, through the one traversal every pass shares
 wholeDomainExpr st e = mapChildren (wholeDomainExpr st) e
-
--- Apply [f] once to the root of every expression a declaration holds.
-mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
-mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
-mapDeclBodies f (DLetGroup pub binds) =
-  DLetGroup
-    pub
-    (map
-      (b => match b
-        LetBind n clauses site bid =>
-          LetBind n (map (mapFunClause f) clauses) site bid)
-      binds)
-mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
-  methods =
-    map
-      (m => match m
-        IfaceMethod n ty def mloc =>
-          IfaceMethod
-            n
-            ty
-            (map
-              (dm => match dm
-                MethodDefault cs => MethodDefault (map (mapFunClause f) cs))
-              def)
-            mloc)
-      methods,
-}
-mapDeclBodies f (d@(DImpl { methods, ... })) = DImpl { d |
-  methods =
-    map
-      (m => match m
-        ImplMethod n ps e => ImplMethod n ps (f e))
-      methods,
-}
-mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
-mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
-mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
--- a declaration with no expression body (data, signatures, imports, externs)
-mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
-  d
 
 isSourceless : GraphCtx -> Int -> Bool
 isSourceless gctx i = IdMap.has i gctx.graphRun.grants.gsSourceless.value
@@ -2195,6 +2156,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false) (mem "mapProg" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "mintMethodCellWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "EvId"))))))))
@@ -2228,15 +2190,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "grantSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "n")) (PVar "args")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (arm (PCon "Some" (PTuple (PVar "arity") (PVar "paths"))) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EVar "st")) (EApp (EVar "EVar") (EVar "n"))) (EVar "arity")) (EApp (EApp (EVar "replicate") (EVar "paths")) (EApp (EVar "EListLit") (EListLit)))) (EApp (EApp (EVar "map") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "args")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e"))))) (arm PWild () (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e")))))
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PCon "EVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (arm (PCon "Some" (PTuple (PVar "arity") (PVar "paths"))) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EVar "st")) (EApp (EVar "EVar") (EVar "n"))) (EVar "arity")) (EApp (EApp (EVar "replicate") (EVar "paths")) (EApp (EVar "EListLit") (EListLit)))) (EListLit))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "n")))))
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PVar "e")) (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e")))
-(DTypeSig false "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid")) () (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))))) (EVar "binds"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PVar "def") (PVar "mloc")) () (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EApp (EVar "map") (ELam ((PVar "dm")) (EMatch (EVar "dm") (arm (PCon "MethodDefault" (PVar "cs")) () (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))))) (EVar "def"))) (EVar "mloc")))))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e")) () (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
-(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "isSourceless" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isSourceless" ((PVar "gctx") (PVar "i")) (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsSourceless") "value")))
 (DTypeSig false "builtinMethodIfaceWord" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2582,6 +2535,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false) (mem "mapProg" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "mintMethodCellWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "EvId"))))))))
@@ -2615,15 +2569,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "grantSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EVar" (PVar "n")) (PVar "args")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (arm (PCon "Some" (PTuple (PVar "arity") (PVar "paths"))) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EVar "st")) (EApp (EVar "EVar") (EVar "n"))) (EVar "arity")) (EApp (EApp (EVar "replicate") (EVar "paths")) (EApp (EVar "EListLit") (EListLit)))) (EApp (EApp (EMethodRef "map") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "args")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e"))))) (arm PWild () (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e")))))
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PCon "EVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (arm (PCon "Some" (PTuple (PVar "arity") (PVar "paths"))) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EVar "st")) (EApp (EVar "EVar") (EVar "n"))) (EVar "arity")) (EApp (EApp (EVar "replicate") (EVar "paths")) (EApp (EVar "EListLit") (EListLit)))) (EListLit))) (arm (PCon "None") () (EApp (EVar "EVar") (EVar "n")))))
 (DFunDef false "wholeDomainExpr" ((PVar "st") (PVar "e")) (EApp (EApp (EVar "mapChildren") (EApp (EVar "wholeDomainExpr") (EVar "st"))) (EVar "e")))
-(DTypeSig false "mapDeclBodies" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid")) () (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))))) (EVar "binds"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PVar "def") (PVar "mloc")) () (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "dm")) (EMatch (EVar "dm") (arm (PCon "MethodDefault" (PVar "cs")) () (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))))) (EVar "def"))) (EVar "mloc")))))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e")) () (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
-(DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "isSourceless" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "isSourceless" ((PVar "gctx") (PVar "i")) (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsSourceless") "value")))
 (DTypeSig false "builtinMethodIfaceWord" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "String"))))

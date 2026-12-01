@@ -67,7 +67,7 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `foreignLibrariesOf`, `compiler/driver/manifest_keys.mdk:188`; `readForeignLibs`, `compiler/driver/link_libraries.mdk:151` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
 | `[target]` | `profile` | string naming a target profile | `targetOf`, `compiler/driver/manifest_keys.mdk:138`, over `targetProfile`, `compiler/support/manifest.mdk:403` | The profile `check`, `run`, `build` and the language server typecheck under, unless `--target` is given |
 | `[lint]` | `internal` | a boolean | `lintInternalOf`, `compiler/driver/manifest_keys.mdk:170`; `manifestLintInternal`, `compiler/driver/loader.mdk:1849` | `true` turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:160`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1826` | `true` lets the entry project's own modules use internal-only externs |
+| any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:160`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1826` | `true` lets the entry project's own modules use internal-only externs; `medaka test` judges it as `check` does and takes no `--allow-internal` flag, so the manifest is where a project grants it (D1) |
 | any section but `[dependencies]` and `[foreign-libraries]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:122`; `manifestSiteRoot`, `compiler/driver/loader.mdk:1839` | The directory a native build names trap sites relative to |
 
 The keys the compiler reads are judged in one module, `compiler/driver/manifest_keys.mdk`,
@@ -113,7 +113,7 @@ in every manifest whose reader reads it (the entry project's for `site-root`, `[
 manifest does not depend on the verb or its flags. `site-root = 5` is refused as
 ``./medaka.toml:3: `site-root` is not a string; write a directory, such as `site-root = ".."` ``
 by `check`, `check --json` (`"range":null`), `run`, `build` (plain, and `--json` of a native
-target; "Order, and two limits" says what `--json` of a wasm one prints), `lint`, `doc`,
+target; "Order, and one limit" says what `--json` of a wasm one prints), `lint`, `doc`,
 `medaka test`, the MCP tools `medaka_check`, `medaka_lint` and `medaka_test`, and the language
 server. A flag chooses the profile and does not excuse the key: `check --target native` on a
 manifest whose `profile = "nope"` is refused. The first occurrence of `site-root` and of
@@ -1522,6 +1522,26 @@ available modules: ...`, with the list of the modules, and a file of another pac
 (probe `t2`) as the `belongs to package` fault of I5. `medaka mcp`'s `medaka_test` returns
 the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a target.
 
+`medaka test` also judges internal-only externs as `check` does without `--allow-internal`
+(PK68). The stdlib's modules are trusted, and so are the entry project's own modules when its
+manifest says `allow-internal = true`; a dependency's modules never are, whatever its manifest
+or the root's says. A refusal is printed as `check` prints it, under the same header line as a
+load fault, the exit code is 1, and no engine runs, on the native and `vm` engines
+alike. Probe `t3` (no grant; `t_test.mdk` calls `arrayGetUnsafe`) prints
+``name error in t_test.mdk; `medaka test` requires its names to resolve, as `medaka check` reports:``
+and then ``error: t_test.mdk:3:35: `arrayGetUnsafe` is an internal-only primitive and cannot be used outside the standard library; pass `--allow-internal` to override``
+with the source line; probe `t4`, where a dependency calls it, prints the same with the
+dependency's file (`../dep/lib/u.mdk:3:10`). A doctest example is judged by the trust of its
+module: in a project that does not grant, an example of `lib.mdk` that calls `arrayGetUnsafe`
+is an `ERROR` example (``name error: `arrayGetUnsafe` is an internal-only primitive ...``), and in
+a project that grants, it passes. `medaka test` takes no `--allow-internal` flag
+(`medaka test: unrecognized flag '--allow-internal' (known: --native, --json, --engines,
+--filter, --seed, --cases, --props-worker)`); a project that needs the privilege grants it in
+its manifest. A module's own top-level definition spelled like an internal extern shadows it,
+as on every verb (`docs/spec/SHADOW-SEMANTICS.md` L2): a test file that defines
+`arrayGetUnsafe () = 99` and calls it passes, and `check` accepts it. An own `extern` of that
+spelling binds the primitive itself and stays guarded.
+
 **D2. `lint` and `doc` word a package fault as `check` does.** When the package graph of
 the project of a linted or documented file has a fault, each fault is printed as `check`
 prints it and the verb exits 1: a manifest line that is refused, a dependency directory
@@ -1673,6 +1693,13 @@ place: the root's lines in order, then each dependency's in the order the graph 
 them: nearest the root first, and packages at one distance in the order of their canonical
 paths (PK47).
 
+The libraries of a native `medaka test` of a target are those of `medaka build` for the same
+target: the packages of the target's graph, the root's directories (PK69). A test, doctest or
+property is built as a probe, and a build failure of a probe names the target the user gave,
+not the scratch project the probe was built in (PK71): a position after the name is the
+probe's own, and is printed as such, `t_test.mdk (in the generated probe, 12:18)` (see "Order,
+and one limit").
+
 A search directory is the root manifest's alone. A dependency contributes the names it
 declares and no directory: the value of its line is not searched, because it would name
 either a binary inside a package or a place on its author's disk, and a path dependency
@@ -1767,12 +1794,36 @@ TOML writes it, so the fault holds no control character itself. Here `dep` holds
 ./../dep/medaka.toml:5: `m` is not a string; write a search directory, such as `m = "vendor/lib"`, or `""` for none
 ```
 
-### Order, and two limits
+### Order, and one limit
 
 `build` judges the graph, with every key of every manifest it reads (`site-root`, `[target]`
 and the libraries' names and values among them), and then the libraries (one probe for each,
 asking the linker) before it runs the emitter, so a fault of any of them prints alone and no
-`[perf] emit-ir` row follows it (PK54, widened by PK60). Two limits hold:
+`[perf] emit-ir` row follows it (PK54, widened by PK60). A native `medaka test` of a target
+does the same for the project of the target: it judges the graph and links the libraries of
+that project as `build` does, with the root manifest's directories. The plan is read from the
+graph once, before any probe is built, and its notes print once per run, not once per test
+(PK69). When the dependency of probe `f17` declares `twice = "vendor"` with no archive
+there, a `t_test.mdk` of three tests prints the one note that `build` prints, ``./../dep/medaka.toml:5: note: the directory `vendor` of the foreign library `twice` is not searched: ...``,
+and then passes three tests.
+
+A library that is not found is `build`'s fault, in `build`'s words, and names no scratch
+project. When the dependency of probe `f14` declares `twice = "vendor"` and the root declares
+nothing, `medaka test t_test.mdk` prints ``error [B-FFI-LIB-NOT-FOUND]: foreign library `twice` not found in the linker's default search path; it is declared at ./../dep/medaka.toml:5, whose directory is not searched; ...``
+as `medaka build` of that project does.
+
+The VM engine binds no host for foreign code, so a test, doctest or property of a library
+under `--engines vm` is refused at the target. For probe `t1`, `medaka test --engines vm
+t_test.mdk` prints ``error: t_test.mdk (in the generated probe, 6:7): the extern `twice` is reached via `main → … → twice`, and the target `eval/run` calls foreign code through no host ...``,
+and a doctest under it is an `ERROR` example with the same text. The position
+(`6:7`, where `extern twice` is on line 3 of the file) is the position in the probe the
+engine built, not in the target, and the text says so; the name is the target's. The same
+holds for the text of a run of the probe: a trap under `medaka test` names the target and the
+probe's position, never the scratch file. Only the native probe is linked with the libraries,
+so a test of a project that declares a library its directory does not hold passes under
+`--engines vm`, `--engines wasm` and `--engines eval` when it calls none, as `run` and
+`build --target wasm` of that project do, and is refused under the native engine, as `build`
+is. One limit holds:
 
 - On `build --json` the graph is judged by the emitter child, so that the diagnostic keeps
   its code: a key fault, `site-root` among them, is the child's `R-PACKAGE-MANIFEST`
@@ -1781,11 +1832,6 @@ asking the linker) before it runs the emitter, so a fault of any of them prints 
   `error: --target wasm needs a wasm emitter` as an `R-BUILD-FAILED` diagnostic and judges
   no manifest; the plain `build` judges the graph first on every target. The libraries are
   read in-process on both routes of a native build.
-- A native `medaka test` of a project that declares a library does not link it. The
-  test engines build each test in a scratch project whose manifest holds
-  `[dependencies]` and no libraries, so a test that calls an extern of such a library
-  fails with `undefined reference` (naming a `medaka_build_` directory). To exercise such
-  a library, build a program that uses it with `medaka build` and run that.
 
 ## Readers
 

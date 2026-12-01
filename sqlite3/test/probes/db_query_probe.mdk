@@ -5,8 +5,8 @@
    `commit`, `schema`, `xschema`, `dupcols`, `plural`, `closetx`, `withdbtx`);
    each prints its rows to stdout and the runner `db_query_test` grades them, the files the case leaves in its
    working directory, and what the `sqlite3` shell reads from them. A probe is
-   a program because a test under `medaka test` cannot link a call to an
-   extern. -}
+   a program because it runs under valgrind, which a test body
+   cannot be wrapped in. -}
 
 import array as A
 import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain, toArray}

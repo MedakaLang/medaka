@@ -181,20 +181,9 @@ test_eval_ported.mdk — 18 diagnostics under --allow-internal, + 6 policy rows 
 795:2   'arrayGetUnsafe' — same
         Reported only WITHOUT `--allow-internal`, and they suppress every row above (the
         rejection is in RESOLVE, before typecheck runs).  These assertions test the unsafe
-        array primitives themselves, so removing the calls deletes the coverage.  ISOLATED
-        to test_eval_internal_prims_ported.mdk.
-        ⚠️ CORRECTED after review.  This block used to say `medaka test` needs an
-        `--allow-internal` it does not have.  That is WRONG: `medaka test` DOES NOT ENFORCE
-        the internal-extern restriction on EITHER route, so the file gates clean there today
-        with no flag, and would keep gating clean if the #1445 exemption were removed
-        tomorrow.  Both routes are unguarded — import-bearing goes `analyzeProject` ->
-        `resolvePass` -> `resolveModule`, which is `resolveModuleG []`, an EMPTY guard list
-        (compiler/frontend/resolve.mdk); prelude-only goes `analyzeLocated`, which
-        compiler/tools/test_cmd.mdk documents verbatim as "UNGUARDED for internal-only
-        externs".  The first of those is the OPEN S0 #1362.  So the real dependency is:
-        THE DAY #1362 IS FIXED, THIS FILE STARTS FAILING `medaka test`.  Plan against that,
-        not against a missing flag.  `medaka check --allow-internal` on it is exit 0 —
-        asserted by the CLEAN-INT row in diff_compiler_ported.sh's typecheck ledger.
+        array primitives themselves, so removing the calls deletes the coverage.  They now
+        live in stdlib/array_test.mdk: `medaka test` judges internal externs as `medaka
+        check` does, and only the stdlib may name them without a grant.
 
 --------------------------------------------------------------------------------------------
 Residue after this change — what still cannot `medaka check` clean, and why
@@ -218,15 +207,11 @@ two ever disagree, the ledger is right.  Derive it:
                                             (submod.mdk:28).  #1457 closed (superDecls fix,
                                             `2324072983a84ab06cf41e98176d37bc98635925`); ledger
                                             row promoted to CLEAN.
-  test_eval_internal_prims_ported.mdk   NOT a typecheck residue.  `medaka check
-                                            --allow-internal` is exit 0, and `medaka test`
-                                            does not enforce the restriction at all today.
-                                            Its real dependency is the open S0 #1362.
 
   test_run_ported.mdk, test_eval_ported.mdk, and (as of 2026-08-26) test_loader_ported.mdk
   now check clean at exit 0.
 
 So the by-design residue the #1445 follow-up must still grant an exemption to is ONE FILE
 (test_eval_divergent_ported.mdk).  One (#807, test_eval_letrec_toplevel_ported.mdk) has been
-merged back into test_eval_ported.mdk, one is a #1362 dependency rather than an exemption, and one
-(test_loader_ported.mdk, formerly #1457 debt) is now clean.
+merged back into test_eval_ported.mdk, and one (test_loader_ported.mdk, formerly #1457 debt) is
+now clean.

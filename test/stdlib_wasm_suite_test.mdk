@@ -124,6 +124,7 @@ roster : List (String, Expect)
 roster = [
   ("args", Runs 44),
   ("array", Runs 66),
+  ("array_test", Runs 10),
   ("async", Runs 10),
   ("async_test", Runs 2),
   ("base32", Runs 28),

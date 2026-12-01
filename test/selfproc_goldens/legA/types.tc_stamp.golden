@@ -28,6 +28,7 @@ noteEvidenceObservation : GraphCtx -> Obligation -> Unit
 numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
 obligationPredicateMonos : Obligation -> List (Option Mono)
 obligationRoutes : Obligation -> List Route
+prependInterfaces : List Decl -> List Decl -> List Decl
 recordEvidence : GraphCtx -> List Obligation -> Unit
 renderRouteIdentity : Route -> String
 resolveArithSites : List (Ref Route, Mono) -> Unit

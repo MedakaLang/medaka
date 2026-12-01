@@ -1,5 +1,5 @@
 # META
-source_lines=802
+source_lines=809
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -414,6 +414,13 @@ spanKeys : List (Option Loc) -> List String
 spanKeys [] = []
 spanKeys (None :: rest) = spanKeys rest
 spanKeys (loc :: rest) = locKey loc :: spanKeys rest
+
+-- Earlier modules are held newest first. Keep each attributed interface
+-- intact so consumers that accept only direct declarations can still tell.
+export
+prependInterfaces : List Decl -> List Decl -> List Decl
+prependInterfaces earlier decls =
+  fold (acc d => if isInterfaceDecl d then d :: acc else acc) earlier decls
 
 isInterfaceDecl : Decl -> Bool
 isInterfaceDecl (DAttrib _ d) = isInterfaceDecl d
@@ -905,6 +912,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "spanKeys" ((PList)) (EListLit))
 (DFunDef false "spanKeys" ((PCons (PCon "None") (PVar "rest"))) (EApp (EVar "spanKeys") (EVar "rest")))
 (DFunDef false "spanKeys" ((PCons (PVar "loc") (PVar "rest"))) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EApp (EVar "spanKeys") (EVar "rest"))))
+(DTypeSig true "prependInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EApp (EVar "isInterfaceDecl") (EVar "d")) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
 (DTypeSig false "isInterfaceDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))
@@ -1083,6 +1092,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "spanKeys" ((PList)) (EListLit))
 (DFunDef false "spanKeys" ((PCons (PCon "None") (PVar "rest"))) (EApp (EVar "spanKeys") (EVar "rest")))
 (DFunDef false "spanKeys" ((PCons (PVar "loc") (PVar "rest"))) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EApp (EVar "spanKeys") (EVar "rest"))))
+(DTypeSig true "prependInterfaces" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "prependInterfaces" ((PVar "earlier") (PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EApp (EVar "isInterfaceDecl") (EVar "d")) (EBinOp "::" (EVar "d") (EVar "acc")) (EVar "acc")))) (EVar "earlier")) (EVar "decls")))
 (DTypeSig false "isInterfaceDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isInterfaceDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isInterfaceDecl") (EVar "d")))
 (DFunDef false "isInterfaceDecl" ((PRec "DInterface" () false)) (EVar "True"))

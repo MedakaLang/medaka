@@ -1,0 +1,46 @@
+-- Tests for the array primitives under `stdlib/array.mdk`: the literal and
+-- range forms, `arrayMake`, `arrayFromList`, `arrayCopy`, and the
+-- internal-only `arrayGetUnsafe` and `arraySetUnsafe`.
+--
+-- The internal-only primitives are tested here, under the stdlib, because only
+-- a trusted module may name them: `medaka test` refuses them elsewhere, as
+-- `medaka check` does. Array has no `Eq` instance, so results are compared as
+-- lists.
+
+import test.{expectEqual}
+
+test "array length" = expectEqual 3 (arrayLength [|10, 20, 30|])
+
+test "array length empty" = expectEqual 0 (arrayLength ([||] : Array Int))
+
+test "array range half-open" = expectEqual [0, 1, 2] (toList [|0..3|])
+
+test "array range inclusive" = expectEqual [1, 2, 3] (toList [|1..=3|])
+
+test "array make" = expectEqual [7, 7, 7, 7] (toList (arrayMake 4 7))
+
+test "array get unsafe" =
+  expectEqual 30 (arrayGetUnsafe 2 ([|10, 20, 30, 40|] : Array Int))
+
+arraySetResult : Int
+arraySetResult =
+  let a = [|1, 2, 3|]
+  arraySetUnsafe 1 99 a
+  arrayGetUnsafe 1 a
+
+test "array set unsafe" = expectEqual 99 arraySetResult
+
+arrayCopyResult : Int
+arrayCopyResult =
+  let a = [|1, 2, 3|]
+  let b = arrayCopy a
+  arraySetUnsafe 0 999 b
+  arrayGetUnsafe 0 a
+
+test "array copy is independent" = expectEqual 1 arrayCopyResult
+
+test "array from list" =
+  expectEqual [10, 20, 30] (toList (arrayFromList [10, 20, 30]))
+
+test "array from list empty" =
+  expectEqual ([] : List Int) (toList (arrayFromList []))

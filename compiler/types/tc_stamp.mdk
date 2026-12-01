@@ -411,6 +411,13 @@ spanKeys [] = []
 spanKeys (None :: rest) = spanKeys rest
 spanKeys (loc :: rest) = locKey loc :: spanKeys rest
 
+-- Earlier modules are held newest first. Keep each attributed interface
+-- intact so consumers that accept only direct declarations can still tell.
+export
+prependInterfaces : List Decl -> List Decl -> List Decl
+prependInterfaces earlier decls =
+  fold (acc d => if isInterfaceDecl d then d :: acc else acc) earlier decls
+
 isInterfaceDecl : Decl -> Bool
 isInterfaceDecl (DAttrib _ d) = isInterfaceDecl d
 isInterfaceDecl (DInterface {}) = True

@@ -400,10 +400,11 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
                 (resolvedRuntime resolved)
                 (resolvedCore resolved)
                 (resolvedModules resolved)
-        -- No gate: the graph is resolved once, under `medaka test`'s walk (internal
-        -- externs allowed), and the emitter child refuses a program that resolve
-        -- rejects as the gate refuses it before any drive; an oracle probe drives it
-        -- anyway.  Either way the drive is handed resolve's value.
+        -- No gate: the graph is resolved once, with internal externs allowed
+        -- because the `medaka test` supervisor already judged them as `check`
+        -- does, and the emitter child refuses a program that resolve rejects as
+        -- the gate refuses it before any drive; an oracle probe drives it anyway.
+        -- Either way the drive is handed resolve's value.
         (None, _) =>
           -- The test supervisor owns file notices. Its probe forces strict
           -- emitter provenance even when the user allows source fallback.

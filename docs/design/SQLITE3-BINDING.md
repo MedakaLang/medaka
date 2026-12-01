@@ -102,8 +102,10 @@ Pure modules have `*_test.mdk` siblings that run under `medaka test`. Anything t
 extern runs as a probe program built inside the project (where `[foreign-libraries]` applies) by a
 native runner, `sqlite3/test/*_test.mdk`, which also runs each probe under valgrind memcheck with a
 suppression file for the collector, and grades values and errors against the `sqlite3` CLI.
-`medaka test` cannot link a test that calls an extern: its native runner builds in a temporary
-directory with no manifest.
+A probe is a program, not a test body, because it runs under valgrind (and, for one case, strace),
+which a test body cannot be wrapped in. `medaka test` of a file in this project links `libsqlite3`
+as `medaka build` does, so the row's `prepare` (`make -C sqlite3 vendor`) builds the vendored
+library first.
 
 ## As built
 

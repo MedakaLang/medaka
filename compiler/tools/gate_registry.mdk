@@ -152,9 +152,20 @@ public export data Gate = Gate {
   sources : List String,
   corpus : List String,
   toolchain : List String,
+  prepare : List String,
   link : String,
   sharesBaselineWith : String,
 }
+
+-- ── `prepare` ────────────────────────────────────────────────────────────────
+--
+-- An argv `medaka gate run` runs from the repository root before the gate's own
+-- run, on the box and in CI alike; `[]` is none.  A nonzero exit fails the gate
+-- and names the command.  Rows run concurrently, so a prepare must leave the
+-- tree unchanged when it has already been done.  The timeout applies to the
+-- prepare and to the row separately.  `test/run_gates.sh` hands `gate run` only
+-- the `kind = "native"` rows, so `gate verify` rejects a prepare on any other
+-- row, and an argv whose first element is empty.
 
 -- ── `link` (#4089) ───────────────────────────────────────────────────────────
 --
@@ -204,6 +215,7 @@ readGateEntry i e = do
   sources <- reqArr i "sources" e
   corpus <- reqArr i "corpus" e
   toolchain <- reqArr i "toolchain" e
+  prepare <- reqArr i "prepare" e
   link <- reqStr i "link" e
   let sharesBaselineWith = optionOr "" (getString "shares_baseline_with" e)
   Ok Gate {
@@ -220,6 +232,7 @@ readGateEntry i e = do
     sources = sources,
     corpus = corpus,
     toolchain = toolchain,
+    prepare = prepare,
     link = link,
     sharesBaselineWith = sharesBaselineWith,
   }
@@ -595,6 +608,7 @@ gateFields g = [
   ("sources", jArray (map JString g.sources)),
   ("corpus", jArray (map JString g.corpus)),
   ("toolchain", jArray (map JString g.toolchain)),
+  ("prepare", jArray (map JString g.prepare)),
   ("link", JString g.link),
 ]
 

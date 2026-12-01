@@ -13,7 +13,7 @@ import async.{Async, runAsync, liftIO}
 import frontend.desugar.{desugar}
 import frontend.ast.{
   BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..), PropParam(..),
-  UsePath(..), noBinderId
+  UsePath(..), noBinderId, stripLocE
 }
 import frontend.parser.{parseLocatedResult}
 
@@ -165,6 +165,26 @@ test "desugar scopes the prelude alias to a program that uses it" =
       heads (EStringInterp [InterpExpr (EVar "x")]),
       heads (EVar "x"),
     )
+
+test "only a written variable is a record pun" =
+  let shape d = match d
+    DFunDef _ name _ body _ _ => match stripLocE body
+      ERecordCreate _ _ => Some (name, "record")
+      EHeadAnnot _ _ => Some (name, "container")
+      _ => Some (name, "unexpected")
+    _ => None
+  match (parseLocatedResult
+    """
+data R = R { x : Int }
+plain x = R { x }
+computed x = R { (do
+    x) }
+""")
+    Ok decls =>
+      expectEqual
+        [("plain", "record"), ("computed", "container")]
+        (filterMap shape (desugar decls))
+    Err _ => fail "record literal and single-expression do block did not parse"
 
 -- Each property parameter is a binder that desugar gives its own id: one per
 -- parameter, so none keeps `noBinderId` and no two share one.

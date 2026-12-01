@@ -87,6 +87,12 @@ those gates, so the unnarrowed CI run found it.)
 the subject is still in it.** (`core-known-monad`: `dict_clamp` and `disp_arg_prim_compare` were
 blessed with the call or dictionary capture they exist to pin already erased, and needed a rewrite.)
 
+**A pass that rewrites occurrences before both emitters changes what `compiler/backend/*_test.mdk`
+pins:** the packet runs `medaka test compiler/backend` (not only `compiler/ir`) and greps the old
+shape across `*_test.mdk`. (`stdlib-owed-rulings`: `extern_lower`'s partial-builtin saturation
+moved `bc_emit_test.mdk:891` and `extern_requirements_test.mdk:105`; the second stayed masked behind
+the first for one pipeline cycle, MedakaLang/medaka#5528.)
+
 ## Runtime-edit and pinned-hash sprints
 
 Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First sighting:
@@ -201,6 +207,8 @@ Family: a sprint that changes how the loader walks modules, resolves roots or sp
 - **A reader that decodes a value (TOML escapes) guards at the decode, or never prints the decoded text.** The packet greps every consumer of the decoded field (`dlPath`: the `formFaultText` arms, `renamedValue`, `sourceOf`; the profile name in `selectProfile`) instead of fixing the review's one site at a time. Five sightings in `packages-one-manifest-reader`: a NUL passing the existence check, an escaped newline forging a diagnostic line, `renamedValue`, a quoted dependency key, `[target] profile`.
 - **A slice that adds a driver module raises each `test/arch_goldens/closure.*.golden` that holds its importer (`grep -l`); the land commit carries one `Arch-Pin-Raise` per added line** (`MedakaLang/medaka#5247`: `arch_ratchet.sh` cannot run in a shallow agent worktree, so the red shows only at land; `core-static-data`, `packages-every-key`).
 - **A probe battery for a judgement over manifest keys has, beside one-fault trees, a tree with faults of several keys in one manifest (run on every verb; F1: a `[target]` fault hid three others on `check/run/build/doc`) and a tree whose names collide with key names (a library called `allow-internal`; F9).** A pin for "a verdict does not depend on the verb" is a row over the multi-fault tree. Sightings in `packages-every-key`: F1, F5, F9.
+- **A slice that changes the scratch probe's printed text (`medaka test`'s generated entry) greps the old spelling over `test/*_test.mdk` and `compiler/**/*_test.mdk` before review**: the census by gate missed `diff_compiler_test_native_test.mdk` (`packages-every-test`, two rows asserting `/dt_<name>.mdk:` red on the train; the gate's `sources` omission is MedakaLang/medaka#5530).
+- **A slice that adds a module-level `Ref` to `compiler/driver/*` carries its `test/arch_goldens/cells.golden` row and a column-0 `Arch-Pin-Raise:` trailer in the slice commit**; a contract line "cells.golden unchanged" is a prediction the slice re-derives (`packages-every-test`: `printedNotes` made it wrong and `arch_boundaries` found it on the train).
 
 ## Editor-server (LSP/MCP) sessions sprints
 
