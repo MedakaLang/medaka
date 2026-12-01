@@ -76,7 +76,12 @@ import driver.package_graph.{
 import string as Str
 import list.{head, last, take}
 import support.manifest.{
-  ManifestLine(..), Opener(..), codePointText, controlsEscaped, readManifestAt
+  ManifestLine(..),
+  Opener(..),
+  codePointText,
+  controlsEscaped,
+  manifestThere,
+  readManifestAt,
 }
 import driver.manifest_keys.{
   KeyFault(..),
@@ -2046,7 +2051,7 @@ importerNotes dir = { noImportNotes |
   inImporter = Some (packageNameIn dir),
   inRootDir = Some dir,
   inManifest = Some "\{dir}/medaka.toml",
-  inHasManifest = fileExists "\{dir}/medaka.toml",
+  inHasManifest = manifestThere dir,
 }
 
 -- The directory of the package that holds the module [importer], which the

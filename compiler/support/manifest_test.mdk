@@ -5,10 +5,12 @@
 -- line exactly when `toml.parse` reads it, the keys are `toml.parse`'s, and the
 -- first refused line is where `toml.parse` fails.
 
-import test.{expectEach, expectEqual}
+import test.{Expectation(..), expectEach, expectEqual}
+import test_process.{makeSymlink, withScratchDir}
+import fs.{mkdirAll}
 import support.manifest.{
-  ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey,
-  readManifestText, targetProfile
+  ManifestLine(..), Opener(..), firstKey, keyValueLine, lineKey, manifestThere,
+  readManifestText, targetProfile, tryReadManifestAt
 }
 import toml.{Toml(..), TomlValue(..), parse}
 import list.{get, indexed, last, lookup, take}
@@ -499,3 +501,61 @@ test "a bare key is written bare, and any other quoted" = expectEach [
   ("a header", expectEqual "\"[x]\" = \"\"" (keyValueLine "[x]" "")),
   ("an escape", expectEqual "\"a\\nb\" = \"\"" (keyValueLine "a\nb" "")),
 ]
+
+-- What `tryReadManifestAt` made of a directory.
+readShape : Result String (Option (List ManifestLine)) -> String
+readShape (Ok (Some _)) = "read"
+readShape (Ok None) = "absent"
+readShape (Err _) = "unreadable"
+
+-- A scratch directory made as [setup] says: whether it holds a manifest, and
+-- what reading it comes to.
+manifestFormRow : (String -> <IO, Exec> Result String Unit) ->
+  (Bool, String) ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+manifestFormRow setup expected = withScratchDir (dir => match setup dir
+  Err e => Fail e "a built entry" "none"
+  Ok _ =>
+    expectEqual expected (manifestThere dir, readShape (tryReadManifestAt dir)))
+
+test "a directory holds a manifest when its listing names medaka.toml, whatever the entry is" = expectEach
+  [
+    (
+      "a regular file",
+      manifestFormRow
+        (dir => writeFile "\{dir}/medaka.toml" "[package]\nname = \"p\"\n")
+        (True, "read"),
+    ),
+    (
+      "a directory",
+      manifestFormRow
+        (dir => mkdirAll "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a dangling link",
+      manifestFormRow
+        (dir => makeSymlink "nowhere.toml" "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a link loop",
+      manifestFormRow
+        (dir => makeSymlink "medaka.toml" "\{dir}/medaka.toml")
+        (True, "unreadable"),
+    ),
+    (
+      "a live link",
+      manifestFormRow
+        (dir => do
+          _ <- writeFile "\{dir}/real.toml" "[package]\nname = \"p\"\n"
+          makeSymlink "real.toml" "\{dir}/medaka.toml")
+        (True, "read"),
+    ),
+    (
+      "no entry",
+      manifestFormRow
+        (dir => writeFile "\{dir}/other.toml" "")
+        (False, "absent"),
+    ),
+  ]
