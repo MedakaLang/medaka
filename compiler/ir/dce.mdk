@@ -412,7 +412,7 @@ dispatchedNames prelude units =
       (ifaceMethodTable core)
       (nameSet (flatMap declaredMethodNames core))
       (ifaceMethodTable modules)
-      (methodSpellings (moduleAliases modules) (memberAliases modules))
+      (importedMethodSpellings modules)
   let moduleEntries = filterMap classify modules
   let moduleRoots = flatMap rootRefs moduleEntries
   let seen = new ()
@@ -561,25 +561,21 @@ methodSpellings aliases members ms =
     ++ flatMap (a => map (m => "\{a}.\{m}") ms) aliases
     ++ map fst (filter (lo => contains (snd lo) ms) members)
 
-moduleAliases : List Decl -> List String
-moduleAliases decls = flatMap moduleAlias decls
-
-moduleAlias : Decl -> List String
-moduleAlias (DAttrib _ d) = moduleAlias d
-moduleAlias (DUse _ (UseAlias _ a) _) = [a]
-moduleAlias _ = []
-
--- Each `import M.{origin as local}` member, as (local, origin).
-memberAliases : List Decl -> List (String, String)
-memberAliases decls = flatMap memberAliasesOf decls
-
-memberAliasesOf : Decl -> List (String, String)
-memberAliasesOf (DAttrib _ d) = memberAliasesOf d
-memberAliasesOf (DUse _ (UseGroup _ members) _) =
-  filterMap
-    (m => map (local => (local, useMemberOrigin m)) (useMemberAlias m))
-    members
-memberAliasesOf _ = []
+-- dispatchUnit has already unwrapped attributes on the retained declarations.
+importedMethodSpellings : List Decl -> List String -> List String
+importedMethodSpellings decls = fromPaths (filterMap path decls)
+  where
+    fromPaths paths =
+      methodSpellings (filterMap qualifier paths) (flatMap aliases paths)
+    path (DUse _ p _) = Some p
+    path _ = None
+    qualifier (UseAlias _ a) = Some a
+    qualifier _ = None
+    aliases (UseGroup _ members) =
+      filterMap
+        (m => map (local => (local, useMemberOrigin m)) (useMemberAlias m))
+        members
+    aliases _ = []
 
 -- ── worklist closure ───────────────────────────────────────────────────────
 -- Depth-first over the call graph.  The stack holds, per name being expanded,
