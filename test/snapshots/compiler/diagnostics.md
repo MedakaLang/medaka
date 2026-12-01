@@ -1,5 +1,5 @@
 # META
-source_lines=3697
+source_lines=3715
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -1555,11 +1555,13 @@ public export data ProjectLoad = ProjectLoad {
   plCoreSrc : String,
 }
 
--- A `ProjectLoad` plus the internal-extern trust the resolve pass applies.
+-- A `ProjectLoad` plus the internal-extern trust the resolve pass applies:
+-- `None` trusts every module, `Some stdlibDir` trusts the modules
+-- `projectTrustedMods` derives from the loaded graph, judged against
+-- `stdlibDir`.
 public export data ProjectQuery = ProjectQuery {
   pqLoad : ProjectLoad,
-  pqAllowInternal : Bool,
-  pqTrusted : List String,
+  pqTrustRoot : Option String,
 }
 
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
@@ -1586,21 +1588,36 @@ freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
 -- The query that trusts every module: `allowInternal` set, no trusted-module list.
 export
 openQuery : ProjectLoad -> ProjectQuery
-openQuery load = ProjectQuery {
-  pqLoad = load,
-  pqAllowInternal = True,
-  pqTrusted = [],
-}
+openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
 
--- `pqAllowInternal`/`pqTrusted` gate the internal-extern guard on the RESOLVE
--- pass exactly as `resolveModulesErrorsPairsG` (the human `check`/`run`/`build`
--- multi-module gate) already does: a module is trusted (no internalExterns
--- restriction) when `allowInternal` is set OR its modId is in the trusted set
--- (the stdlib-owned modules, per the loader's owning-root) — see `resolvePass`
--- below.  #1362: previously `analyzeProject` always called the unguarded
--- `resolveModule` (implicit `internalGuard = []`), so `check --json`/MCP
--- silently accepted an internal-extern violation a multi-module project's
--- human `check` correctly rejected via the guarded path.
+-- The query that trusts what `check` trusts without `--allow-internal`: the
+-- modules `projectTrustedMods` derives from the loaded graph, judged against
+-- [stdlibDir].
+export
+checkQuery : ProjectLoad -> String -> ProjectQuery
+checkQuery load stdlibDir =
+  ProjectQuery { pqLoad = load, pqTrustRoot = Some stdlibDir }
+
+-- The `allowInternal` flag and trusted-module list the query's trust root
+-- stands for over the graph [mods] a load read.  They gate the internal-extern
+-- guard on the RESOLVE pass as `resolveModulesErrorsPairsG` (the human
+-- `check`/`run`/`build` multi-module gate) does: a module is trusted (no
+-- internalExterns restriction) when `allowInternal` is set OR its modId is in
+-- the trusted set.
+queryTrust : Option String ->
+  ProjectLoad ->
+  List (String, String, List Decl) ->
+  <IO> (Bool, List String)
+queryTrust None _ _ = (True, [])
+queryTrust (Some stdlibDir) load mods = (
+  False,
+  projectTrustedMods
+    load.plEntry
+    load.plRoots
+    stdlibDir
+    (map dropPathTriple mods),
+)
+
 export
 analyzeProject : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
@@ -1735,6 +1752,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err le) =
 projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
+  let (allowInternal, trusted) = queryTrust query.pqTrustRoot load mods
   let chainKey = chainKeyOf load.plEntry roots
   let (inputs, steps) = match load.plFacts
     None => (driveInputsFor !selectedProfile False [], RecordSteps)
@@ -1745,8 +1763,8 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
     fiInputs = { inputs |
       diSibling = siblingPairsOf roots mods,
     },
-    fiAllowInternal = query.pqAllowInternal,
-    fiTrusted = query.pqTrusted,
+    fiAllowInternal = allowInternal,
+    fiTrusted = trusted,
     fiRuntimeSrc = load.plRuntimeSrc,
     fiCoreSrc = load.plCoreSrc,
     fiPolicy = DriveUnblocked chainKey steps,
@@ -3938,11 +3956,16 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
 (DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
-(DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqAllowInternal" (TyCon "Bool")) (field "pqTrusted" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrustRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
 (DFunDef false "freshLoad" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (ERecordCreate "ProjectLoad" ((fa "plCache" (EApp (EVar "Ref") (EListLit))) (fa "plParseCache" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "plParse" (EFieldAccess (EVar "sourceCheckFiles") "cfParse")) (fa "plFacts" (EVar "None")) (fa "plRead" (EVar "read")) (fa "plEntry" (EVar "entry")) (fa "plRoots" (EVar "roots")) (fa "plRuntimeSrc" (EVar "runtimeSrc")) (fa "plCoreSrc" (EVar "coreSrc")))))
 (DTypeSig true "openQuery" (TyFun (TyCon "ProjectLoad") (TyCon "ProjectQuery")))
-(DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqAllowInternal" (EVar "True")) (fa "pqTrusted" (EListLit)))))
+(DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EVar "None")))))
+(DTypeSig true "checkQuery" (TyFun (TyCon "ProjectLoad") (TyFun (TyCon "String") (TyCon "ProjectQuery"))))
+(DFunDef false "checkQuery" ((PVar "load") (PVar "stdlibDir")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EApp (EVar "Some") (EVar "stdlibDir"))))))
+(DTypeSig false "queryTrust" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "queryTrust" ((PCon "None") PWild PWild) (ETuple (EVar "True") (EListLit)))
+(DFunDef false "queryTrust" ((PCon "Some" (PVar "stdlibDir")) (PVar "load") (PVar "mods")) (ETuple (EVar "False") (EApp (EApp (EApp (EApp (EVar "projectTrustedMods") (EFieldAccess (EVar "load") "plEntry")) (EFieldAccess (EVar "load") "plRoots")) (EVar "stdlibDir")) (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "mods")))))
 (DTypeSig true "analyzeProject" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "analyzeProject" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PTuple PWild (PVar "results")) (EApp (EApp (EVar "analyzeProjectFull") (EVar "exportsFor")) (EVar "query"))) (DoExpr (EVar "results"))))
 (DTypeSig false "analyzeProjectFull" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyTuple (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
@@ -3966,7 +3989,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "projectKeyedFromLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyEffect ("IO") (Some "e") (TyCon "ProjectAnalysis")))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") PWild (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "query") (PVar "staleRef") (PCon "Err" (PVar "le"))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "entrySrc") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "load") "plEntry")) (EUnOp "!" (EFieldAccess (EVar "load") "plCache"))))) (DoLet false false (PTuple (PVar "file") PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "last") (EFieldAccess (EVar "load") "plRoots"))) (EVar "entrySrc")) (EFieldAccess (EVar "load") "plEntry")) (EVar "le"))) (DoExpr (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "file") (EListLit (EVar "d")))))))))
-(DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EFieldAccess (EVar "query") "pqAllowInternal")) (fa "fiTrusted" (EFieldAccess (EVar "query") "pqTrusted")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
+(DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PTuple (PVar "allowInternal") (PVar "trusted")) (EApp (EApp (EApp (EVar "queryTrust") (EFieldAccess (EVar "query") "pqTrustRoot")) (EVar "load")) (EVar "mods"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
 (DTypeSig false "failedAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "ProjectAnalysis")))
 (DFunDef false "failedAnalysis" ((PVar "diags")) (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EVar "None")) (fa "paResolved" (EVar "None")) (fa "paDiags" (EVar "diags")))))
 (DTypeSig false "overrideDiag" (TyFun (TyCon "OverrideNote") (TyCon "Diag")))
@@ -4561,11 +4584,16 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
 (DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
-(DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqAllowInternal" (TyCon "Bool")) (field "pqTrusted" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrustRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
 (DFunDef false "freshLoad" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (ERecordCreate "ProjectLoad" ((fa "plCache" (EApp (EVar "Ref") (EListLit))) (fa "plParseCache" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "plParse" (EFieldAccess (EVar "sourceCheckFiles") "cfParse")) (fa "plFacts" (EVar "None")) (fa "plRead" (EVar "read")) (fa "plEntry" (EVar "entry")) (fa "plRoots" (EVar "roots")) (fa "plRuntimeSrc" (EVar "runtimeSrc")) (fa "plCoreSrc" (EVar "coreSrc")))))
 (DTypeSig true "openQuery" (TyFun (TyCon "ProjectLoad") (TyCon "ProjectQuery")))
-(DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqAllowInternal" (EVar "True")) (fa "pqTrusted" (EListLit)))))
+(DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EVar "None")))))
+(DTypeSig true "checkQuery" (TyFun (TyCon "ProjectLoad") (TyFun (TyCon "String") (TyCon "ProjectQuery"))))
+(DFunDef false "checkQuery" ((PVar "load") (PVar "stdlibDir")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EApp (EVar "Some") (EVar "stdlibDir"))))))
+(DTypeSig false "queryTrust" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "queryTrust" ((PCon "None") PWild PWild) (ETuple (EVar "True") (EListLit)))
+(DFunDef false "queryTrust" ((PCon "Some" (PVar "stdlibDir")) (PVar "load") (PVar "mods")) (ETuple (EVar "False") (EApp (EApp (EApp (EApp (EVar "projectTrustedMods") (EFieldAccess (EVar "load") "plEntry")) (EFieldAccess (EVar "load") "plRoots")) (EVar "stdlibDir")) (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "mods")))))
 (DTypeSig true "analyzeProject" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "analyzeProject" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PTuple PWild (PVar "results")) (EApp (EApp (EVar "analyzeProjectFull") (EVar "exportsFor")) (EVar "query"))) (DoExpr (EVar "results"))))
 (DTypeSig false "analyzeProjectFull" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyEffect ("IO") (Some "e") (TyTuple (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))))
@@ -4589,7 +4617,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "projectKeyedFromLoad" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ProjectQuery") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyEffect ("IO") (Some "e") (TyCon "ProjectAnalysis")))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "_query") (PVar "staleRef") (PCon "Err" (PCon "LoadParseFailed" (PVar "mpath") PWild (PVar "pe")))) (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "mpath") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "mpath")) (EVar "pe"))))))))
 (DFunDef false "projectKeyedFromLoad" ((PVar "_exportsFor") (PVar "query") (PVar "staleRef") (PCon "Err" (PVar "le"))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "entrySrc") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "load") "plEntry")) (EUnOp "!" (EFieldAccess (EVar "load") "plCache"))))) (DoLet false false (PTuple (PVar "file") PWild (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "last") (EFieldAccess (EVar "load") "plRoots"))) (EVar "entrySrc")) (EFieldAccess (EVar "load") "plEntry")) (EVar "le"))) (DoExpr (EApp (EVar "failedAnalysis") (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EListLit (ETuple (EVar "file") (EListLit (EVar "d")))))))))
-(DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EFieldAccess (EVar "query") "pqAllowInternal")) (fa "fiTrusted" (EFieldAccess (EVar "query") "pqTrusted")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
+(DFunDef false "projectKeyedFromLoad" ((PVar "exportsFor") (PVar "query") (PVar "staleRef") (PCon "Ok" (PTuple (PVar "mods") (PVar "notes")))) (EBlock (DoLet false false (PVar "load") (EFieldAccess (EVar "query") "pqLoad")) (DoLet false false (PVar "roots") (EFieldAccess (EVar "load") "plRoots")) (DoLet false false (PTuple (PVar "allowInternal") (PVar "trusted")) (EApp (EApp (EApp (EVar "queryTrust") (EFieldAccess (EVar "query") "pqTrustRoot")) (EVar "load")) (EVar "mods"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EFieldAccess (EVar "load") "plEntry")) (EVar "roots"))) (DoLet false false (PTuple (PVar "inputs") (PVar "steps")) (EMatch (EFieldAccess (EVar "load") "plFacts") (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) (EVar "RecordSteps"))) (arm (PCon "Some" (PVar "prepare")) () (EBlock (DoLet false false (PTuple (PVar "config") (PVar "files")) (EApp (EVar "prepare") (EVar "mods"))) (DoExpr (ETuple (EVar "config") (EApp (EVar "RecordFiles") (EVar "files")))))))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EVar "exportsFor")) (EApp (EApp (EVar "keptResolved") (EVar "steps")) (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (ERecordUpdate (EVar "inputs") ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))))) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiRuntimeSrc" (EFieldAccess (EVar "load") "plRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EVar "load") "plCoreSrc")) (fa "fiPolicy" (EApp (EApp (EVar "DriveUnblocked") (EVar "chainKey")) (EVar "steps"))) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EVar "desugaredModPairs") (EVar "mods")))))))) (DoExpr (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EApp (EVar "Some") (ETuple (ETuple (EFieldAccess (EVar "front") "foReport") (EFieldAccess (EVar "front") "foOutputs")) (EApp (EVar "graphIdOf") (EVar "mods"))))) (fa "paResolved" (EFieldAccess (EVar "front") "foDriven")) (fa "paDiags" (EApp (EApp (EVar "appendStale") (EVar "staleRef")) (EApp (EApp (EVar "withOverrideNotes") (EVar "notes")) (EFieldAccess (EVar "front") "foDiags")))))))))
 (DTypeSig false "failedAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "ProjectAnalysis")))
 (DFunDef false "failedAnalysis" ((PVar "diags")) (ERecordCreate "ProjectAnalysis" ((fa "paKeyed" (EVar "None")) (fa "paResolved" (EVar "None")) (fa "paDiags" (EVar "diags")))))
 (DTypeSig false "overrideDiag" (TyFun (TyCon "OverrideNote") (TyCon "Diag")))

@@ -22,6 +22,7 @@ entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : List String -> String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
+entryTrusted : String -> String -> <IO> Bool
 entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 faultManifest : List PackageError -> Option String
@@ -48,6 +49,7 @@ importingPackageDir : PackageGraph -> String -> String -> <IO> String
 inFetchedCache : Option String -> String -> Bool
 inImporter : String -> String
 innerPackageOf : String -> Option (String, String) -> (String, String) -> Option (String, String)
+internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
