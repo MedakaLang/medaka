@@ -2216,3 +2216,57 @@ test "a non-exempt target importing a nested package's file is refused with chec
       ]
       "app/cross_d_test.mdk"
       ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
+
+-- A manifest fault is judged before any engine runs, for every kind of file: the
+-- graph's fault alone, with no frame, no verdict and no runner output.
+manifestFaultRow : String ->
+  List (String, String) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+manifestFaultRow target files dir =
+  match (stageProject
+    dir
+    ["app"]
+    ([("app/medaka.toml", "[package]\nname = \"app\"\nsite-root = 5\n")]
+      ++ files))
+    Err e => fail e
+    Ok () => withSpawn (seededTest None [
+      "\{dir}/app/\{target}",
+    ]) ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        ["medaka.toml:3:", "`site-root` is not a string"]
+        err,
+      expectEqual "" out,
+      expectFalse (contains "name error in" (out ++ err)),
+      expectFalse (contains "type error in" (out ++ err)),
+      expectFalse (contains "no doctests found" (out ++ err)),
+      expectFalse (contains "running doctests" (out ++ err)),
+      expectFalse (contains "FAILED" (out ++ err)),
+      expectFalse (contains "passed" (out ++ err)),
+    ])
+
+test "a file with no tests on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "main.mdk" [("app/main.mdk", "main = println \"hi\"\n")])
+
+test "a test sibling on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "t_test.mdk" [
+      ("app/t_test.mdk", testBodyImporting "list.{map}"),
+    ])
+
+test "a doctest file on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "d.mdk" [
+      (
+        "app/d.mdk",
+        "-- | One.\n--\n-- > one\n-- 1\nexport\none : Int\none = 1\n",
+      ),
+    ])
+
+test "a prop file on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "p.mdk" [
+      ("app/p.mdk", "prop \"id\" (n : Int) = n == n\n"),
+    ])
