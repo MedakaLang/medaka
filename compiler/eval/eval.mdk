@@ -32,6 +32,8 @@ import frontend.ast.{
   LetBind(..),
   Expr(..),
   NameRef(..),
+  Ident(..),
+  Ns(..),
   identModule,
   Route(..),
   ConPayload(..),
@@ -1544,16 +1546,17 @@ eval _ (ELit (LByte n)) = VInt n
 eval _ (ELit (LBool b)) = VBool b
 eval _ (ELit LUnit) = VUnit
 eval env (EVar x) = if startsWithAt x then VUnit else lookupEnv env x
--- A runtime-catalog reference (`Ident NsValue runtime n`) reads the extern from
--- the runtime frame, the final frame of every module environment, even where a
--- method dispatcher shares its spelling (SHADOW-SEMANTICS L2 rung 5). Where the
--- final frame does not bind it (a flattened test environment), and for every
--- other reference, the name is read as written.
-eval env (ERef x (Global i))
+-- A runtime-catalog reference (`Ident NsValue runtime n`) reads the extern `n`
+-- from the runtime frame, the final frame of every module environment, even
+-- where a method dispatcher shares its spelling (SHADOW-SEMANTICS L2 rung 5) or
+-- a member alias spells it otherwise (rung 3). Where the final frame does not
+-- bind `n` (a flattened test environment), and for every other reference, the
+-- name is read as written.
+eval env (ERef x (Global (i@(Ident NsValue _ n))))
   | identModule i == "runtime" = match env
     EvalEnv _ frames => match last frames
-      Some frame => match lookupFrameCell frame x
-        Some cell => readCell cell x
+      Some frame => match lookupFrameCell frame n
+        Some cell => readCell cell n
         None => lookupEnv env x
       None => lookupEnv env x
 eval env (ERef x _) = if startsWithAt x then VUnit else lookupEnv env x

@@ -31,8 +31,8 @@ stages=DESUGAR,MARK
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Loc(..), noBinderId,
-  identModule
+  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Ident(..), Ns(..),
+  Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -820,9 +820,9 @@ catalogShadowedIn decls externNames =
   omFromNames (filterList (n => omHasKey n held) externNames) omEmpty
 
 catalogRef : OrdMap Unit -> Expr -> Expr
-catalogRef shadowed (ERef x (Global i))
-  | identModule i == "runtime" && omHasKey x shadowed =
-    ERef (runtimeExternSymbol x) (Global i)
+catalogRef shadowed (ERef _ (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" && omHasKey n shadowed =
+    ERef (runtimeExternSymbol n) (Global i)
 catalogRef _ e = e
 
 catalogAliases : OrdMap Unit -> List (String, Value e) -> List (String, Value e)
@@ -960,7 +960,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
@@ -1152,7 +1152,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "catalogShadowedIn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "catalogShadowedIn" ((PVar "decls") (PVar "externNames")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "implMethodNames") (EVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "collectCtors") (EVar "decls"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "held")))) (EVar "externNames"))) (EVar "omEmpty")))))
 (DTypeSig false "catalogRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "catalogRef" ((PVar "shadowed") (PCon "ERef" (PVar "x") (PCon "Global" (PVar "i")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "shadowed"))) (EApp (EApp (EVar "ERef") (EApp (EVar "runtimeExternSymbol") (EVar "x"))) (EApp (EVar "Global") (EVar "i"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "catalogRef" ((PVar "shadowed") (PCon "ERef" PWild (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "n")))))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shadowed"))) (EApp (EApp (EVar "ERef") (EApp (EVar "runtimeExternSymbol") (EVar "n"))) (EApp (EVar "Global") (EVar "i"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "catalogRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "catalogAliases" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "catalogAliases" ((PVar "shadowed") (PVar "externs")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "v"))) (ETuple (EApp (EVar "runtimeExternSymbol") (EVar "n")) (EVar "v")))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shadowed")))) (EVar "externs"))))
@@ -1174,7 +1174,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
@@ -1366,7 +1366,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "catalogShadowedIn" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "catalogShadowedIn" ((PVar "decls") (PVar "externNames")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EApp (EVar "implMethodNames") (EVar "decls")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "collectCtors") (EVar "decls"))))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "held")))) (EVar "externNames"))) (EVar "omEmpty")))))
 (DTypeSig false "catalogRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "catalogRef" ((PVar "shadowed") (PCon "ERef" (PVar "x") (PCon "Global" (PVar "i")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "shadowed"))) (EApp (EApp (EVar "ERef") (EApp (EVar "runtimeExternSymbol") (EVar "x"))) (EApp (EVar "Global") (EVar "i"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "catalogRef" ((PVar "shadowed") (PCon "ERef" PWild (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsValue") PWild (PVar "n")))))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shadowed"))) (EApp (EApp (EVar "ERef") (EApp (EVar "runtimeExternSymbol") (EVar "n"))) (EApp (EVar "Global") (EVar "i"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "catalogRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "catalogAliases" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "catalogAliases" ((PVar "shadowed") (PVar "externs")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "v"))) (ETuple (EApp (EVar "runtimeExternSymbol") (EVar "n")) (EVar "v")))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "shadowed")))) (EVar "externs"))))

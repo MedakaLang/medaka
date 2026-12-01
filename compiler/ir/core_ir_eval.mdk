@@ -27,8 +27,8 @@
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Loc(..), noBinderId,
-  identModule
+  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Ident(..), Ns(..),
+  Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -816,9 +816,9 @@ catalogShadowedIn decls externNames =
   omFromNames (filterList (n => omHasKey n held) externNames) omEmpty
 
 catalogRef : OrdMap Unit -> Expr -> Expr
-catalogRef shadowed (ERef x (Global i))
-  | identModule i == "runtime" && omHasKey x shadowed =
-    ERef (runtimeExternSymbol x) (Global i)
+catalogRef shadowed (ERef _ (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" && omHasKey n shadowed =
+    ERef (runtimeExternSymbol n) (Global i)
 catalogRef _ e = e
 
 catalogAliases : OrdMap Unit -> List (String, Value e) -> List (String, Value e)
