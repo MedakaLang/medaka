@@ -1,0 +1,93 @@
+import driver.interface_files.{shippedInputs, loadPreludeElab, FileVerdict(..), withHeldPrelude}
+import frontend.ast.{Decl(..)}
+import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.parser.{parseLocated}
+import frontend.resolve.{keyedWalk, ppResError}
+import ir.core_ir.{LinkedRows}
+import backend.bc_object.{BytecodeObject}
+import string.{join}
+import support.path.{hostText}
+import tools.repl_compile.{checkInput}
+import tools.repl_session.{
+  ReplInput, ReplSession, openSession, acceptDeclarations, sessionRows, prepareInput,
+  acceptExpression, prepareExpression
+}
+import tools.vm_run.{vmLinkVerdict, compileSessionObject, LinkVerdict}
+import types.publish.{TcReport, PubScheme, CheckedProgram}
+import types.tc_types.{DriveInputs}
+import types.typecheck.{defaultDriveInputs, tcMsg}
+
+root : String
+root = "@STDLIB@"
+
+phrase : DriveInputs -> LinkVerdict -> ReplInput -> LinkedRows -> <IO> Result String (BytecodeObject, Int, List (String, PubScheme), CheckedProgram)
+phrase settings link input rows = do
+  let t0 = wallTimeSec ()
+  let a0 = allocBytes ()
+  typed <- mapErr
+    (report =>
+      let errors = flatMap ((_, (_, es, _)) => map tcMsg es) (report : TcReport).trDiagnostics
+      join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
+    (checkInput settings input)
+  let t1 = wallTimeSec ()
+  let a1 = allocBytes ()
+  obj <- compileSessionObject root link rows typed.code
+  let t2 = wallTimeSec ()
+  let a2 = allocBytes ()
+  let _ = ePutStrLn (debug (typed.served, t1 - t0, a1 - a0, t2 - t1, a2 - a1))
+  Ok (obj, typed.served, typed.published, typed.checked)
+
+unit : ReplSession -> String -> Result String ReplInput
+unit scope source =
+  mapErr
+    (errors => join "\n" (map ppResError errors))
+    (prepareInput scope source (parseLocated source))
+
+evaluate : DriveInputs -> LinkVerdict -> ReplSession ->
+  String ->
+  <IO> Result String (ReplSession, VmValue, Int)
+evaluate settings pkg scope source = do
+  input <- match parseLocated source
+    [DFunDef _ "main" [] body site _] =>
+      mapErr
+        (errors => join "\n" (map ppResError errors))
+        (prepareExpression scope source site body)
+    _ => Err "expected expression"
+  (code, served, _, checked) <- phrase settings pkg input (sessionRows scope)
+  (next, value) <- acceptExpression input code checked
+  Ok (next, value, served)
+
+workerLoop : DriveInputs -> LinkVerdict -> ReplSession -> <IO> Unit
+workerLoop settings link scope = match readLineOpt ()
+  None => ()
+  Some command =>
+    let src = "main = " ++ command ++ "\n"
+    match evaluate settings link scope src
+      Err e =>
+        putStrLn ("rejected " ++ e)
+        flushStdout ()
+        workerLoop settings link scope
+      Ok (next, value, _) =>
+        putStrLn (debug (vmValueScalar value 0))
+        flushStdout ()
+        workerLoop settings link next
+
+startWorker : Unit -> <IO> Result String Unit
+startWorker _ = do
+  rsrc <- mapErr hostText (readFile (root ++ "/runtime.mdk"))
+  csrc <- mapErr hostText (readFile (root ++ "/core.mdk"))
+  _ <- match loadPreludeElab (shippedInputs root rsrc csrc)
+    FileLoaded => Ok ()
+    _ => Err "prelude trees unavailable"
+  let settings = withHeldPrelude (desugaredPrelude csrc) defaultDriveInputs
+  link <- vmLinkVerdict root (_ => None)
+  _ <- link.linkApplicable
+  s0 <- openSession (keyedWalk (desugaredPrelude rsrc) (desugaredPrelude csrc) (preludeGeneration rsrc csrc)) []
+  initial <- unit s0 "counter = Ref 0\nmain = ()\n"
+  (obj, _, names, _) <- phrase settings link initial (sessionRows s0)
+  s1 <- acceptDeclarations initial obj names
+  Ok (workerLoop settings link s1)
+
+main = match startWorker ()
+  Ok () => ()
+  Err e => ePutStrLn e

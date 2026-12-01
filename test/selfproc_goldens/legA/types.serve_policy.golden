@@ -14,11 +14,12 @@ queueNewer : Int -> List a -> List a
 queueOlder : Int -> List a -> List a
 recordChecked : ServeState -> ModuleKey -> ModuleRows -> ModuleCtx -> List (String, ExportBinding) -> List (String, ExportBinding) -> List (String, DiagsPayload) -> (List (String, DiagsPayload), ModuleServe DiagsPayload)
 recordScoped : ServeState -> ModuleKey -> ModuleRows -> ModuleCtx -> List (String, ExportBinding) -> List (String, ExportBinding) -> List (String, DiagsPayload) -> QueueMark -> (List (String, DiagsPayload), ModuleServe DiagsPayload)
-rowFrozen : ServeState -> String -> ModuleInterface -> ServeState
+rowFrozen : ServeState -> String -> String -> ServeState
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
+serveChecked : ServeState -> String -> List Decl -> ModuleCtx -> ServeState -> ServeStep DiagsPayload
 serveStateOf : ServeOps -> Map String Unit -> GraphCtx -> List (String, List Decl) -> (String, StepKeys) -> ServeState
 serveStep : ServeState -> String -> List Decl -> ModuleCtx -> ServeStep DiagsPayload
-servedState : ServeState -> String -> ModuleInterface -> ServeState
+servedState : ServeState -> String -> String -> ServeState
 servedTrees : ServeState -> ModuleCtx -> ModuleInterface -> List Decl
 stepSource : ServeState -> ModuleCtx -> String -> Option String
 treeServe : ServeState -> ModuleServe DiagsPayload

@@ -1,5 +1,5 @@
 # META
-source_lines=1310
+source_lines=1311
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -365,6 +365,7 @@ extern vmLoadInput : VmSession ->
   Array (String, String, VmValue) ->
   <IO> Result String VmProgram
 extern vmRunValue : VmProgram -> Int -> <IO> Result String VmValue
+extern vmReadBinding : VmProgram -> Int -> <IO> Result String VmValue
 extern vmValueScalar : VmValue -> Int -> <IO> Result String String
 extern vmExecuteReported : ByteBlock ->
   List String ->
@@ -1375,6 +1376,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
 (DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
 (DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
 (DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
@@ -1631,6 +1633,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
 (DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
 (DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
 (DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))

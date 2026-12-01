@@ -1,5 +1,5 @@
 import tools.vm_run.{
-  compilePreparedVm, ClosedVmInput(..), runScalarObject, lowerPreparedVm,
+  compilePreparedVm, VmCompileInput(..), runScalarObject, lowerPreparedVm,
   entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
 }
 import backend.package_interface.{decodeInterfaceWithDigest}
@@ -127,13 +127,13 @@ compileVm : Option Int ->
   Result String (BytecodeObject, Int, Int)
 compileVm expected runtime core modules = do
   (elab, owner, entryKey, kind) <- checkVm expected False runtime core modules
-  (object, entry) <- compilePreparedVm ClosedVmInput {
-    closedRequirement = CheckedEntry entryKey HostInvocation,
-    closedOwner = owner,
-    closedRuntime = runtime,
-    closedFacts = factsOfElab elab,
-    closedCore = elab.erCore,
-    closedModules = elab.erModules,
+  (object, entry) <- compilePreparedVm VmCompileInput {
+    inputRequirement = CheckedEntry entryKey HostInvocation,
+    inputOwner = owner,
+    inputRuntime = runtime,
+    inputFacts = factsOfElab elab,
+    inputCore = elab.erCore,
+    inputModules = elab.erModules,
   }
   Ok (object, entry, kind)
 

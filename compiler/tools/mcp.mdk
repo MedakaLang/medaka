@@ -65,8 +65,6 @@ import driver.diagnostics.{
   stdlibExportsReader,
   checkJsonSingle,
   checkJsonFile,
-  checkJsonLoadErr,
-  ppCheckJson,
   CheckFiles(..),
   cjAllToJson,
   cjFileEntry,
@@ -575,34 +573,33 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
   (Some path, None) => match readFile path
     Err e => cannotReadFile "medaka_check" path e
-    Ok _ => match carryManifestProfile stdlibDir path
-      Err le =>
-        let (cj, _) = checkJsonLoadErr path "" stdlibDir le
-        toolTextResult (ppCheckJson cj) True
-      Ok _ =>
-        let notices = Ref []
-        let note = msg => notices := msg :: !notices
-        let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
-        let files = CheckFiles {
-          cfParse = stdlibModuleParser True note prelude,
-          cfSeed =
-            owned loaded => match seedStdlibNotice prelude owned loaded
-              None => ()
-              Some msg => note msg,
-        }
-        let (json, hasErr) =
-          checkJsonFile files False runtimeSrc coreSrc path stdlibDir
-        match !notices
-          [] => toolTextResult json hasErr
-          messages =>
-            let reason = joinWith "\n" (reverse messages)
-            if envOr "MEDAKA_STRICT" "" /= "" then
-              toolArgError reason
-            else
-              jsonObjectAppend
-                "staleStdlibInterfaces"
-                (JString reason)
-                (toolTextResult json hasErr)
+    Ok _ =>
+      bestEffort
+        "an unreadable [target] leaves no profile selected, and the load reports the manifest"
+        (carryManifestProfile stdlibDir path)
+      let notices = Ref []
+      let note = msg => notices := msg :: !notices
+      let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+      let files = CheckFiles {
+        cfParse = stdlibModuleParser True note prelude,
+        cfSeed =
+          owned loaded => match seedStdlibNotice prelude owned loaded
+            None => ()
+            Some msg => note msg,
+      }
+      let (json, hasErr) =
+        checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+      match !notices
+        [] => toolTextResult json hasErr
+        messages =>
+          let reason = joinWith "\n" (reverse messages)
+          if envOr "MEDAKA_STRICT" "" /= "" then
+            toolArgError reason
+          else
+            jsonObjectAppend
+              "staleStdlibInterfaces"
+              (JString reason)
+              (toolTextResult json hasErr)
   (None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.

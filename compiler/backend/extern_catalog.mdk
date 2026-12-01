@@ -917,6 +917,11 @@ catalogRows = [
     (NotProvided GapPermanent "the bytecode VM requires the native C runtime")
     (NotProvided GapTodo "VM session values require the native runtime"),
   ExternRow
+    "vmReadBinding"
+    (CSymbol LlvmVm "mdk_vm_read_binding")
+    (NotProvided GapPermanent "the bytecode VM requires the native C runtime")
+    (NotProvided GapTodo "VM session values require the native runtime"),
+  ExternRow
     "vmValueScalar"
     (CSymbol LlvmVm "mdk_vm_value_scalar")
     (NotProvided GapPermanent "the bytecode VM requires the native C runtime")

@@ -104,6 +104,7 @@ import types.publish.{
   TcDiag(..),
   ModDiags,
   PubScheme(..),
+  CompletedMains,
   TcReport,
   EntryOutcome,
   noEntryOutcome,
@@ -984,6 +985,7 @@ public export data StepKeys =
   | Recording (List (Option String))
   | RecordingWithFiles (List (Option String)) (OrdMap String)
   | RecordingWithTrees (List (Option String)) (OrdMap String)
+  | RecordingWithValues (List (Option String)) CompletedMains
   | ReadOnly (List (Option String))
   | ReadOnlyTrees (List (Option String))
 

@@ -81,7 +81,7 @@ import driver.diagnostics.{
   withOverrideNotes,
   projectEntryAnalysisOr,
   ProjectLoad(..),
-  openQuery,
+  checkQuery,
   GraphId,
   graphIdSame,
   stdlibExportsReader,
@@ -92,9 +92,9 @@ import driver.loader.{
   LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
-  targetSearchRoots
+  targetSearchRoots, loadErrorMessage, entryTrusted
 }
-import driver.package_graph.{entryDirOf, faultSites}
+import driver.package_graph.{entryDirOf, faultSites, faultManifests}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -145,7 +145,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{head, partition, sortBy, zipWith}
+import list.{partition, sortBy, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -612,8 +612,8 @@ defZipLocOr index len None p =
 -- the live loc-state at typecheck time is this buffer's.
 docEnv : String -> String -> String -> Option HoverEnv
 docEnv runtimeSrc coreSrc src =
-  -- The single-document publish resolves unguarded (`fileFront` with the guard off),
-  -- so this does too.
+  -- Hover, completion and inlay hints report no faults, so the env is built
+  -- with the internal-extern guard off whatever the buffer's file is trusted for.
   let walk = internalFrontWalk [] runtimeSrc coreSrc
   match parseLocatedResult src
     Err _ => None
@@ -1705,17 +1705,27 @@ initializeResultFor serverVersion = jObject [
   ),
 ]
 
--- Single-document diagnostics over the buffer's located decls, through
--- `frontEnd` unguarded, with the typecheck drive's report: `None` when
--- resolve rejected the buffer and nothing was driven.
+-- Single-document diagnostics over the buffer's located decls of [file],
+-- through `frontEnd`, with the typecheck drive's report: `None` when resolve
+-- rejected the buffer and nothing was driven.  The internal-extern guard is
+-- lifted only for a file `entryTrusted` names: one under the stdlib, or in a
+-- project that grants `allow-internal`.
 singleDocumentDiagnostics : String ->
+  String ->
   String ->
   String ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls =
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir file decls =
+  let trusted = entryTrusted file stdlibDir
   let front =
-    fileFront (stdlibExportsReader stdlibDir) "" True runtimeSrc coreSrc decls
+    fileFront
+      (stdlibExportsReader stdlibDir)
+      ""
+      trusted
+      runtimeSrc
+      coreSrc
+      decls
   (flatMap snd front.foDiags, map (_ => front.foReport) front.foDriven)
 
 -- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
@@ -1831,12 +1841,14 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       projectDir
       rootFile
       docs
-  -- #1362: the single-doc path (`singleDocumentDiagnostics`) runs `fileFront` UNGUARDED
-  -- (no internal-extern restriction, no `--allow-internal` concept in the
-  -- LSP); kept unguarded here too (`openQuery`: allowInternal set, no trusted modules)
-  -- so a live-edit session never flags what a build-time `check` wouldn't.
+  -- The internal-extern guard is `check`'s without `--allow-internal`: the
+  -- stdlib's modules, and the entry project's own when its manifest grants
+  -- `allow-internal`, are trusted; a dependency's never.  The single-document
+  -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
   let (keyed, results, sources) =
-    analyzeProjectKeyedSources (stdlibExportsReader stdlibDir) (openQuery load)
+    analyzeProjectKeyedSources
+      (stdlibExportsReader stdlibDir)
+      (checkQuery load stdlibDir)
   let files =
     withEntryFault
       rootFile
@@ -1844,8 +1856,9 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       (map
         (b => if fst b == load.plEntry then (rootFile, snd b) else b)
         results)
-  let (manifests, documents) =
+  let (unplaced, documents) =
     partition (b => baseName (fst b) == "medaka.toml") files
+  let manifests = withFaultLines stdlibDir rootFile unplaced
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
@@ -1943,37 +1956,92 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
 
 -- The profile this analysis typechecks under is the one of the project holding
 -- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read is the manifest's fault, published
--- at its line and owned by its project; the document is given the same fault
--- at the start of its first line, as a package fault is.  The file is analyzed
--- under no profile.
+-- A manifest whose `[target]` cannot be read leaves the file under no profile;
+-- the fault is the package graph's, which the analysis publishes on the
+-- manifest and the document, so this owner states its manifest clean.
 targetJudgement : String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
 targetJudgement stdlibDir file =
-  let selected = carryManifestProfile stdlibDir file
+  bestEffort
+    "the package graph states the fault the profile could not be read for"
+    (carryManifestProfile stdlibDir file)
   match manifestPathOf stdlibDir file
     None => ([], [])
-    Some path =>
-      let owner = OwnerTarget (dirOf path)
-      match selected
-        Ok _ => ([(owner, [])], [])
-        Err le =>
-          let (_, _, d) = loadErrorDiag (Some stdlibDir) "" file le
-          let fault = withLoc (targetFaultLoc path le) d
-          ([(owner, [(path, [fault])])], atEntry file False fault)
+    Some path => ([(OwnerTarget (dirOf path), [])], [])
 
--- Where a `[target]` fault is published on its manifest [path]: at its line, or
--- at the start of the file when the manifest cannot be read.
-targetFaultLoc : String -> LoadError -> Option Loc
-targetFaultLoc path (LoadPackages errs _) = do
-  err <- head errs
-  (_, line) <- head (faultSites err)
-  Some (Loc path line 0 line 0)
-targetFaultLoc _ _ = None
+-- Each fault of a failed load's packages as the diagnostic of the manifest it
+-- is in, at the start of the line it is at (a `Loc` line counts from 1), or of
+-- the manifest alone when the fault has no line.  A fault on two lines is
+-- stated on both.  Empty for a load error that is no package fault.
+placedFaults : LoadError -> List (String, Diag)
+placedFaults (LoadPackages errs notes) =
+  flatMap
+    (err =>
+      let text = loadErrorMessage (LoadPackages [err] notes)
+      match faultSites err
+        [] =>
+          map
+            (manifest => (manifest, mkDiag SevError RPackageManifest text None))
+            (faultManifests err)
+        sites =>
+          map
+            ((manifest, line) => (
+              manifest,
+              mkDiag
+                SevError
+                RPackageManifest
+                text
+                (Some (Loc manifest line 0 line 0)),
+            ))
+            sites)
+    errs
+placedFaults _ = []
 
-withLoc : Option Loc -> Diag -> Diag
-withLoc loc (Diag sev code msg _ help fix) = Diag sev code msg loc help fix
+-- [placed], each diagnostic filed under its manifest on its own.
+diagsByManifest : List (String, Diag) -> List (String, List Diag)
+diagsByManifest = map ((manifest, p) => (manifest, [p]))
+
+-- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
+-- [file]: its package faults on their manifests at their lines, anything else
+-- as [d] on [file].
+faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
+faultFiles le file d = match placedFaults le
+  [] => [(file, [d])]
+  placed => diagsByManifest placed
+
+-- A package fault the project load states on a manifest names no line; the
+-- package graph of the project does.
+withFaultLines : String ->
+  String ->
+  List (String, List Diag) ->
+  <IO> List (String, List Diag)
+withFaultLines stdlibDir rootFile manifests =
+  if any (b => any isUnplacedFault (snd b)) manifests then
+    let graph =
+      packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
+    optionOr manifests (placeFaultLines manifests graph)
+  else
+    manifests
+
+-- [manifests] with the unplaced package faults of a failed [graph] replaced by
+-- its placed ones; `None` when [graph] gives none.
+placeFaultLines : List (String, List Diag) ->
+  Result LoadError a ->
+  Option (List (String, List Diag))
+placeFaultLines manifests (Err le) = match placedFaults le
+  [] => None
+  placed =>
+    let kept =
+      map
+        (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
+        manifests
+    Some (kept ++ diagsByManifest placed)
+placeFaultLines _ (Ok _) = None
+
+isUnplacedFault : Diag -> Bool
+isUnplacedFault (Diag _ (Coded RPackageManifest) _ None _ _) = True
+isUnplacedFault _ = False
 
 -- [judged] with [faults] added to what the open document [uri] states.
 withDocFaults : String ->
@@ -2017,7 +2085,12 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
         let (diags, driven) =
-          singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir decls
+          singleDocumentDiagnostics
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            (pathOfUri uri)
+            decls
         let kept = do
           report <- driven
           if report.trPartial.paModule == userModuleId then
@@ -2045,7 +2118,7 @@ graphJudgement stdlibDir uri text =
       ([(owner, withOverrideNotes (overrideNotesOf graph) [])], [])
     Err fault =>
       let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
-      ([(owner, [(file, [d])])], atEntry rootFile False d)
+      ([(owner, faultFiles fault file d)], atEntry rootFile False d)
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the

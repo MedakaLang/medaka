@@ -36,7 +36,6 @@ import driver.package_graph.{
   lastDepsHeader,
   packageAbove,
   packageGraphOf,
-  packageNameOf,
   parentSpelling,
   partitionSaid,
   resolveImport,
@@ -463,24 +462,6 @@ test "a form feed on the key side is trimmed like any ASCII whitespace" =
       },
     ]
     (depLinesOf None "r" "[dependencies]\ndep\u{0c}= \"../dep\"\n")
-
--- The package name of a manifest's text.
-named : String -> Option String
-named src = packageNameOf (readManifestText src)
-
-test "the package name is the name key of the package section only" = expectEach
-  [
-    (
-      "section",
-      expectEqual
-        (Some "app")
-        (named "[package]\nversion = \"1\"\nname = \"app\" # the app\n"),
-    ),
-    (
-      "other section",
-      expectEqual None (named "[dependencies]\nname = \"x\"\n[package]\n"),
-    ),
-  ]
 
 -- ── the project above a directory ────────────────────────────────────────────
 
@@ -967,6 +948,7 @@ factsFetched fetched reqs = Facts {
   fCachePkg = Some "/cache/pkg",
   fPackages = packageFacts fetched reqs packages,
   fUnread = omEmpty,
+  fKeyFaults = omEmpty,
   fDirs = omEmpty,
 }
 

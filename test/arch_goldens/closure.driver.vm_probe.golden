@@ -52,6 +52,7 @@ driver.diagnostics
 driver.front_gate
 driver.loader
 driver.main_autoprint
+driver.manifest_keys
 driver.package_graph
 driver.parse_diag_adapter
 eval.eval

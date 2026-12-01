@@ -177,14 +177,19 @@ long long mdk_vm_load_input(long long which, long long bytes, long long bindings
   return program ? initialized_handle(program, handle->arguments) : fault_result("load", &fault);
 }
 
-static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
+static program_handle *opened_program(long long word) {
   program_handle *handle = (program_handle *)mdk_vm_heap_cell(word, 3);
-  if (!handle || handle->identity != &handle_identity)
-    return error("invalid VM program handle");
+  if (!handle || handle->identity != &handle_identity) return NULL;
   mdk_vm_program *program = handle->program;
   if (!program || GC_base(program) != program || GC_size(program) < sizeof(*program) ||
-      program->identity != &mdk_vm_program_identity)
-    return error("invalid VM program handle");
+      program->identity != &mdk_vm_program_identity) return NULL;
+  return handle;
+}
+
+static long long run_entry(long long word, long long entry, mdk_vm_result *value) {
+  program_handle *handle = opened_program(word);
+  if (!handle) return error("invalid VM program handle");
+  mdk_vm_program *program = handle->program;
   if (!(entry & 1) || entry < 1 || (uint64_t)((entry - 1) / 2) > UINT32_MAX)
     return error("invalid VM entry index");
   mdk_vm_fault fault;
@@ -197,15 +202,43 @@ static long long run_entry(long long word, long long entry, mdk_vm_result *value
   return 0;
 }
 
+static long long save_value(const mdk_vm_program *source, mdk_vm_word value) {
+  value_handle *saved = mdk_alloc(sizeof(*saved));
+  *saved = (value_handle){&value_identity, source, value};
+  return mdk_ok((mdk_vm_word)(uintptr_t)saved);
+}
+
 long long mdk_vm_run_value(long long word, long long entry) {
   mdk_vm_result result = {0};
   long long failure = run_entry(word, entry, &result);
   if (failure) return failure;
-  program_handle *program = (program_handle *)(uintptr_t)word;
-  value_handle *saved = mdk_alloc(sizeof(*saved));
-  *saved = (value_handle){&value_identity, program->program, result.value};
+  program_handle *handle = (program_handle *)(uintptr_t)word;
+  long long saved = save_value(handle->program, result.value);
   mdk_vm_result_destroy(&result);
-  return mdk_ok((mdk_vm_word)(uintptr_t)saved);
+  return saved;
+}
+
+/* Index into the checked object's reference table. Strict definitions are
+   read from their initialized cells. Their zero-argument initializer bodies
+   may have effects and cannot be published as function values. */
+long long mdk_vm_read_binding(long long word, long long index) {
+  program_handle *handle = opened_program(word);
+  if (!handle) return error("invalid VM program handle");
+  const mdk_vm_program *program = handle->program;
+  if (!(index & 1) || index < 1 || (uint64_t)(index / 2) >= program->reference_count)
+    return error("invalid VM binding reference");
+  const mdk_vm_reference *ref = &program->references[index / 2];
+  if (ref->kind == 6 && ref->global->written)
+    return save_value(program, ref->global->value);
+  if (ref->kind == 0) {
+    const mdk_vm_function *function = &program->functions[ref->function];
+    if (function->arguments && !function->captures) {
+      mdk_vm_word closure = mdk_vm_closure_new(program, ref->function, NULL);
+      if (!closure) return error("could not allocate VM binding closure");
+      return save_value(program, closure);
+    }
+  }
+  return error("VM reference is not a local binding value");
 }
 
 long long mdk_vm_run_int(long long word, long long entry) {

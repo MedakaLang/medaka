@@ -655,6 +655,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "vmReadBinding",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 2,
+      parameterHeads = ["VmProgram", "Int"],
+      resultHead = "Result",
+      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+    },
+  ),
+  (
     "vmValueScalar",
     CallableShape {
       writtenValueArity = 2,

@@ -4,7 +4,7 @@ import test_process.{
 }
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
-  expectOkThen, expectNotEqual, pass, expectErrContains
+  expectOkThen, expectNotEqual, pass, expectErrContains, expectTrue
 }
 import json.{parse}
 import string.{contains, lines, join}
@@ -17,7 +17,7 @@ import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
 import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
-  valueMainCandidate, executedMainInputs, executedTrees
+  valueMainCandidate, executedMainInputs, executedTrees, executedMainRequirement
 }
 import tools.package_build.{PackageArtifact(..), buildPackage}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
@@ -28,9 +28,13 @@ import tools.vm_run.{
   linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
   writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
   linkedConfig, linkUserProgram, driverPins, libraryDeclaration, bodilessIn,
-  ServedStdlib(..), prepareServedVm
+  ServedStdlib(..), prepareServedVm, VmCompileInput(..), LinkVerdict(..),
+  compileSessionObject
 }
-import backend.bc_object.{BytecodeObject, Reference(..), SiteFile(..)}
+import backend.bc_object.{
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..)
+}
+import ir.core_ir.{noLinkedRows}
 import backend.bc_native_exports.{HeldInBytecode(..)}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, linkedRowsOfPackage
@@ -44,7 +48,7 @@ import backend.package_plan.{
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), emptyPackage, packageFileMark
 }
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omInsert, omLookup}
 
 writeGradeFiles : String ->
   List (String, String) ->
@@ -1265,6 +1269,63 @@ test "a program is linked by reference to the package it was prepared against" =
       expectNotEqual 0 counts.linked,
     ])
     (linkedAgainst untouched ["a", "b"] programBoth libraryPaths)
+
+test "a session input keeps an uncalled function and links imported package declarations" =
+  let source = programBoth ++ "\nexport\nlater n = unbox (Box n)\n"
+  match checkedAgainst libraryModules ["a", "b"] source libraryPaths
+    Err reason => fail reason
+    Ok (artifact, checked, _) =>
+      let pkg = artifact.packageInterface
+      let digest = interfaceDigest pkg
+      let (modules, facts, owner) =
+        executedUnits
+          checked.paths
+          checked.outputs
+          checked.facts
+          checked.core
+          checked.modules
+      let input =
+        VmCompileInput
+          (executedMainRequirement modules)
+          owner
+          checked.runtime
+          facts
+          checked.core
+          modules
+      let link = LinkVerdict LinkRequire (Some (digest, pkg)) (Ok ())
+      let build l = compileSessionObject "/lib" l noLinkedRows input
+      expectAll [
+        expectOkThen
+          ((object : BytecodeObject) => expectAll [
+            expectEqual (Some digest) object.package,
+            expectEqual ["core", "a", "b"] object.needs,
+            expectTrue
+              (elem
+                (mangledName owner "later")
+                (map (f => (f : FunctionCode).name) object.functions)),
+            expectTrue
+              (any
+                (ref => match ref
+                  TypeDefinition artifact "a.Box" id =>
+                    artifact == owner
+                      && Some id == omLookup "a.Box" pkg.identity.types
+                  _ => False)
+                object.references),
+            expectTrue
+              (any
+                (ref => match ref
+                  NativeFunction "a" _ _ => True
+                  _ => False)
+                object.references),
+          ])
+          (build link),
+        expectErrContains
+          "requires its standard library package"
+          (build { link | linkPackage = None }),
+        expectErrContains
+          "stale package"
+          (build { link | linkApplicable = Err "stale package" }),
+      ]
 
 test "the object names the digest of the interface and only the modules the program loads" =
   expectOkThen
