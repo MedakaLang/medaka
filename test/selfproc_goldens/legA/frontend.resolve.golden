@@ -38,7 +38,7 @@ bindTypeOrigin : Map String String -> (String, String) -> List (String, String)
 bitsAtMost : Int -> Int -> Bool
 buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> List String -> Env
 buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
-buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
+buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
 buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> Env -> ModuleExports
 buildFieldOwnerIndex : List (String, String) -> Map String (List String)
 builtInEffects : List String
@@ -96,9 +96,8 @@ checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVariant : Env -> List String -> Variant -> List ResError
 checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
 clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
-closeMissing : List String -> List String -> Map String Unit -> Map String Unit
 collectImports : Map String ModuleExports -> List Decl -> ImportAdds
-contigGo : Map String Unit -> List String -> List Decl -> List ResError
+contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
 coreAliasImports : List String -> List Decl -> List String
 coreAliasNames : List String -> UsePath -> List String
@@ -123,7 +122,6 @@ declLoc : Decl -> Option Loc
 declRemedy : String -> (String -> String) -> List AmbigDecl -> String
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
-deleteAllStr : List String -> Map String Unit -> Map String Unit
 dotDotMemberNames : List UseMember -> List String
 dottedBare : String -> String
 dupClauseTail : Option Loc -> String -> Bool -> List FunClause -> List ResError
@@ -155,7 +153,6 @@ fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String
 fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
 fillIfaceOccOrigin : Map String TyConOrigin -> String -> String -> TyConOrigin -> TyConOrigin
 filterIfaceMethods : Map String Unit -> List (String, List String) -> List (String, List String)
-filterKeepOpen : List String -> List String -> List String
 filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
@@ -249,7 +246,7 @@ mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
-methodValueCollisions : List Decl -> List ResError
+methodValueCollisions : NameScope -> List Decl -> List ResError
 mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
@@ -259,7 +256,6 @@ moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
-newlyDuplicated : Option Loc -> Map String Unit -> List String -> List ResError
 noteOriginTrace : String -> List Decl -> Unit
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
@@ -435,8 +431,6 @@ tyOriginScope : Map String TyConOrigin -> Map String (List (String, String)) -> 
 typeDeclaredIn : String -> String -> (String, String)
 typeOriginExports : Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
-unionStr : List String -> List String -> List String
-unionStrGo : List String -> List String -> List String -> List String
 unmergedDecl : (String -> String) -> (String, String, List String) -> List (String, String)
 unqualAliasDecl : List String -> Map String TyConOrigin -> (String -> Option NameRef) -> Decl -> Decl
 unqualAliasTyName : List String -> String -> String
