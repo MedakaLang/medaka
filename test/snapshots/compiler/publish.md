@@ -1,5 +1,5 @@
 # META
-source_lines=785
+source_lines=781
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -646,13 +646,12 @@ graphReportWithOutcome outcome manifests manifestDiags perMod core residual evid
 -- Every live cell of every row, read at graph end.
 export
 graphCells : List (List (String, PubScheme)) -> List LiveCell
-graphCells [] = []
-graphCells (rows :: rest) = rowCells rows (graphCells rest)
+graphCells modules = reverse (fold rowCells [] modules)
 
-rowCells : List (String, PubScheme) -> List LiveCell -> List LiveCell
-rowCells [] acc = acc
-rowCells ((name, p) :: rest) acc =
-  atGraphEnd (liveCells name p) ++ rowCells rest acc
+rowCells : List LiveCell -> List (String, PubScheme) -> List LiveCell
+rowCells acc [] = acc
+rowCells acc ((name, p) :: rest) =
+  rowCells (fold (cells c => toWeak c :: cells) acc (liveCells name p)) rest
 
 modSchemes : (List (String, PubScheme), List TcDiag, List TcDiag) ->
   List (String, PubScheme)
@@ -673,7 +672,7 @@ isWeak _ = False
 data Walk = Walk (Map Int Unit) (List LiveCell)
 
 -- The cells in a frozen value that are not clean.  An unbound id outside the
--- quantifier lists is reported as `FreeMeta`; `atGraphEnd` renames those to the
+-- quantifier lists is reported as `FreeMeta`; `graphCells` renames those to the
 -- allowed `WeakVar` for a value inspected at graph end.
 export
 liveCells : String -> PubScheme -> List LiveCell
@@ -688,9 +687,6 @@ liveCells name (PubScheme { psScheme = (Forall ids effIds authIds residuals row 
 
 -- At graph end nothing in the graph can fix an unquantified cell: it is a
 -- weak variable.
-atGraphEnd : List LiveCell -> List LiveCell
-atGraphEnd = map toWeak
-
 toWeak : LiveCell -> LiveCell
 toWeak (FreeMeta n k i) = WeakVar n k i
 toWeak c = c
@@ -901,11 +897,10 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig true "graphReportWithOutcome" (TyFun (TyCon "EntryOutcome") (TyFun (TyApp (TyCon "List") (TyCon "CapabilityManifest")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyFun (TyCon "Unit") (TyCon "EvTable")) (TyFun (TyCon "DispositionTable") (TyFun (TyCon "BinderTypeTable") (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyFun (TyCon "EntryTables") (TyCon "TcReport")))))))))))))
 (DFunDef false "graphReportWithOutcome" ((PVar "outcome") (PVar "manifests") (PVar "manifestDiags") (PVar "perMod") (PVar "core") (PVar "residual") (PVar "evidence") (PVar "dispositions") (PVar "binders") (PVar "trees") (PVar "tables")) (EBlock (DoLet false false (PVar "schemes") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "modSchemes") (EApp (EVar "snd") (EVar "m")))))) (EVar "perMod"))) (DoLet false false (PVar "cells") (EApp (EVar "graphCells") (EBinOp "::" (EVar "core") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "schemes"))))) (DoLet false false (PVar "judged") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "residual")) (EApp (EVar "isEmpty") (EVar "manifestDiags"))) (EApp (EVar "noModErrors") (EVar "perMod"))) (EApp (EApp (EVar "all") (EVar "isWeak")) (EVar "cells"))) (EBlock (DoLet false false (PVar "table") (EApp (EVar "evidence") (ELit LUnit))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "table") (EApp (EApp (EVar "evidenceFaults") (EVar "trees")) (EVar "table")))))) (EVar "None"))) (DoLet false false (PVar "checked") (EMatch (EVar "judged") (arm (PCon "Some" (PTuple (PVar "table") (PList))) () (EApp (EVar "Some") (ERecordCreate "CheckedProgram" ((fa "cpSchemes" (EVar "schemes")) (fa "cpCore" (EVar "core")) (fa "cpEvidence" (EVar "table")) (fa "cpDispositions" (EVar "dispositions")) (fa "cpBinders" (EVar "binders")) (fa "cpEntryOutcome" (EVar "outcome")) (fa "cpTrees" (EVar "trees")) (fa "cpWeak" (EVar "cells")) (fa "cpManifests" (EVar "manifests")))))) (arm PWild () (EVar "None")))) (DoExpr (ERecordCreate "TcReport" ((fa "trPartial" (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "schemes")) (EVar "core")) (EVar "tables"))) (fa "trDiagnostics" (EVar "perMod")) (fa "trResidual" (EBinOp "++" (EVar "residual") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "tables") "etModule") (EVar "d")))) (EVar "manifestDiags")))) (fa "trChecked" (EVar "checked")) (fa "trEvidenceFaults" (EMatch (EVar "judged") (arm (PCon "Some" (PTuple PWild (PVar "faults"))) () (EVar "faults")) (arm (PCon "None") () (EListLit)))))))))
 (DTypeSig true "graphCells" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (TyApp (TyCon "List") (TyCon "LiveCell"))))
-(DFunDef false "graphCells" ((PList)) (EListLit))
-(DFunDef false "graphCells" ((PCons (PVar "rows") (PVar "rest"))) (EApp (EApp (EVar "rowCells") (EVar "rows")) (EApp (EVar "graphCells") (EVar "rest"))))
-(DTypeSig false "rowCells" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyApp (TyCon "List") (TyCon "LiveCell")))))
-(DFunDef false "rowCells" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "rowCells" ((PCons (PTuple (PVar "name") (PVar "p")) (PVar "rest")) (PVar "acc")) (EBinOp "++" (EApp (EVar "atGraphEnd") (EApp (EApp (EVar "liveCells") (EVar "name")) (EVar "p"))) (EApp (EApp (EVar "rowCells") (EVar "rest")) (EVar "acc"))))
+(DFunDef false "graphCells" ((PVar "modules")) (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "fold") (EVar "rowCells")) (EListLit)) (EVar "modules"))))
+(DTypeSig false "rowCells" (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "LiveCell")))))
+(DFunDef false "rowCells" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "rowCells" ((PVar "acc") (PCons (PTuple (PVar "name") (PVar "p")) (PVar "rest"))) (EApp (EApp (EVar "rowCells") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "cells") (PVar "c")) (EBinOp "::" (EApp (EVar "toWeak") (EVar "c")) (EVar "cells")))) (EVar "acc")) (EApp (EApp (EVar "liveCells") (EVar "name")) (EVar "p")))) (EVar "rest")))
 (DTypeSig false "modSchemes" (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))
 (DFunDef false "modSchemes" ((PTuple (PVar "s") PWild PWild)) (EVar "s"))
 (DTypeSig false "noModErrors" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "Bool")))
@@ -918,8 +913,6 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DData Private "Walk" () ((variant "Walk" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "LiveCell"))))) ())
 (DTypeSig true "liveCells" (TyFun (TyCon "String") (TyFun (TyCon "PubScheme") (TyApp (TyCon "List") (TyCon "LiveCell")))))
 (DFunDef false "liveCells" ((PVar "name") (PRec "PubScheme" ((rf "psScheme" (PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (rf "psContext" (PVar "ctx"))) false)) (EBlock (DoLet false false (PVar "w0") (EApp (EApp (EVar "Walk") (EVar "Tip")) (EListLit))) (DoLet false false (PVar "w1") (EApp (EApp (EApp (EApp (EVar "walkResiduals") (EVar "name")) (EVar "authIds")) (EVar "residuals")) (EVar "w0"))) (DoLet false false (PVar "w2") (EApp (EApp (EApp (EApp (EApp (EVar "walkRow") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "row")) (EVar "w1"))) (DoLet false false (PVar "w3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "walkMono") (EVar "name")) (EVar "ids")) (EVar "effIds")) (EVar "authIds")) (EVar "t")) (EVar "w2"))) (DoLet false false (PVar "w4") (EApp (EApp (EApp (EVar "foldWalk") (EApp (EApp (EApp (EApp (EVar "walkObl") (EVar "name")) (EVar "ids")) (EVar "effIds")) (EVar "authIds"))) (EVar "ctx")) (EVar "w3"))) (DoExpr (EMatch (EVar "w4") (arm (PCon "Walk" PWild (PVar "found")) () (EApp (EVar "nub") (EApp (EVar "reverse") (EVar "found"))))))))
-(DTypeSig false "atGraphEnd" (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyApp (TyCon "List") (TyCon "LiveCell"))))
-(DFunDef false "atGraphEnd" () (EApp (EVar "map") (EVar "toWeak")))
 (DTypeSig false "toWeak" (TyFun (TyCon "LiveCell") (TyCon "LiveCell")))
 (DFunDef false "toWeak" ((PCon "FreeMeta" (PVar "n") (PVar "k") (PVar "i"))) (EApp (EApp (EApp (EVar "WeakVar") (EVar "n")) (EVar "k")) (EVar "i")))
 (DFunDef false "toWeak" ((PVar "c")) (EVar "c"))
@@ -1057,11 +1050,10 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeSig true "graphReportWithOutcome" (TyFun (TyCon "EntryOutcome") (TyFun (TyApp (TyCon "List") (TyCon "CapabilityManifest")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyFun (TyCon "Unit") (TyCon "EvTable")) (TyFun (TyCon "DispositionTable") (TyFun (TyCon "BinderTypeTable") (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyFun (TyCon "EntryTables") (TyCon "TcReport")))))))))))))
 (DFunDef false "graphReportWithOutcome" ((PVar "outcome") (PVar "manifests") (PVar "manifestDiags") (PVar "perMod") (PVar "core") (PVar "residual") (PVar "evidence") (PVar "dispositions") (PVar "binders") (PVar "trees") (PVar "tables")) (EBlock (DoLet false false (PVar "schemes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EVar "modSchemes") (EApp (EVar "snd") (EVar "m")))))) (EVar "perMod"))) (DoLet false false (PVar "cells") (EApp (EVar "graphCells") (EBinOp "::" (EVar "core") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "schemes"))))) (DoLet false false (PVar "judged") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "residual")) (EApp (EMethodRef "isEmpty") (EVar "manifestDiags"))) (EApp (EVar "noModErrors") (EVar "perMod"))) (EApp (EApp (EDictApp "all") (EVar "isWeak")) (EVar "cells"))) (EBlock (DoLet false false (PVar "table") (EApp (EVar "evidence") (ELit LUnit))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "table") (EApp (EApp (EVar "evidenceFaults") (EVar "trees")) (EVar "table")))))) (EVar "None"))) (DoLet false false (PVar "checked") (EMatch (EVar "judged") (arm (PCon "Some" (PTuple (PVar "table") (PList))) () (EApp (EVar "Some") (ERecordCreate "CheckedProgram" ((fa "cpSchemes" (EVar "schemes")) (fa "cpCore" (EVar "core")) (fa "cpEvidence" (EVar "table")) (fa "cpDispositions" (EVar "dispositions")) (fa "cpBinders" (EVar "binders")) (fa "cpEntryOutcome" (EVar "outcome")) (fa "cpTrees" (EVar "trees")) (fa "cpWeak" (EVar "cells")) (fa "cpManifests" (EVar "manifests")))))) (arm PWild () (EVar "None")))) (DoExpr (ERecordCreate "TcReport" ((fa "trPartial" (EApp (EApp (EApp (EVar "partialAnalysis") (EVar "schemes")) (EVar "core")) (EVar "tables"))) (fa "trDiagnostics" (EVar "perMod")) (fa "trResidual" (EBinOp "++" (EVar "residual") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "tables") "etModule") (EVar "d")))) (EVar "manifestDiags")))) (fa "trChecked" (EVar "checked")) (fa "trEvidenceFaults" (EMatch (EVar "judged") (arm (PCon "Some" (PTuple PWild (PVar "faults"))) () (EVar "faults")) (arm (PCon "None") () (EListLit)))))))))
 (DTypeSig true "graphCells" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (TyApp (TyCon "List") (TyCon "LiveCell"))))
-(DFunDef false "graphCells" ((PList)) (EListLit))
-(DFunDef false "graphCells" ((PCons (PVar "rows") (PVar "rest"))) (EApp (EApp (EVar "rowCells") (EVar "rows")) (EApp (EVar "graphCells") (EVar "rest"))))
-(DTypeSig false "rowCells" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyApp (TyCon "List") (TyCon "LiveCell")))))
-(DFunDef false "rowCells" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "rowCells" ((PCons (PTuple (PVar "name") (PVar "p")) (PVar "rest")) (PVar "acc")) (EBinOp "++" (EApp (EVar "atGraphEnd") (EApp (EApp (EVar "liveCells") (EVar "name")) (EVar "p"))) (EApp (EApp (EVar "rowCells") (EVar "rest")) (EVar "acc"))))
+(DFunDef false "graphCells" ((PVar "modules")) (EApp (EVar "reverse") (EApp (EApp (EApp (EMethodRef "fold") (EVar "rowCells")) (EListLit)) (EVar "modules"))))
+(DTypeSig false "rowCells" (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "LiveCell")))))
+(DFunDef false "rowCells" ((PVar "acc") (PList)) (EVar "acc"))
+(DFunDef false "rowCells" ((PVar "acc") (PCons (PTuple (PVar "name") (PVar "p")) (PVar "rest"))) (EApp (EApp (EVar "rowCells") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "cells") (PVar "c")) (EBinOp "::" (EApp (EVar "toWeak") (EVar "c")) (EVar "cells")))) (EVar "acc")) (EApp (EApp (EVar "liveCells") (EVar "name")) (EVar "p")))) (EVar "rest")))
 (DTypeSig false "modSchemes" (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))
 (DFunDef false "modSchemes" ((PTuple (PVar "s") PWild PWild)) (EVar "s"))
 (DTypeSig false "noModErrors" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "Bool")))
@@ -1074,8 +1066,6 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DData Private "Walk" () ((variant "Walk" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "LiveCell"))))) ())
 (DTypeSig true "liveCells" (TyFun (TyCon "String") (TyFun (TyCon "PubScheme") (TyApp (TyCon "List") (TyCon "LiveCell")))))
 (DFunDef false "liveCells" ((PVar "name") (PRec "PubScheme" ((rf "psScheme" (PCon "Forall" (PVar "ids") (PVar "effIds") (PVar "authIds") (PVar "residuals") (PVar "row") (PVar "t"))) (rf "psContext" (PVar "ctx"))) false)) (EBlock (DoLet false false (PVar "w0") (EApp (EApp (EVar "Walk") (EVar "Tip")) (EListLit))) (DoLet false false (PVar "w1") (EApp (EApp (EApp (EApp (EVar "walkResiduals") (EVar "name")) (EVar "authIds")) (EVar "residuals")) (EVar "w0"))) (DoLet false false (PVar "w2") (EApp (EApp (EApp (EApp (EApp (EVar "walkRow") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "row")) (EVar "w1"))) (DoLet false false (PVar "w3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "walkMono") (EVar "name")) (EVar "ids")) (EVar "effIds")) (EVar "authIds")) (EVar "t")) (EVar "w2"))) (DoLet false false (PVar "w4") (EApp (EApp (EApp (EVar "foldWalk") (EApp (EApp (EApp (EApp (EVar "walkObl") (EVar "name")) (EVar "ids")) (EVar "effIds")) (EVar "authIds"))) (EVar "ctx")) (EVar "w3"))) (DoExpr (EMatch (EVar "w4") (arm (PCon "Walk" PWild (PVar "found")) () (EApp (EVar "nub") (EApp (EVar "reverse") (EVar "found"))))))))
-(DTypeSig false "atGraphEnd" (TyFun (TyApp (TyCon "List") (TyCon "LiveCell")) (TyApp (TyCon "List") (TyCon "LiveCell"))))
-(DFunDef false "atGraphEnd" () (EApp (EMethodRef "map") (EVar "toWeak")))
 (DTypeSig false "toWeak" (TyFun (TyCon "LiveCell") (TyCon "LiveCell")))
 (DFunDef false "toWeak" ((PCon "FreeMeta" (PVar "n") (PVar "k") (PVar "i"))) (EApp (EApp (EApp (EVar "WeakVar") (EVar "n")) (EVar "k")) (EVar "i")))
 (DFunDef false "toWeak" ((PVar "c")) (EVar "c"))
