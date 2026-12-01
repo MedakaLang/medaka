@@ -82,7 +82,7 @@ import types.tc_env.{
   constraintSlotDispatchVar,
   declEnvDeclsOf,
   declEnvModule,
-  declEnvReachFrom,
+  declEnvImportClosure,
   declEnvRowVisible,
   declEnvSiblingSees,
   declEnvVisibleTo,
@@ -2559,18 +2559,8 @@ declEnvOrdIndex acc [] = acc
 declEnvOrdIndex acc (m :: rest) =
   declEnvOrdIndex (omInsert m.demId m.demOrd acc) rest
 
--- Module id → every module id it can reach through `DUse` edges.  Built once per
--- graph, walked with an explicit seen-set so an import CYCLE terminates rather than
--- relying on the loader's topological order (the loader rejects cycles, but this
--- function must not be the thing that discovers that).
---
--- THE DIRECT-import edges are indexed first, and that is not A TIDY-UP.  This
--- walk visits O(modules) rows per module, so a direct-import lookup that SCANS the
--- module list makes the whole index CUBIC in the module count on an import chain —
--- measured at N=400 as 0.84s of the `modules` perf shape's typecheck stage, which is
--- what reddened `diff_compiler_perf_scaling`'s TIME arm when #1597 landed.  Indexing
--- the edges once keeps the walk quadratic-with-log (the index's own SIZE is already
--- quadratic on a chain — each of N modules reaches ~N — so no build can be cheaper).
+-- The visibility rows share a dependency’s transitive import set wherever
+-- possible. Each row also includes its reader and the implicit prelude.
 declEnvReachIndex : List DeclEnvModule -> OrdMap (OrdMap Unit)
 declEnvReachIndex mods =
   declEnvReachGo (declEnvImportIndex mods omEmpty) mods omEmpty
@@ -2641,7 +2631,7 @@ declEnvReachGo edges (m :: rest) acc =
     rest
     (omInsert
       m.demId
-      (declEnvReachFrom edges [m.demId] (declEnvReachSeed m.demId))
+      (declEnvImportClosure edges acc m.demId (declEnvReachSeed m.demId))
       acc)
 
 -- The reader's OWN module is reachable from itself, and so is the PRELUDE under both
