@@ -1051,10 +1051,16 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
     if (result) memset(result, 0, sizeof(*result));
     return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
   }
-  if (info.native) {
+  return mdk_vm_apply_resolved(info.owner, info.target, closure, arguments, count, limits, result, fault);
+}
+
+int mdk_vm_apply_resolved(const mdk_vm_program *program, uint32_t target, mdk_vm_word closure,
+                          const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+                          mdk_vm_result *result, mdk_vm_fault *fault) {
+  if (target == MDK_VM_NATIVE_FRAME) {
     if (result) memset(result, 0, sizeof(*result));
-    if (info.owner->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(info.owner))
-      return mdk_vm_error(fault, info.target, 0, "VM program is not initialized");
-  } else if (!public_entry(info.owner, info.target, result, fault)) return 0;
-  return execute_entry(info.owner, info.target, closure, arguments, count, limits, result, fault);
+    if (program->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(program))
+      return mdk_vm_error(fault, target, 0, "VM program is not initialized");
+  } else if (!public_entry(program, target, result, fault)) return 0;
+  return execute_entry(program, target, closure, arguments, count, limits, result, fault);
 }
