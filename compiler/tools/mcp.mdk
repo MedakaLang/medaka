@@ -62,10 +62,10 @@ import support.source_index.{
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
 import driver.diagnostics.{
-  stdlibExportsReader,
-  checkJsonSingle,
+  checkJsonText,
   checkJsonFile,
   CheckFiles(..),
+  ppCheckJson,
   cjAllToJson,
   cjFileEntry,
   parseErrDiag,
@@ -519,11 +519,6 @@ medakaCheckSchema = jObject [
   ),
 ]
 
--- Stable synthetic filename for inline `source` checks — never a temp path, so a
--- transcript golden over a `source` call is path-free and portable.
-syntheticSourceName : String
-syntheticSourceName = "<source>"
-
 -- Wrap a text payload as an MCP tool result: { content:[{type:text,text}], isError }.
 toolTextResult : String -> Bool -> Json
 toolTextResult text isErr = jObject (toolTextFields text isErr)
@@ -551,8 +546,9 @@ cannotReadFile tool path e =
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
 -- the {"files":[...]} JSON in a text content block.  isError=true iff any
 -- diagnostic is a hard error.  Inline `source` is checked WITHOUT touching disk
--- (checkJsonSingle), its diagnostics carrying the stable synthetic filename
--- "<source>".  `file` is readFile'd FIRST (#333 — mirrors medaka_symbols/
+-- (checkJsonText), its diagnostics carrying the stable synthetic filename
+-- "<source>" and its imports resolving over the stdlib alone.  `file` is
+-- readFile'd FIRST (#333 — mirrors medaka_symbols/
 -- medaka_type_at/medaka_definition) so a nonexistent/unreadable path returns a
 -- clean "cannot read file" toolArgError instead of falling into checkJsonFile's
 -- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
@@ -604,15 +600,8 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (json, hasErr) =
-      checkJsonSingle
-        (stdlibExportsReader stdlibDir)
-        ""
-        False
-        runtimeSrc
-        coreSrc
-        syntheticSourceName
-        src
+    let (cj, hasErr) = checkJsonText stdlibDir runtimeSrc coreSrc src
+    let json = ppCheckJson cj
     toolTextResult json hasErr
 
 -- ── symbol-name addressing (#849) ───────────────────────────────────────────
