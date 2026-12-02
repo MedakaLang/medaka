@@ -24,13 +24,19 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(mdk_vm_export_count == 6, "function, global and instance rows of lib, private ones included");
   const mdk_vm_word *base = NULL;
   const mdk_vm_native_export *instance = NULL;
+  size_t adapters = 0;
   for (size_t i = 0; i < mdk_vm_export_count; ++i) {
     const mdk_vm_native_export *row = mdk_vm_export_table + i;
-    CHECK(row->entry == NULL && !row->closure + !row->global + !row->slots == 2, "one payload per row");
+    CHECK(!!row->closure + !!row->global + !!row->slots == 1, "one language value per row");
+    if (row->entry) {
+      CHECK(row->closure && row->arity == 2, "tail adapter accompanies the function");
+      ++adapters;
+    }
     if (row->global) { CHECK(!base && row->arity == 0, "one global row"); base = row->global; }
     if (row->slots) { CHECK(!instance && row->arity == 0, "one instance row"); instance = row; }
     else CHECK(!row->supers && !row->requirements && !row->slot_count, "counts only on instance rows");
   }
+  CHECK(adapters == 1, "tail adapter for applyTwice");
   CHECK(instance && !strcmp(instance->module, "lib") && strstr(instance->name, "Triple"),
         "instance row is owned by lib and keyed by its instance");
   CHECK(instance->supers == 0 && instance->requirements == 0 && instance->slot_count == 2,

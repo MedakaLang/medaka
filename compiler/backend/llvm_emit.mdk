@@ -197,7 +197,7 @@ import support.util.{
   u64HalvesHex,
   joinWith,
 }
-import backend.llvm_vm_bridge.{VmBridge, planVmBridges}
+import backend.llvm_vm_bridge.{VmBridge, planVmBridges, packageVmBridges}
 import backend.llvm_preamble.{
   RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
   runtimeDecls, runtimePrototype, siteTrapDecl
@@ -769,6 +769,8 @@ preludeImplIndexOf ((method, key, symTag) :: rest) acc =
 -- its operands fill those parameters, which the emitter checks from this record.
 data TailDefine = TailDefine String Int Bool
 
+data ClauseReturn = JoinValue | NativeTail TailDefine | VmTransfer
+
 data Emit = Emit {
   input : EmitInput,
   implNames : Ref (OrdMap (OrdMap String)),
@@ -818,7 +820,7 @@ data Emit = Emit {
   -- or a body-level match `emitFnBody` reached): a leaf flagged as the tail call
   -- returns its result straight from the leaf (`emitArmBody`).  Saved and cleared
   -- at the same places as `trmcCtx`, and read after it and `gDispCtx`.
-  selfTailCtx : Ref (Option TailDefine),
+  clauseReturn : Ref ClauseReturn,
   nativeCallModifier : Ref CallModifier,
   gDispGroups : Ref (List DispGroup),
   gDispBinds : Ref (List CBind),
@@ -1016,7 +1018,7 @@ freshReg e = "%t" ++ intToString (freshLocal e)
 --
 -- Tail contexts contain labels and slots belonging to their own define.
 data DefScope =
-  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx (Option TailDefine) CallModifier
+  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx ClauseReturn CallModifier
 
 -- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
 --
@@ -1036,7 +1038,7 @@ beginDefine e =
       !e.directFn
       !e.trmcCtx
       !e.gDispCtx
-      !e.selfTailCtx
+      !e.clauseReturn
       !e.nativeCallModifier
   markScope e
   e.defineCounter := 0
@@ -1045,7 +1047,7 @@ beginDefine e =
   e.directFn := []
   e.trmcCtx := TrmcOff
   e.gDispCtx := GDispOff
-  e.selfTailCtx := None
+  e.clauseReturn := JoinValue
   e.nativeCallModifier := OrdinaryCall
   saved
 
@@ -1059,7 +1061,7 @@ endDefine e (DefScope n al rt df trmc gd st modifier) =
   e.directFn := df
   e.trmcCtx := trmc
   e.gDispCtx := gd
-  e.selfTailCtx := st
+  e.clauseReturn := st
   e.nativeCallModifier := modifier
 
 emit : Emit -> String -> Unit
@@ -5837,7 +5839,7 @@ letBinds True _ _ = False
 
 -- emit a `let pat = e1`'s binding and return the env `e2` (its scope) sees.
 -- Callers gate on `letBinds`.  Shared by the value path (`emitLet`) and the
--- tail-position descents (`emitFnBody`, `emitSelfTailArm`), so a let emits the
+-- tail-position descents (`emitFnBody`, `emitTailArm`), so a let emits the
 -- same instructions whether or not its body is in tail position.
 bindLet : Emit ->
   OrdMap (String, LTy) ->
@@ -5915,7 +5917,7 @@ emitLetGroup e env binds body = match bindLetGroup e env binds body
 -- `body` sees, or None at the knot-tying residue, whose gap the caller reports
 -- with `letGroupGap` after the bindings before it are emitted.  `body` is read
 -- only for `satOnlyUses`; it is not emitted.  Shared by the value path and the
--- tail-position descents (`emitFnBody`, `emitSelfTailArm`), so a group emits the
+-- tail-position descents (`emitFnBody`, `emitTailArm`), so a group emits the
 -- same instructions whether or not its body is in tail position.
 bindLetGroup : Emit ->
   OrdMap (String, LTy) ->
@@ -8975,6 +8977,17 @@ emitClauseTree : Emit ->
   Loc ->
   Unit
 emitClauseTree e env arity clauses outer site =
+  let word = emitClauseResult e env arity clauses outer site
+  emit e ("  ret i64 " ++ word)
+
+emitClauseResult : Emit ->
+  OrdMap (String, LTy) ->
+  Int ->
+  List (List Pat, CExpr) ->
+  String ->
+  Loc ->
+  String
+emitClauseResult e env arity clauses outer site =
   let roots = emitArgs e env (implScrutVars arity 0)
   let slot = freshReg e
   emit e ("  " ++ slot ++ " = alloca i64")
@@ -8984,7 +8997,7 @@ emitClauseTree e env arity clauses outer site =
   emit e (endL ++ ":")
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{slot}"
-  emit e ("  ret i64 " ++ r)
+  r
 -- Emit the clauses as a CHAIN of single-clause decision trees sharing one result
 -- slot + end label.  Each clause passes the NEXT clause's
 -- entry block to emitTree, so a pattern miss (CTFail) or a guard fallthrough
@@ -10093,8 +10106,8 @@ emitDecision e env scrut arms tree =
   e.trmcCtx := TrmcOff
   let savedGDisp = !e.gDispCtx
   e.gDispCtx := GDispOff
-  let savedSelfTail = !e.selfTailCtx
-  e.selfTailCtx := None
+  let savedSelfTail = !e.clauseReturn
+  e.clauseReturn := JoinValue
   -- "" = a miss in an expression-position match is a genuine non-exhaustive abort,
   -- NOT the enclosing clause chain's fallthrough (the clause's pattern already
   -- matched to get here).  Passing it as an argument replaces the old
@@ -10102,7 +10115,7 @@ emitDecision e env scrut arms tree =
   emitTreeShared e env [sv] arms [sv] slot endL "" rty tree
   e.trmcCtx := savedTrmc
   e.gDispCtx := savedGDisp
-  e.selfTailCtx := savedSelfTail
+  e.clauseReturn := savedSelfTail
   emit e (endL ++ ":")
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{slot}"
@@ -10462,13 +10475,8 @@ orOperand e _ [] =
   gapU e "or-pattern join edge has fewer operands than variables"
   "0"
 
--- A matched arm's body.  It normally computes its value into the match's result
--- `slot` and joins at `endL`.  When the match is in the tail position of the
--- define named by `e.selfTailCtx`, the body is descended instead: a leaf flagged
--- as the tail call returns straight from the leaf (`emitTailLeaf`), so a call of
--- that define itself is a `musttail call` that does not grow the stack even
--- where clang does not turn the call into a jump (-O0).  Every other leaf still
--- stores and joins.
+-- A tail-position arm can return directly from the enclosing native function
+-- or hand its final callback to the VM. Value-position arms join at endL.
 emitArmBody : Emit ->
   OrdMap (String, LTy) ->
   CExpr ->
@@ -10476,9 +10484,9 @@ emitArmBody : Emit ->
   String ->
   Ref LTy ->
   Unit
-emitArmBody e env body slot endL rty = match !e.selfTailCtx
-  Some self => emitSelfTailArm e env self body slot endL rty
-  None => emitArmValue e env body slot endL rty
+emitArmBody e env body slot endL rty = match !e.clauseReturn
+  JoinValue => emitArmValue e env body slot endL rty
+  mode => emitTailArm e env mode body slot endL rty
 
 emitArmValue : Emit ->
   OrdMap (String, LTy) ->
@@ -10497,21 +10505,17 @@ emitArmWord e (bv, bty) slot endL rty =
   emit e "  store i64 \{bv}, ptr \{slot}"
   emit e ("  br label %" ++ endL)
 
--- An arm body in the tail position of the define `self`.  `if`, `let`, a
--- `let`/`where` group, a block and a nested match pass tail position on (the
--- nested match's arms join at the same `endL`, `e.selfTailCtx` left live as
--- `emitTrmcBody` leaves `trmcCtx`; a let, group or block emits its bindings as
--- the value path does); a leaf is `emitTailLeaf`'s, and one that is not a
--- flagged tail call stores into `slot` and joins.
-emitSelfTailArm : Emit ->
+-- A nested decision shares the outer result slot. Prefix bindings and block
+-- statements run in value position before their final expression.
+emitTailArm : Emit ->
   OrdMap (String, LTy) ->
-  TailDefine ->
+  ClauseReturn ->
   CExpr ->
   String ->
   String ->
   Ref LTy ->
   Unit
-emitSelfTailArm e env0 self body0 slot endL rty = go env0 body0
+emitTailArm e env0 mode body0 slot endL rty = go env0 body0
   where
     go env (CIf c t f) =
       let (thenL, elseL) = emitTailIfHead e env c
@@ -10534,7 +10538,12 @@ emitSelfTailArm e env0 self body0 slot endL rty = go env0 body0
       Some last => go (emitBlockInit e env stmts) last
       None => emitArmValue e env (CBlock stmts) slot endL rty
     go env body =
-      emitTailLeaf e env self body (_ => emitArmValue e env body slot endL rty)
+      let value _ = emitArmValue e env body slot endL rty
+      match (mode, body)
+        (NativeTail self, _) => emitTailLeaf e env self body value
+        (VmTransfer, CApp head arguments _) =>
+          emitVmTransfer e env body head arguments
+        _ => value ()
 
 -- emit the guard tests left-to-right: a `CGBool` tests a Bool (`True` = the word
 -- 3) and branches to `failL` on failure, falling through on success; a
@@ -13008,7 +13017,7 @@ emitTailIfHead e env c =
 
 -- a `match` in the tail position of the define `self`: `emitDecision`'s shape
 -- (result slot, join block, load + `ret`), with the arms descended under
--- `e.selfTailCtx` so a flagged tail call returns from its own leaf.
+-- `e.clauseReturn` so a flagged tail call returns from its own leaf.
 emitTailDecision : Emit ->
   OrdMap (String, LTy) ->
   TailDefine ->
@@ -13022,17 +13031,17 @@ emitTailDecision e env self scrut arms tree =
   emit e ("  " ++ slot ++ " = alloca i64")
   let endL = "decend" ++ intToString (freshLocal e)
   let rty = Ref LTInt
-  let saved = !e.selfTailCtx
-  e.selfTailCtx := Some self
+  let saved = !e.clauseReturn
+  e.clauseReturn := NativeTail self
   emitTreeShared e env [sv] arms [sv] slot endL "" rty tree
-  e.selfTailCtx := saved
+  e.clauseReturn := saved
   emit e (endL ++ ":")
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{slot}"
   emit e ("  ret i64 " ++ r)
 
 -- `emitClauseTree` for a define whose clause bodies are its tail position: the
--- leaves are descended under `e.selfTailCtx` (see `emitArmBody`).
+-- leaves are descended under `e.clauseReturn` (see `emitArmBody`).
 emitTailClauseTree : Emit ->
   OrdMap (String, LTy) ->
   TailDefine ->
@@ -13041,10 +13050,10 @@ emitTailClauseTree : Emit ->
   Loc ->
   Unit
 emitTailClauseTree e env self arity clauses site =
-  let saved = !e.selfTailCtx
-  e.selfTailCtx := Some self
+  let saved = !e.clauseReturn
+  e.clauseReturn := NativeTail self
   emitClauseTree e env arity clauses "" site
-  e.selfTailCtx := saved
+  e.clauseReturn := saved
 
 -- A leaf in the tail position of the define `self`.  An application the
 -- lowering flagged as the tail call (`isTailCall`) returns its result from the
@@ -14128,6 +14137,12 @@ emitVmBridges e bridges =
       "mdk_vm_native_transfer"
       ["ptr", "i64", "i32", "ptr"]
       "",
+    RuntimeDecl
+      ""
+      "void"
+      "mdk_vm_native_transfer_at"
+      ["ptr", "i64", "i32", "ptr", "i64"]
+      "",
   ]
   registerL e (declareRuntime moduleOrigin declarations)
   emitLines e (map declareLine declarations)
@@ -14246,12 +14261,12 @@ emitVmBridge e bridge =
   setSymOrigin e bridge.name bridge.site
   let types = match sigLookup e bridge.name
     Some (FnSig parameters _) => parameters
-    None => allInt bridge.parameters
-  let env = paramEnv bridge.parameters types 0
+    None => []
+  let env = implParamEnvTyped bridge.arity types 0
   let scope = beginDefine e
   defineHeaderAs
     e
-    "define"
+    (if packageMode e.input then "define internal" else "define")
     TopLevelDefine
     (LN.llvmName (LN.LVmBridge bridge.name))
     (FuncProto
@@ -14260,8 +14275,17 @@ emitVmBridge e bridge =
       [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
       "")
   emit e "entry:"
-  emitVmBridgeArguments e (lengthS bridge.parameters) 0
-  emitVmBridgeBody e env bridge.body
+  emitVmBridgeArguments e bridge.arity 0
+  e.clauseReturn := VmTransfer
+  let word =
+    emitClauseResult
+      e
+      env
+      bridge.arity
+      (clausePairs bridge.clauses)
+      ""
+      bridge.site
+  emitVmBridgeValue e word
   closeDefine e
   emit e ""
   endDefine e scope
@@ -14278,40 +14302,45 @@ emitVmBridgeArguments e count = go
         emit e "  %arg\{intToString index} = load i64, ptr \{pointer}"
         go (index + 1)
 
-emitVmBridgeBody : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
-emitVmBridgeBody e env = go
-  where
-    go (CIf condition yes no) =
-      let (thenLabel, elseLabel) = emitTailIfHead e env condition
-      emit e "\{thenLabel}:"
-      go yes
-      emit e "\{elseLabel}:"
-      go no
-    go (CApp head arguments _) =
-      let (closure, _) = emitExpr e env head
-      let words = emitArgs e env arguments
-      let count = lengthS words
-      let vector = freshReg e
-      emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
-      storeArgv e vector words 0
-      emit
+emitVmTransfer : Emit ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  CExpr ->
+  List CExpr ->
+  Unit
+emitVmTransfer e env app head arguments =
+  let (closure, _) = emitExpr e env head
+  let words = emitArgs e env arguments
+  let count = lengthS words
+  let vector = freshReg e
+  emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
+  storeArgv e vector words 0
+  let fields = [
+    ("ptr", "%out"),
+    ("i64", closure),
+    ("i32", intToString count),
+    ("ptr", vector),
+  ]
+  let site = packageCallSite e app
+  if site == "0" then
+    emit e (rtLine e "" "void" "mdk_vm_native_transfer" fields)
+  else
+    emit
+      e
+      (rtLine
         e
-        (rtLine e "" "void" "mdk_vm_native_transfer" [
-          ("ptr", "%out"),
-          ("i64", closure),
-          ("i32", intToString count),
-          ("ptr", vector),
-        ])
-      emit e "  ret void"
-    go expression =
-      let (word, _) = emitExpr e env expression
-      emit
-        e
-        (rtLine e "" "void" "mdk_vm_native_value" [
-          ("ptr", "%out"),
-          ("i64", word),
-        ])
-      emit e "  ret void"
+        ""
+        "void"
+        "mdk_vm_native_transfer_at"
+        (fields ++ [("i64", site)]))
+  emit e "  ret void"
+
+emitVmBridgeValue : Emit -> String -> Unit
+emitVmBridgeValue e word =
+  emit
+    e
+    (rtLine e "" "void" "mdk_vm_native_value" [("ptr", "%out"), ("i64", word)])
+  emit e "  ret void"
 
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
@@ -14431,6 +14460,10 @@ emitProgramForVmInterop : EmitInput ->
   Result String String
 emitProgramForVmInterop = emitVmProgram True [] (_ => ())
 
+exportBridges : List PackageBinding -> CProgram -> List VmBridge
+exportBridges rows =
+  packageVmBridges (map (row => (row : PackageBinding).coreName) rows)
+
 -- The native half of a split program: whole-program interop emission plus the
 -- export table of the functions and values the modules `libs` own, and an initialiser that
 -- runs those modules' `mdk.init.<module>` (never `main`).
@@ -14446,10 +14479,11 @@ emitProgramForVmExports libs input plan cp = do
   else match planPackage plan cp
     Ok package => Ok (exportRowsFor libs package, instanceRowsFor libs package)
     Err defects => Err (joinWith "; " defects)
-  emitVmProgram
+  let bridges = exportBridges rows cp
+  emitVmProgramPlanned
     True
-    []
-    (e => emitExportTable e libs rows instances plan)
+    bridges
+    (e => emitExportTable e libs rows instances plan bridges)
     input
     plan
     cp
@@ -14481,11 +14515,12 @@ emitPackage libs input plan cp = do
   let rows = exportRowsFor libs package
   let instances = instanceRowsFor libs package
   let inits = packageInitialisers libs plan
-  text <- emitVmProgram
+  let bridges = exportBridges rows cp
+  text <- emitVmProgramPlanned
     True
-    []
+    bridges
     (e =>
-      emitExportTable e libs rows instances plan
+      emitExportTable e libs rows instances plan bridges
       emitPackageInits e inits)
     { input | noMain = True }
     plan
@@ -14551,13 +14586,16 @@ emitExportTable : Emit ->
   List PackageBinding ->
   List PackageInstance ->
   EmitPlan ->
+  List VmBridge ->
   Unit
-emitExportTable e libs rows instances plan =
+emitExportTable e libs rows instances plan bridges =
+  let bridged = omFromNames (map (b => (b : VmBridge).name) bridges) omEmpty
   let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
   let count = lengthS rows + lengthS instances
   let tableTy = "[\{intToString count} x \{rowTy}]"
   let entries =
-    map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
+    map (emitExportRow e rowTy bridged) rows
+      ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
   let linkage = packageLinkage e "constant"
@@ -14590,18 +14628,23 @@ emitExportTable e libs rows instances plan =
 
 -- A function row carries its static closure; a global row the address of the
 -- value's cell, which `mdk_vm_export_init` fills.
-emitExportRow : Emit -> String -> PackageBinding -> String
-emitExportRow e rowTy row =
+emitExportRow : Emit -> String -> OrdMap Unit -> PackageBinding -> String
+emitExportRow e rowTy bridged row =
   setScopeOfBind e row.coreName
   let (arity, payload) = match row.kind
     PackageFunction n =>
       let (closure, _) = emitEtaClosure e row.coreName
-      (n, "i64 \{closure}, ptr null")
+      let raw =
+        if omHasKey row.coreName bridged then
+          "@" ++ symRef e (LN.llvmName (LN.LVmBridge row.coreName))
+        else
+          "null"
+      (n, "ptr \{raw}, i64 \{closure}, ptr null")
     PackageGlobal =>
       let cell = symRef e (LN.llvmName (LN.LUserGlobal row.coreName))
-      (0, "i64 0, ptr @\{cell}")
+      (0, "ptr null, i64 0, ptr @\{cell}")
   setScope e scopeProgram
-  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, ptr null, \{payload}, ptr null, i32 0, i32 0, i32 0 }"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, \{payload}, ptr null, i32 0, i32 0, i32 0 }"
 
 -- An instance row points at a constant array of the instance's slot closure
 -- words; the slot closures are the ones every dictionary cell of the instance
@@ -14633,11 +14676,21 @@ emitVmProgram : Bool ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitVmProgram registerCells names extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+emitVmProgram registerCells names extra input plan cp = do
+  bridges <- planVmBridges names cp
+  emitVmProgramPlanned registerCells bridges extra input plan cp
+
+emitVmProgramPlanned : Bool ->
+  List VmBridge ->
+  (Emit -> Unit) ->
+  EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result String String
+emitVmProgramPlanned registerCells bridges extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   if input.emitHalf /= emitHalfWhole then
     Err "native VM bridges require whole-program emission"
   else do
-    bridges <- planVmBridges names cp
     let found = unprovidedExterns Strict input plan cp
     let cfg = programEmitConfig Strict input plan groups
     let base =
@@ -14760,7 +14813,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     directFn = Ref [],
     trmcCtx = Ref TrmcOff,
     gDispCtx = Ref GDispOff,
-    selfTailCtx = Ref None,
+    clauseReturn = Ref JoinValue,
     nativeCallModifier = Ref OrdinaryCall,
     gDispGroups = Ref [],
     gDispBinds = Ref [],
