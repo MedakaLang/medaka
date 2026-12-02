@@ -102,6 +102,13 @@ typedef struct {
   mdk_vm_switch *table;
 } mdk_vm_constant;
 
+/* Decoded operands of a validated slot/constant/arithmetic/local-call sequence. */
+typedef struct {
+  mdk_vm_word constant;
+  const struct mdk_source_location *source;
+  uint32_t slot, opcode, return_pc, target;
+} mdk_vm_unary_call;
+
 struct mdk_vm_program {
   const void *identity;
   const struct mdk_vm_session *session;
@@ -118,6 +125,7 @@ struct mdk_vm_program {
   uint32_t reference_count;
   mdk_vm_function *functions;
   uint32_t function_count;
+  const mdk_vm_unary_call *unary_calls;
   mdk_vm_instance *instances; /* Sorted by header; headers are distinct. */
   size_t instance_count;
   uint32_t site_count;
