@@ -1722,7 +1722,15 @@ NEWLINE
 IDENT "toUpper"
 IDENT "s"
 EQUAL
+IF
+IDENT "isAsciiText"
+IDENT "s"
+THEN
 IDENT "stringToUpper"
+IDENT "s"
+ELSE
+IDENT "mapAll"
+INT 0
 IDENT "s"
 NEWLINE
 EXPORT
@@ -1750,7 +1758,15 @@ NEWLINE
 IDENT "toLower"
 IDENT "s"
 EQUAL
+IF
+IDENT "isAsciiText"
+IDENT "s"
+THEN
 IDENT "stringToLower"
+IDENT "s"
+ELSE
+IDENT "mapAll"
+INT 1
 IDENT "s"
 NEWLINE
 EXPORT
@@ -1939,22 +1955,13 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "charToStr"
-LPAREN
-IDENT "charToUpper"
-LPAREN
-IDENT "arrayGetUnsafe"
-INT 0
-LPAREN
-IDENT "toChars"
+IDENT "mapAll"
+INT 2
 LPAREN
 IDENT "stringSlice"
 INT 0
 INT 1
 IDENT "s"
-RPAREN
-RPAREN
-RPAREN
 RPAREN
 PLUSPLUS
 IDENT "stringSlice"
@@ -4332,6 +4339,1526 @@ IDENT "stringSliceBytes"
 IDENT "a"
 IDENT "b"
 IDENT "s"
+NEWLINE
+IDENT "caseChunk"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "caseChunk"
+EQUAL
+INT 1024
+NEWLINE
+IDENT "caseRowOf"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "caseRowOf"
+IDENT "cp"
+EQUAL
+IDENT "go"
+INT 0
+LPAREN
+IDENT "arrayLength"
+IDENT "caseRows"
+SLASH
+INT 5
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "lo"
+IDENT "hi"
+EQUAL
+INDENT
+IF
+IDENT "lo"
+GEQ
+IDENT "hi"
+THEN
+INDENT
+INT 0
+MINUS
+INT 1
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "mid"
+EQUAL
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "hi"
+RPAREN
+SLASH
+INT 2
+NEWLINE
+LET
+IDENT "base"
+EQUAL
+IDENT "mid"
+STAR
+INT 5
+NEWLINE
+IF
+IDENT "cp"
+LT
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "base"
+IDENT "caseRows"
+RPAREN
+THEN
+INDENT
+IDENT "go"
+IDENT "lo"
+IDENT "mid"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "cp"
+GT
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 1
+RPAREN
+IDENT "caseRows"
+RPAREN
+THEN
+INDENT
+IDENT "go"
+LPAREN
+IDENT "mid"
+PLUS
+INT 1
+RPAREN
+IDENT "hi"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "mid"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "simpleMap"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "simpleMap"
+IDENT "kind"
+IDENT "cp"
+EQUAL
+INDENT
+LET
+IDENT "r"
+EQUAL
+IDENT "caseRowOf"
+IDENT "cp"
+NEWLINE
+IF
+IDENT "r"
+LT
+INT 0
+THEN
+INDENT
+IDENT "cp"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "base"
+EQUAL
+IDENT "r"
+STAR
+INT 5
+NEWLINE
+LET
+IDENT "du"
+EQUAL
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 2
+RPAREN
+IDENT "caseRows"
+RPAREN
+NEWLINE
+IF
+IDENT "du"
+EQ_EQ
+IDENT "caseAltMark"
+THEN
+INDENT
+LET
+IDENT "even"
+EQUAL
+IDENT "isEven"
+LPAREN
+IDENT "cp"
+MINUS
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "base"
+IDENT "caseRows"
+RPAREN
+RPAREN
+NEWLINE
+IF
+IDENT "kind"
+EQ_EQ
+INT 1
+THEN
+INDENT
+IF
+IDENT "even"
+THEN
+IDENT "cp"
+PLUS
+INT 1
+ELSE
+IDENT "cp"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "even"
+THEN
+INDENT
+IDENT "cp"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "cp"
+MINUS
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "cp"
+PLUS
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 2
+PLUS
+IDENT "kind"
+RPAREN
+IDENT "caseRows"
+RPAREN
+MINUS
+IDENT "caseBias"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "specialOf"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "specialOf"
+IDENT "kind"
+IDENT "cp"
+EQUAL
+INDENT
+IF
+IDENT "cp"
+LT
+IDENT "specialLo"
+OR
+IDENT "cp"
+GT
+IDENT "specialHi"
+THEN
+INDENT
+INT 0
+MINUS
+INT 1
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "specialGo"
+INT 0
+LPAREN
+IDENT "arrayLength"
+IDENT "specialRows"
+SLASH
+INT 5
+RPAREN
+LPAREN
+IDENT "cp"
+STAR
+INT 4
+PLUS
+IDENT "kind"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "specialGo"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "specialGo"
+IDENT "lo"
+IDENT "hi"
+IDENT "key"
+EQUAL
+INDENT
+IF
+IDENT "lo"
+GEQ
+IDENT "hi"
+THEN
+INDENT
+INT 0
+MINUS
+INT 1
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "mid"
+EQUAL
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "hi"
+RPAREN
+SLASH
+INT 2
+NEWLINE
+LET
+IDENT "k"
+EQUAL
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "mid"
+STAR
+INT 5
+RPAREN
+IDENT "specialRows"
+RPAREN
+NEWLINE
+IF
+IDENT "key"
+LT
+IDENT "k"
+THEN
+INDENT
+IDENT "specialGo"
+IDENT "lo"
+IDENT "mid"
+IDENT "key"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "key"
+GT
+IDENT "k"
+THEN
+INDENT
+IDENT "specialGo"
+LPAREN
+IDENT "mid"
+PLUS
+INT 1
+RPAREN
+IDENT "hi"
+IDENT "key"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "mid"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "propOf"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "propOf"
+IDENT "cp"
+EQUAL
+IDENT "go"
+INT 0
+LPAREN
+IDENT "arrayLength"
+IDENT "propRows"
+SLASH
+INT 3
+RPAREN
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "lo"
+IDENT "hi"
+EQUAL
+INDENT
+IF
+IDENT "lo"
+GEQ
+IDENT "hi"
+THEN
+INDENT
+INT 0
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "mid"
+EQUAL
+LPAREN
+IDENT "lo"
+PLUS
+IDENT "hi"
+RPAREN
+SLASH
+INT 2
+NEWLINE
+LET
+IDENT "base"
+EQUAL
+IDENT "mid"
+STAR
+INT 3
+NEWLINE
+IF
+IDENT "cp"
+LT
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "base"
+IDENT "propRows"
+RPAREN
+THEN
+INDENT
+IDENT "go"
+IDENT "lo"
+IDENT "mid"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "cp"
+GT
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 1
+RPAREN
+IDENT "propRows"
+RPAREN
+THEN
+INDENT
+IDENT "go"
+LPAREN
+IDENT "mid"
+PLUS
+INT 1
+RPAREN
+IDENT "hi"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 2
+RPAREN
+IDENT "propRows"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isCased"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isCased"
+IDENT "cp"
+EQUAL
+IDENT "propOf"
+IDENT "cp"
+MOD
+INT 2
+EQ_EQ
+INT 1
+NEWLINE
+IDENT "isIgnorable"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isIgnorable"
+IDENT "cp"
+EQUAL
+IDENT "propOf"
+IDENT "cp"
+SLASH
+INT 2
+MOD
+INT 2
+EQ_EQ
+INT 1
+NEWLINE
+IDENT "putCode"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "putCode"
+IDENT "out"
+IDENT "k"
+IDENT "orig"
+IDENT "code"
+EQUAL
+INDENT
+IF
+IDENT "code"
+EQ_EQ
+IDENT "charCode"
+IDENT "orig"
+THEN
+INDENT
+IDENT "arraySetUnsafe"
+IDENT "k"
+IDENT "orig"
+IDENT "out"
+NEWLINE
+IDENT "k"
+PLUS
+INT 1
+NEWLINE
+DEDENT
+ELSE
+MATCH
+IDENT "charFromCode"
+IDENT "code"
+INDENT
+UPPER "Some"
+IDENT "c"
+FAT_ARROW
+INDENT
+IDENT "arraySetUnsafe"
+IDENT "k"
+IDENT "c"
+IDENT "out"
+NEWLINE
+IDENT "k"
+PLUS
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "None"
+FAT_ARROW
+INDENT
+IDENT "arraySetUnsafe"
+IDENT "k"
+IDENT "orig"
+IDENT "out"
+NEWLINE
+IDENT "k"
+PLUS
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "putMapped"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "putMapped"
+IDENT "kind"
+IDENT "chars"
+IDENT "i"
+IDENT "out"
+IDENT "k"
+EQUAL
+INDENT
+LET
+IDENT "c"
+EQUAL
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "chars"
+NEWLINE
+LET
+IDENT "cp"
+EQUAL
+IDENT "charCode"
+IDENT "c"
+NEWLINE
+IF
+IDENT "cp"
+LT
+INT 128
+THEN
+INDENT
+IDENT "putCode"
+IDENT "out"
+IDENT "k"
+IDENT "c"
+LPAREN
+IDENT "asciiMap"
+IDENT "kind"
+IDENT "cp"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "kind"
+EQ_EQ
+INT 1
+AND
+IDENT "cp"
+EQ_EQ
+INT 931
+THEN
+INDENT
+IDENT "putCode"
+IDENT "out"
+IDENT "k"
+IDENT "c"
+LPAREN
+IF
+IDENT "finalSigma"
+IDENT "chars"
+IDENT "i"
+THEN
+INT 962
+ELSE
+INT 963
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "sp"
+EQUAL
+IDENT "specialOf"
+IDENT "kind"
+IDENT "cp"
+NEWLINE
+IF
+IDENT "sp"
+GEQ
+INT 0
+THEN
+INDENT
+IDENT "putSpecial"
+IDENT "out"
+IDENT "k"
+IDENT "c"
+LPAREN
+IDENT "sp"
+STAR
+INT 5
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "putCode"
+IDENT "out"
+IDENT "k"
+IDENT "c"
+LPAREN
+IDENT "simpleMap"
+IDENT "kind"
+IDENT "cp"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "asciiMap"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "asciiMap"
+IDENT "kind"
+IDENT "cp"
+EQUAL
+INDENT
+IF
+IDENT "kind"
+EQ_EQ
+INT 1
+THEN
+INDENT
+IF
+IDENT "cp"
+GEQ
+INT 65
+AND
+IDENT "cp"
+LEQ
+INT 90
+THEN
+IDENT "cp"
+PLUS
+INT 32
+ELSE
+IDENT "cp"
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "cp"
+GEQ
+INT 97
+AND
+IDENT "cp"
+LEQ
+INT 122
+THEN
+INDENT
+IDENT "cp"
+MINUS
+INT 32
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "cp"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "putSpecial"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "putSpecial"
+IDENT "out"
+IDENT "k"
+IDENT "orig"
+IDENT "base"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 1
+RPAREN
+IDENT "specialRows"
+RPAREN
+NEWLINE
+LET
+IDENT "k1"
+EQUAL
+IDENT "putCode"
+IDENT "out"
+IDENT "k"
+IDENT "orig"
+LPAREN
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 2
+RPAREN
+IDENT "specialRows"
+RPAREN
+RPAREN
+NEWLINE
+IF
+IDENT "n"
+LT
+INT 2
+THEN
+INDENT
+IDENT "k1"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "k2"
+EQUAL
+INDENT
+IDENT "putCode"
+IDENT "out"
+IDENT "k1"
+IDENT "orig"
+LPAREN
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 3
+RPAREN
+IDENT "specialRows"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IF
+IDENT "n"
+LT
+INT 3
+THEN
+INDENT
+IDENT "k2"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "putCode"
+IDENT "out"
+IDENT "k2"
+IDENT "orig"
+LPAREN
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "base"
+PLUS
+INT 4
+RPAREN
+IDENT "specialRows"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "finalSigma"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "finalSigma"
+IDENT "chars"
+IDENT "i"
+EQUAL
+IDENT "casedBefore"
+IDENT "chars"
+LPAREN
+IDENT "i"
+MINUS
+INT 1
+RPAREN
+AND
+IDENT "not"
+LPAREN
+IDENT "casedAfter"
+IDENT "chars"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+RPAREN
+NEWLINE
+IDENT "casedBefore"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "casedBefore"
+IDENT "chars"
+IDENT "j"
+EQUAL
+INDENT
+IF
+IDENT "j"
+LT
+INT 0
+THEN
+INDENT
+UPPER "False"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "stop"
+EQUAL
+IDENT "max"
+LPAREN
+IDENT "j"
+MINUS
+IDENT "caseChunk"
+RPAREN
+LPAREN
+INT 0
+MINUS
+INT 1
+RPAREN
+NEWLINE
+LET
+IDENT "r"
+EQUAL
+IDENT "scanBefore"
+IDENT "chars"
+IDENT "j"
+IDENT "stop"
+NEWLINE
+IF
+IDENT "r"
+EQ_EQ
+INT 2
+THEN
+IDENT "casedBefore"
+IDENT "chars"
+IDENT "stop"
+ELSE
+IDENT "r"
+EQ_EQ
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanBefore"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "scanBefore"
+IDENT "chars"
+IDENT "first"
+IDENT "stop"
+EQUAL
+IDENT "go"
+IDENT "first"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "j"
+EQUAL
+INDENT
+IF
+IDENT "j"
+LEQ
+IDENT "stop"
+THEN
+INDENT
+INT 2
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "cp"
+EQUAL
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "chars"
+RPAREN
+NEWLINE
+IF
+IDENT "isIgnorable"
+IDENT "cp"
+THEN
+IDENT "go"
+LPAREN
+IDENT "j"
+MINUS
+INT 1
+RPAREN
+ELSE
+IF
+IDENT "isCased"
+IDENT "cp"
+THEN
+INT 1
+ELSE
+INT 0
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "casedAfter"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "casedAfter"
+IDENT "chars"
+IDENT "j"
+EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "arrayLength"
+IDENT "chars"
+NEWLINE
+IF
+IDENT "j"
+GEQ
+IDENT "n"
+THEN
+INDENT
+UPPER "False"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "stop"
+EQUAL
+IDENT "min"
+LPAREN
+IDENT "j"
+PLUS
+IDENT "caseChunk"
+RPAREN
+IDENT "n"
+NEWLINE
+LET
+IDENT "r"
+EQUAL
+IDENT "scanAfter"
+IDENT "chars"
+IDENT "j"
+IDENT "stop"
+NEWLINE
+IF
+IDENT "r"
+EQ_EQ
+INT 2
+THEN
+IDENT "casedAfter"
+IDENT "chars"
+IDENT "stop"
+ELSE
+IDENT "r"
+EQ_EQ
+INT 1
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanAfter"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "scanAfter"
+IDENT "chars"
+IDENT "first"
+IDENT "stop"
+EQUAL
+IDENT "go"
+IDENT "first"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "j"
+EQUAL
+INDENT
+IF
+IDENT "j"
+GEQ
+IDENT "stop"
+THEN
+INDENT
+INT 2
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "cp"
+EQUAL
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "j"
+IDENT "chars"
+RPAREN
+NEWLINE
+IF
+IDENT "isIgnorable"
+IDENT "cp"
+THEN
+IDENT "go"
+LPAREN
+IDENT "j"
+PLUS
+INT 1
+RPAREN
+ELSE
+IF
+IDENT "isCased"
+IDENT "cp"
+THEN
+INT 1
+ELSE
+INT 0
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "mapAll"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "mapAll"
+IDENT "kind"
+IDENT "s"
+EQUAL
+INDENT
+LET
+IDENT "chars"
+EQUAL
+IDENT "stringToChars"
+IDENT "s"
+NEWLINE
+LET
+IDENT "n"
+EQUAL
+IDENT "arrayLength"
+IDENT "chars"
+NEWLINE
+LET
+IDENT "out"
+EQUAL
+IDENT "arrayMake"
+LPAREN
+IDENT "n"
+STAR
+INT 3
+RPAREN
+CHAR " "
+NEWLINE
+LET
+IDENT "k"
+EQUAL
+IDENT "fillChunks"
+IDENT "kind"
+IDENT "chars"
+IDENT "n"
+IDENT "out"
+NEWLINE
+LET
+IDENT "res"
+EQUAL
+IDENT "arrayMake"
+IDENT "k"
+CHAR " "
+NEWLINE
+IDENT "arrayBlit"
+IDENT "out"
+INT 0
+IDENT "res"
+INT 0
+IDENT "k"
+NEWLINE
+IDENT "stringFromChars"
+IDENT "res"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "fillChunks"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "fillChunks"
+IDENT "kind"
+IDENT "chars"
+IDENT "n"
+IDENT "out"
+EQUAL
+IDENT "go"
+INT 0
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "k"
+EQUAL
+INDENT
+IF
+IDENT "i"
+GEQ
+IDENT "n"
+THEN
+INDENT
+IDENT "k"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "min"
+LPAREN
+IDENT "i"
+PLUS
+IDENT "caseChunk"
+RPAREN
+IDENT "n"
+NEWLINE
+IDENT "go"
+IDENT "end"
+LPAREN
+IDENT "fillFrom"
+IDENT "kind"
+IDENT "chars"
+IDENT "end"
+IDENT "out"
+IDENT "i"
+IDENT "k"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "fillFrom"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "fillFrom"
+IDENT "kind"
+IDENT "chars"
+IDENT "end"
+IDENT "out"
+IDENT "i0"
+IDENT "k0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+IDENT "k0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "k"
+EQUAL
+IF
+IDENT "i"
+GEQ
+IDENT "end"
+THEN
+IDENT "k"
+ELSE
+IDENT "go"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "putMapped"
+IDENT "kind"
+IDENT "chars"
+IDENT "i"
+IDENT "out"
+IDENT "k"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isAsciiText"
+COLON
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isAsciiText"
+IDENT "s"
+EQUAL
+IDENT "stringByteLength"
+IDENT "s"
+EQ_EQ
+IDENT "stringLength"
+IDENT "s"
+NEWLINE
+IDENT "caseBias"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "caseBias"
+EQUAL
+INT 524288
+NEWLINE
+IDENT "caseAltMark"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "caseAltMark"
+EQUAL
+INT 1048575
+NEWLINE
+IDENT "specialLo"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "specialLo"
+EQUAL
+INT 223
+NEWLINE
+IDENT "specialHi"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "specialHi"
+EQUAL
+INT 64279
+NEWLINE
+IDENT "caseRows"
+COLON
+UPPER "Array"
+UPPER "Char"
+NEWLINE
+IDENT "caseRows"
+EQUAL
+INDENT
+IDENT "stringToChars"
+STRING "AZ򀀀򀀠򀀀az񿿠򀀀񿿠µµ򀋧򀀀򀋧ÀÖ򀀀򀀠򀀀ØÞ򀀀򀀠򀀀àö񿿠򀀀񿿠øþ񿿠򀀀񿿠ÿÿ򀁹򀀀򀁹Āį󿿿򀀀򀀀İİ򀀀񿼹򀀀ıı񿼘򀀀񿼘Ĳķ󿿿򀀀򀀀Ĺň󿿿򀀀򀀀Ŋŷ󿿿򀀀򀀀ŸŸ򀀀񿾇򀀀Źž󿿿򀀀򀀀ſſ񿻔򀀀񿻔ƀƀ򀃃򀀀򀃃ƁƁ򀀀򀃒򀀀Ƃƅ󿿿򀀀򀀀ƆƆ򀀀򀃎򀀀Ƈƈ󿿿򀀀򀀀ƉƊ򀀀򀃍򀀀Ƌƌ󿿿򀀀򀀀ƎƎ򀀀򀁏򀀀ƏƏ򀀀򀃊򀀀ƐƐ򀀀򀃋򀀀Ƒƒ󿿿򀀀򀀀ƓƓ򀀀򀃍򀀀ƔƔ򀀀򀃏򀀀ƕƕ򀁡򀀀򀁡ƖƖ򀀀򀃓򀀀ƗƗ򀀀򀃑򀀀Ƙƙ󿿿򀀀򀀀ƚƚ򀂣򀀀򀂣ƛƛ򊙁򀀀򊙁ƜƜ򀀀򀃓򀀀ƝƝ򀀀򀃕򀀀ƞƞ򀂂򀀀򀂂ƟƟ򀀀򀃖򀀀Ơƥ󿿿򀀀򀀀ƦƦ򀀀򀃚򀀀Ƨƨ󿿿򀀀򀀀ƩƩ򀀀򀃚򀀀Ƭƭ󿿿򀀀򀀀ƮƮ򀀀򀃚򀀀Ưư󿿿򀀀򀀀ƱƲ򀀀򀃙򀀀Ƴƶ󿿿򀀀򀀀ƷƷ򀀀򀃛򀀀Ƹƹ󿿿򀀀򀀀Ƽƽ󿿿򀀀򀀀ƿƿ򀀸򀀀򀀸ǄǄ򀀀򀀂򀀁ǅǅ񿿿򀀁򀀀ǆǆ񿿾򀀀񿿿ǇǇ򀀀򀀂򀀁ǈǈ񿿿򀀁򀀀ǉǉ񿿾򀀀񿿿ǊǊ򀀀򀀂򀀁ǋǋ񿿿򀀁򀀀ǌǌ񿿾򀀀񿿿Ǎǜ󿿿򀀀򀀀ǝǝ񿾱򀀀񿾱Ǟǯ󿿿򀀀򀀀ǱǱ򀀀򀀂򀀁ǲǲ񿿿򀀁򀀀ǳǳ񿿾򀀀񿿿Ǵǵ󿿿򀀀򀀀ǶǶ򀀀񿾟򀀀ǷǷ򀀀񿿈򀀀Ǹȟ󿿿򀀀򀀀ȠȠ򀀀񿽾򀀀Ȣȳ󿿿򀀀򀀀ȺȺ򀀀򂨫򀀀Ȼȼ󿿿򀀀򀀀ȽȽ򀀀񿽝򀀀ȾȾ򀀀򂨨򀀀ȿɀ򂨿򀀀򂨿Ɂɂ󿿿򀀀򀀀ɃɃ򀀀񿼽򀀀ɄɄ򀀀򀁅򀀀ɅɅ򀀀򀁇򀀀Ɇɏ󿿿򀀀򀀀ɐɐ򂨟򀀀򂨟ɑɑ򂨜򀀀򂨜ɒɒ򂨞򀀀򂨞ɓɓ񿼮򀀀񿼮ɔɔ񿼲򀀀񿼲ɖɗ񿼳򀀀񿼳əə񿼶򀀀񿼶ɛɛ񿼵򀀀񿼵ɜɜ򊕏򀀀򊕏ɠɠ񿼳򀀀񿼳ɡɡ򊕋򀀀򊕋ɣɣ񿼱򀀀񿼱ɤɤ򊕧򀀀򊕧ɥɥ򊔨򀀀򊔨ɦɦ򊕄򀀀򊕄ɨɨ񿼯򀀀񿼯ɩɩ񿼭򀀀񿼭ɪɪ򊕄򀀀򊕄ɫɫ򂧷򀀀򂧷ɬɬ򊕁򀀀򊕁ɯɯ񿼭򀀀񿼭ɱɱ򂧽򀀀򂧽ɲɲ񿼫򀀀񿼫ɵɵ񿼪򀀀񿼪ɽɽ򂧧򀀀򂧧ʀʀ񿼦򀀀񿼦ʂʂ򊕃򀀀򊕃ʃʃ񿼦򀀀񿼦ʇʇ򊔪򀀀򊔪ʈʈ񿼦򀀀񿼦ʉʉ񿾻򀀀񿾻ʊʋ񿼧򀀀񿼧ʌʌ񿾹򀀀񿾹ʒʒ񿼥򀀀񿼥ʝʝ򊔕򀀀򊔕ʞʞ򊔒򀀀򊔒ͅͅ򀁔򀀀򀁔Ͱͳ󿿿򀀀򀀀Ͷͷ󿿿򀀀򀀀ͻͽ򀂂򀀀򀂂ͿͿ򀀀򀁴򀀀ΆΆ򀀀򀀦򀀀ΈΊ򀀀򀀥򀀀ΌΌ򀀀򀁀򀀀ΎΏ򀀀򀀿򀀀ΑΡ򀀀򀀠򀀀ΣΫ򀀀򀀠򀀀άά񿿚򀀀񿿚έί񿿛򀀀񿿛αρ񿿠򀀀񿿠ςς񿿡򀀀񿿡σϋ񿿠򀀀񿿠όό񿿀򀀀񿿀ύώ񿿁򀀀񿿁ϏϏ򀀀򀀈򀀀ϐϐ񿿂򀀀񿿂ϑϑ񿿇򀀀񿿇ϕϕ񿿑򀀀񿿑ϖϖ񿿊򀀀񿿊ϗϗ񿿸򀀀񿿸Ϙϯ󿿿򀀀򀀀ϰϰ񿾪򀀀񿾪ϱϱ񿾰򀀀񿾰ϲϲ򀀇򀀀򀀇ϳϳ񿾌򀀀񿾌ϴϴ򀀀񿿄򀀀ϵϵ񿾠򀀀񿾠Ϸϸ󿿿򀀀򀀀ϹϹ򀀀񿿹򀀀Ϻϻ󿿿򀀀򀀀ϽϿ򀀀񿽾򀀀ЀЏ򀀀򀁐򀀀АЯ򀀀򀀠򀀀ая񿿠򀀀񿿠ѐџ񿾰򀀀񿾰Ѡҁ󿿿򀀀򀀀Ҋҿ󿿿򀀀򀀀ӀӀ򀀀򀀏򀀀Ӂӎ󿿿򀀀򀀀ӏӏ񿿱򀀀񿿱Ӑԯ󿿿򀀀򀀀ԱՖ򀀀򀀰򀀀աֆ񿿐򀀀񿿐ႠჅ򀀀򁱠򀀀ჇჇ򀀀򁱠򀀀ჍჍ򀀀򁱠򀀀აჺ򀯀򀀀򀀀ჽჿ򀯀򀀀򀀀ᎠᏯ򀀀򉟐򀀀ᏰᏵ򀀀򀀈򀀀ᏸᏽ񿿸򀀀񿿸ᲀᲀ񾞒򀀀񾞒ᲁᲁ񾞓򀀀񾞓ᲂᲂ񾞜򀀀񾞜ᲃᲄ񾞞򀀀񾞞ᲅᲅ񾞝򀀀񾞝ᲆᲆ񾞤򀀀񾞤ᲇᲇ񾟛򀀀񾟛ᲈᲈ򈧂򀀀򈧂Ᲊᲊ󿿿򀀀򀀀ᲐᲺ򀀀񿑀򀀀ᲽᲿ򀀀񿑀򀀀ᵹᵹ򈨄򀀀򈨄ᵽᵽ򀻦򀀀򀻦ᶎᶎ򈨸򀀀򈨸Ḁẕ󿿿򀀀򀀀ẛẛ񿿅򀀀񿿅ẞẞ򀀀񾉁򀀀Ạỿ󿿿򀀀򀀀ἀἇ򀀈򀀀򀀈ἈἏ򀀀񿿸򀀀ἐἕ򀀈򀀀򀀈ἘἝ򀀀񿿸򀀀ἠἧ򀀈򀀀򀀈ἨἯ򀀀񿿸򀀀ἰἷ򀀈򀀀򀀈ἸἿ򀀀񿿸򀀀ὀὅ򀀈򀀀򀀈ὈὍ򀀀񿿸򀀀ὑὑ򀀈򀀀򀀈ὓὓ򀀈򀀀򀀈ὕὕ򀀈򀀀򀀈ὗὗ򀀈򀀀򀀈ὙὙ򀀀񿿸򀀀ὛὛ򀀀񿿸򀀀ὝὝ򀀀񿿸򀀀ὟὟ򀀀񿿸򀀀ὠὧ򀀈򀀀򀀈ὨὯ򀀀񿿸򀀀ὰά򀁊򀀀򀁊ὲή򀁖򀀀򀁖ὶί򀁤򀀀򀁤ὸό򀂀򀀀򀂀ὺύ򀁰򀀀򀁰ὼώ򀁾򀀀򀁾ᾀᾇ򀀈򀀀򀀈ᾈᾏ򀀀񿿸򀀀ᾐᾗ򀀈򀀀򀀈ᾘᾟ򀀀񿿸򀀀ᾠᾧ򀀈򀀀򀀈ᾨᾯ򀀀񿿸򀀀ᾰᾱ򀀈򀀀򀀈ᾳᾳ򀀉򀀀򀀉ᾸᾹ򀀀񿿸򀀀ᾺΆ򀀀񿾶򀀀ᾼᾼ򀀀񿿷򀀀ιι񾏛򀀀񾏛ῃῃ򀀉򀀀򀀉ῈΉ򀀀񿾪򀀀ῌῌ򀀀񿿷򀀀ῐῑ򀀈򀀀򀀈ῘῙ򀀀񿿸򀀀ῚΊ򀀀񿾜򀀀ῠῡ򀀈򀀀򀀈ῥῥ򀀇򀀀򀀇ῨῩ򀀀񿿸򀀀ῪΎ򀀀񿾐򀀀ῬῬ򀀀񿿹򀀀ῳῳ򀀉򀀀򀀉ῸΌ򀀀񿾀򀀀ῺΏ򀀀񿾂򀀀ῼῼ򀀀񿿷򀀀ΩΩ򀀀񾊣򀀀KK򀀀񽽁򀀀ÅÅ򀀀񽾺򀀀ℲℲ򀀀򀀜򀀀ⅎⅎ񿿤򀀀񿿤ⅠⅯ򀀀򀀐򀀀ⅰⅿ񿿰򀀀񿿰Ↄↄ󿿿򀀀򀀀ⒶⓏ򀀀򀀚򀀀ⓐⓩ񿿦򀀀񿿦ⰀⰯ򀀀򀀰򀀀ⰰⱟ񿿐򀀀񿿐Ⱡⱡ󿿿򀀀򀀀ⱢⱢ򀀀񽘉򀀀ⱣⱣ򀀀񿄚򀀀ⱤⱤ򀀀񽘙򀀀ⱥⱥ񽗕򀀀񽗕ⱦⱦ񽗘򀀀񽗘Ⱨⱬ󿿿򀀀򀀀ⱭⱭ򀀀񽗤򀀀ⱮⱮ򀀀񽘃򀀀ⱯⱯ򀀀񽗡򀀀ⱰⱰ򀀀񽗢򀀀Ⱳⱳ󿿿򀀀򀀀Ⱶⱶ󿿿򀀀򀀀ⱾⱿ򀀀񽗁򀀀Ⲁⳣ󿿿򀀀򀀀Ⳬⳮ󿿿򀀀򀀀Ⳳⳳ󿿿򀀀򀀀ⴀⴥ񾎠򀀀񾎠ⴧⴧ񾎠򀀀񾎠ⴭⴭ񾎠򀀀񾎠Ꙁꙭ󿿿򀀀򀀀Ꚁꚛ󿿿򀀀򀀀Ꜣꜯ󿿿򀀀򀀀Ꜳꝯ󿿿򀀀򀀀Ꝺꝼ󿿿򀀀򀀀ꝽꝽ򀀀񷗼򀀀Ꝿꞇ󿿿򀀀򀀀Ꞌꞌ󿿿򀀀򀀀ꞍꞍ򀀀񵫘򀀀Ꞑꞓ󿿿򀀀򀀀ꞔꞔ򀀰򀀀򀀰Ꞗꞩ󿿿򀀀򀀀ꞪꞪ򀀀񵪼򀀀ꞫꞫ򀀀񵪱򀀀ꞬꞬ򀀀񵪵򀀀ꞭꞭ򀀀񵪿򀀀ꞮꞮ򀀀񵪼򀀀ꞰꞰ򀀀񵫮򀀀ꞱꞱ򀀀񵫖򀀀ꞲꞲ򀀀񵫫򀀀ꞳꞳ򀀀򀎠򀀀Ꞵꟃ󿿿򀀀򀀀ꟄꟄ򀀀񿿐򀀀ꟅꟅ򀀀񵪽򀀀ꟆꟆ򀀀񷗈򀀀Ꟈꟊ󿿿򀀀򀀀ꟋꟋ򀀀񵪙򀀀Ꟍꟛ󿿿򀀀򀀀ꟜꟜ򀀀񵦿򀀀Ꟶꟶ󿿿򀀀򀀀ꭓꭓ񿱠򀀀񿱠ꭰꮿ񶠰򀀀񶠰ＡＺ򀀀򀀠򀀀ａｚ񿿠򀀀񿿠𐐀𐐧򀀀򀀨򀀀𐐨𐑏񿿘򀀀񿿘𐒰𐓓򀀀򀀨򀀀𐓘𐓻񿿘򀀀񿿘𐕰𐕺򀀀򀀧򀀀𐕼𐖊򀀀򀀧򀀀𐖌𐖒򀀀򀀧򀀀𐖔𐖕򀀀򀀧򀀀𐖗𐖡񿿙򀀀񿿙𐖣𐖱񿿙򀀀񿿙𐖳𐖹񿿙򀀀񿿙𐖻𐖼񿿙򀀀񿿙𐲀𐲲򀀀򀁀򀀀𐳀𐳲񿿀򀀀񿿀𐵐𐵥򀀀򀀠򀀀𐵰𐶅񿿠򀀀񿿠𑢠𑢿򀀀򀀠򀀀𑣀𑣟񿿠򀀀񿿠𖹀𖹟򀀀򀀠򀀀𖹠𖹿񿿠򀀀񿿠𖺠𖺸򀀀򀀛򀀀𖺻𖻓񿿥򀀀񿿥𞤀𞤡򀀀򀀢򀀀𞤢𞥃񿿞򀀀񿿞"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "specialRows"
+COLON
+UPPER "Array"
+UPPER "Char"
+NEWLINE
+IDENT "specialRows"
+EQUAL
+INDENT
+IDENT "stringToChars"
+STRING "ͼSS󿿿;Ss󿿿Ӂi̇󿿿ԤʼN󿿿ԦʼN󿿿߀J̌󿿿߂J̌󿿿เΪ́โΪ́ເΫ́ໂΫ́ᘜԵՒ󿿿ᘞԵւ󿿿穘H̱󿿿穚H̱󿿿穜T̈󿿿穞T̈󿿿穠W̊󿿿穢W̊󿿿穤Y̊󿿿穦Y̊󿿿穨Aʾ󿿿穪Aʾ󿿿絀Υ̓󿿿終Υ̓󿿿絈Υ̓̀絊Υ̓̀結Υ̓́絒Υ̓́絘Υ̓͂絚Υ̓͂縀ἈΙ󿿿縄ἉΙ󿿿縈ἊΙ󿿿縌ἋΙ󿿿縐ἌΙ󿿿縔ἍΙ󿿿縘ἎΙ󿿿縜ἏΙ󿿿縠ἈΙ󿿿縤ἉΙ󿿿縨ἊΙ󿿿縬ἋΙ󿿿縰ἌΙ󿿿縴ἍΙ󿿿縸ἎΙ󿿿縼ἏΙ󿿿繀ἨΙ󿿿繄ἩΙ󿿿繈ἪΙ󿿿繌ἫΙ󿿿繐ἬΙ󿿿織ἭΙ󿿿繘ἮΙ󿿿繜ἯΙ󿿿繠ἨΙ󿿿繤ἩΙ󿿿繨ἪΙ󿿿繬ἫΙ󿿿繰ἬΙ󿿿繴ἭΙ󿿿繸ἮΙ󿿿繼ἯΙ󿿿纀ὨΙ󿿿纄ὩΙ󿿿纈ὪΙ󿿿續ὫΙ󿿿纐ὬΙ󿿿纔ὭΙ󿿿纘ὮΙ󿿿纜ὯΙ󿿿纠ὨΙ󿿿纤ὩΙ󿿿纨ὪΙ󿿿纬ὫΙ󿿿纰ὬΙ󿿿纴ὭΙ󿿿纸ὮΙ󿿿纼ὯΙ󿿿终ᾺΙ󿿿绊Ὰͅ󿿿绌ΑΙ󿿿绐ΆΙ󿿿绒Άͅ󿿿绘Α͂󿿿绚Α͂󿿿络Α͂Ι绞ᾼ͂绰ΑΙ󿿿缈ῊΙ󿿿缊Ὴͅ󿿿缌ΗΙ󿿿缐ΉΙ󿿿缒Ήͅ󿿿缘Η͂󿿿缚Η͂󿿿缜Η͂Ι缞ῌ͂缰ΗΙ󿿿罈Ϊ̀罊Ϊ̀罌Ϊ́罎Ϊ́罘Ι͂󿿿罚Ι͂󿿿罜Ϊ͂罞Ϊ͂羈Ϋ̀羊Ϋ̀羌Ϋ́美Ϋ́羐Ρ̓󿿿羒Ρ̓󿿿羘Υ͂󿿿羚Υ͂󿿿羜Ϋ͂羞Ϋ͂翈ῺΙ󿿿翊Ὼͅ󿿿翌ΩΙ󿿿翐ΏΙ󿿿習Ώͅ󿿿翘Ω͂󿿿翚Ω͂󿿿翜Ω͂Ι翞ῼ͂翰ΩΙ󿿿𾰀FF󿿿𾰂Ff󿿿𾰄FI󿿿𾰆Fi󿿿𾰈FL󿿿𾰊Fl󿿿𾰌FFI𾰎Ffi𾰐FFL𾰒Ffl𾰔ST󿿿𾰖St󿿿𾰘ST󿿿𾰚St󿿿𾱌ՄՆ󿿿𾱎Մն󿿿𾱐ՄԵ󿿿𾱒Մե󿿿𾱔ՄԻ󿿿𾱖Մի󿿿𾱘ՎՆ󿿿𾱚Վն󿿿𾱜ՄԽ󿿿𾱞Մխ󿿿"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "propRows"
+COLON
+UPPER "Array"
+UPPER "Char"
+NEWLINE
+IDENT "propRows"
+EQUAL
+INDENT
+IDENT "stringToChars"
+STRING "''..::AZ^^``az¨¨ªª­­¯¯´´µµ·¸ººÀÖØöøƺƼƿǄʓʖʯʰʸʹʿˀˁ˂˟ˠˤ˥̈́ͅͅ͆ͯͰͳʹ͵ͶͷͺͺͻͽͿͿ΄΅ΆΆ··ΈΊΌΌΎΡΣϵϷҁ҃҉ҊԯԱՖՙՙ՟՟ՠֈֽ֑ֿֿׁׂׅׄׇׇ״״؀؅ؚؐ؜؜ــًٟٰٰۖ۝۟ۨ۪ۭ܏܏ܑܑܰ݊ަް߫ߵߺߺ߽߽ࠖ࠭࡙࡛࢈࢈࢐࢑ࢗ࢟ࣉंऺऺ़़ुै््॑ॗॢॣॱॱঁঁ়়ুৄ্্ৢৣ৾৾ਁਂ਼਼ੁੂੇੈੋ੍ੑੑੰੱੵੵઁં઼઼ુૅેૈ્્ૢૣૺ૿ଁଁ଼଼ିିୁୄ୍୍୕ୖୢୣஂஂீீ்்ఀఀఄఄ఼఼ాీెైొ్ౕౖౢౣಁಁ಼಼ಿಿೆೆೌ್ೢೣഀഁ഻഼ുൄ്്ൢൣඁඁ්්ිුූූััิฺๆ๎ັັິຼໆໆ່໎༘༙༵༵༷༷༹༹ཱཾ྄ྀ྆྇ྍྗྙྼ࿆࿆ိူဲ့္်ွှၘၙၞၠၱၴႂႂႅႆႍႍႝႝႠჅჇჇჍჍაჺჼჼჽჿ፝፟ᎠᏵᏸᏽᜒ᜔ᜲᜳᝒᝓᝲᝳ឴឵ិួំំ៉៓ៗៗ៝៝᠋᠏ᡃᡃᢅᢆᢩᢩᤠᤢᤧᤨᤲᤲ᤻᤹ᨘᨗᨛᨛᩖᩖᩘᩞ᩠᩠ᩢᩢᩥᩬᩳ᩼᩿᩿ᪧᪧ᪰᫝᫠᫫ᬀᬃ᬴᬴ᬶᬺᬼᬼᭂᭂ᭫᭳ᮀᮁᮢᮥᮨᮩ᮫ᮭ᯦᯦ᯨᯩᯭᯭᯯᯱᰬᰳᰶ᰷ᱸᱽᲀᲊᲐᲺᲽᲿ᳐᳒᳔᳠᳢᳨᳭᳭᳴᳴᳸᳹ᴀᴫᴬᵪᵫᵷᵸᵸᵹᶚᶛᶿ᷿᷀ḀἕἘἝἠὅὈὍὐὗὙὙὛὛὝὝὟώᾀᾴᾶᾼ᾽᾽ιι᾿῁ῂῄῆῌ῍῏ῐΐῖΊ῝῟ῠῬ῭`ῲῴῶῼ´῾​‏‘’․․‧‧‪‮⁠⁤⁦⁯ⁱⁱⁿⁿₐₜ⃐⃰ℂℂℇℇℊℓℕℕℙℝℤℤΩΩℨℨKℭℯℴℹℹℼℿⅅⅉⅎⅎⅠⅿↃↄⒶⓩⰀⱻⱼⱽⱾⳤⳫⳮ⳯⳱Ⳳⳳⴀⴥⴧⴧⴭⴭⵯⵯ⵿⵿ⷠⷿⸯⸯ々々〪〭〱〵〻〻゙ゞーヾꀕꀕꓸꓽꘌꘌꙀꙭ꙯꙲ꙴ꙽ꙿꙿꚀꚛꚜꚝꚞꚟ꛰꛱꜀꜡Ꜣꝯꝰꝰꝱꞇꞈ꞊ꞋꞎꞐꟜ꟱ꟴꟵꟶꟸꟹꟺꟺꠂꠂ꠆꠆ꠋꠋꠥꠦ꠬꠬꣄ꣅ꣠꣱ꣿꣿꤦ꤭ꥇꥑꦀꦂ꦳꦳ꦶꦹꦼꦽꧏꧏꧥꧦꨩꨮꨱꨲꨵꨶꩃꩃꩌꩌꩰꩰꩼꩼꪰꪰꪴꪲꪷꪸꪾ꪿꫁꫁ꫝꫝꫬꫭꫳꫴ꫶꫶ꬰꭚ꭛꭛ꭜꭟꭠꭨꭩꭩ꭪꭫ꭰꮿꯥꯥꯨꯨ꯭꯭ﬀﬆﬓﬗﬞﬞ﮲﯂︀️︓︓︠︯﹒﹒﹕﹕﻿﻿＇＇．．：：ＡＺ＾＾｀｀ａｚｰｰﾞﾟ￣￣￹￻𐇽𐇽𐋠𐋠𐍶𐍺𐐀𐑏𐒰𐓓𐓘𐓻𐕰𐕺𐕼𐖊𐖌𐖒𐖔𐖕𐖗𐖡𐖣𐖱𐖳𐖹𐖻𐖼𐞀𐞀𐞁𐞂𐞃𐞅𐞇𐞰𐞲𐞺𐨁𐨃𐨅𐨆𐨌𐨏𐨺𐨸𐨿𐨿𐫦𐫥𐲀𐲲𐳀𐳲𐴤𐴧𐵎𐵎𐵐𐵥𐵩𐵭𐵯𐵯𐵰𐶅𐺫𐺬𐻅𐻅𐻺𐻿𐽆𐽐𐾅𐾂𑀁𑀁𑀸𑁆𑁰𑁰𑁳𑁴𑁿𑂁𑂳𑂶𑂺𑂹𑂽𑂽𑃂𑃂𑃍𑃍𑄀𑄂𑄧𑄫𑄭𑄴𑅳𑅳𑆀𑆁𑆶𑆾𑇉𑇌𑇏𑇏𑈯𑈱𑈴𑈴𑈶𑈷𑈾𑈾𑉁𑉁𑋟𑋟𑋣𑋪𑌀𑌁𑌻𑌼𑍀𑍀𑍦𑍬𑍰𑍴𑎻𑏀𑏎𑏎𑏐𑏐𑏒𑏒𑏡𑏢𑐸𑐿𑑂𑑄𑑆𑑆𑑞𑑞𑒳𑒸𑒺𑒺𑒿𑓀𑓃𑓂𑖲𑖵𑖼𑖽𑗀𑖿𑗜𑗝𑘳𑘺𑘽𑘽𑘿𑙀𑚫𑚫𑚭𑚭𑚰𑚵𑚷𑚷𑜝𑜝𑜟𑜟𑜢𑜥𑜧𑜫𑠯𑠷𑠺𑠹𑢠𑣟𑤻𑤼𑤾𑤾𑥃𑥃𑧔𑧗𑧚𑧛𑧠𑧠𑨁𑨊𑨳𑨸𑨻𑨾𑩇𑩇𑩑𑩖𑩙𑩛𑪊𑪖𑪘𑪙𑭠𑭠𑭢𑭤𑭦𑭦𑰰𑰶𑰸𑰽𑰿𑰿𑲒𑲧𑲪𑲰𑲲𑲳𑲵𑲶𑴱𑴶𑴺𑴺𑴼𑴽𑴿𑵅𑵇𑵇𑶐𑶑𑶕𑶕𑶗𑶗𑷙𑷙𑻳𑻴𑼀𑼁𑼶𑼺𑽀𑽀𑽂𑽂𑽚𑽚𓐰𓑀𓑇𓑕𖄢𖄭𖄯𖫰𖫴𖬰𖬶𖭀𖭃𖵀𖵂𖵫𖵬𖹀𖹿𖺠𖺸𖺻𖻓𖽏𖽏𖾏𖾟𖿠𖿡𖿣𖿤𖿲𖿳𚿰𚿳𚿵𚿻𚿽𚿾𛲝𛲞𛲠𛲣𜼀𜼭𜼰𜽆𝅧𝅩𝅳𝆂𝆋𝆅𝆪𝆭𝉂𝉄𝐀𝑔𝑖𝒜𝒞𝒟𝒢𝒢𝒥𝒦𝒩𝒬𝒮𝒹𝒻𝒻𝒽𝓃𝓅𝔅𝔇𝔊𝔍𝔔𝔖𝔜𝔞𝔹𝔻𝔾𝕀𝕄𝕆𝕆𝕊𝕐𝕒𝚥𝚨𝛀𝛂𝛚𝛜𝛺𝛼𝜔𝜖𝜴𝜶𝝎𝝐𝝮𝝰𝞈𝞊𝞨𝞪𝟂𝟄𝟋𝨀𝨶𝨻𝩬𝩵𝩵𝪄𝪄𝪛𝪟𝪡𝪯𝼀𝼉𝼋𝼞𝼥𝼪𞀀𞀆𞀈𞀘𞀛𞀡𞀣𞀤𞀦𞀪𞀰𞁭𞂏𞂏𞄰𞄽𞊮𞊮𞋬𞋯𞓫𞓯𞗯𞗮𞛣𞛣𞛦𞛦𞛮𞛯𞛵𞛵𞛿𞛿𞣐𞣖𞤀𞥃𞥄𞥋🄰🅉🅐🅩🅰🆉🏻🏿󠀁󠀁󠀠󠁿󠄀󠇯"
+NEWLINE
+DEDENT
 NEWLINE
 NEWLINE
 EOF

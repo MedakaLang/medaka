@@ -1,0 +1,168 @@
+{- | Unicode 17.0.0 case-mapping conformance.
+
+   `test/case_fixtures/CaseMappings.txt` is written by `reference.py` from the
+   Unicode Character Database, independently of the tables inside `string`.
+   Its "mappings" section lists every code point with a non-identity mapping:
+   `toUpper`, `toLower` and `capitalize` of the lone character must give the
+   listed code points. Its "sigma" section lists every scalar value `x` whose
+   Final_Sigma contexts differ from the default: the last character of
+   `toLower ("Α" ++ x ++ "Σ")` and the second of `toLower ("ΑΣ" ++ x)` must be
+   the listed code points, and the default `σ` and `ς` for every other `x`. -}
+
+import array as A
+import file as F
+import list.{reverse}
+import string.{capitalize, toChars, toInt, toIntRadix, toLower, toUpper, words}
+import test.{Expectation(..), expectEach, expectEqual, fail, labelFail, pass}
+
+corpusPath : String
+corpusPath = "test/case_fixtures/CaseMappings.txt"
+
+hexValue : String -> Int
+hexValue text =
+  optionOrPanic
+    "invalid hexadecimal code point in case corpus"
+    (toIntRadix 16 text)
+
+decimalValue : String -> Int
+decimalValue text =
+  optionOrPanic "invalid decimal code point in case corpus" (toInt text)
+
+stringOf : Int -> String
+stringOf cp =
+  charToStr
+    (optionOrPanic "invalid code point in case corpus" (charFromCode cp))
+
+codesOf : String -> List Int
+codesOf text = map charCode (toList (toChars text))
+
+-- The three code point lists of a mapping line after its code point:
+-- `U` upper `L` lower `T` title.
+kindLists : List String ->
+  Int ->
+  List Int ->
+  List Int ->
+  List Int ->
+  (List Int, List Int, List Int)
+kindLists [] _ upper lower title = (reverse upper, reverse lower, reverse title)
+kindLists ("U" :: rest) _ upper lower title = kindLists rest 0 upper lower title
+kindLists ("L" :: rest) _ upper lower title = kindLists rest 1 upper lower title
+kindLists ("T" :: rest) _ upper lower title = kindLists rest 2 upper lower title
+kindLists (code :: rest) kind upper lower title =
+  let value = hexValue code
+  if kind == 0 then
+    kindLists rest kind (value :: upper) lower title
+  else if kind == 1 then
+    kindLists rest kind upper (value :: lower) title
+  else
+    kindLists rest kind upper lower (value :: title)
+
+mappingRow : List String -> (String, Expectation)
+mappingRow [] = ("empty line", fail "a mapping line has no code point")
+mappingRow (code :: rest) =
+  let text = stringOf (hexValue code)
+  let (upper, lower, title) = kindLists rest 0 [] [] []
+  (
+    "U+\{code}",
+    expectEach [
+      ("toUpper", expectEqual upper (codesOf (toUpper text))),
+      ("toLower", expectEqual lower (codesOf (toLower text))),
+      ("capitalize", expectEqual title (codesOf (capitalize text))),
+    ],
+  )
+
+-- The state is (section, mapping lines graded, first failure, sigma lines as
+-- (x, last, second)); section 1 is "mappings" and 2 is "sigma".
+gradeLine : (Int, Int, Expectation, List (Int, Int, Int)) ->
+  String ->
+  Result F.FileError (Int, Int, Expectation, List (Int, Int, Int))
+gradeLine (section, count, firstFailure, sigma) line = match words line
+  [] => Ok (section, count, firstFailure, sigma)
+  "#" :: "section:" :: name :: _ =>
+    Ok (if name == "mappings" then 1 else 2, count, firstFailure, sigma)
+  "#" :: _ => Ok (section, count, firstFailure, sigma)
+  tokens =>
+    if section == 1 then
+      let (label, outcome) = mappingRow tokens
+      let nextFailure = match firstFailure
+        Pass _ _ => labelFail label outcome
+        Fail _ _ _ => firstFailure
+      Ok (section, count + 1, nextFailure, sigma)
+    else match tokens
+      x :: before :: after :: _ => Ok (
+        section,
+        count,
+        firstFailure,
+        (decimalValue x, decimalValue before, decimalValue after) :: sigma,
+      )
+      _ => Ok (
+        section,
+        count,
+        fail "a sigma line has fewer than three fields",
+        sigma,
+      )
+
+-- The default Final_Sigma results: no listed line means `σ` last and `ς` second.
+sigmaArrays : List (Int, Int, Int) -> (Array Int, Array Int)
+sigmaArrays rows =
+  let before = A.make 1114112 963
+  let after = A.make 1114112 962
+  fillSigma rows before after
+  (before, after)
+
+fillSigma : List (Int, Int, Int) -> Array Int -> Array Int -> Unit
+fillSigma [] _ _ = ()
+fillSigma ((x, b, a) :: rest) before after =
+  A.setInPlace x b before
+  A.setInPlace x a after
+  fillSigma rest before after
+
+lastCode : String -> Int
+lastCode text =
+  charCode
+    (optionOrPanic
+      "a lowered text has a last character"
+      (A.last (toChars text)))
+
+secondCode : String -> Int
+secondCode text =
+  charCode
+    (optionOrPanic
+      "a lowered sigma context has two characters"
+      (A.get 1 (toChars text)))
+
+tableAt : Int -> Array Int -> Int
+tableAt x table =
+  optionOrPanic "a scalar value is below 0x110000" (A.get x table)
+
+-- The first scalar value from `x` up whose contexts disagree with the file, or -1.
+firstBadSigma : Array Int -> Array Int -> Int -> Int
+firstBadSigma before after x =
+  if x > 1114111 then
+    0 - 1
+  else if x >= 55296 && x <= 57343 then
+    firstBadSigma before after 57344
+  else
+    let text = stringOf x
+    let atEnd = toLower ("Α" ++ text ++ "Σ")
+    let atStart = toLower ("ΑΣ" ++ text)
+    let agrees =
+      lastCode atEnd == tableAt x before
+        && secondCode atStart == tableAt x after
+    if agrees then firstBadSigma before after (x + 1) else x
+
+test "all Unicode case mappings" =
+  let grade = reader => F.foldLines reader gradeLine (0, 0, pass, [])
+  match F.withReader corpusPath grade
+    Err error => fail "cannot read Unicode case corpus: \{error.message}"
+    Ok (_, count, firstFailure, sigma) =>
+      let (before, after) = sigmaArrays sigma
+      expectEach [
+        ("mapping line count", expectEqual 3037 count),
+        ("sigma line count", expectEqual 7158 (length sigma)),
+        ("mappings", firstFailure),
+        (
+          "Final_Sigma at every scalar value",
+          expectEqual (0 - 1) (firstBadSigma before after 0),
+        ),
+      ]

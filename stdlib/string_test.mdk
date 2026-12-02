@@ -4,8 +4,8 @@
 -- byte offset would show.
 
 import string.{
-  StrCursor, isSpace, toChars, byteLength, center, countOccurrences, cutBetween,
-  dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
+  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
@@ -991,17 +991,36 @@ test "toUpper of ASCII" =
 
 test "toLower of ASCII" = expectEqual ("hello", 5) (strAndLen (toLower "HeLLo"))
 
-test "toUpper of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("HéLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
+test "toUpper of mixed text uppercases accented letters and keeps other scripts" =
+  expectEqual ("HÉLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
 
-test "toLower of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("École 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
+test "toLower of mixed text lowercases accented capitals and keeps other scripts" =
+  expectEqual ("école 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
 
-test "toUpper of unchanged multibyte text" =
-  expectEqual ("日本語 é 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
+test "toUpper of text with one accented letter and no other case" =
+  expectEqual ("日本語 É 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
 
-test "toLower of unchanged multibyte text" =
-  expectEqual ("日本語ÉÈ", 5) (strAndLen (toLower "日本語ÉÈ"))
+test "toLower of accented capitals after text with no case" =
+  expectEqual ("日本語éè", 5) (strAndLen (toLower "日本語ÉÈ"))
+
+codeAt : Int -> String -> Int
+codeAt i text = charCode (arrayGetUnsafe i (toChars text))
+
+test "toLower gives sigma when the next chunk of the walk holds a cased letter" =
+  let lowered = toLower (repeat (caseChunk - 1) "Α" ++ "ΣΑ")
+  expectEqual 963 (codeAt (caseChunk - 1) lowered)
+
+test "toLower gives final sigma when the cased letter is in the previous chunk" =
+  let lowered = toLower (repeat caseChunk "Α" ++ "Σ")
+  expectEqual 962 (codeAt caseChunk lowered)
+
+test "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" =
+  let text = repeat 2273 "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! "
+  expectEach [
+    ("length", expectEqual 100012 (stringLength text)),
+    ("toUpper", expectEqual 104558 (stringLength (toUpper text))),
+    ("toLower", expectEqual 100012 (stringLength (toLower text))),
+  ]
 
 test "charToStr of an ASCII char" =
   expectEqual ("a", 1) (strAndLen (charToStr 'a'))
@@ -1403,11 +1422,21 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 
 -- # The ASCII case forms
 
-prop "toUpperAscii agrees with toUpper while toUpper is ASCII-only" (s : String) =
-  toUpperAscii s == toUpper s
+-- `Arbitrary String` generates non-ASCII text, so the agreement props map every
+-- code point into the ASCII range first.
+asciiOnly : String -> String
+asciiOnly s =
+  fromChars
+    (map
+      (c =>
+        optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
+      (toList (toChars s)))
 
-prop "toLowerAscii agrees with toLower while toLower is ASCII-only" (s : String) =
-  toLowerAscii s == toLower s
+prop "toUpperAscii agrees with toUpper on ASCII input" (s : String) =
+  toUpperAscii (asciiOnly s) == toUpper (asciiOnly s)
+
+prop "toLowerAscii agrees with toLower on ASCII input" (s : String) =
+  toLowerAscii (asciiOnly s) == toLower (asciiOnly s)
 
 prop "toUpperAscii is idempotent" (s : String) =
   toUpperAscii (toUpperAscii s) == toUpperAscii s
