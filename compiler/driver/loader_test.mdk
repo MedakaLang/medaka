@@ -7,7 +7,14 @@
 -- real stdlib pair.  Paths are relative to the repository root, where `medaka test`
 -- runs.
 
-import test.{Expectation(..), expectEach, expectEqual, expectTrue, fail}
+import test.{
+  Expectation(..),
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+}
 import test_process.{makeSymlink, withScratchDir}
 import fs.{mkdirAll}
 import list.{get, last, nub, nubBy, sort, take}
@@ -1071,7 +1078,12 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
         "app/medaka.toml",
         "[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
       ),
-      ("app/main.mdk", "import absent_module\nmain = 1\n"),
+      (
+        "app/main.mdk",
+        """import absent_module
+main = 1
+""",
+      ),
       ("alpha/medaka.toml", "[dependencies]\ngamma = \"../gamma1\"\n"),
       ("gamma1/medaka.toml", ""),
       ("gamma2/medaka.toml", ""),
@@ -1085,13 +1097,14 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
     match written
       Err e => fail e
       Ok _ =>
-        let (loaded, _, judged) =
+        let load =
           loadProgramFilesLocatedCachedSourcesJudgedE
             (_ src => parseLocatedResult src)
             (Ref omEmpty)
             (_ => None)
             "\{dir}/app/main.mdk"
             ["\{dir}/app", "stdlib"]
+        let judged = load.jlJudged
         let notes = match judged.gjResult
           Ok (_, graph) =>
             map (n => (n.onFile, n.onLine)) (overrideNotesOf graph)
@@ -1099,7 +1112,10 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
         expectEach [
           (
             "the module walk failed",
-            expectTrue (isErr loaded),
+            match load.jlResult
+              Err e =>
+                expectTextContainsAll ["absent_module"] (loadErrorMessage e)
+              Ok _ => fail "the module walk loaded",
           ),
           (
             "the note of the replaced requirement",

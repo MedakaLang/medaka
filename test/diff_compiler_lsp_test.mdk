@@ -2943,14 +2943,22 @@ ledgerRequiresDep : String
 ledgerRequiresDep = "\n[dependencies]\ndep = \"../dep\"\n"
 
 ledgerUse : String
-ledgerUse =
-  "import dep.m.{f}\n\nmain : <IO> Unit\nmain = println (intToString f)\n"
+ledgerUse = """import dep.m.{f}
+
+main : <IO> Unit
+main = println (intToString f)
+"""
 
 ledgerPlain : String
-ledgerPlain = "main : <IO> Unit\nmain = println \"hi\"\n"
+ledgerPlain = """main : <IO> Unit
+main = println "hi"
+"""
 
 ledgerDepModule : String
-ledgerDepModule = "export\nf : Int\nf = 1\n"
+ledgerDepModule = """export
+f : Int
+f = 1
+"""
 
 ledgerBadTarget : String
 ledgerBadTarget = "\n[target]\nprofile = \"nope\"\n"
@@ -3000,6 +3008,13 @@ test "a manifest a project stops reading keeps the statement of the project that
           ("p2's buffer faulted", expectEqual [1] (countsOn objs uri2)),
         ])
 
+-- The project `app`, which requires `dep` and uses its module.
+appProject : String -> <FileWrite, IO> Result String Unit
+appProject dir = layOut "\{dir}/app" [
+  ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
+  ("main.mdk", ledgerUse),
+]
+
 -- `dep` is a project whose manifest has an unknown target; `app` depends on it.
 rootKeysProject : String -> <FileWrite, IO> Result String Unit
 rootKeysProject dir = do
@@ -3008,10 +3023,7 @@ rootKeysProject dir = do
     ("m.mdk", ledgerDepModule),
     ("main.mdk", ledgerPlain),
   ]
-  layOut "\{dir}/app" [
-    ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
-    ("main.mdk", ledgerUse),
-  ]
+  appProject dir
 
 test "a dependency's manifest is not stated about its root-only keys by the graph that reads it" = withScratchDir
   (dir => match rootKeysProject dir
@@ -3186,7 +3198,47 @@ deletedManifestProject dir = do
   _ <- layOut "\{dir}/d" [("medaka.toml", ledgerPackage "app" ledgerBadTarget)]
   layOut "\{dir}/d/src" [("main.mdk", ledgerPlain)]
 
-test "a manifest deleted from under a file in a subdirectory is cleared once on its URI" = withScratchDir
+-- The session of a project [layProject] lays out under a scratch directory:
+-- [file] is opened, [manifest] (a path under that directory, as [file] is)
+-- deleted, and [file] changed. The manifest's fault and the file's are
+-- published once each, then cleared.
+expectClearedOnce : (String -> <FileWrite, IO> Result String Unit) ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+expectClearedOnce layProject file manifest = withScratchDir
+  (dir => match layProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/\{file}"
+      let manifestUri = "file://\{realDir dir}/\{manifest}"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri ledgerPlain]
+          2
+          "rm '\{dir}/\{manifest}'"
+          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault, then cleared once",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "the buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+        ])
+
+test "a manifest deleted from under a file in a subdirectory is cleared once on its URI" = expectClearedOnce
+  deletedManifestProject
+  "d/src/main.mdk"
+  "d/medaka.toml"
+
+test "a manifest deleted after its file was closed is cleared when the file is reopened" = withScratchDir
   (dir => match deletedManifestProject dir
     Err e => fail e
     Ok _ =>
@@ -3195,16 +3247,19 @@ test "a manifest deleted from under a file in a subdirectory is cleared once on 
       let (errors, out) =
         driveEditing
           "\{dir}/session.out"
-          [didOpenMsg uri ledgerPlain]
+          [
+            didOpenMsg uri ledgerPlain,
+            notify "textDocument/didClose" (docParams uri),
+          ]
           2
           "rm '\{dir}/d/medaka.toml'"
-          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
+          [didOpenMsg uri ledgerPlain, bye]
       match decodeFrames out
         Err e => fail e
         Ok objs => expectEach [
           ("process", expectEqual [] errors),
           (
-            "the fault, then cleared once",
+            "the manifest's fault, then cleared once at the reopening",
             expectEqual [1, 0] (countsOn objs manifestUri),
           ),
           (
@@ -3222,41 +3277,16 @@ nestedFaultProject dir = do
     ("main.mdk", ledgerPlain),
   ]
 
-test "a manifest deleted from a project nested in a clean project is cleared once on its URI" = withScratchDir
-  (dir => match nestedFaultProject dir
-    Err e => fail e
-    Ok _ =>
-      let uri = "file://\{dir}/d/app/main.mdk"
-      let manifestUri = "file://\{realDir dir}/d/app/medaka.toml"
-      let (errors, out) =
-        driveEditing
-          "\{dir}/session.out"
-          [didOpenMsg uri ledgerPlain]
-          2
-          "rm '\{dir}/d/app/medaka.toml'"
-          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          (
-            "the fault, then cleared once",
-            expectEqual [1, 0] (countsOn objs manifestUri),
-          ),
-          (
-            "the buffer faulted, then clean",
-            expectEqual [1, 0] (countsOn objs uri),
-          ),
-        ])
+test "a manifest deleted from a project nested in a clean project is cleared once on its URI" = expectClearedOnce
+  nestedFaultProject
+  "d/app/main.mdk"
+  "d/app/medaka.toml"
 
 -- `app` depends on `dep`, which has a module but no manifest yet.
 danglingManifestProject : String -> <FileWrite, IO> Result String Unit
 danglingManifestProject dir = do
   _ <- layOut "\{dir}/dep" [("m.mdk", ledgerDepModule)]
-  layOut "\{dir}/app" [
-    ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
-    ("main.mdk", ledgerUse),
-  ]
+  appProject dir
 
 test "a dependency's dangling manifest link is published at its real path, not through .." = withScratchDir
   (dir => match danglingManifestProject dir

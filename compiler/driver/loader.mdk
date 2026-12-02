@@ -2510,20 +2510,23 @@ walkFromEntry : ModuleParser ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkFromEntry parseFn read typed roots =
-  snd (walkJudged parseFn read typed roots)
+  (walkJudged parseFn read typed roots).jwWalked
 
--- `walkFromEntry` beside the judgement of the load's package graph, which the
--- walk's result no longer carries when the walk fails after a valid graph.
+-- `walkFromEntry` beside the judgement of the load's package graph: the walk's
+-- result has no graph when the walk fails after a valid one.
 walkJudged : ModuleParser ->
   (String -> Option String) ->
   String ->
   List String ->
-  <IO> (GraphJudged, Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote))
+  <IO> JudgedWalk
 walkJudged parseFn read typed roots =
   let judged = judgeGraphOfTyped roots typed
   match judged.gjResult
-    Err e => (judged, Err e)
-    Ok (entry, graph) => (judged, walkGraph parseFn read roots entry graph)
+    Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
+    Ok (entry, graph) => JudgedWalk {
+      jwJudged = judged,
+      jwWalked = walkGraph parseFn read roots entry graph,
+    }
 
 walkGraph : ModuleParser ->
   (String -> Option String) ->
@@ -2576,6 +2579,21 @@ packageGraphOfTyped roots typed = (judgeGraphOfTyped roots typed).gjResult
 public export data GraphJudged = GraphJudged {
   gjReading : GraphReading,
   gjResult : Result LoadError (String, PackageGraph),
+}
+
+-- A walk from the entry beside the judgement of the package graph it ran over.
+data JudgedWalk = JudgedWalk {
+  jwJudged : GraphJudged,
+  jwWalked : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote),
+}
+
+-- What one load made: its result, the text of every file it read by the path it
+-- named the file at, and the judgement of its package graph, whatever the walk
+-- then did.
+public export data JudgedLoad = JudgedLoad {
+  jlResult : Result LoadError (List (String, String, List Decl), List OverrideNote),
+  jlSources : OrdMap String,
+  jlJudged : GraphJudged,
 }
 
 -- `packageGraphOfTyped` beside what the judgement read, on either outcome.
@@ -2803,14 +2821,14 @@ loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
 loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
-  let (result, sources, _) =
+  let load =
     loadProgramFilesLocatedCachedSourcesJudgedE
       parser
       parseCacheRef
       read
       entry
       roots
-  (result, sources)
+  (load.jlResult, load.jlSources)
 
 -- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
 -- of the load's package graph, whatever the module walk then did.
@@ -2820,7 +2838,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
   (String -> Option String) ->
   String ->
   List String ->
-  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String, GraphJudged)
+  <IO> JudgedLoad
 loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
@@ -2828,6 +2846,10 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
       sources := omInsert path src !sources
       parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
-  let (judged, walked) = walkJudged parse read entry roots
-  let result = finishCachedLoad parseCacheRef walked
-  (result, !sources, judged)
+  let walk = walkJudged parse read entry roots
+  let result = finishCachedLoad parseCacheRef walk.jwWalked
+  JudgedLoad {
+    jlResult = result,
+    jlSources = !sources,
+    jlJudged = walk.jwJudged,
+  }

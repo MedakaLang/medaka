@@ -210,7 +210,10 @@ test "a document analysed twice in one project has not moved" =
   expectEach [
     ("the first analysis has no previous home", expectEqual None first),
     ("the same project twice reports no move", expectEqual None second),
-    ("a closed document's home is forgotten", expectEqual None afterClose),
+    (
+      "a closed document's home is kept",
+      expectEqual (Some "/w/app") afterClose,
+    ),
   ]
 
 test "a dependency's graph states nothing about the root-only keys of its manifest" =

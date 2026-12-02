@@ -14,7 +14,7 @@ import driver.loader.{
   findProjectRoot,
   projectRootFrom,
 }
-import driver.package_graph.{PackageError(..), entryDirOf}
+import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
@@ -26,7 +26,7 @@ manifestPathOf stdlibDir entry =
   entryDirOf stdlibDir entry
     |> canonicalOrSelf
     |> findProjectRoot
-    |> map (++ "/medaka.toml")
+    |> map manifestPath
 
 -- The manifest's `[target] profile` for the project holding `entry`
 -- (`targetOf`); `Err` when a manifest exists but its `[target]` cannot be
@@ -115,7 +115,7 @@ carryManifestProfileIn project =
   carried
     (profileOfManifest
       (projectRootFrom project (canonicalOrSelf project.dpHome)
-        |> map (++ "/medaka.toml")))
+        |> map manifestPath))
 
 carried : Result e (Option TargetProfile) -> <IO> Result e Unit
 carried (Ok p) =

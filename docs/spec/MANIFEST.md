@@ -1648,8 +1648,13 @@ What the language server shows, whether or not the open file imports anything:
   faults of the root-only keys are a question of their own, stated only by the project whose
   root manifest it is, so a dependency's graph never clears them. So a manifest fault fixed
   on disk is cleared (published as `[]`) when any analysis that judges the graph holding
-  that manifest runs again, whichever project or open file it is for, and a manifest two
-  projects depend on shows one copy of a fault, the latest. A manifest restated clean is
+  that manifest runs again, whichever project or open file it is for, with two
+  qualifiers: the faults of the root-only keys clear at their own project's next analysis,
+  and a fault the root's graph decides (a dependency named twice, an override note) clears
+  once every project that stated it has re-analysed or stopped reading the manifest. A
+  manifest two projects depend on shows one copy of a fault that does not depend on the
+  root, the latest, and, for one that does, the union of each project's latest statement.
+  A manifest restated clean is
   published only when what its URI shows changed. A document's own copy is cleared when that
   document is analysed again. A closed document's analysis is no longer shown for any file.
   A module an open document stops importing, or that a closed document read, shows what the
@@ -1692,7 +1697,7 @@ What the language server shows, whether or not the open file imports anything:
 Not covered: re-analysing the other open documents of a project when one analysis sees
 the manifest change (a document keeps the copy it was last analysed with),
 clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published),
-and clearing a manifest deleted while the server was down (the first analysis of a document remembers no previous project, so it takes none back).
+and clearing a manifest deleted while the server was down (the first analysis of a document the server has not analysed before remembers no previous project, so it takes none back; a document closed and reopened keeps its project).
 
 ### Not enforced
 

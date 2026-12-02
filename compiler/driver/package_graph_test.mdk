@@ -1671,6 +1671,11 @@ keyReasonOf : PackageError -> List String
 keyReasonOf (ManifestUnread _ _ why) = [why]
 keyReasonOf _ = []
 
+-- The (name, path) of the line a fault names a missing directory of.
+missingDirectoryAt : PackageError -> List (String, String)
+missingDirectoryAt (MissingDirectory l) = [(l.dlName, l.dlPath)]
+missingDirectoryAt _ = []
+
 verdictErrors : Result (List PackageError) PackageGraph -> List PackageError
 verdictErrors (Err errs) = errs
 verdictErrors (Ok _) = []
@@ -1771,7 +1776,12 @@ test "a graph with a fault still hands back every manifest it read" = withScratc
             ["\{dir}/app/medaka.toml", "\{dir}/app/../good/medaka.toml"]
             reading.grManifests,
         ),
-        ("the graph is faulty", expectEqual 1 (length (verdictErrors verdict))),
+        (
+          "the one fault is the missing directory",
+          expectEqual
+            [("gone", "../gone")]
+            (flatMap missingDirectoryAt (verdictErrors verdict)),
+        ),
       ]))
 
 test "the faults of the root-only keys are the root manifest's alone" = withScratchDir
