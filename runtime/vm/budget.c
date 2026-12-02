@@ -6,14 +6,13 @@ static _Thread_local mdk_vm_budget *active;
 
 /* The sites follow live applications across native callbacks. Tail transfers
    at one depth replace its entry; returning exposes the enclosing call. */
-static const struct mdk_source_location *call_source(void) {
-  for (const mdk_vm_budget *scope = active; scope; scope = scope->parent) {
-    if (scope->site_count) {
-      const mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
-      return &site->table[site->index];
-    }
-  }
-  return NULL;
+static const struct mdk_source_location *call_source(const struct mdk_call_scope *source,
+                                                     struct mdk_source_location *scratch) {
+  (void)scratch;
+  const mdk_vm_budget *scope = (const mdk_vm_budget *)source;
+  if (!scope->site_count) return NULL;
+  const mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
+  return &site->table[site->index];
 }
 
 int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
@@ -82,7 +81,8 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
   }
   stack->word_limit = scope->word_ceiling - scope->word_base;
   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
-  scope->previous_source = mdk_swap_call_source(call_source);
+  scope->source_scope.lookup = call_source;
+  mdk_enter_call_scope(&scope->source_scope);
   active = scope;
   return 1;
 }
@@ -114,6 +114,6 @@ void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
     result->peak_words = scope->peak_words - scope->word_base;
     result->peak_frames = scope->peak_frames - scope->frame_base;
   }
-  mdk_swap_call_source(scope->previous_source);
+  mdk_leave_call_scope(&scope->source_scope);
   active = scope->parent;
 }

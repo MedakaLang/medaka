@@ -10,6 +10,7 @@ typedef struct {
 } mdk_vm_call_site;
 
 typedef struct mdk_vm_budget {
+  struct mdk_call_scope source_scope;
   struct mdk_vm_budget *parent, *root;
   mdk_vm_stack *stack;
   const mdk_vm_program *program;
@@ -18,7 +19,6 @@ typedef struct mdk_vm_budget {
   size_t peak_words, peak_frames;
   mdk_vm_call_site *sites;
   size_t site_count, site_capacity;
-  mdk_call_source_fn previous_source;
 } mdk_vm_budget;
 
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);
