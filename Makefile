@@ -666,6 +666,12 @@ inlang-regex-conformance-test:
 inlang-grapheme-conformance-test:
 	./medaka test --native test/grapheme_conformance_test.mdk
 
+## test/case_fixtures/CaseMappings.txt, written by reference.py from the
+## Unicode data, against string.toUpper, toLower and capitalize on every
+## scalar value. `--native` for `readFile`.
+inlang-case-mapping-conformance-test:
+	./medaka test --native test/case_mapping_conformance_test.mdk
+
 ## Guard exhaustiveness over test/exhaust_fixtures, called in-process
 ## (replaces the exhaust_main probe row). A `*_test.mdk` sibling is outside
 ## every entry's import closure ([W-MODULE-BLIND]); `--native` for `readFile`.
