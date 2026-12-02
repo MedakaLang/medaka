@@ -37,7 +37,7 @@ typedef struct mdk_vm_budget {
 
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);
 int mdk_vm_budget_initializing(const mdk_vm_program *);
-int mdk_vm_budget_borrows(const mdk_vm_word *);
+int mdk_vm_transfer_owns(const mdk_vm_word *, uint64_t);
 static inline int mdk_vm_budget_tick(mdk_vm_budget *scope) {
   if (scope->root->steps >= scope->deadline) return 0;
   ++scope->root->steps;

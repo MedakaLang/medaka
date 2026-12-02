@@ -1,0 +1,14 @@
+import byteparser as B
+import bytes.{fromU8Array}
+import array as A
+
+scanner : Unit -> B.ByteParser Int
+scanner () = B.orElse (deferMap (_ => 73) (B.byte 255)) advance
+
+advance : B.ByteParser Int
+advance = B.ByteParserE (input pos end =>
+  if pos == end then B.BOk pos pos else B.runBP (scanner ()) input (pos + 1) end)
+
+main = match args ()
+  [n] => println (resultOr (-1) (B.runByteParser (scanner ()) (fromU8Array (A.make (optionOr 0 (stringToInt n)) 0))))
+  _ => println (-1)
