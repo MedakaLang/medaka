@@ -1,0 +1,2 @@
+/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/f_early_exit.mdk:29:36: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
+exit 1

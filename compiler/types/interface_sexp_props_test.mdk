@@ -181,7 +181,7 @@ flipped "(" = ")"
 flipped ")" = "("
 flipped c = match S.toInt c
   Some d => intToString ((d + 1) % 10)
-  None => if S.toUpper c /= c then S.toUpper c else "~"
+  None => if S.toUpperAscii c /= c then S.toUpperAscii c else "~"
 
 flipAt : Int -> String -> String
 flipAt i text =

@@ -9,11 +9,13 @@ import frontend.ast.{Decl(..), Expr(..), Pat(..), Variant(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.private_mangle.{
+  ScopedUnit(..),
   isReservedCtor,
   mangleCtorCollisions,
   mangleUnits,
   mangledName,
   sanitizeId,
+  scopeUnitNames,
 }
 
 test "same-spelled externs keep their original module through an unrelated module" =
@@ -31,6 +33,25 @@ test "same-spelled externs keep their original module through an unrelated modul
 -- (module id, source) units in dependency order; the last one is the entry.
 parseUnits : List (String, String) -> List (String, List Decl)
 parseUnits units = map (u => (fst u, desugar (parse (snd u)))) units
+
+test "a library main stays module-scoped and the entry keeps its imported alias" =
+  let graph = parseUnits [
+    ("lib", "export main x = x\n"),
+    ("entry", "import lib as L\nmain = L.main\n"),
+  ]
+  let (_, units) = scopeUnitNames None [] graph
+  expectEqual
+    [
+      ("m6c6962__main", "L.main", "unknown"),
+      ("main", "m6c6962__main", "unknown"),
+    ]
+    (map
+      (unit => (
+        unit.scopeLocalName "main",
+        unit.scopeName "L.main",
+        unit.scopeName "unknown",
+      ))
+      units)
 
 mangled : List (String, String) -> List (String, List Decl)
 mangled units = snd (mangleUnits [] (parseUnits units))

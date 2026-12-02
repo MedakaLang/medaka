@@ -673,6 +673,19 @@ __attribute__((weak)) const char *const *mdk_site_files = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
+static _Thread_local mdk_call_source_fn active_call_source;
+
+mdk_call_source_fn mdk_swap_call_source(mdk_call_source_fn next) {
+  mdk_call_source_fn previous = active_call_source;
+  active_call_source = next;
+  return previous;
+}
+
+static const struct mdk_source_location *call_source(unsigned long long site,
+                                           const struct mdk_source_location *source) {
+  return !site && (!source || !source->file) && active_call_source ? active_call_source() : source;
+}
+
 size_t mdk_binary_site_file_count(void) {
   const char *const *table = mdk_site_files;
   size_t count = 0;
@@ -1907,7 +1920,7 @@ noreturn void mdk_int_overflow_source(long long op, long long a, long long b, co
 }
 static noreturn void mdk_nonexhaustive_match_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
+  mdk_abort_coded_source(site, call_source(site, source), "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site) {
@@ -1947,7 +1960,7 @@ static noreturn void mdk_oob_at_located(long long idx, unsigned long long site, 
   mdk_abuf_int(&buf, idx);
   mdk_abuf_str(&buf, " out of bounds");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-INDEX-OOB", buf.b, 0, 0, 0);
+  mdk_abort_coded_source(site, call_source(site, source), "E-INDEX-OOB", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {
@@ -4881,15 +4894,28 @@ void mdk_restore_random_state(long long state) {
   mdk_rng_state = mdk_u64_payload(state);
   mdk_rng_seeded = 1;
 }
+/* A draw in [0, span), exactly uniform: mask the draw to the smallest 2^k - 1
+   that covers span - 1 and redraw while it is >= span.  A power-of-two span
+   accepts every draw, so it answers `next & mask`, the same as `next % span`.
+   span is never 0 (it is at most 2^63). */
+static unsigned long long mdk_bounded_draw(unsigned long long span) {
+  unsigned long long mask = span - 1ULL, v;
+  mask |= mask >> 1; mask |= mask >> 2; mask |= mask >> 4;
+  mask |= mask >> 8; mask |= mask >> 16; mask |= mask >> 32;
+  do { v = mdk_next_u64() & mask; } while (v >= span);
+  return v;
+}
 /* randomInt : Int -> Int -> Int (INCLUSIVE).  Returns a RAW int — the emitter tags it. */
 /* The span hi - lo + 1 is computed unsigned: for the full Int range it is
-   2^63, which a signed subtraction overflows (#3451).  lo > hi answers lo; every
-   span up to 2^63 draws.  The interpreter's pRandomInt is the same rule. */
+   2^63, which a signed subtraction overflows.  lo > hi answers lo
+   without drawing; every other span up to 2^63 draws lo + mdk_bounded_draw(span)
+   (mask-and-reject).  pRandomInt (compiler/eval/eval.mdk) and $mdk_random_int
+   (compiler/backend/wasm_preamble.mdk) are the same rule. */
 long long mdk_random_int(long long lo_t, long long hi_t) {
   long long lo = lo_t >> 1, hi = hi_t >> 1;
   if (hi < lo) return lo;
   unsigned long long span = (unsigned long long)hi - (unsigned long long)lo + 1ULL;
-  return (long long)((unsigned long long)lo + mdk_next_u64() % span);
+  return (long long)((unsigned long long)lo + mdk_bounded_draw(span));
 }
 long long mdk_random_bool(long long u) { (void)u;  /* RAW 0/1 — emitter tags to Bool */
   return (long long)(mdk_next_u64() & 1ULL);
@@ -4898,8 +4924,9 @@ long long mdk_random_float(long long u) { (void)u;  /* boxed Float word */
   unsigned long long bits = mdk_next_u64() >> 11;
   return mdk_box_float((double)bits * (1.0 / 9007199254740992.0) * 2.0 - 1.0);
 }
+/* randomChar : the same bounded draw over the 95 printable ASCII values. */
 long long mdk_random_char(long long u) { (void)u;  /* RAW codepoint — emitter tags to Char */
-  return 32 + (long long)(mdk_next_u64() % 95ULL);
+  return 32 + (long long)mdk_bounded_draw(95ULL);
 }
 
 /* osEntropyBytes : Int -> <Rand> Array Int.

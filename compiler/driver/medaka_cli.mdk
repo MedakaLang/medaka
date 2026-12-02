@@ -84,9 +84,7 @@ import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
 import list.{sortOn, head, last}
-import driver.profile_select.{
-  carryManifestProfile, carryVerbProfile, selectProjectProfile
-}
+import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -126,12 +124,12 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
+import frontend.resolve.{TrustClasses}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrustedMods, stdlibOwnership,
-  loadErrorMessage
+  modIdToPath, findProjectRoot, projectTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -189,7 +187,7 @@ import tools.test_cmd.{
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.doctest.{Engine(..)}
-import tools.repl.{initSession, replLoop}
+import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
 import tools.doc.{
@@ -707,7 +705,8 @@ runCheckCmd argv =
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
                   let mods = map dropPathTriple modsWithPath
-                  let trusted = projectTrustedMods target roots stdlibDir mods
+                  let (trusted, classes) =
+                    projectTrust target roots stdlibDir mods
                   -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
                   -- #1713 reference-trust set above.  Different predicate, deliberately: this
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
@@ -725,6 +724,7 @@ runCheckCmd argv =
                     typesMode
                     allowInternal
                     trusted
+                    classes
                     roots
                     rsrc
                     csrc
@@ -762,7 +762,7 @@ runCheckCmd argv =
 -- `runCheck`/`checkModulesEntryLines` directly) keep dumping unconditionally.
 --
 -- BUGFIX (internal-extern noise on stdlib/compiler self-checks): `trusted`
--- (projectTrustedMods, owning-root based) lifts the guard for EVERY module
+-- (projectTrust, owning-root based) lifts the guard for EVERY module
 -- count, so `medaka check` on a bare stdlib file (e.g. `stdlib/array.mdk`, no
 -- non-core imports ⇒ the single-file arm) does not flag its OWN legitimate
 -- internal-extern calls unless the flag is passed every time.
@@ -772,6 +772,7 @@ checkRoute : DriveInputs ->
   Bool ->
   Bool ->
   List String ->
+  TrustClasses ->
   List String ->
   String ->
   String ->
@@ -779,7 +780,7 @@ checkRoute : DriveInputs ->
   String ->
   List (String, String, List Decl) ->
   <IO> Unit
-checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target modsWithPath =
+checkRoute inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
   let program = match modsWithPath
@@ -791,6 +792,7 @@ checkRoute inputs typesMode allowInternal trusted roots rsrc csrc tsrc target mo
     fiInputs = inputs,
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
+    fiClasses = classes,
     fiRuntimeSrc = rsrc,
     fiCoreSrc = csrc,
     fiPolicy = NeverDriveRejected,
@@ -2740,7 +2742,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let csrc = prelude.pnCoreSrc
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
-  let trusted = projectTrustedMods target roots stdlibDir mods
+  let (trusted, classes) = projectTrust target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
   let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
@@ -2763,6 +2765,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
         },
         fiAllowInternal = False,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
@@ -3582,13 +3585,11 @@ replUsageLine = stringConcat [
   "                 stdin closes (EOF) or you enter :quit.\n"
 ]
 
--- The repl's profile, from the project holding the working directory.  The
--- repl loads no package graph, so it reports an unreadable `[target]` itself.
-carryReplProfile : String -> <IO> Unit
-carryReplProfile stdlibDir =
-  match carryManifestProfile stdlibDir (canonicalOrSelf "." ++ "/repl")
-    Err le => dieMsg (loadErrorMessage le)
-    Ok _ => ()
+-- The working directory's project, judged before the prompt: a fault stops
+-- the start as `check` words it, and the bit says whether the session may
+-- reference internal-only externs (`judgeReplProject`).
+judgeReplCwd : String -> <IO> EntryTrust
+judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any
 -- bogus arg fall silently into the interactive read loop — which blocks on
@@ -3599,14 +3600,14 @@ carryReplProfile stdlibDir =
 runReplCmd : List String -> <IO> Unit
 runReplCmd [] =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-  carryReplProfile (root ++ "/stdlib")
+  let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
     -- S-1/#2234 (F-converge): content-keyed prelude memo, same as every other
     -- verb's route; consumed live by `initSession` below.
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
-    let _ = initSession runtimeDecls preludeDecls
+    let _ = initSession runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
     Ok (replLoop ())
   match r

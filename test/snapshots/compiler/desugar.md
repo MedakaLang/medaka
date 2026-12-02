@@ -1,5 +1,5 @@
 # META
-source_lines=1766
+source_lines=1740
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -79,7 +79,7 @@ import support.util.{
   lookupAssoc,
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
-import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies, mapDeclBodies}
 import string.{startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
@@ -212,31 +212,7 @@ mapInterp g (InterpExpr e) = InterpExpr (g e)
 
 export
 mapDecl : (Expr -> Expr) -> Decl -> Decl
-mapDecl f (DFunDef pub n ps e site bid) =
-  DFunDef pub n ps (mapExpr f e) site bid
-mapDecl f (d@(DInterface { methods, ... })) =
-  DInterface { d | methods = map (mapIfaceMethod f) methods }
-mapDecl f (d@(DImpl { methods, ... })) =
-  DImpl { d | methods = map (mapImplMethod f) methods }
-mapDecl f (DProp pub name params body) = DProp pub name params (mapExpr f body)
-mapDecl f (DTest pub name body) = DTest pub name (mapExpr f body)
-mapDecl f (DAttrib attrs d) = DAttrib attrs (mapDecl f d)
-mapDecl f (DLetGroup pub binds) =
-  DLetGroup pub (map (mapLetBind (mapExpr f)) binds)
-mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
-  d
-
-mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
-mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
-    mloc
-
-mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
-mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
+mapDecl f = mapDeclBodies (mapExpr f)
 
 -- exported: the method_marker stage reuses this bottom-up traversal engine
 export
@@ -313,11 +289,11 @@ rewriteSugar (m@(EMatch e arms)) =
 rewriteSugar e = e
 
 -- ── Pass: rewrite_assign_index (`a[i] := v` → `setIndex a i v`) ───────────
--- Runs BEFORE rewriteSugar.  Because mapExpr is post-order, the EIndex LHS of a
--- `:=` would be rewritten to `index a i` before the parent `:=` node is ever
--- visited, so a single combined arm on rewriteSugar could never fire.  This
--- first pass discriminates the `:=` LHS while the EIndex node is still intact;
--- a non-EIndex LHS is left as a plain `:=` for rewriteSugar to lower to setRef.
+-- An indexed assignment must see its original left-hand side before the
+-- index read is lowered. The remaining sugar inspects the rewritten children.
+lowerSugar : Expr -> Expr
+lowerSugar e = rewriteSugar (mapChildren lowerSugar (rewriteAssignIndex e))
+
 rewriteAssignIndex : Expr -> Expr
 rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
@@ -1407,12 +1383,6 @@ concatLists (xs :: rest) = xs ++ concatLists rest
 -- `Name { a, b }` (all bare vars, no `=`) parses as ESetLit; when Name is a
 -- record type this is pun sugar for `Name { a = a, b = b }` → ERecordCreate.
 -- Runs before container-literal lowering so genuine Map/Set literals remain.
--- With no record names no `ESetLit` can match, so the traversal is skipped.
-desugarRecordPuns : List Decl -> List Decl
-desugarRecordPuns prog = match collectRecordNames prog
-  [] => prog
-  recordNames => mapProg (rewriteRecordPun recordNames) prog
-
 -- Names that can head a record-literal brace = every ConNamed constructor of a
 -- `data` decl (records are the `data X = { … }` short form, whose synthesized
 -- ctor is the type name; explicit named-payload ctors `data T = MkT { … }`
@@ -1452,19 +1422,26 @@ punField _ = FieldAssign "" (EVar "")
 --   Set { e1, … }        ⇒  (fromEntries [e1, …]       :~ Name _a)
 -- The `:~` head-pin (EHeadAnnot) fixes the result type so `fromEntries`
 -- dispatches by the literal's named type.  (Runs after record puns.)
-lowerContainerLiterals : List Decl -> List Decl
-lowerContainerLiterals prog = mapProg rewriteContainerLit prog
+-- Classify a record pun before descending: a single-expression do block can
+-- lower to a variable, but was not a written field pun. Do lowering sees
+-- the lowered child literals when it computes statement spans.
+lowerLiteralsAndDo : List String -> Expr -> Expr
+lowerLiteralsAndDo records = go
+  where
+    go e =
+      rewriteDo
+        (lowerContainerLiterals (mapChildren go (rewriteRecordPun records e)))
 
-rewriteContainerLit : Expr -> Expr
-rewriteContainerLit (EMapLit name kvs) =
+lowerContainerLiterals : Expr -> Expr
+lowerContainerLiterals (EMapLit name kvs) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit (map kvToTuple kvs)))
     (pinType name [TyVar "_k", TyVar "_v"])
-rewriteContainerLit (ESetLit name items) =
+lowerContainerLiterals (ESetLit name items) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit items))
     (pinType name [TyVar "_a"])
-rewriteContainerLit e = e
+lowerContainerLiterals e = e
 
 kvToTuple : (Expr, Expr) -> Expr
 kvToTuple (k, v) = ETuple [k, v]
@@ -1537,7 +1514,7 @@ qualifiedAt _ _ e = e
 
 -- ── The pass pipeline ─────────────────────────────────────────────────────
 -- Pass order: qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
--- desugarRecordPuns → lowerContainerLiterals → rewriteDo → rewriteAssignIndex →
+-- record puns → container literals → do blocks → indexed assignment →
 -- rewriteSugar → scopePreludeRefs → stampBinderIds → renameSentinelExtern. The
 -- stamp step mints every binder's id, with `""` as the module half; `desugarIn`
 -- is the same pipeline for a caller that knows the module.
@@ -1549,14 +1526,11 @@ export
 desugarIn : String -> List Decl -> List Decl
 desugarIn mid prog =
   stageBump "desugar"
-  qualifyAliasRefs prog
-    |> mergeIfaceDefaults
-    |> concatMapDecl expandDecl
-    |> desugarRecordPuns
-    |> lowerContainerLiterals
-    |> mapProg rewriteDo
-    |> mapProg rewriteAssignIndex
-    |> mapProg rewriteSugar
+  let expanded =
+    qualifyAliasRefs prog |> mergeIfaceDefaults |> concatMapDecl expandDecl
+  let literals = lowerLiteralsAndDo (collectRecordNames expanded)
+  map (mapDeclBodies literals) expanded
+    |> map (mapDeclBodies lowerSugar)
     |> scopePreludeRefs (programIsCore prog)
     |> stampBinderIds mid
     |> map renameSentinelExtern
@@ -1774,7 +1748,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapKids") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
@@ -1837,19 +1811,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))) (EVar "site")) (EVar "bid")))
-(DFunDef false "mapDecl" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDecl" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "body"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "body"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDecl") (EVar "f")) (EVar "d"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "mapLetBind") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "binds"))))
-(DFunDef false "mapDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
-(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
-(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "cs"))))) (EVar "mloc")))
-(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
-(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))
+(DFunDef false "mapDecl" ((PVar "f")) (EApp (EVar "mapDeclBodies") (EApp (EVar "mapExpr") (EVar "f"))))
 (DTypeSig true "mapProg" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "mapProg" ((PVar "f") (PVar "prog")) (EApp (EApp (EVar "map") (EApp (EVar "mapDecl") (EVar "f"))) (EVar "prog")))
 (DTypeSig false "callBin" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
@@ -1876,6 +1838,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "rewriteSugar" ((PAs "lam" (PCon "ELam" (PVar "ps") (PVar "body")))) (EIf (EApp (EApp (EVar "any") (EVar "patHasAnnot")) (EVar "ps")) (EApp (EApp (EVar "eraseLamAnnots") (EVar "ps")) (EVar "body")) (EVar "lam")))
 (DFunDef false "rewriteSugar" ((PAs "m" (PCon "EMatch" (PVar "e") (PVar "arms")))) (EIf (EApp (EApp (EVar "any") (EVar "armHasAnnot")) (EVar "arms")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EVar "arms")) (EVar "m")))
 (DFunDef false "rewriteSugar" ((PVar "e")) (EVar "e"))
+(DTypeSig false "lowerSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildren") (EVar "lowerSugar")) (EApp (EVar "rewriteAssignIndex") (EVar "e")))))
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))
@@ -2261,8 +2225,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "concatLists" ((PList)) (EListLit))
 (DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
-(DTypeSig false "desugarRecordPuns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "desugarRecordPuns" ((PVar "prog")) (EMatch (EApp (EVar "collectRecordNames") (EVar "prog")) (arm (PList) () (EVar "prog")) (arm (PVar "recordNames") () (EApp (EApp (EVar "mapProg") (EApp (EVar "rewriteRecordPun") (EVar "recordNames"))) (EVar "prog")))))
 (DTypeSig false "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))
@@ -2284,12 +2246,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "punField" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "punField") (EVar "e")))
 (DFunDef false "punField" ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))
 (DFunDef false "punField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString ""))) (EApp (EVar "EVar") (ELit (LString "")))))
-(DTypeSig false "lowerContainerLiterals" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "lowerContainerLiterals" ((PVar "prog")) (EApp (EApp (EVar "mapProg") (EVar "rewriteContainerLit")) (EVar "prog")))
-(DTypeSig false "rewriteContainerLit" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "rewriteContainerLit" ((PCon "EMapLit" (PVar "name") (PVar "kvs"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (EVar "kvToTuple")) (EVar "kvs"))))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_k"))) (EApp (EVar "TyVar") (ELit (LString "_v")))))))
-(DFunDef false "rewriteContainerLit" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
-(DFunDef false "rewriteContainerLit" ((PVar "e")) (EVar "e"))
+(DTypeSig false "lowerLiteralsAndDo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "lowerLiteralsAndDo" ((PVar "records")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EApp (EVar "rewriteDo") (EApp (EVar "lowerContainerLiterals") (EApp (EApp (EVar "mapChildren") (EVar "go")) (EApp (EApp (EVar "rewriteRecordPun") (EVar "records")) (EVar "e")))))))) (EVar "go")))
+(DTypeSig false "lowerContainerLiterals" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "lowerContainerLiterals" ((PCon "EMapLit" (PVar "name") (PVar "kvs"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (EVar "kvToTuple")) (EVar "kvs"))))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_k"))) (EApp (EVar "TyVar") (ELit (LString "_v")))))))
+(DFunDef false "lowerContainerLiterals" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
+(DFunDef false "lowerContainerLiterals" ((PVar "e")) (EVar "e"))
 (DTypeSig false "kvToTuple" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Expr")))
 (DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v"))))
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
@@ -2316,7 +2278,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugar" ((PVar "prog")) (EApp (EApp (EVar "desugarIn") (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl"))) (EVar "desugarRecordPuns")) (EVar "lowerContainerLiterals")) (EApp (EVar "mapProg") (EVar "rewriteDo"))) (EApp (EVar "mapProg") (EVar "rewriteAssignIndex"))) (EApp (EVar "mapProg") (EVar "rewriteSugar"))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EVar "map") (EVar "renameSentinelExtern"))))))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EVar "map") (EVar "renameSentinelExtern"))))))
 (DTypeSig false "renameSentinelExtern" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "renameSentinelExtern" ((PCon "DExtern" (PVar "d"))) (EApp (EVar "DExtern") (ERecordUpdate (EVar "d") ((fa "edName" (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "d") "edName")))))))
 (DFunDef false "renameSentinelExtern" ((PVar "d")) (EVar "d"))
@@ -2425,7 +2387,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapKids") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
@@ -2488,19 +2450,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mapInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))) (EVar "site")) (EVar "bid")))
-(DFunDef false "mapDecl" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDecl" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "body"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "body"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDecl") (EVar "f")) (EVar "d"))))
-(DFunDef false "mapDecl" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapLetBind") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "binds"))))
-(DFunDef false "mapDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
-(DTypeSig false "mapIfaceMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
-(DFunDef false "mapIfaceMethod" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
-(DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EApp (EVar "mapExpr") (EVar "f")))) (EVar "cs"))))) (EVar "mloc")))
-(DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
-(DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EApp (EVar "mapExpr") (EVar "f")) (EVar "e"))))
+(DFunDef false "mapDecl" ((PVar "f")) (EApp (EVar "mapDeclBodies") (EApp (EVar "mapExpr") (EVar "f"))))
 (DTypeSig true "mapProg" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "mapProg" ((PVar "f") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDecl") (EVar "f"))) (EVar "prog")))
 (DTypeSig false "callBin" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
@@ -2527,6 +2477,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "rewriteSugar" ((PAs "lam" (PCon "ELam" (PVar "ps") (PVar "body")))) (EIf (EApp (EApp (EDictApp "any") (EVar "patHasAnnot")) (EVar "ps")) (EApp (EApp (EVar "eraseLamAnnots") (EVar "ps")) (EVar "body")) (EVar "lam")))
 (DFunDef false "rewriteSugar" ((PAs "m" (PCon "EMatch" (PVar "e") (PVar "arms")))) (EIf (EApp (EApp (EDictApp "any") (EVar "armHasAnnot")) (EVar "arms")) (EApp (EApp (EVar "eraseMatchAnnots") (EVar "e")) (EVar "arms")) (EVar "m")))
 (DFunDef false "rewriteSugar" ((PVar "e")) (EVar "e"))
+(DTypeSig false "lowerSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildren") (EVar "lowerSugar")) (EApp (EVar "rewriteAssignIndex") (EVar "e")))))
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))
@@ -2912,8 +2864,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "concatLists" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "concatLists" ((PList)) (EListLit))
 (DFunDef false "concatLists" ((PCons (PVar "xs") (PVar "rest"))) (EBinOp "++" (EVar "xs") (EApp (EVar "concatLists") (EVar "rest"))))
-(DTypeSig false "desugarRecordPuns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "desugarRecordPuns" ((PVar "prog")) (EMatch (EApp (EVar "collectRecordNames") (EVar "prog")) (arm (PList) () (EVar "prog")) (arm (PVar "recordNames") () (EApp (EApp (EVar "mapProg") (EApp (EVar "rewriteRecordPun") (EVar "recordNames"))) (EVar "prog")))))
 (DTypeSig false "collectRecordNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectRecordNames" ((PList)) (EListLit))
 (DFunDef false "collectRecordNames" ((PCons (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) (PVar "rest"))) (EBinOp "++" (EApp (EVar "conNamedCtorNames") (EVar "variants")) (EApp (EVar "collectRecordNames") (EVar "rest"))))
@@ -2935,12 +2885,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "punField" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "punField") (EVar "e")))
 (DFunDef false "punField" ((PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))
 (DFunDef false "punField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString ""))) (EApp (EVar "EVar") (ELit (LString "")))))
-(DTypeSig false "lowerContainerLiterals" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "lowerContainerLiterals" ((PVar "prog")) (EApp (EApp (EVar "mapProg") (EVar "rewriteContainerLit")) (EVar "prog")))
-(DTypeSig false "rewriteContainerLit" (TyFun (TyCon "Expr") (TyCon "Expr")))
-(DFunDef false "rewriteContainerLit" ((PCon "EMapLit" (PVar "name") (PVar "kvs"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (EVar "kvToTuple")) (EVar "kvs"))))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_k"))) (EApp (EVar "TyVar") (ELit (LString "_v")))))))
-(DFunDef false "rewriteContainerLit" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
-(DFunDef false "rewriteContainerLit" ((PVar "e")) (EVar "e"))
+(DTypeSig false "lowerLiteralsAndDo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "lowerLiteralsAndDo" ((PVar "records")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EApp (EVar "rewriteDo") (EApp (EVar "lowerContainerLiterals") (EApp (EApp (EVar "mapChildren") (EVar "go")) (EApp (EApp (EVar "rewriteRecordPun") (EVar "records")) (EVar "e")))))))) (EVar "go")))
+(DTypeSig false "lowerContainerLiterals" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "lowerContainerLiterals" ((PCon "EMapLit" (PVar "name") (PVar "kvs"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (EVar "kvToTuple")) (EVar "kvs"))))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_k"))) (EApp (EVar "TyVar") (ELit (LString "_v")))))))
+(DFunDef false "lowerContainerLiterals" ((PCon "ESetLit" (PVar "name") (PVar "items"))) (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "fromEntries")))) (EApp (EVar "EListLit") (EVar "items")))) (EApp (EApp (EVar "pinType") (EVar "name")) (EListLit (EApp (EVar "TyVar") (ELit (LString "_a")))))))
+(DFunDef false "lowerContainerLiterals" ((PVar "e")) (EVar "e"))
 (DTypeSig false "kvToTuple" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Expr")))
 (DFunDef false "kvToTuple" ((PTuple (PVar "k") (PVar "v"))) (EApp (EVar "ETuple") (EListLit (EVar "k") (EVar "v"))))
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
@@ -2967,7 +2917,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugar" ((PVar "prog")) (EApp (EApp (EVar "desugarIn") (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl"))) (EVar "desugarRecordPuns")) (EVar "lowerContainerLiterals")) (EApp (EVar "mapProg") (EVar "rewriteDo"))) (EApp (EVar "mapProg") (EVar "rewriteAssignIndex"))) (EApp (EVar "mapProg") (EVar "rewriteSugar"))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EMethodRef "map") (EVar "renameSentinelExtern"))))))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EMethodRef "map") (EVar "renameSentinelExtern"))))))
 (DTypeSig false "renameSentinelExtern" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "renameSentinelExtern" ((PCon "DExtern" (PVar "d"))) (EApp (EVar "DExtern") (ERecordUpdate (EVar "d") ((fa "edName" (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "d") "edName")))))))
 (DFunDef false "renameSentinelExtern" ((PVar "d")) (EVar "d"))

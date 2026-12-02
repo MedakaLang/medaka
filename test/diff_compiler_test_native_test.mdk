@@ -733,7 +733,7 @@ mergedFallbackRow dir name src expected =
         ["--json", path]
         1
         ""
-        ["/dt_\{name}.mdk:"],
+        ["\{name}.mdk (in the generated probe,"],
       expectReportRows name path expected,
     ]
 

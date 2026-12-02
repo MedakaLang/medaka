@@ -130,6 +130,7 @@ import types.solver_contract.{Wanted(..)}
 import frontend.visibility.{
   AliasSite(..),
   aliasImportSites,
+  aliasMethodLoc,
   explicitOverWild,
   isSubjectIn,
   subjectOf,
@@ -484,14 +485,10 @@ synthesizedAdmissions : List (String, List String) ->
 synthesizedAdmissions _ [] = []
 synthesizedAdmissions mm ((DAttrib _ d) :: rest) =
   synthesizedAdmissions mm (d :: rest)
-synthesizedAdmissions mm ((DUse _ path _) :: rest) =
+synthesizedAdmissions mm ((DUse _ (path@(UseAlias _ _)) _) :: rest) =
   let mid = useModId path
-  let here = match lookupAssoc mid mm
-    None => []
-    Some methods => match path
-      UseAlias _ _ => map (n => (mid, n)) methods
-      _ => []
-  here ++ synthesizedAdmissions mm rest
+  let methods = optionOr [] (lookupAssoc mid mm)
+  map (n => (mid, n)) methods ++ synthesizedAdmissions mm rest
 synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
 
 -- A module's method set is what it DECLARES *plus what it RE-EXPORTS*, folded in
@@ -551,14 +548,12 @@ renameAliasedMethodsIn methodsPerMid (mid, prog) =
 deAliasMethodImports : List (String, List String) -> Decl -> List Decl
 deAliasMethodImports mm (DAttrib attrs d) =
   map (DAttrib attrs) (deAliasMethodImports mm d)
-deAliasMethodImports mm (d@(DUse pub path loc)) =
+deAliasMethodImports mm (d@(DUse pub (path@(UseAlias quals _)) loc)) =
   match lookupAssoc (useModId path) mm
     None => [d]
-    Some methods => match path
-      UseAlias quals _ => match methodMembersOf methods loc
-        [] => [d]
-        mems => [d, DUse pub (UseGroup quals mems) loc]
-      _ => [d]
+    Some methods => match methodMembersOf methods loc
+      [] => [d]
+      mems => [d, DUse pub (UseGroup quals mems) (aliasMethodLoc loc)]
 deAliasMethodImports _ d = [d]
 
 methodMembersOf : List String -> Loc -> List UseMember

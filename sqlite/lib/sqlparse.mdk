@@ -127,7 +127,7 @@ import lib.select.{
   ArithOp(..),
 }
 import string.{
-  toUpper,
+  toUpperAscii,
   toInt,
   toFloat,
   fromChars,
@@ -801,8 +801,8 @@ fnHead = attempt (defer
 
 scalarFnName : String -> Parser String
 scalarFnName w =
-  if isScalarFnName (toUpper w) then
-    deferPure (toUpper w)
+  if isScalarFnName (toUpperAscii w) then
+    deferPure (toUpperAscii w)
   else
     failWith "not a scalar function"
 
@@ -888,7 +888,7 @@ aggHead = attempt (defer
   deferPure fn)
 
 aggFnOf : String -> Parser AggFn
-aggFnOf w = match lookupAggFn (toUpper w)
+aggFnOf w = match lookupAggFn (toUpperAscii w)
   Some fn => deferPure fn
   None => failWith "expected an aggregate function name"
 

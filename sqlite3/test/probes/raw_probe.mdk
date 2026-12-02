@@ -2,8 +2,8 @@
 
    The environment variable PROBE_CASE picks one case (`i64`, `text`, `blob`,
    `real`, `ctl`); each prints its rows to stdout and `test/raw_test.mdk` grades
-   them. A probe is a program because a test under `medaka test` cannot link a
-   call to an extern. -}
+   them. A probe is a program because it runs under valgrind, which
+   a test body cannot be wrapped in. -}
 
 import array as A
 import bytes.{

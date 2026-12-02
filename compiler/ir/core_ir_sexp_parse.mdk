@@ -365,7 +365,7 @@ toCExpr (SList ((SAtom "CApp") :: [f, SList args, mode, tailPos])) =
   CApp
     (toCExpr f)
     (map toCExpr args)
-    (CallSite (toCallMode mode) (toBool tailPos))
+    (CallSite (toCallMode mode) (toBool tailPos) noDeclLoc)
 toCExpr (SList ((SAtom "CLam") :: [SList pats, body])) =
   CLam (map toPat pats) (toCExpr body)
 toCExpr (SList ((SAtom "CLet") :: [isRec, pat, e1, e2])) =

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Per-element instructions and bytes from results.tsv: the difference between
+# the two largest sizes that completed, divided by the element difference, so
+# start-up and compile cost cancel.  Writes raw/out/per_element.tsv.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+awk -F'\t' '
+{ key=$1"\t"$3; if ($4=="0") { ins[key,$2]=$5; split($7,a," "); al[key,$2]=a[2]; ok[key,$2]=1 } else { fail[key,$2]=$8 } keys[key]=1 }
+END {
+  print "variant\tengine\tsizes\tinstr_per_elem\tbytes_per_elem\tfailures"
+  for (k in keys) {
+    if (ok[k,1000000] && ok[k,100000]) { hi=1000000; lo=100000 }
+    else if (ok[k,100000] && ok[k,10000]) { hi=100000; lo=10000 }
+    else { hi=0 }
+    f=""; if (fail[k,100000]!="") f=f "1e5:" fail[k,100000] " "; if (fail[k,1000000]!="") f=f "1e6:" fail[k,1000000]
+    if (hi) printf "%s\t%d-%d\t%.1f\t%.1f\t%s\n", k, lo, hi, (ins[k,hi]-ins[k,lo])/(hi-lo), (al[k,hi]-al[k,lo])/(hi-lo), f
+    else printf "%s\t-\t-\t-\t%s\n", k, f
+  }
+}' "$D/out/results.tsv" | sort > "$D/out/per_element.tsv"
+cat "$D/out/per_element.tsv"

@@ -63,6 +63,7 @@ guardBinds : Guard -> List LetBind
 guardCondsLoc : List Guard -> Option Loc
 guardWarning : String
 guardsDecidablyExhaustive : (Unit -> Bool) -> List Guard -> Bool
+hasConstructors : Decl -> Bool
 headBucketRow : List Pat -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headBuckets : List (List Pat) -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headCtors : List (List Pat) -> List String
@@ -103,6 +104,8 @@ parseDigits : Array Char -> Int -> Int -> Option Int
 parseDigitsGo : Array Char -> Int -> Int -> Int -> Bool -> Option Int
 patHasRange : Pat -> Bool
 patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
+plainCatchAll : (List Pat, Expr) -> Bool
+plainParameter : Pat -> Bool
 recFieldHasRange : RecPatField -> Bool
 recFieldIrrefutable : RecPatField -> Bool
 renderClauseWitness : Int -> Pat -> String

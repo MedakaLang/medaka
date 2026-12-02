@@ -222,7 +222,7 @@ public export data CallMode =
 -- `CallOver` the flag means the final application of the result is the tail
 -- call.  The flag is positional only: whether an emitter turns it into a jump
 -- is the emitter's decision.
-public export data CallSite = CallSite CallMode Bool
+public export data CallSite = CallSite CallMode Bool Loc
 
 -- An application whose mode is not decided yet.  A lowering's `stampCallModes`
 -- decides every mode it returns, and an emitter's own rewrites read none.  A
@@ -231,11 +231,12 @@ public export data CallSite = CallSite CallMode Bool
 export
 mkApp : CExpr -> List CExpr -> CExpr
 mkApp f [] = f
-mkApp (CApp f args _) more = CApp f (args ++ more) undecidedCall
+mkApp (CApp f args (CallSite _ _ loc)) more =
+  CApp f (args ++ more) (CallSite CallDynamic False loc)
 mkApp f args = CApp f args undecidedCall
 
 undecidedCall : CallSite
-undecidedCall = CallSite CallDynamic False
+undecidedCall = CallSite CallDynamic False noDeclLoc
 
 -- the leading `$dict_*` parameters dict-passing prepended to a default's clause.
 -- Lives here, not in `core_ir_lower`, so an analysis that only counts them does

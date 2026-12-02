@@ -436,7 +436,9 @@ import types.tc_module.{
   externSchemesGo,
   settleClosedBody,
 }
-import types.tc_stamp.{captureTypeErrors, drainStampQueue, verdictFinding}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
+}
 
 -- What `IO` joins in this drive: the selected profile's grants of the alias
 -- labels, each at the parameter granted, in `hostLabels` order.  With no
@@ -538,7 +540,7 @@ defaultDriveInputs = DriveInputs {
 -- flattened the program into one anonymous decl list), so the entry's ownership
 -- arrives as its own Bool.
 --
--- NOT `projectTrustedMods` (`driver/loader.mdk`): that predicate answers a different
+-- NOT `projectTrust` (`driver/loader.mdk`): that predicate answers a different
 -- question (may module M *reference* an internal-only extern?) and is opt-in-able
 -- from any `medaka.toml` via `allow-internal` (#1713).  Routing this through it would
 -- let a user exempt their own externs from the stamp by writing one manifest line.
@@ -1309,15 +1311,14 @@ reexportSeedOf gctx coreV depEnv path =
 foldModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   acc ->
-  List (String, List (String, ExportBinding)) ->
   OracleAcc ->
   List Decl ->
   ModuleCtx ->
   List (String, List Decl) ->
   (acc, Option (ModuleServe e), ModuleCtx)
-foldModules plan serve base depEnv oracleAcc accAll prev modules =
+foldModules plan serve base oracleAcc priorIfaces prev modules =
   let (done, served, last) =
-    workModules plan serve (depEnv, []) oracleAcc accAll [] prev modules
+    workModules plan serve ([], []) oracleAcc priorIfaces [] prev modules
   (collectModules plan.fpCollect base done, served, last)
 
 -- `foldModules`' loop: runs the worker over [modules] head-first, threading the
@@ -1336,12 +1337,12 @@ workModules : FoldPlan e acc ->
   List (String, List Decl) ->
   (List (String, e), Option (ModuleServe e), ModuleCtx)
 workModules _ serve _ _ _ done prev [] = (done, serve, prev)
-workModules plan serve envs oracleAcc accAll done prev [(mid, prog)] =
+workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seen = siblingDepEnv prev mid envs
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc accAll prog
+  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
   ((mid, extra) :: done, serve, next)
-workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog) :: rest) =
+workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
   let seen = siblingDepEnv prev mid (depEnv, privEnv)
   let (own, priv, done2, serve2, next) = match step
@@ -1350,7 +1351,7 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
     _ =>
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
       let (schemes, extra, next) =
-        plan.fpWorker prev mid seed oracleAcc accAll prog
+        plan.fpWorker prev mid seed oracleAcc priorIfaces prog
       let dictionaries =
         omFromNames
           (constrainedSigNames prog ++ next.mcCells.promotedRef.value)
@@ -1377,8 +1378,8 @@ workModules plan serve (depEnv, privEnv) oracleAcc accAll done prev ((mid, prog)
       AccumulateBoth => oracleAccExtend oracleAcc (publicDataDecls prog)
       AccumulateNone => oracleAcc)
     (match plan.fpAccumulate
-      AccumulateBoth => accAll ++ prog
-      AccumulateNone => accAll)
+      AccumulateBoth => prependInterfaces priorIfaces prog
+      AccumulateNone => priorIfaces)
     done2
     next
     rest
@@ -1740,9 +1741,8 @@ treeArmHit inputs coreDecls gctx = do
   pe <- treeArmElab inputs coreDecls
   Some (pe, pi)
 
--- worker: plain per-module typecheck (no diagnostics harvest, no accAll).  Surfaces
--- `schemes` twice — once as the pubV source foldModules needs, once as the payload
--- checkModules collects.
+-- The schemes-only worker returns each module's bindings for the dependent
+-- modules and its published schemes for the caller.
 --
 -- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
 -- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
@@ -1782,11 +1782,8 @@ cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- #2705: this is the SCHEMES-ONLY query driver — LSP hover/completion
   -- (`projectEntrySchemes`) and the linear-time perf gate — and it does NOT solve:
   -- it types the marked tree (`checkBodyImpl` directly, so no stamping context is
-  -- queued) and reads schemes off inference.  A solve here would need the impl
-  -- universe (`accAll ++ prog`, the concat #154 PR-C removed from this path; MEASURED
-  -- to red `diff_compiler_perf_scaling`'s `modules` row at 4.48 against a 4.2
-  -- ceiling) and would re-solve the whole graph per hover.  The memoized solve that
-  -- makes this path one driver with the others is #2719.
+  -- queued) and reads schemes off inference. A solve here would require the
+  -- interface prefix and would re-solve the whole graph per hover.
   let (schemes, _, mctx) =
     checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid [] prog
   (schemes, publishOwn mctx schemes.mbSchemes, mctx)
@@ -1867,7 +1864,6 @@ cmFold pre modules =
       }
       None
       []
-      []
       oracleAccEmpty
       []
       coreCtx
@@ -1901,21 +1897,9 @@ cmFold pre modules =
 -- promotions before the next module's `freshModuleCtx` wipes `promotedRef` —
 -- `foldModules` calls the worker HEAD-first, which is what makes that read safe.
 --
--- The impl universe is `accAll ++ prog`, NOT bare `accAll` — it includes THIS module.
--- `foldModules` never folds a module into its own
--- `accAll` (see `checkModuleFullImpl`'s E5 note: "a caller that needs this module's own
--- decls too must fold [prog] in itself"), so the readers of `checkBodyImpl`'s
--- `implDecls` on this arm — the visible-method-rows reader, `inferUserImplBodies`' field-type
--- universe and the super decls — see this
--- module's own declarations only through this fold.  Return-only dispatch on an
--- own-module impl (`test/engine_fixtures/return_only_param_dispatch.mdk`, and
--- `test/run_check_agreement_fixtures/accept_own_module_impl_return_only_dispatch.mdk`
--- for the entry module of a graph) does not depend on it: determination reads the
--- whole-graph `IE` through `improvementPool`.
--- Cost: `accAll ++ prog` copies the accumulator, so O(|accAll|) per module and
--- quadratic over the graph; this is not the perf-gated `checkModules` path, which is
--- `cmCheckWorker`'s.  Each copy is short-lived only while nothing holds it until graph
--- end, which is why a module's stamping context keeps the interface decls alone.
+-- Method schemes, superclass lookup, and return-position dispatch all read
+-- interface declarations. Preserve the source order of those declarations,
+-- including the current module, and leave attributes on their interfaces.
 --
 -- #2246: the payload carries `schemes` a SECOND time.  `foldModules` hands the worker's
 -- FIRST component to the NEXT module (it is the fold's seed, never `collect`'s), so the
@@ -1934,8 +1918,8 @@ graphModuleWorker : OrdMap Unit ->
   List Decl ->
   List Decl ->
   (ModuleBindings, DiagsPayload, ModuleCtx)
-graphModuleWorker capture sel prev mid seed oracleAcc accAll prog =
-  let implDecls = accAll ++ prog
+graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
+  let implDecls = reverseL (prependInterfaces priorIfaces prog)
   let (schemes, marked, errs, warns, mctx) =
     checkModuleFullDiags prev.mcGraph mid seed oracleAcc implDecls prog
   let published = publishOwn mctx schemes.mbSchemes
@@ -2414,9 +2398,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
           GOutTrees => treeServe st)
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
-  -- The worker reads BOTH the oracle accumulator and accAll (checkModuleFullImpl
-  -- implDecls).  Both are order-observable (oracle first-wins, implDecls scan order),
-  -- so accAll's concat is RETAINED — this is not the perf-gate path.
+  -- Constructor and interface lookups both observe dependency order.
   let coreView = coreCtx.mcCells.invocationViewRef.value
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
@@ -2433,9 +2415,8 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       }
       serve
       ([], [], [])
-      []
       (oracleAccExtend oracleAccEmpty (publicDataDecls coreDecls))
-      coreDecls
+      (prependInterfaces [] coreDecls)
       coreCtx
       modules
   -- #2548: quiescence.  Every module (core first) has been inferred and has queued
@@ -2798,9 +2779,8 @@ autoPrintEvidence mctx mid scope iface tau =
 -- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime` /
 -- `checkOneErrorsWithRuntime`, each of which calls this function with a SINGLETON
 -- module list.  So every clause below must be correct on a 1-module graph, not
--- merely defensible on one: `foldModules`' singleton clause is a genuinely
--- user-reachable path (it is where #2024's `accAll` = initial-value defect lives),
--- and so is the whole-graph coherence prepend at the bottom.
+-- merely defensible on one. A single-file check exercises the singleton clause
+-- of `foldModules` and the whole-graph coherence prepend.
 checkModulesEntryFull : DriveInputs ->
   ResolvedProgram ->
   (List (String, PubScheme), List TcDiag, List TcDiag)

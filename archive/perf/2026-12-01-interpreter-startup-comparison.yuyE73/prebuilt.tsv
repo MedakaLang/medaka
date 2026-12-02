@@ -1,0 +1,187 @@
+round	case	elapsed_ms
+0	Medaka object acceptance	8.48519
+0	Medaka object hello	8.30757
+0	Medaka object four imports	9.87198
+0	Medaka source hello	87.06892
+0	OCaml object hello	2.61677
+0	OCaml source hello	47.42559
+1	Medaka source hello	82.23999
+1	Medaka object acceptance	10.9901
+1	OCaml object hello	2.32641
+1	OCaml source hello	43.89657
+1	Medaka object four imports	11.06852
+1	Medaka object hello	11.24977
+2	Medaka source hello	87.74645
+2	Medaka object acceptance	8.25101
+2	Medaka object four imports	9.46085
+2	OCaml source hello	32.56316
+2	OCaml object hello	2.58813
+2	Medaka object hello	9.76942
+3	OCaml object hello	1.92538
+3	Medaka object hello	8.40794
+3	Medaka object four imports	8.39813
+3	Medaka object acceptance	10.12796
+3	OCaml source hello	37.74983
+3	Medaka source hello	63.88828
+4	Medaka source hello	76.89541
+4	OCaml object hello	1.95662
+4	Medaka object hello	8.29529
+4	OCaml source hello	36.4723
+4	Medaka object four imports	8.31991
+4	Medaka object acceptance	8.18228
+5	OCaml source hello	40.085
+5	Medaka source hello	68.4361
+5	OCaml object hello	2.40364
+5	Medaka object hello	7.68589
+5	Medaka object four imports	7.89922
+5	Medaka object acceptance	8.03772
+6	OCaml object hello	2.18546
+6	Medaka source hello	69.8849
+6	Medaka object acceptance	8.45751
+6	Medaka object hello	8.74946
+6	Medaka object four imports	8.41009
+6	OCaml source hello	35.52978
+7	Medaka object four imports	9.94101
+7	Medaka source hello	79.30929
+7	Medaka object hello	10.62077
+7	OCaml object hello	2.46947
+7	Medaka object acceptance	8.05486
+7	OCaml source hello	49.66488
+8	Medaka object four imports	12.21049
+8	Medaka object acceptance	12.07694
+8	Medaka object hello	9.96957
+8	OCaml source hello	36.03343
+8	Medaka source hello	67.89195
+8	OCaml object hello	2.12355
+9	Medaka source hello	80.40326
+9	Medaka object acceptance	12.03651
+9	Medaka object four imports	12.06954
+9	OCaml source hello	44.12683
+9	OCaml object hello	2.54896
+9	Medaka object hello	10.79951
+10	OCaml source hello	44.03058
+10	Medaka object acceptance	12.12153
+10	Medaka source hello	95.12504
+10	Medaka object hello	11.51253
+10	OCaml object hello	2.65358
+10	Medaka object four imports	11.33608
+11	Medaka object four imports	10.8255
+11	Medaka source hello	84.65274
+11	Medaka object acceptance	11.2249
+11	OCaml object hello	2.52005
+11	Medaka object hello	11.33457
+11	OCaml source hello	42.48217
+12	Medaka object four imports	12.1527
+12	OCaml source hello	43.82151
+12	Medaka object hello	11.4078
+12	Medaka source hello	89.48525
+12	Medaka object acceptance	11.72959
+12	OCaml object hello	2.80236
+13	Medaka object acceptance	10.95537
+13	OCaml object hello	2.30776
+13	Medaka object hello	11.66483
+13	OCaml source hello	42.84525
+13	Medaka object four imports	11.65711
+13	Medaka source hello	86.99145
+14	OCaml object hello	2.04176
+14	Medaka object four imports	10.80642
+14	Medaka object hello	11.53073
+14	Medaka object acceptance	11.39055
+14	Medaka source hello	86.46477
+14	OCaml source hello	40.40789
+15	Medaka source hello	88.43421
+15	Medaka object acceptance	10.63873
+15	Medaka object four imports	11.25165
+15	Medaka object hello	11.11982
+15	OCaml object hello	1.87167
+15	OCaml source hello	34.35835
+16	Medaka source hello	60.383
+16	Medaka object hello	7.89042
+16	OCaml object hello	1.69987
+16	OCaml source hello	33.02986
+16	Medaka object four imports	8.12628
+16	Medaka object acceptance	8.15704
+17	Medaka object acceptance	7.86801
+17	Medaka object hello	7.8865
+17	Medaka source hello	63.60397
+17	Medaka object four imports	8.70753
+17	OCaml object hello	1.93912
+17	OCaml source hello	34.5922
+18	Medaka source hello	63.89605
+18	OCaml object hello	1.9509
+18	Medaka object hello	8.03993
+18	Medaka object acceptance	9.17513
+18	Medaka object four imports	8.53114
+18	OCaml source hello	34.0648
+19	Medaka object acceptance	8.17413
+19	OCaml object hello	1.89333
+19	OCaml source hello	33.56918
+19	Medaka object hello	9.40405
+19	Medaka source hello	64.00834
+19	Medaka object four imports	7.40153
+20	Medaka source hello	61.0264
+20	Medaka object hello	8.60699
+20	Medaka object acceptance	7.83748
+20	Medaka object four imports	8.01694
+20	OCaml object hello	1.9813
+20	OCaml source hello	33.55293
+21	OCaml source hello	33.18986
+21	OCaml object hello	2.09504
+21	Medaka object acceptance	8.02396
+21	Medaka object four imports	7.98903
+21	Medaka object hello	7.96627
+21	Medaka source hello	65.44692
+22	OCaml object hello	1.69062
+22	Medaka object four imports	8.00538
+22	OCaml source hello	33.94935
+22	Medaka source hello	62.166
+22	Medaka object hello	7.79221
+22	Medaka object acceptance	7.83171
+23	OCaml object hello	1.74974
+23	Medaka object acceptance	8.04677
+23	OCaml source hello	34.53682
+23	Medaka object hello	10.68213
+23	Medaka object four imports	10.83648
+23	Medaka source hello	85.16344
+24	Medaka source hello	72.41753
+24	OCaml source hello	37.89684
+24	Medaka object hello	8.29372
+24	OCaml object hello	1.9619
+24	Medaka object acceptance	7.66784
+24	Medaka object four imports	7.97059
+25	OCaml object hello	2.16766
+25	Medaka source hello	65.14426
+25	OCaml source hello	41.11077
+25	Medaka object four imports	9.19524
+25	Medaka object hello	9.21394
+25	Medaka object acceptance	9.90411
+26	OCaml object hello	2.0057
+26	Medaka object acceptance	8.69922
+26	OCaml source hello	33.29632
+26	Medaka object four imports	8.09267
+26	Medaka object hello	7.67504
+26	Medaka source hello	61.60534
+27	Medaka source hello	60.88499
+27	Medaka object four imports	7.78105
+27	Medaka object hello	7.94836
+27	OCaml object hello	1.96551
+27	OCaml source hello	32.57989
+27	Medaka object acceptance	7.70259
+28	Medaka object acceptance	7.98874
+28	OCaml object hello	2.24398
+28	OCaml source hello	32.31771
+28	Medaka source hello	74.72043
+28	Medaka object four imports	10.4542
+28	Medaka object hello	9.65012
+29	Medaka object four imports	9.46899
+29	Medaka source hello	75.83146
+29	OCaml object hello	2.09638
+29	Medaka object acceptance	9.95635
+29	Medaka object hello	10.2819
+29	OCaml source hello	41.32087
+30	OCaml object hello	2.14479
+30	Medaka source hello	72.60664
+30	OCaml source hello	34.95975
+30	Medaka object hello	8.45568
+30	Medaka object four imports	8.18108
+30	Medaka object acceptance	8.2343

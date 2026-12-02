@@ -15,6 +15,7 @@
 -- import resolver as an argument, and these tests hand it a table.
 
 import test.{
+  expectAll,
   expectEqual,
   expectErrContains,
   expectOkThen,
@@ -25,9 +26,12 @@ import tools.gate_cost.{
   GateCost(..), OracleCost(..), parseCostBaseline, parseOracleCosts
 }
 import tools.gate_cmd.{
-  ImportTarget(..), gradeViolations, duplicateBaselineKeyViolations,
-  verifyClasses, staleBannerLines, explainRelative, explainTargetIn
+  ImportTarget(..), GateResult(..), RunEnv(..), gradeViolations,
+  duplicateBaselineKeyViolations, verifyClasses, staleBannerLines,
+  explainRelative, explainTargetIn, runOneGate, invalidPrepareViolations,
+  failureDetail
 }
+import test_process.{withScratchDir}
 import path.{normalize}
 import tools.gate_registry.{Gate, parseRegistry, renderJson}
 import string.{contains}
@@ -352,8 +356,14 @@ shareLine "" = ""
 shareLine shares = "shares_baseline_with = \"\{shares}\"\n"
 
 gateToml : String -> String -> String -> String
-gateToml name run shares =
-  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"s\"\nproject = \"p\"\ntiers = [\"pr\"]\ncost = \"cheap\"\nkind = \"shell\"\nmigration = \"none\"\nrun = \"\{run}\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = []\nlink = \"production\"\n\{shareLine shares}\n"
+gateToml name run shares = gateTomlPrepare name run shares "[]"
+
+gateTomlPrepare : String -> String -> String -> String -> String
+gateTomlPrepare = gateTomlKind "shell"
+
+gateTomlKind : String -> String -> String -> String -> String -> String
+gateTomlKind kind name run shares prepare =
+  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"s\"\nproject = \"p\"\ntiers = [\"pr\"]\ncost = \"cheap\"\nkind = \"\{kind}\"\nmigration = \"none\"\nrun = \"\{run}\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = []\nprepare = \{prepare}\nlink = \"production\"\n\{shareLine shares}\n"
 
 regOf : List (String, String, String) -> Result String (List Gate)
 regOf rows = parseRegistry (joinNl (map ((n, r, h) => gateToml n r h) rows))
@@ -549,7 +559,7 @@ test "the gate reader still reads a baseline carrying oracles[]" =
 -- (name, row, toolchain); the run path, hence the baseline key, is the name.
 packGate : (String, String, String) -> String
 packGate (name, row, tc) =
-  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"\{row}\"\nproject = \"p\"\ntiers = [\"merge\"]\ncost = \"cheap\"\nkind = \"exec\"\nmigration = \"none\"\nrun = \"test/\{name}.sh\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = [\{tc}]\nlink = \"production\"\n"
+  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"\{row}\"\nproject = \"p\"\ntiers = [\"merge\"]\ncost = \"cheap\"\nkind = \"exec\"\nmigration = \"none\"\nrun = \"test/\{name}.sh\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = [\{tc}]\nprepare = []\nlink = \"production\"\n"
 
 packRow : (String, Bool) -> String
 packRow (name, wasm) =
@@ -879,3 +889,108 @@ test "a job wall recorded for a different gate set is not gradeable, never withi
       ", \"jobWallMs\": 95000") [
       ("g1", []),
     ])
+
+-- ── `prepare` ───────────────────────────────────────────────────────────────
+
+single : List Gate -> Result String Gate
+single [g] = Ok g
+single _ = Err "expected exactly one gate"
+
+-- Runs the one gate `g.sh` (which passes only when `prepared` exists in
+-- the repository root, where a prepare runs) through `runOneGate` with the
+-- given prepare argv and timeout in seconds.
+runPreparedWithin : Int -> String -> String -> <IO> Result String GateResult
+runPreparedWithin secs dir prepare = do
+  gs <- parseRegistry (gateTomlPrepare "g" "test/g.sh" "" prepare)
+  g <- single gs
+  () <- makeDir "\{dir}/test"
+  () <- writeFile
+    "\{dir}/test/g.sh"
+    """
+    #!/bin/sh
+    test -f "$MEDAKA_ROOT/prepared" || { echo gate-ran-unprepared; exit 1; }
+    """
+  Ok
+    (runOneGate
+      RunEnv {
+        root = dir,
+        medaka = "\{dir}/medaka",
+        emitter = "\{dir}/medaka_emitter",
+        scratchRoot = dir,
+        timeoutOverride = secs,
+      }
+      g)
+
+runPrepared : String -> String -> <IO> Result String GateResult
+runPrepared = runPreparedWithin 60
+
+test "a prepare runs from the repository root before the gate" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectEqual ("", 0) (r.spawnError, r.exitCode))
+      (runPrepared dir "[\"touch\", \"prepared\"]"))
+
+test "an empty prepare leaves the gate to run as before" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectEqual ("", 1) (r.spawnError, r.exitCode))
+      (runPrepared dir "[]"))
+
+test "a prepare that exits 1 fails the row, naming the command and its output" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectEqual 1 r.exitCode,
+        expectTextContainsAll
+          ["prepare `sh -c echo prep-said-no; exit 1` failed (exit 1)"]
+          r.spawnError,
+        expectTextContainsAll ["prep-said-no"] r.out,
+      ])
+      (runPrepared dir "[\"sh\", \"-c\", \"echo prep-said-no; exit 1\"]"))
+
+test "a prepare whose first element is empty is a verify violation" = expectEqual
+  (Ok (["g: prepare has an empty first element (the program)"], []))
+  (do
+    bad <- parseRegistry
+      (gateTomlKind "native" "g" "test/g_test.mdk" "" "[\"\"]")
+    ok <- parseRegistry
+      (gateTomlKind
+        "native"
+        "g"
+        "test/g_test.mdk"
+        ""
+        "[\"make\", \"-C\", \"x\"]")
+    Ok (invalidPrepareViolations bad, invalidPrepareViolations ok))
+
+test "a prepare on an exec row is a verify violation, on a native row it is not" = expectEqual
+  (Ok (["g: `prepare` runs only for a native row (kind is `exec`)"], []))
+  (do
+    exec <- parseRegistry (gateTomlKind "exec" "g" "test/g.sh" "" "[\"true\"]")
+    native <- parseRegistry
+      (gateTomlKind "native" "g" "test/g_test.mdk" "" "[\"true\"]")
+    Ok (invalidPrepareViolations exec, invalidPrepareViolations native))
+
+test "an empty prepare on an exec row is no violation" = expectEqual (Ok []) (do
+  exec <- parseRegistry (gateTomlKind "exec" "g" "test/g.sh" "" "[]")
+  Ok (invalidPrepareViolations exec))
+
+test "a row's seconds include its prepare's" = withScratchDir (dir =>
+  expectOkThen
+    (r => expectAll [
+      expectEqual ("", 0) (r.spawnError, r.exitCode),
+      expectTrue (r.seconds >= 1.0),
+    ])
+    (runPrepared dir "[\"sh\", \"-c\", \"sleep 1; touch prepared\"]"))
+
+test "a prepare killed by the timeout says it timed out, headed by its argv" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectTrue r.timedOut,
+        expectEqual "prepare `sleep 3` timed out after 1s" r.spawnError,
+        expectTextContainsAll
+          ["g — prepare sleep 3 (exit 124)"]
+          (failureDetail r),
+        expectTrue (not (contains "g.sh" (failureDetail r))),
+      ])
+      (runPreparedWithin 1 dir "[\"sleep\", \"3\"]"))

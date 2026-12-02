@@ -10,6 +10,7 @@
 #define MDK_VM_FILE_FRAME (UINT32_MAX - 2)
 #define MDK_VM_NATIVE_FRAME (UINT32_MAX - 3)
 #define MDK_VM_RESUME_FRAME (UINT32_MAX - 4)
+#define MDK_VM_CALL_SITE_FRAME (UINT32_MAX - 5)
 
 typedef long long mdk_vm_word;
 

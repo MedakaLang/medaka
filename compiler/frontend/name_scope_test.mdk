@@ -27,6 +27,7 @@ import frontend.name_scope.{
   NameCollision(..),
   NameRung(..),
   NameScope,
+  ambiguousSpaceImporters,
   bareBinding,
   bindingImporters,
   declaredNames,
@@ -1135,6 +1136,12 @@ main = 0
     (
       "the type is brought by the explicit import alone",
       expectEqual ["a"] (bindingImporters swapped NsType "T"),
+    ),
+    (
+      "only the contested namespace reports importers",
+      expectEqual
+        [Some ["b", "a"], None, None, None]
+        (map ((ns, n) => ambiguousSpaceImporters swapped ns n) spaceSpellings),
     ),
     ("no collision", expectEqual [] (collisionRows first)),
   ]

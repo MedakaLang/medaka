@@ -85,10 +85,10 @@ import frontend.ast.{
 }
 import support.ordmap.{
   OrdMap,
+  omDelete,
   omEmpty,
   omInsert,
   omHasKey,
-  omDelete,
   omLookup,
   omFromNames,
   omFromPairs,
@@ -96,6 +96,7 @@ import support.ordmap.{
   omSize,
   omMapValues,
 }
+import list.{findMap}
 import support.opcount.{opBump}
 import support.util.{
   contains,
@@ -184,9 +185,8 @@ import frontend.name_scope.{
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
-  namespaceBinding,
+  ambiguousSpaceImporters,
   occurrenceBinding,
-  ownCollisions,
   preludeNamesOf,
   recordHeadContest,
   scopeCollisions,
@@ -395,8 +395,9 @@ public export data ResError =
   | MisplacedAuthorityBinder String (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
   -- module that is neither in the standard library nor compiled with
-  -- `--allow-internal` (see internalExterns / Env.internalGuard)
-  | InternalExternAccess String (Option Loc)
+  -- `--allow-internal` (see internalExterns / Env.internalGuard); the class says
+  -- which remedy applies where the module stands
+  | InternalExternAccess String TrustClass (Option Loc)
   -- beta mutability model (P0-5): a bare reassignment `x = e` of an existing
   -- binding. Bindings are immutable; `=` (without `let`) is not a declaration.
   -- Carries the reassigned name + span. Mutation lives on `Ref`/`:=`.
@@ -485,7 +486,7 @@ resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
-resErrorLoc (InternalExternAccess _ l) = l
+resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
 resErrorLoc (DuplicateInterfaceMethod _ _ _ l) = l
 resErrorLoc (DuplicateMethodValue _ _ l) = l
@@ -518,6 +519,7 @@ public export data Env = Env {
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   internalGuard : OrdMap Unit,
+  internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
   localValues : OrdMap Unit,  -- this file's own top-level value names only — never
@@ -571,12 +573,70 @@ export
 moduleTrusted : Bool -> List String -> String -> Bool
 moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
--- The internal-extern guard list for a module given whether internal access is
--- permitted (a trusted module / `--allow-internal`): empty ⇒ no restriction.
+-- Where a module stands when it may not reference an internal-only extern:
+-- a module of the entry's own project, a dependency's module, or a module of
+-- no project.  The class picks the remedy `ppResError` prints.
+public export data TrustClass =
+  | TrustOwnProject
+  | TrustDependency
+  | TrustNoProject
+
+-- The class of every module of a graph: the entry's [TrustClass] for a module
+-- of its own roots, and `TrustDependency` for each of the module ids keyed.
+public export data TrustClasses = TrustClasses TrustClass (OrdMap Unit)
+
+-- Every module of class [cls].
 export
-internalGuardFor : Bool -> List String
-internalGuardFor True = []
-internalGuardFor False = internalExterns
+ownClasses : TrustClass -> TrustClasses
+ownClasses cls = TrustClasses cls omEmpty
+
+-- Every module of no project.
+export
+noClasses : TrustClasses
+noClasses = ownClasses TrustNoProject
+
+-- The class of [mid] under [classes].
+export
+moduleClass : TrustClasses -> String -> TrustClass
+moduleClass (TrustClasses own deps) mid =
+  if omHasKey mid deps then TrustDependency else own
+
+-- The internal-extern guard of a module: its class and the externs it may not
+-- reference.
+export data InternalGuard = InternalGuard TrustClass (List String)
+
+-- The guard of a module of class [cls], given whether internal access is
+-- permitted (a trusted module / `--allow-internal`): no externs ⇒ no restriction.
+export
+internalGuardFor : Bool -> TrustClass -> InternalGuard
+internalGuardFor True cls = InternalGuard cls []
+internalGuardFor False cls = InternalGuard cls internalExterns
+
+-- No restriction on any module, whose class is never read.
+export
+openGuard : InternalGuard
+openGuard = InternalGuard TrustNoProject []
+
+-- The guard a module's own declarations leave standing, given its own value
+-- names. An own top-level definition spelled like a primitive answers at rung 2
+-- (docs/spec/SHADOW-SEMANTICS.md L2), so a reference to it is not the primitive.
+-- An own `extern` of that spelling binds the runtime primitive itself, so it
+-- stays guarded.
+moduleGuard : List String -> OrdMap Unit -> List Decl -> OrdMap Unit
+moduleGuard [] _ _ = omEmpty
+moduleGuard guard own prog =
+  let externs = flatMap externSpelling prog
+  let guarded n = not (omHasKey n own) || contains n externs
+  omFromNames (filter guarded guard) omEmpty
+
+-- The extern names of a decl, through any attribute wrapping it: an attributed
+-- own `extern` still binds the primitive, so it stays guarded.  `externNames`
+-- is the unwrapped twin; the two agree on `stdlib/runtime.mdk` (255 externs, 0
+-- attributed) and differ only on an attributed user extern.
+externSpelling : Decl -> List String
+externSpelling (DExtern (ExternDecl { edName = n, ... })) = [n]
+externSpelling (DAttrib _ d) = externSpelling d
+externSpelling _ = []
 
 -- Build the field-name -> owners index from the flat (field, owner) multimap.
 -- Owners are PREPENDED per bucket (O(1)) then every bucket is reversed once
@@ -796,7 +856,7 @@ builtInEffects = [
 ]
 
 checkEffect : Option Loc -> Env -> String -> List ResError
-checkEffect cur env e = match importAmbiguity env NsEffect e
+checkEffect cur env e = match ambiguousSpaceImporters env.bareScope NsEffect e
   Some mods => [AmbiguousEffect e mods cur]
   None =>
     if contains e builtInEffects || contains e env.effects then
@@ -810,9 +870,10 @@ checkEffect cur env e = match importAmbiguity env NsEffect e
 -- diagnostic visibility is a SET over the positions a name can be written in, and
 -- three copies of a guard is how one of them silently loses it.
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
-ambiguousTypeErrors env n loc = match importAmbiguity env NsType n
-  Some mods => [AmbiguousType n mods loc]
-  None => []
+ambiguousTypeErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsType n
+    Some mods => [AmbiguousType n mods loc]
+    None => []
 
 -- The CONSTRUCTOR peer, shared by the three constructor-occurrence positions
 -- (`checkPat`'s `PCon` arm, `recPatHead`, `recCreateHead`) for exactly the reason stated
@@ -892,9 +953,10 @@ ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
 -- The `Require` / `DImpl.iface` locators are a strict IMPROVEMENT on their
 -- co-located `UnknownInterface`, which passes a literal `None`.
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
-ambiguousIfaceErrors env n loc = match importAmbiguity env NsIface n
-  Some mods => [AmbiguousInterface n mods loc]
-  None => []
+ambiguousIfaceErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsIface n
+    Some mods => [AmbiguousInterface n mods loc]
+    None => []
 
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
@@ -1156,9 +1218,10 @@ checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
   | scopeMem n scope = []
-  -- internal-only extern referenced (and not locally shadowed) from an
-  -- untrusted module ⇒ compile error (see internalExterns / Env.internalGuard).
-  | omHasKey n env.internalGuard = [InternalExternAccess n cur]
+  -- internal-only extern referenced (shadowed by neither a local nor an own
+  -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
+  | omHasKey n env.internalGuard =
+    [InternalExternAccess n env.internalClass cur]
   -- `Alias.Ctor` where the aliased module exports `Ctor`'s type ABSTRACTLY
   -- (#3313), checked BEFORE the `lookupValue` split below: `env.imported`
   -- binds the dotted spelling once a TYPE of that name is exported (a type
@@ -1173,11 +1236,7 @@ checkVar cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
   | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
-  -- a CONSTRUCTOR used as an expression, brought in by ≥2 explicitly-importing
-  -- modules under one name (#674), or alias-qualified onto a name this module
-  -- declares — the expression peer of checkPat's PCon arm.
-  | ctorOccurrenceContested env n = ambiguousCtorErrors env n cur
-  | otherwise = []
+  | otherwise = ambiguousCtorErrors env n cur
 
 -- The errors for a name that failed `lookupValue`: if it's exported by an
 -- already-imported module (audit #5 — the user needs a selective import, not
@@ -1307,21 +1366,11 @@ ambigDecl env t =
 ambigMods : Env -> String -> List String
 ambigMods env n = bindingImporters env.bareScope NsValue n
 
--- The modules that brought the two or more declarations the imports bind [n]
--- to in [ns], a constructor, type, interface or effect-label namespace, when
--- they bind it ambiguously.  Each namespace is answered apart, so an interface
--- and a type of one spelling, which one file may declare, never contest each
--- other (`test/references_fixtures/iface_ty_collide`).
-importAmbiguity : Env -> Ns -> String -> Option (List String)
-importAmbiguity env ns n = match namespaceBinding env.bareScope ns n
-  Some (Ambiguous _ _) => Some (bindingImporters env.bareScope ns n)
-  _ => None
-
 -- The modules a constructor occurrence [n] is contested between: the imports
 -- that bind it ambiguously, else the post-strip collision its spelling strips
 -- onto, a table apart from the scope until it keys on `Ident` (#1319).
 ctorAmbiguity : Env -> String -> Option (List String)
-ctorAmbiguity env n = match importAmbiguity env NsCtor n
+ctorAmbiguity env n = match ambiguousSpaceImporters env.bareScope NsCtor n
   Some mods => Some mods
   None => lookupAssoc n env.strippedCtorAmbiguous
 
@@ -1372,15 +1421,6 @@ splitDotted : String -> (String, String)
 splitDotted n = match splitOnChar '.' n
   [a, bare] => (a, bare)
   _ => ("", n)
-
--- Every way an occurrence of constructor `n` can be contested.  `checkVar` needs
--- this as a GUARD — its clause ladder decides whether to consult the sets at all,
--- and a guard naming only one of them silently drops the other's diagnostic —
--- while `checkPat`'s `PCon` arm and the record heads call `ambiguousCtorErrors`
--- outright.  Both must agree on the disjunction, so it is written once.
-ctorOccurrenceContested : Env -> String -> Bool
-ctorOccurrenceContested env n =
-  isSome (ctorAmbiguity env n) || isSome (aliasShadowedCtorMod env n)
 
 lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
@@ -1657,7 +1697,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
       []
       []
       []
-      []
+      openGuard
   let beforeLookup = isNone !env.sugValuesMemo
   let suggestion = suggestNameFuzzy env (Scope [] omEmpty) "widgetish"
   expectAll [
@@ -1676,7 +1716,7 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
       []
       []
       []
-      []
+      openGuard
   let beforeLookup = isNone !env.sugTypesMemo
   let suggestion = suggestTypeFuzzy env "widgetish"
   expectAll [
@@ -1891,6 +1931,8 @@ splitFunctionGroupErrors cur binds = go omEmpty binds
     firstClauseLoc [] = None
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
+checkLetBind cur env scope (LetBind _ [clause] _ _) =
+  checkFunClause cur env scope clause
 checkLetBind cur env scope (LetBind n clauses _ _) =
   letBindDupErrors cur n clauses
     ++ clauseArityErrors n (map (funClauseArity cur) clauses)
@@ -2272,6 +2314,11 @@ primitiveConstructors : List String
 primitiveConstructors = ["True", "False"]
 
 -- ── Name extractors (over runtime / prelude / user decls) ─────────────────
+-- The top-level extern names of [decls], not looking through an attribute.
+-- `externSpelling` does, so over a user decl `@inline extern f` followed by a
+-- body for `f`, `externWithBodyErrors` (fed this) stays silent where the plain
+-- `extern f` is refused.  The runtime catalog holds no attributed extern, so
+-- the runtime-side readers of this agree with `externSpelling`.
 externNames : List Decl -> List String
 externNames [] = []
 externNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
@@ -2367,9 +2414,9 @@ buildEnv : NameScope ->
   List Decl ->
   List Decl ->
   List Decl ->
-  List String ->
+  InternalGuard ->
   Env
-buildEnv scope runtimeDecls preludeDecls prog internalGuard =
+buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
   let seed = not (programIsCore prog)
   let pTypes = whenL seed (dataRecordNames preludeDecls)
   let pCtors = whenL seed (ctorNames preludeDecls)
@@ -2393,6 +2440,7 @@ buildEnv scope runtimeDecls preludeDecls prog internalGuard =
   let ctorsM =
     omFromNames (primitiveConstructors ++ pCtors ++ ctorNames prog) omEmpty
   let importedM = omFromNames imported omEmpty
+  let ownM = omFromNames ownValues omEmpty
   Env {
     values = valuesM,
     types = typesM,
@@ -2411,10 +2459,11 @@ buildEnv scope runtimeDecls preludeDecls prog internalGuard =
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
-    internalGuard = omFromNames internalGuard omEmpty,
+    internalGuard = moduleGuard guardedNames ownM prog,
+    internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames ownValues omEmpty,
+    localValues = ownM,
   }
 
 whenL : Bool -> List a -> List a
@@ -2435,8 +2484,12 @@ whenL False _ = []
 --   - a name flagged by dupSignatureErrors is excluded from contiguityErrors'
 --     findings — the accurate "already defined at line NNN" message replaces
 --     the "must be contiguous" one for that name.
-buildErrors : List Decl -> ModuleExports -> List Decl -> List ResError
-buildErrors preludeDecls coreExp prog =
+buildErrors : NameScope ->
+  List Decl ->
+  ModuleExports ->
+  List Decl ->
+  List ResError
+buildErrors scope preludeDecls coreExp prog =
   let dupValErrs = dupValueBindingErrors prog
   let nullaryDupNames = map dvbName dupValErrs
   let sigDups =
@@ -2445,7 +2498,7 @@ buildErrors preludeDecls coreExp prog =
   let contigErrs = filterOutNamesIn sigDupNames dbName (contiguityErrors prog)
   externWithBodyErrors (externNames prog) prog
     ++ duplicateErrors preludeDecls prog
-    ++ methodValueCollisions prog
+    ++ methodValueCollisions scope prog
     ++ coreUseErrors coreExp prog
     ++ sigDups
     ++ orphanSignatureErrors prog
@@ -2588,20 +2641,20 @@ dupValGo _ _ [] = []
 dupValGo run sawNullary (d :: rest)
   | isTransparentDecl d = dupValGo run sawNullary rest
   | otherwise = match dupValClause d
-    Some (n, isNull, loc) =>
+    Some (n, isNull, body) =>
       let continuing = run == Some n
       let dup = continuing && (sawNullary || isNull)
-      let errs = whenL dup [DuplicateValueBinding n loc]
+      let errs =
+        if dup then [DuplicateValueBinding n (firstExprLoc body)] else []
       let sawNullary2 = continuing && sawNullary || isNull
       errs ++ dupValGo (Some n) sawNullary2 rest
     None => dupValGo None False rest
 
--- (name, isNullary, loc) for a single-clause top-level value/function def;
+-- (name, isNullary, body) for a single-clause top-level value/function def;
 -- None for any decl that is not a DFunDef (starts a fresh run).
-dupValClause : Decl -> Option (String, Bool, Option Loc)
+dupValClause : Decl -> Option (String, Bool, Expr)
 dupValClause (DAttrib _ d) = dupValClause d
-dupValClause (DFunDef _ n ps body _ _) =
-  Some (n, isEmptyL ps, firstExprLoc body)
+dupValClause (DFunDef _ n ps body _ _) = Some (n, isEmptyL ps, body)
 dupValClause _ = None
 
 -- a transparent decl (DTypeSig) is skipped entirely by the contiguity walk
@@ -2707,66 +2760,29 @@ ifaceDefaultArityErrors _ = []
 -- Phase 148: the clauses of a top-level value binding must be contiguous.  Two
 -- same-named DFunDef/DLetGroup clause-runs separated by an intervening clause-body
 -- decl are silently coalesced into one multi-clause function; flag the gap.
--- Walk decls tracking opened
--- (names in their current contiguous run of clause bodies) and closed (a run that
--- ended); reaching a closed name re-opens it AND is the error.  A clause-body decl
--- closes every open name it does not itself bind.  Type signatures (DTypeSig) are
--- TRANSPARENT — they neither open nor close a run, so the "all sigs, then all
--- defs" grouping of a mutually-recursive pair is accepted.
+-- Type signatures between clauses do not interrupt a run.
 contiguityErrors : List Decl -> List ResError
-contiguityErrors prog = contigGo omEmpty [] prog
+contiguityErrors prog = contigGo 0 omEmpty prog
 
--- closed = names whose run ended; opened = names in their current run.
---
--- `closed` is an OrdMap-backed SET, not a list: it accumulates every top-level
--- name in the file and is only ever probed for membership (order is irrelevant —
--- error order comes from `ns`).  As a list it made this walk O(N²) in both time
--- and allocation, since every decl rebuilt the whole accumulator (`unionStr`'s
--- `acc ++ [x]`, then a remove-all full copy).  That was ~100% of the resolve
--- stage's cost on a large file.  `opened` stays a list — by construction it never
--- holds more than a single decl's binders (opened2 ⊆ ns), so it is O(1)-sized.
-contigGo : OrdMap Unit -> List String -> List Decl -> List ResError
+-- The previous non-signature declaration is the only one whose clauses can
+-- continue here. Compare every member of a group against the same prior map.
+contigGo : Int -> OrdMap Int -> List Decl -> List ResError
 contigGo _ _ [] = []
-contigGo closed opened (d :: rest)
-  | isTransparentDecl d = contigGo closed opened rest
+contigGo position seen (d :: rest)
+  | isTransparentDecl d = contigGo position seen rest
   | otherwise =
-    let ns = declBinderNames d
-    -- close every open name not bound by this decl
-    let stillOpen = filterKeepOpen ns opened
-    let nowClosed = closeMissing opened stillOpen closed
-    -- process this decl's bound names against the closed set
-    let errs = newlyDuplicated (declLoc d) nowClosed ns
-    -- re-open the names this decl binds (whether fresh or re-opened)
-    let opened2 = unionStr stillOpen ns
-    -- a re-opened (previously closed) name leaves the closed set; harmless to keep,
-    -- but removing it avoids a second spurious flag on a third occurrence
-    let closed2 = deleteAllStr ns nowClosed
-    errs ++ contigGo closed2 opened2 rest
-
--- names from `opened` that are still bound by the current decl (stay open)
-filterKeepOpen : List String -> List String -> List String
-filterKeepOpen _ [] = []
-filterKeepOpen ns (o :: os)
-  | contains o ns = o :: filterKeepOpen ns os
-  | otherwise = filterKeepOpen ns os
-
--- add every `opened` name NOT in `stillOpen` to the closed set
-closeMissing : List String -> List String -> OrdMap Unit -> OrdMap Unit
-closeMissing [] _ closed = closed
-closeMissing (o :: os) stillOpen closed
-  | contains o stillOpen = closeMissing os stillOpen closed
-  | otherwise = closeMissing os stillOpen (omInsert o () closed)
-
--- drop every name in `ns` from the closed set
-deleteAllStr : List String -> OrdMap Unit -> OrdMap Unit
-deleteAllStr [] closed = closed
-deleteAllStr (n :: ns) closed = deleteAllStr ns (omDelete n closed)
-
--- a bound name that is in the closed set is a non-contiguous re-appearance.
--- Stage B: carry the offending decl's source span (first ELoc in its body).
-newlyDuplicated : Option Loc -> OrdMap Unit -> List String -> List ResError
-newlyDuplicated loc closed ns =
-  ns |> filterList (n => omHasKey n closed) |> map (n => DuplicateBinding n loc)
+    let names = declBinderNames d
+    let reopened n = match omLookup n seen
+      None => False
+      Some previous => previous + 1 /= position
+    let repeated = filterList reopened names
+    let errs = match repeated
+      [] => []
+      ns =>
+        let loc = declLoc d
+        map (n => DuplicateBinding n loc) ns
+    let updated = fold (m n => omInsert n position m) seen names
+    errs ++ contigGo (position + 1) updated rest
 
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
@@ -2784,61 +2800,56 @@ declLoc _ = None
 export
 firstExprLoc : Expr -> Option Loc
 firstExprLoc (ELoc l _) = Some l
-firstExprLoc (EApp f x) = orElseLoc (firstExprLoc f) (firstExprLoc x)
+firstExprLoc (EApp f x) = firstLocOrExpr (firstExprLoc f) x
 firstExprLoc (ELam _ body) = firstExprLoc body
-firstExprLoc (ELet _ _ _ e1 e2) = orElseLoc (firstExprLoc e1) (firstExprLoc e2)
-firstExprLoc (ELetGroup binds body) =
-  orElseLoc (firstBindLoc binds) (firstExprLoc body)
+firstExprLoc (ELet _ _ _ e1 e2) = firstLocOrExpr (firstExprLoc e1) e2
+firstExprLoc (ELetGroup binds body) = firstLocOrExpr (firstBindLoc binds) body
 firstExprLoc (EMatch e0 _) = firstExprLoc e0
-firstExprLoc (EIf c t el) =
-  orElseLoc (firstExprLoc c) (orElseLoc (firstExprLoc t) (firstExprLoc el))
-firstExprLoc (EBinOp _ a b _) = orElseLoc (firstExprLoc a) (firstExprLoc b)
+firstExprLoc (EIf c t el) = firstLocList [c, t, el]
+firstExprLoc (EBinOp _ a b _) = firstLocOrExpr (firstExprLoc a) b
 firstExprLoc (EUnOp _ a _) = firstExprLoc a
-firstExprLoc (EInfix _ a b) = orElseLoc (firstExprLoc a) (firstExprLoc b)
+firstExprLoc (EInfix _ a b) = firstLocOrExpr (firstExprLoc a) b
 firstExprLoc (EFieldAccess e0 _ _) = firstExprLoc e0
 firstExprLoc (ETuple es) = firstLocList es
 firstExprLoc (EListLit es) = firstLocList es
 firstExprLoc (EArrayLit es) = firstLocList es
 firstExprLoc (EAnnot e0 _) = firstExprLoc e0
 firstExprLoc (EHeadAnnot e0 _) = firstExprLoc e0
-firstExprLoc (ERangeList lo hi _) =
-  orElseLoc (firstExprLoc lo) (firstExprLoc hi)
-firstExprLoc (ERangeArray lo hi _) =
-  orElseLoc (firstExprLoc lo) (firstExprLoc hi)
-firstExprLoc (EIndex e0 i) = orElseLoc (firstExprLoc e0) (firstExprLoc i)
-firstExprLoc (ESlice e0 lo hi _) =
-  orElseLoc (firstExprLoc e0) (orElseLoc (firstExprLoc lo) (firstExprLoc hi))
+firstExprLoc (ERangeList lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (ERangeArray lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (EIndex e0 i) = firstLocOrExpr (firstExprLoc e0) i
+firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
 firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
+firstLocOrExpr : Option Loc -> Expr -> Option Loc
+firstLocOrExpr None expr = firstExprLoc expr
+firstLocOrExpr found _ = found
+
 firstLocList : List Expr -> Option Loc
-firstLocList [] = None
-firstLocList (e :: rest) = orElseLoc (firstExprLoc e) (firstLocList rest)
+firstLocList exprs = findMap firstExprLoc exprs
 
 -- A let-group's BOUND expressions, left to right.  Pre-order means the binds
 -- come before the body: `let c = f x` on the line after a `prop`'s `=` is the
 -- only located sub-expression that decl has, and skipping it left the whole
 -- group unlocated.
 firstBindLoc : List LetBind -> Option Loc
-firstBindLoc [] = None
-firstBindLoc ((LetBind _ clauses _ _) :: rest) =
-  orElseLoc (firstClauseLoc clauses) (firstBindLoc rest)
+firstBindLoc binds =
+  findMap ((LetBind _ clauses _ _) => firstClauseLoc clauses) binds
 
 firstClauseLoc : List FunClause -> Option Loc
-firstClauseLoc [] = None
-firstClauseLoc ((FunClause _ body) :: rest) =
-  orElseLoc (firstExprLoc body) (firstClauseLoc rest)
+firstClauseLoc clauses =
+  findMap ((FunClause _ body) => firstExprLoc body) clauses
 
 -- A statement block's own expressions, in order.  A layout block headed by a
 -- `let` statement parses as `EBlock`, which carries no `ELoc` of its own — so
 -- without this arm a `test`/`prop`/function body written that way had no
 -- recoverable line at all.
 firstStmtLoc : List DoStmt -> Option Loc
-firstStmtLoc [] = None
-firstStmtLoc (s :: rest) = orElseLoc (stmtLoc s) (firstStmtLoc rest)
+firstStmtLoc stmts = findMap stmtLoc stmts
 
 stmtLoc : DoStmt -> Option Loc
 stmtLoc (DoExpr e) = firstExprLoc e
@@ -2847,24 +2858,14 @@ stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
 stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 
-unionStr : List String -> List String -> List String
-unionStr acc xs = unionStrGo acc [] xs
-
--- `fresh` holds the new names newest-first; `acc` is copied once, at the end.
-unionStrGo : List String -> List String -> List String -> List String
-unionStrGo acc fresh [] = acc ++ reverseL fresh
-unionStrGo acc fresh (x :: xs)
-  -- Bound: `fresh` holds names from one declaration's binders (see `contigGo`).
-  -- lint-disable-next-line rule-list-as-set
-  | contains x acc || contains x fresh = unionStrGo acc fresh xs
-  | otherwise = unionStrGo acc (x :: fresh) xs
-
 externWithBodyErrors : List String -> List Decl -> List ResError
-externWithBodyErrors _ [] = []
-externWithBodyErrors externs ((DFunDef _ n _ _ _ _) :: rest) =
-  (if contains n externs then [ExternWithBody n None] else [])
-    ++ externWithBodyErrors externs rest
-externWithBodyErrors externs (_ :: rest) = externWithBodyErrors externs rest
+externWithBodyErrors [] _ = []
+externWithBodyErrors externs prog = filterMap bodyError prog
+  where
+    names = omFromNames externs omEmpty
+    bodyError (DFunDef _ n _ _ _ _) =
+      if omHasKey n names then Some (ExternWithBody n None) else None
+    bodyError _ = None
 
 -- A program's own type may shadow a prelude type (#3465): the resolver and
 -- the typechecker give a module's declaration precedence over the prelude's
@@ -3004,14 +3005,18 @@ addIfaceMethods iname (m :: rest) seen
 -- the later declaration (`frontend/name_scope.mdk`, two declarations at the
 -- module's own rung).  Imports never enter, so the single-file path reports it
 -- too.  The interface named is the first in source order to declare the method.
-methodValueCollisions : List Decl -> List ResError
-methodValueCollisions prog =
-  let ifaces = ownInterfaceMethods prog
-  flatMap
-    (c => match (c.ncRungs, firstDeclaringIface c.ncName ifaces)
-      ((RungOwn, RungOwn), Some i) => [DuplicateMethodValue c.ncName i c.ncLoc]
-      _ => [])
-    (ownCollisions prog)
+methodValueCollisions : NameScope -> List Decl -> List ResError
+methodValueCollisions scope prog = match scopeCollisions scope
+  [] => []
+  collisions =>
+    let ifaces = ownInterfaceMethods prog
+    let methodClash c = match c.ncRungs
+      (RungOwn, RungOwn) =>
+        map
+          (i => DuplicateMethodValue c.ncName i c.ncLoc)
+          (firstDeclaringIface c.ncName ifaces)
+      _ => None
+    filterMap methodClash collisions
 
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
@@ -3079,7 +3084,7 @@ resErrorSexp (FieldNotInRecord f r _) =
   "(FieldNotInRecord \{escStr f} \{escStr r})"
 resErrorSexp (DuplicateDefinition k n _) =
   "(DuplicateDefinition \{escStr k} \{escStr n})"
-resErrorSexp (InternalExternAccess n _) =
+resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
@@ -3190,13 +3195,13 @@ resErrorDedupKey e =
 export
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
 resolveProgram runtimeDecls preludeDecls prog =
-  resolveProgramG2 [] runtimeDecls preludeDecls prog
+  resolveProgramG2 openGuard runtimeDecls preludeDecls prog
 
 -- Like resolveProgram but flags references to internal-only externs listed in
 -- `internalGuard` (empty ⇒ unrestricted).  The single-file `medaka check` error
--- path passes `internalGuardFor allowInternal`.
+-- path passes `internalGuardFor allowInternal cls`.
 export
-resolveProgramG2 : List String ->
+resolveProgramG2 : InternalGuard ->
   List Decl ->
   List Decl ->
   List Decl ->
@@ -3208,7 +3213,7 @@ resolveProgramG2 internalGuard runtimeDecls preludeDecls prog =
 -- The single-file resolve of [prog] as the module [name], which is not `""`: the
 -- module's scope is keyed by it.  A single file builds no exports (nothing after it
 -- reads them), and the only surface its imports bring is core's.
-fileModule : List String ->
+fileModule : InternalGuard ->
   List Decl ->
   List Decl ->
   String ->
@@ -3230,7 +3235,8 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors preludeDecls coreExp prog ++ flatMap (checkDecl env) prog)
+      (buildErrors scope preludeDecls coreExp prog
+        ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
 
 -- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
@@ -3243,6 +3249,16 @@ importChoices n ms =
     [only] => only
     lastChoice :: earlier =>
       "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
+
+-- The remedy of an internal-extern error where the module stands: the manifest
+-- key of its own project, or nothing to apply when it is a dependency's module.
+internalRemedy : TrustClass -> String
+internalRemedy TrustOwnProject =
+  "add `allow-internal = true` to the project's `medaka.toml`"
+internalRemedy TrustDependency =
+  "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
+internalRemedy TrustNoProject =
+  "add a `medaka.toml` with `allow-internal = true` next to the file"
 
 -- Human-readable message for a ResError.
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
@@ -3388,8 +3404,8 @@ ppResError (AmbiguousEffect n mods _) =
   "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; import only one of those modules here"
 ppResError (AmbiguousInterface n mods _) =
   "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{n}`"
-ppResError (InternalExternAccess n _) =
-  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; pass `--allow-internal` to override"
+ppResError (InternalExternAccess n cls _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
 -- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
 -- program shape that compiled before (two interfaces sharing a method name at
 -- DISJOINT receivers ran fine), so the message must not pretend the program was
@@ -3455,7 +3471,7 @@ resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
-resErrorCode (InternalExternAccess _ _) = RInternalExtern
+resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
 resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
 resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
@@ -3736,7 +3752,7 @@ keepAmbiguous sameMod ((n, mids) :: rest)
 -- constructor at exit 0.
 --
 -- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope (`importAmbiguity`), where
+-- A bare occurrence is decided by the module's scope, where
 -- an alias import binds no bare spelling: `import mb as B` alongside
 -- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
 -- strips mb's into the table unless `B.Node` is written -- and if it is
@@ -3812,8 +3828,7 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
     subjectOf = importerSubject sibling mods
     go _ [] = []
     go known [(mid, prog)] =
-      fst
-        (importedCtorDeclsStep coreExp poolM (subjectOf mid) known (mid, prog))
+      importedCtorDecls coreExp poolM (subjectOf mid) known prog
     go known ((mid, prog) :: rest) =
       go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
 
@@ -3821,19 +3836,32 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
 -- bind, and its exports, which the modules after it read through [known].  A test
 -- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
 export
-importedCtorDeclsStep : ModuleExports ->
+importedCtorDeclsStep : Option ModuleExports ->
+  ModuleExports ->
   OrdMap (List Decl) ->
   Option (String, List Decl) ->
   OrdMap ModuleExports ->
   (String, List Decl) ->
   (List Decl, ModuleExports)
-importedCtorDeclsStep coreExp pool subject known (mid, prog) =
+importedCtorDeclsStep surface coreExp pool subject known (mid, prog) =
+  let exp = match surface
+    Some resolved => resolved
+    None => importedCtorExports coreExp known mid prog
+  (importedCtorDecls coreExp pool subject known prog, exp)
+
+-- A guard oracle reads the constructors bound here against the exports of
+-- earlier modules. A sibling sees its subject's private constructors too.
+importedCtorDecls : ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  List Decl ->
+  List Decl
+importedCtorDecls coreExp pool subject known prog =
   let paths = usePathsOf prog
   let seen = withSubjectView coreExp known subject
-  let decls =
-    ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
-      ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
-  (decls, importedCtorExports coreExp known mid prog)
+  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+    ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
 -- without interface methods, which are read through `env`, and nothing a
@@ -4258,11 +4286,6 @@ oneImportEffects known path =
 -- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
 -- prelude's names plus the module's plus its imports'), not from the prelude's.
 data PreludeScope = PreludeScope {
-  psTypes : List String,
-  psCtors : List String,
-  psIfaces : List (String, List String),
-  psValues : List String,
-  psFieldOwners : List (String, String),
   psValuesM : OrdMap Unit,
   psTypesM : OrdMap Unit,
   psCtorsM : OrdMap Unit,
@@ -4279,20 +4302,12 @@ preludeScopeMemoRef = Ref None
 
 preludeScopeOf : List Decl -> List Decl -> PreludeScope
 preludeScopeOf runtimeDecls preludeDecls =
-  let tys = dataRecordNames preludeDecls
-  let cts = ctorNames preludeDecls
-  let vls = preludeValueNames preludeDecls
   let coreExp = coreExports preludeDecls
   let externsM = omFromNames (externNames runtimeDecls) omEmpty
   PreludeScope {
-    psTypes = tys,
-    psCtors = cts,
-    psIfaces = interfaceList preludeDecls,
-    psValues = vls,
-    psFieldOwners = fieldOwnersOf preludeDecls,
-    psValuesM = omFromNames (externNames runtimeDecls ++ vls) omEmpty,
-    psTypesM = omFromNames (primitiveTypes ++ tys) omEmpty,
-    psCtorsM = omFromNames (primitiveConstructors ++ cts) omEmpty,
+    psValuesM = omFromNames coreExp.expValues externsM,
+    psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
+    psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
     psExternsM = externsM,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM primitiveConstructors coreExp,
@@ -4328,9 +4343,9 @@ buildEnvMM : NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
-  List String ->
+  InternalGuard ->
   (Env, List ResError)
-buildEnvMM scope ps known prog internalGuard =
+buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
@@ -4338,8 +4353,8 @@ buildEnvMM scope ps known prog internalGuard =
   -- which gets no prelude names seeded into its own scope and so cannot resume
   -- from the shared maps.  It builds its three from `omEmpty` as before.
   let seed = not (programIsCore prog)
-  let pIfaces = whenL seed ps.psIfaces
-  let pFieldOwners = whenL seed ps.psFieldOwners
+  let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
+  let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
   let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
@@ -4363,6 +4378,7 @@ buildEnvMM scope ps known prog internalGuard =
   -- prelude scope instead, which is the only place this path holds core's surface.
   let coreAliased = whenL seed (coreAliasImports ps.psCoreAliasValues prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
+  let ownM = omFromNames ownValues omEmpty
   let env = Env {
     values = valuesM,
     types = typesM,
@@ -4381,10 +4397,11 @@ buildEnvMM scope ps known prog internalGuard =
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
-    internalGuard = omFromNames internalGuard omEmpty,
+    internalGuard = moduleGuard guardedNames ownM prog,
+    internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
-    localValues = omFromNames ownValues omEmpty,
+    localValues = ownM,
   }
   (env, adds.iaErrors ++ importOwnNameErrors scope)
 
@@ -4457,7 +4474,15 @@ resolveModule : List Decl ->
   (ModuleExports, List ResError)
 resolveModule runtimeDecls preludeDecls known modId prog =
   let (exp, errs, _) =
-    resolveModuleG [] None None runtimeDecls preludeDecls known modId prog
+    resolveModuleG
+      openGuard
+      None
+      None
+      runtimeDecls
+      preludeDecls
+      known
+      modId
+      prog
   (exp, errs)
 
 -- Like resolveModule but with an explicit internal-extern guard list for this
@@ -4468,7 +4493,7 @@ resolveModule runtimeDecls preludeDecls known modId prog =
 -- they never carry a name the subject withholds.  Beside the exports and the
 -- errors it returns the module's scope, which its imports are judged by.
 export
-resolveModuleG : List String ->
+resolveModuleG : InternalGuard ->
   Option (String, List Decl) ->
   Option (Int, Int) ->
   List Decl ->
@@ -4477,7 +4502,19 @@ resolveModuleG : List String ->
   String ->
   List Decl ->
   (ModuleExports, List ResError, NameScope)
-resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
+resolveModuleG = resolveModuleUnder False
+
+resolveModuleUnder : Bool ->
+  InternalGuard ->
+  Option (String, List Decl) ->
+  Option (Int, Int) ->
+  List Decl ->
+  List Decl ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  (ModuleExports, List ResError, NameScope)
+resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
   let seen = withSubjectView ps.psCoreExports known subject
@@ -4492,10 +4529,10 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
     dedupResErrors
       (map
         (privateAmbiguity known subject)
-        (buildErrors preludeDecls ps.psCoreExports prog
+        (buildErrors scope preludeDecls ps.psCoreExports prog
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
-          ++ flatMap (checkDecl env) prog))
+          ++ (if checked then [] else flatMap (checkDecl env) prog)))
   let exp = buildExports ps.psCoreExports known modId prog env
   (exp, errs, scope)
 
@@ -4572,11 +4609,13 @@ reexportLeaks exported full (path, loc) =
 -- The per-graph inputs of the multi-module resolve walk.  A module is trusted
 -- (no internal-extern restriction) when `rwAllowInternal` is set OR its modId is
 -- in `rwTrusted` (the stdlib-owned modules, per the loader's owning-root);
--- untrusted modules get the `internalExterns` guard list.  `rwSibling` is the
+-- untrusted modules get the `internalExterns` guard list, with the class
+-- `rwClasses` gives them for the remedy.  `rwSibling` is the
 -- graph's test sibling pairs.
 public export data ResolveWalk = ResolveWalk {
   rwAllowInternal : Bool,
   rwTrusted : List String,
+  rwClasses : TrustClasses,
   rwSibling : List SiblingPair,
   rwPreludeKey : Option (Int, Int),
   rwRuntime : List Decl,
@@ -4607,7 +4646,7 @@ resolveModulesErrorsPairsG : ResolveWalk ->
   List (String, List Decl) ->
   List (String, List ResError)
 resolveModulesErrorsPairsG walk known mods =
-  map moduleErrorPair (resolveGraphFrom walk known mods)
+  map moduleErrorPair (resolveGraphFrom omEmpty walk known mods)
 
 -- Flat union of every module's raw errors, in dependency-first order — the shape
 -- `resolveModulesErrors` wants.
@@ -4668,6 +4707,7 @@ openWalk : List Decl -> List Decl -> ResolveWalk
 openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwAllowInternal = True,
   rwTrusted = [],
+  rwClasses = noClasses,
   rwSibling = [],
   rwPreludeKey = None,
   rwRuntime = runtimeDecls,
@@ -4702,7 +4742,7 @@ resolveFile walk name prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted name
   assembleResolved walk [
     fileModule
-      (internalGuardFor trusted)
+      (internalGuardFor trusted (moduleClass walk.rwClasses name))
       walk.rwRuntime
       walk.rwPrelude
       name
@@ -4713,19 +4753,31 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph walk mods =
-  assembleResolved walk (resolveGraphFrom walk omEmpty mods)
+resolveGraph = resolveGraphWithCheckedLibraries []
 
-resolveGraphFrom : ResolveWalk ->
+-- A verified interface records a successful check of the module and its
+-- import closure. Resolve still builds its live scope and checks its imports.
+export
+resolveGraphWithCheckedLibraries : List String ->
+  ResolveWalk ->
+  List (String, List Decl) ->
+  ResolvedProgram
+resolveGraphWithCheckedLibraries libraries walk mods =
+  let checked = omFromNames libraries omEmpty
+  assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
+
+resolveGraphFrom : OrdMap Unit ->
+  ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
   List ResolvedModule
-resolveGraphFrom walk known0 mods = go known0 mods
+resolveGraphFrom checked walk known0 mods = go known0 mods
   where
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let m = resolveModuleIn walk (subjectOf mid) known mid prog
+      let verified = omHasKey mid checked && isNonEmptyL rest
+      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -4738,11 +4790,21 @@ resolveModuleIn : ResolveWalk ->
   String ->
   List Decl ->
   ResolvedModule
-resolveModuleIn walk subject known mid prog =
+resolveModuleIn = resolveGraphModule False
+
+resolveGraphModule : Bool ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveGraphModule checked walk subject known mid prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
-    resolveModuleG
-      (internalGuardFor trusted)
+    resolveModuleUnder
+      (checked && trusted && isNone subject)
+      (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey
       walk.rwRuntime
@@ -4805,6 +4867,11 @@ knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
 knownAfter m known = match resolvedExports m
   Some exp => omInsert exp.modId exp known
   None => known
+
+export
+resolvedExportTable : ResolvedProgram -> OrdMap ModuleExports
+resolvedExportTable (ResolvedProgram _ _ _ mods) =
+  fold (flip knownAfter) omEmpty mods
 
 export
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
@@ -5381,7 +5448,7 @@ tyOriginScope : OrdMap TyConOrigin ->
 -- The precedence argument below applies to each namespace independently, because
 -- the keys are disjoint by construction.
 tyOriginScope base known mid prog =
-  let paths = usePathsOf prog
+  let paths = if omSize known == 0 then [] else usePathsOf prog
   let wildPaths = filterList isWildPath paths
   let namedPaths = filterList (p => not (isWildPath p)) paths
   -- Every label any import installs, and every head a wildcard binds, under
@@ -6559,15 +6626,18 @@ stampGraphTyOrigins sibling reference coreDecls modules =
   -- (`importerSubject`); every module's exports for the modules after it are
   -- its exported view.
   let subjectOf = importerSubject sibling modules
+  let record known mid rows = match rows
+    [] => omDelete mid known
+    _ => omInsert mid rows known
   let go known ms = match ms
     [] => []
     (mid, prog) :: rest =>
       let seen = match subjectOf mid
         None => known
         Some (subject, sprog) =>
-          omInsert subject (originsUnder FullView known subject sprog) known
+          record known subject (originsUnder FullView known subject sprog)
       (mid, stampOneModule base seen mid (reference mid) prog)
-        :: go (omInsert mid (typeOriginExports known mid prog) known) rest
+        :: go (record known mid (typeOriginExports known mid prog)) rest
   (coreS, go omEmpty modules)
 
 -- Both identity layers for ONE module, in one place so the prelude pass above and

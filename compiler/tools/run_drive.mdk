@@ -7,7 +7,7 @@ import tools.vm_run.{
   vmLinkVerdict
 }
 import driver.interface_files.{
-  PreludeInputs, seedStdlibFiles, seedStdlibTreeFiles
+  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
 import driver.loader.{LoadedDecls}
@@ -80,7 +80,7 @@ servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
   fullDrive = fullDrive,
 }
 
--- Only tree files loaded for this drive have binders in its desugared graph.
+-- The library ids whose trees or facts this drive loaded from disk.
 export
 seedRun : (String -> <IO> Unit) ->
   RunDrive ->
@@ -92,8 +92,7 @@ seedRun : (String -> <IO> Unit) ->
 seedRun stop ServeTrees prelude owned raw decls =
   omKeys (seedStdlibTreeFiles stop prelude owned raw decls)
 seedRun stop ServeStdlib prelude owned raw _ =
-  seedStdlibFiles stop prelude owned raw
-  []
+  seedCheckedLibraries stop prelude owned raw
 seedRun _ CheckAll _ _ _ _ = []
 
 export

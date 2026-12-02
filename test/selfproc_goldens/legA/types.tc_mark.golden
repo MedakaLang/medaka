@@ -12,6 +12,7 @@ declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
 headReferenceOf : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> String -> String -> Option NameRef
+indexedUnit : Ref UnitIndex -> UnitDecls
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
 letPatRename : GraphCtx -> Pat -> Expr -> Map String String -> (Pat, Map String String)
 localAbsCandidate : Expr -> Bool

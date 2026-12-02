@@ -146,7 +146,10 @@ in doubt, serial.
 
    b. **The full-suite run before the queue.** On GitLab the MR pipeline and
       the merge train are the full-suite run: read the MR pipeline's reds and
-      fold them into step 2's triage. On GitHub, where PR runs are narrowed,
+      fold them into step 2's triage. The train runs gates no local preflight
+      derives, so until MedakaLang/medaka#5529 lands run
+      `sh test/run_gates.sh arch_boundaries diff_compiler_test_native` and
+      `make preflight` on the sprint head before `mr.sh land`. On GitHub, where PR runs are narrowed,
       trigger the unnarrowed run instead (`.claude/dossier/sprint.md`,
       "The unnarrowed CI run on GitHub").
 
@@ -216,7 +219,8 @@ in doubt, serial.
    progress.
 4. **Land.** Where the contract names a stdlib `SURFACE.md`, run `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>` at the final head and require `verdict: EXACT` (exit 0) first. `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
-   answer. Mark the PR ready (`gh pr ready N`), then start
+   answer. A local red read at box load above twice `nproc` is unattributed until the
+   gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start
    `sh scripts/pr.sh land --number N` as one background Bash call. Do not
    write your own poll. The merge queue runs the full gate suite. It is the
    correctness authority, not your local runs. `land` arms auto-merge and

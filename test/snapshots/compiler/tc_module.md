@@ -1,5 +1,5 @@
 # META
-source_lines=3366
+source_lines=3355
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -387,17 +387,9 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- The negative direction -- an edge that must NOT be followed -- is
 -- `1557_a35c_samespelled_iface_bystander/`.  The set is the assertion; no member is.
 --
--- ROOTS are `ceRowsVisibleAt` — the reading module's whole ordinal prefix: {prelude} ∪
--- {every earlier module in full} ∪ {this module}, members and order.  `accAll` is
--- seeded with the WHOLE `coreDecls` and grown `accAll ++ prog` (not `publicDataDecls
--- prog`; only the oracle accumulator is public-filtered) and every Module-arm driver runs
--- `AccumulateBoth`, so the prefix is the full set.  `CE` at this ordinal is that set in
--- ordinal order.
---
--- `accAll` is not public-filtered, so a PRIVATE interface of an earlier module is a
--- root: a module declaring a PRIVATE cyclic interface pair has that cycle reported in
--- a sibling module with NO import path to it.  The root set is the full prefix, with
--- no widening or narrowing by visibility.
+-- The visible class rows include private interfaces and the current module.
+-- A private cyclic pair in an earlier module can therefore be reported in a
+-- sibling with no import path to its definition.
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkInterfaceCycles mctx prog ce cur =
   -- #973: `done` is an OrdMap-backed SET (omHasKey/omInsert), NOT a growing `List` scanned
@@ -2978,10 +2970,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
           prog
           (declEnvsOrdOf mid declEnvsHere)
           declEnvsHere.deModules)
-  -- Pass the cumulative full impl universe (core + earlier modules) as implDecls.
-  -- It feeds the dispatch-index/key tables and the impl-body inference
-  -- universe alike, matching the eval path's elabModuleStamp (which passes
-  -- accAll ++ prog too).
+  -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id (not "") so this module's constrained fns are
   -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
   -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  With mid=""

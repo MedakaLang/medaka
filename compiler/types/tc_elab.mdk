@@ -176,6 +176,7 @@ import support.util.{
 import list.{drop, elemIndex, range, replicate, reverse, take}
 import types.runtime_grants.{fileGrantExterns}
 import types.chain_key.{isConstrainedTy}
+import frontend.ast_walk.{mapDeclBodies}
 import frontend.desugar.{mapChildren, mapProg}
 import map as IdMap
 
@@ -285,46 +286,6 @@ wholeDomainExpr st (EVar n) = match omLookup n fileGrantExterns
   None => EVar n
 -- every other node: its children, through the one traversal every pass shares
 wholeDomainExpr st e = mapChildren (wholeDomainExpr st) e
-
--- Apply [f] once to the root of every expression a declaration holds.
-mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
-mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
-mapDeclBodies f (DLetGroup pub binds) =
-  DLetGroup
-    pub
-    (map
-      (b => match b
-        LetBind n clauses site bid =>
-          LetBind n (map (mapFunClause f) clauses) site bid)
-      binds)
-mapDeclBodies f (d@(DInterface { methods, ... })) = DInterface { d |
-  methods =
-    map
-      (m => match m
-        IfaceMethod n ty def mloc =>
-          IfaceMethod
-            n
-            ty
-            (map
-              (dm => match dm
-                MethodDefault cs => MethodDefault (map (mapFunClause f) cs))
-              def)
-            mloc)
-      methods,
-}
-mapDeclBodies f (d@(DImpl { methods, ... })) = DImpl { d |
-  methods =
-    map
-      (m => match m
-        ImplMethod n ps e => ImplMethod n ps (f e))
-      methods,
-}
-mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
-mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
-mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
--- a declaration with no expression body (data, signatures, imports, externs)
-mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
-  d
 
 isSourceless : GraphCtx -> Int -> Bool
 isSourceless gctx i = IdMap.has i gctx.graphRun.grants.gsSourceless.value

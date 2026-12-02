@@ -58,6 +58,7 @@ import support.manifest.{
   controlIn,
   isDependenciesSection,
   lineKey,
+  manifestThere,
   readManifestAt,
   readManifestText,
   tryReadManifestAt,
@@ -124,7 +125,7 @@ public export data FormFault =
 -- `nearestAbove` spells it.
 export
 findManifestDir : String -> <IO> Option String
-findManifestDir cur = nearestAbove (dir => fileExists (manifestPath dir)) cur
+findManifestDir cur = nearestAbove manifestThere cur
 
 -- The nearest directory at or above [cur] that [isRoot] holds for.  A relative
 -- [cur] is walked past the working directory (`.`, then `..`, then `../..`) and
@@ -160,8 +161,7 @@ entryDirOf stdlibDir entry =
     Err _ => dir
     Ok real =>
       let cStdlib = canonicalOrSelf stdlibDir
-      let isRoot =
-        d => fileExists (manifestPath d) || canonicalOrSelf d == cStdlib
+      let isRoot = d => manifestThere d || canonicalOrSelf d == cStdlib
       let realDir = dirOf real
       match nearestAbove isRoot realDir
         None => dir
@@ -1297,7 +1297,7 @@ topLevelEntry roots owner dir name =
 -- canonical [roots] a load names (a dependency's root, the stdlib's), or a
 -- directory holding a `medaka.toml`.
 packageRootAt : OrdMap Unit -> String -> String -> <IO> Bool
-packageRootAt roots dir c = omHasKey c roots || fileExists (manifestPath dir)
+packageRootAt roots dir c = omHasKey c roots || manifestThere dir
 
 -- ── the graph ────────────────────────────────────────────────────────────────
 

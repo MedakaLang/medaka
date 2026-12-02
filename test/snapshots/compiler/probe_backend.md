@@ -1,5 +1,5 @@
 # META
-source_lines=184
+source_lines=250
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -20,6 +20,7 @@ import driver.build_cmd.{
   buildErr,
   buildOk,
   defaultMedakaRoot,
+  ppBuildReport,
   runBuildNativeRoots,
   runBuildWasmRoots,
   toolReachable,
@@ -31,6 +32,8 @@ import tools.probe_transcript.{runUnderSeed}
 import tools.doctest.{Engine(..), engineName}
 import support.path.{joinPath}
 import support.util.{envOr}
+import string.{drop, fromChars, indexOf, isDigit, stripPrefix, take, toChars}
+import list.{span}
 
 public export data ProbeBackend =
   | NativeProbe
@@ -130,6 +133,69 @@ probeBuiltHow NativeProbe = "natively"
 probeBuiltHow WasmProbe = "for wasmgc/node"
 probeBuiltHow VmProbe = "for the VM"
 
+-- Whether the backend's probe is linked with the target's `[foreign-libraries]`:
+-- only the native link takes them, as `build` does, so the other backends'
+-- scratch manifests carry none and a library absent from disk is no fault of a
+-- test that cannot call it.
+export
+probeLinksLibraries : ProbeBackend -> Bool
+probeLinksLibraries NativeProbe = True
+probeLinksLibraries WasmProbe = False
+probeLinksLibraries VmProbe = False
+
+-- The sentence a probe build failure opens a test runner's error with: the
+-- report of building `paths.bpInput` for [backend], which names [target], the
+-- file the user gave.  The probe is a copy in a scratch directory that is gone
+-- when the run ends, so every spelling of its path in the report is rewritten
+-- by [probeNamed].
+export
+probeBuildFailure : ProbeBackend ->
+  BuildPaths ->
+  String ->
+  BuildReport ->
+  String
+probeBuildFailure backend paths target rep =
+  "could not build \{target} \{probeBuiltHow backend}\n\{probeNamed paths.bpInput target (ppBuildReport rep)}"
+
+-- [text], from a tool run on the probe at [probePath], with each spelling of
+-- that path rewritten to [target], the file the user gave.  A `:LINE:COL` after
+-- the path is a position in the generated probe, which has more lines than the
+-- user's file, so it is kept apart from the name: `<target> (in the generated
+-- probe, LINE:COL)`.  A path with no position becomes `<target>`.
+export
+probeNamed : String -> String -> String -> String
+probeNamed probePath target text
+  | probePath == "" = text
+  | otherwise = go text
+  where
+    go s = match indexOf probePath s
+      None => s
+      Some at =>
+        let (position, after) =
+          probePosition (drop (at + stringLength probePath) s)
+        take at s ++ target ++ position ++ go after
+
+-- The ` (in the generated probe, LINE:COL)` that a leading `:LINE:COL` of [s]
+-- is, and the text after it; `("", s)` when [s] does not begin with one.
+probePosition : String -> (String, String)
+probePosition s = match stripPrefix ":" s
+  None => ("", s)
+  Some fromLine =>
+    let (line, afterLine) = digitRun fromLine
+    match stripPrefix ":" afterLine
+      None => ("", s)
+      Some fromCol =>
+        let (col, after) = digitRun fromCol
+        if line == "" || col == "" then
+          ("", s)
+        else
+          (" (in the generated probe, \{line}:\{col})", after)
+
+digitRun : String -> (String, String)
+digitRun s =
+  let (digits, rest) = span isDigit (toList (toChars s))
+  (fromChars digits, fromChars rest)
+
 -- Every tool the backend needs, checked before any build.  The native build
 -- reports its own missing tools.
 export
@@ -188,11 +254,13 @@ probeRoot : Unit -> <IO> String
 probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProbeBackend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NativeProbe") () (ELit (LString "NativeProbe"))) (arm (PCon "WasmProbe") () (ELit (LString "WasmProbe"))) (arm (PCon "VmProbe") () (ELit (LString "VmProbe")))))))
@@ -223,6 +291,18 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeBuiltHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "probeBuiltHow" ((PCon "WasmProbe")) (ELit (LString "for wasmgc/node")))
 (DFunDef false "probeBuiltHow" ((PCon "VmProbe")) (ELit (LString "for the VM")))
+(DTypeSig true "probeLinksLibraries" (TyFun (TyCon "ProbeBackend") (TyCon "Bool")))
+(DFunDef false "probeLinksLibraries" ((PCon "NativeProbe")) (EVar "True"))
+(DFunDef false "probeLinksLibraries" ((PCon "WasmProbe")) (EVar "False"))
+(DFunDef false "probeLinksLibraries" ((PCon "VmProbe")) (EVar "False"))
+(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String"))))))
+(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
+(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "digitRun" ((PVar "s")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EApp (EVar "span") (EVar "isDigit")) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s"))))) (DoExpr (ETuple (EApp (EVar "fromChars") (EVar "digits")) (EApp (EVar "fromChars") (EVar "rest"))))))
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "probeBackendReady" ((PCon "NativeProbe")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "probeBackendReady" ((PCon "VmProbe")) (EApp (EVar "Ok") (ELit LUnit)))
@@ -238,11 +318,13 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeRoot" (PWild) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "fromChars" false) (mem "indexOf" false) (mem "isDigit" false) (mem "stripPrefix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("list") ((mem "span" false))))
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProbeBackend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NativeProbe") () (ELit (LString "NativeProbe"))) (arm (PCon "WasmProbe") () (ELit (LString "WasmProbe"))) (arm (PCon "VmProbe") () (ELit (LString "VmProbe")))))))
@@ -273,6 +355,18 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeBuiltHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "probeBuiltHow" ((PCon "WasmProbe")) (ELit (LString "for wasmgc/node")))
 (DFunDef false "probeBuiltHow" ((PCon "VmProbe")) (ELit (LString "for the VM")))
+(DTypeSig true "probeLinksLibraries" (TyFun (TyCon "ProbeBackend") (TyCon "Bool")))
+(DFunDef false "probeLinksLibraries" ((PCon "NativeProbe")) (EVar "True"))
+(DFunDef false "probeLinksLibraries" ((PCon "WasmProbe")) (EVar "False"))
+(DFunDef false "probeLinksLibraries" ((PCon "VmProbe")) (EVar "False"))
+(DTypeSig true "probeBuildFailure" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildReport") (TyCon "String"))))))
+(DFunDef false "probeBuildFailure" ((PVar "backend") (PVar "paths") (PVar "target") (PVar "rep")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EVar "backend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "paths") "bpInput")) (EVar "target")) (EApp (EVar "ppBuildReport") (EVar "rep"))))) (ELit (LString ""))))
+(DTypeSig true "probeNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "probeNamed" ((PVar "probePath") (PVar "target") (PVar "text")) (ELetGroup ((lgb "go" (clause ((PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "probePath")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" (PVar "at")) () (EBlock (DoLet false false (PTuple (PVar "position") (PVar "after")) (EApp (EVar "probePosition") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "probePath")))) (EVar "s")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "at")) (EVar "s")) (EVar "target")) (EVar "position")) (EApp (EVar "go") (EVar "after")))))))))) (EIf (EBinOp "==" (EVar "probePath") (ELit (LString ""))) (EVar "text") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "text")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "probePosition" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "probePosition" ((PVar "s")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "s")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromLine")) () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "afterLine")) (EApp (EVar "digitRun") (EVar "fromLine"))) (DoExpr (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString ":"))) (EVar "afterLine")) (arm (PCon "None") () (ETuple (ELit (LString "")) (EVar "s"))) (arm (PCon "Some" (PVar "fromCol")) () (EBlock (DoLet false false (PTuple (PVar "col") (PVar "after")) (EApp (EVar "digitRun") (EVar "fromCol"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "line") (ELit (LString ""))) (EBinOp "==" (EVar "col") (ELit (LString "")))) (ETuple (ELit (LString "")) (EVar "s")) (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (in the generated probe, ")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ")"))) (EVar "after"))))))))))))
+(DTypeSig false "digitRun" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "digitRun" ((PVar "s")) (EBlock (DoLet false false (PTuple (PVar "digits") (PVar "rest")) (EApp (EApp (EVar "span") (EVar "isDigit")) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s"))))) (DoExpr (ETuple (EApp (EVar "fromChars") (EVar "digits")) (EApp (EVar "fromChars") (EVar "rest"))))))
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "probeBackendReady" ((PCon "NativeProbe")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "probeBackendReady" ((PCon "VmProbe")) (EApp (EVar "Ok") (ELit LUnit)))

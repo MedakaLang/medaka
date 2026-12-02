@@ -70,13 +70,12 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
-  omFromPairs,
   omHasKey,
   omInsert,
-  omKeys,
   omLookup,
-  restrictedPairs,
 }
+import list.{lookup}
+import map.{union}
 import string.{drop, nextChar, startCursor}
 import support.util.{
   contains,
@@ -369,9 +368,22 @@ bindingImporters : NameScope -> Ns -> String -> List String
 bindingImporters scope NsValue n = valueImporters scope n
 bindingImporters scope NsMethod n = valueImporters scope n
 bindingImporters scope ns n = match spaceRow scope ns n
-  Some row =>
-    if row.srRung == RungOwn then [] else map (b => b.brModule) row.srBrought
+  Some row => spaceImporters row
   None => []
+
+spaceImporters : SpaceRow -> List String
+spaceImporters row =
+  if row.srRung == RungOwn then [] else map (b => b.brModule) row.srBrought
+
+-- Constructor, type, interface and effect ambiguities come from the module's
+-- namespace rows. Prelude constructors and capitalised externs denote one name.
+export
+ambiguousSpaceImporters : NameScope -> Ns -> String -> Option (List String)
+ambiguousSpaceImporters scope ns spelling = do
+  row <- spaceRow scope ns spelling
+  match row.srBrought
+    [_] => None
+    _ => Some (spaceImporters row)
 
 valueImporters : NameScope -> String -> List String
 valueImporters scope n = match omLookup n scope.scBound
@@ -669,8 +681,8 @@ data SpaceRow = SpaceRow { srRung : NameRung, srBrought : List Brought }
 
 spaceRow : NameScope -> Ns -> String -> Option SpaceRow
 spaceRow scope ns spelling = do
-  t <- find (t => fst t == ns) (spaceTablesOf scope)
-  omLookup spelling (snd t)
+  rows <- lookup ns (spaceTablesOf scope)
+  omLookup spelling rows
 
 spaceTablesOf : NameScope -> List (Ns, OrdMap SpaceRow)
 spaceTablesOf scope = match !scope.scSpaces
@@ -724,9 +736,7 @@ spaceTable key ns prog imports =
   let binds = flatMap (spaceBinds ns) imports
   let explicit = importRows (filter (b => b.ibRung == RungExplicit) binds)
   let imported =
-    omFromPairs
-      (restrictedPairs (omKeys explicit) explicit)
-      (importRows (filter (b => b.ibRung /= RungExplicit) binds))
+    union explicit (importRows (filter (b => b.ibRung /= RungExplicit) binds))
   let ownRow n = SpaceRow {
     srRung = RungOwn,
     srBrought = [Brought { brTarget = ownIdent key ns n, brModule = key }],

@@ -3782,9 +3782,9 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- ++ reexportSeed coreV prog depEnv`), and the DEPENDENCY-FIRST threading of
 -- depEnv (PREPEND `(mid,pubV)::depEnv`, so importSeed's first-match picks the
 -- nearest dependency), the data oracle accumulator (`oracleAccExtend` by
--- `publicDataDecls prog`) and accAll (`++ prog`, the cumulative impl-body universe).
+-- `publicDataDecls prog`) and the earlier interface declarations, newest first.
 -- Each driver supplies:
---   * worker  : prev mid seed oracleAcc accAll prog -> (schemes, extra, mctx) — runs
+--   * worker  : prev mid seed oracleAcc priorIfaces prog -> (schemes, extra, mctx) — runs
 --               the per-module pass; MUST surface schemes (pubV needs it for the
 --               next depEnv) plus its driver-specific payload extra.  [prev] is the
 --               record current before the module; [mctx] the one it was checked in,
@@ -3806,8 +3806,8 @@ public export data PassMethod = PassMethod String Route (List Route)
 -- `AccumulateNone` neither is read, so both are threaded unchanged (no copy of the
 -- growing left operand, which would make the graph O(modules^2) in allocation) and
 -- a path that consumes neither does O(|prog|) per module.  Under `AccumulateBoth`
--- each is extended (`oracleAccExtend oracleAcc (publicDataDecls prog)`,
--- `accAll ++ prog`).  No worker reads one accumulator without the other.
+-- both are extended by the declarations they use. A checked module restores
+-- source order when it consumes the interface prefix.
 public export data Accumulate = AccumulateNone | AccumulateBoth
 
 -- Where a module sits in the fold's right-to-left `collect`: the terminal (entry)

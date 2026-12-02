@@ -79,6 +79,28 @@ test "constructor patterns refuse unknown identities and malformed builtin ariti
     expectEqual (Ok ()) (probe (PCons PWild PWild) []),
   ]
 
+test "wildcard fields keep the outer head test and read only the bound field" =
+  let state = newState ()
+  let frame = { emptyFrame | argumentCount = 1, slotCount = 8 }
+  let output = newFunction (FunctionUnit "probe" "probe" 0 frame)
+  let result =
+    emitPattern state output (PCons PWild (p "rest")) [binding "rest" 2] 99
+  expectAll [
+    expectEqual (Ok ()) result,
+    expectEqual
+      [
+        Emit 2 [Immediate 8],
+        Emit 1 [Immediate 8],
+        Emit 24 [],
+        Emit 20 [LabelTarget 99],
+        Emit 1 [Immediate 8],
+        Emit 16 [Immediate 1],
+        Emit 2 [Immediate 2],
+      ]
+      (reverse !output.code),
+    expectEqual 9 !output.nextSlot,
+  ]
+
 test "irrefutable pattern classification retains refutable aliases" = expectAll
   [
     expectFalse (patternCanFail (p "a")),

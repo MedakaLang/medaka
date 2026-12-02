@@ -1,5 +1,5 @@
 # META
-source_lines=5753
+source_lines=5777
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1075,7 +1075,12 @@ noCandidateMatched vs
 
 isClauseGroup : List (Value e) -> Bool
 isClauseGroup [] = False
-isClauseGroup vs = allList hasFunSite vs
+isClauseGroup vs = allList isClosureClause vs
+
+isClosureClause : Value e -> Bool
+isClosureClause (VClosure _ _ _ _) = True
+isClosureClause (VClosureF _ _ _) = True
+isClosureClause _ = False
 
 hasFunSite : Value e -> Bool
 hasFunSite (VClosure _ _ _ site) = not (isNoLoc site)
@@ -1085,9 +1090,8 @@ hasFunSite _ = False
 -- refused an argument, in the file the function was defined in (a cross-module
 -- callee's body has already restored the caller's file).
 markFunSite : Value e -> <e> Unit
-markFunSite (VClosure env _ _ site)
-  | isNoLoc site = ()
-  | otherwise =
+markFunSite (v@(VClosure env _ _ site))
+  | hasFunSite v =
     stampDefiningFile env
     currentEvalLoc := site
 markFunSite (VMulti (v :: _)) = markFunSite v
@@ -1271,7 +1275,20 @@ narrowMethod _ _ v _ = v
 pickByKey : List (Value e) -> String -> <e> Value e
 pickByKey vs key = match filterList (hasKey key) vs
   [] => VMulti vs
+  (VTypedImpl tag word positions seen body) :: rest@(_ :: _) =>
+    VTypedImpl
+      tag
+      word
+      positions
+      seen
+      (VMulti (body :: map selectedImplBody rest))
   matched => oneOrMultiV matched vs
+
+-- A selected instance owns the dispatch key across partial applications. Its
+-- clauses need only match their parameters after that choice.
+selectedImplBody : Value e -> Value e
+selectedImplBody (VTypedImpl _ _ _ _ body) = body
+selectedImplBody other = other
 
 -- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
 -- is a terminal value (a nullary return-position method like `empty`/`minBound`
@@ -1447,27 +1464,18 @@ matchesTag : String -> Value e -> Bool
 matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
 matchesTag _ _ = True
 
--- #1542: stamp `currentEvalFile` from the CALLEE closure's own module for the
--- duration of running its body, restoring the caller's file on ordinary
--- return — the missing push/pop that let a cross-module call inherit
--- whichever file happened to be executing before it.  `env` is the closure's
--- OWN captured env (tagged at buildModInfos with `evalFileTagName`), never
--- the caller's, so this always names the module the body actually LIVES in.
--- A miss (no tag — e.g. a prelude/builtin closure, whose env was never
--- tagged) leaves currentEvalFile untouched, matching today's behavior. Body
--- evaluation is passed as a thunk so the stamp is in effect BEFORE it runs;
--- on a panic (noreturn) the restore below never executes, which is exactly
--- right — the raising file must still be `!currentEvalFile` when
--- `runtimePanic` reads it.
+-- An unlocated library call inherits the caller's site. Returning from a
+-- callback must restore its coordinates along with its file, so a later
+-- pattern failure cannot inherit the previous callback's last expression.
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
-withCallFile env thunk = match lookupEnvOpt env evalFileTagName
-  Some (VString f) =>
-    let saved = !currentEvalFile
-    currentEvalFile := f
-    let r = thunk ()
-    currentEvalFile := saved
-    r
-  _ => thunk ()
+withCallFile env thunk =
+  let file = !currentEvalFile
+  let loc = !currentEvalLoc
+  stampDefiningFile env
+  let value = thunk ()
+  currentEvalFile := file
+  currentEvalLoc := loc
+  value
 
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
@@ -3419,21 +3427,34 @@ rngStep ref =
 rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
--- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (medaka_rt.c) EXACTLY:
--- `lo > hi` answers `lo`, and every other span, up to the full range's 2^63,
--- draws `lo + next % span`.  The span and the sum are computed in `U64`, so no
--- 63-bit Int op is ever asked to hold a value it cannot (issues #98, #3451).
+-- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
+-- $mdk_random_int (compiler/backend/wasm_preamble.mdk) EXACTLY:
+-- `lo > hi` answers `lo` without drawing, and every other span, up to the full
+-- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
+-- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
+-- smeared down) and redraw while it is `>= span`; `span` is never 0.  The span
+-- and the sum are computed in `U64`, so no 63-bit Int op is ever asked to hold
+-- a value it cannot.
 pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
-pRandomInt draw (VInt lo) (VInt hi) =
-  let loU = U64.truncate lo
-  let rangeU = U64.truncate hi - loU + 1
-  if hi < lo then
-    VInt lo
-  else
-    let rem = draw () % rangeU
-    -- `lo + rem` lies in [lo, hi], so its signed 64-bit reading fits `Int` and
-    -- bits 63 and 62 agree: the low 63 bits are the number.
-    VInt (U64.toIntTruncating (loU + rem))
+pRandomInt draw (VInt lo) (VInt hi)
+  | hi < lo = VInt lo
+  -- `lo + below span` lies in [lo, hi], so its signed 64-bit reading fits `Int`
+  -- and bits 63 and 62 agree: the low 63 bits are the number.
+  | otherwise =
+    VInt (U64.toIntTruncating (loU + below (U64.truncate hi - loU + 1)))
+  where
+    loU = U64.truncate lo
+
+    below span =
+      let mask =
+        fold
+          (m s => U64.bitOr m (U64.shiftRight m s))
+          (span - 1)
+          [1, 2, 4, 8, 16, 32]
+      let go _ =
+        let v = U64.bitAnd (draw ()) mask
+        if v < span then v else go ()
+      go ()
 pRandomInt _ _ _ = panic "randomInt: expected Int Int"
 
 pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
@@ -3446,10 +3467,13 @@ pRandomFloat draw _ =
   let bits = U64.toIntTruncating (U64.shiftRight (draw ()) 11)
   VFloat (intToFloat bits * (1.0 / intToFloat 9007199254740992) * 2.0 - 1.0)
 
+-- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
+-- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
+-- (compiler/backend/wasm_preamble.mdk).
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
-pRandomChar draw _ =
-  VChar
-    (charToStr (charFromCodeUnsafe (32 + U64.toIntTruncating (draw () % 95))))
+pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
+  VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
+  _ => panic "randomChar: expected Int"
 
 charFromCodeUnsafe : Int -> Char
 -- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
@@ -6134,12 +6158,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "noCandidateMatched" ((PVar "vs")) (EIf (EApp (EVar "isClauseGroup") (EVar "vs")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "panic") (ELit (LString "no matching impl for dispatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isClauseGroup" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Bool")))
 (DFunDef false "isClauseGroup" ((PList)) (EVar "False"))
-(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "hasFunSite")) (EVar "vs")))
+(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "isClosureClause")) (EVar "vs")))
+(DTypeSig false "isClosureClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isClosureClause" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" (PWild) (EVar "False"))
 (DTypeSig false "hasFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "hasFunSite" ((PCon "VClosure" PWild PWild PWild (PVar "site"))) (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "site"))))
 (DFunDef false "hasFunSite" (PWild) (EVar "False"))
 (DTypeSig false "markFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "markFunSite" ((PCon "VClosure" (PVar "env") PWild PWild (PVar "site"))) (EIf (EApp (EVar "isNoLoc") (EVar "site")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "markFunSite" ((PAs "v" (PCon "VClosure" (PVar "env") PWild PWild (PVar "site")))) (EIf (EApp (EVar "hasFunSite") (EVar "v")) (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "markFunSite" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "markFunSite") (EVar "v")))
 (DFunDef false "markFunSite" (PWild) (ELit LUnit))
 (DTypeSig false "stampDefiningFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))
@@ -6190,7 +6218,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowMethod" (PWild PWild (PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner")) PWild) (EApp (EVar "stripResolved") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))))
 (DFunDef false "narrowMethod" (PWild PWild (PVar "v") PWild) (EVar "v"))
 (DTypeSig false "pickByKey" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PCons (PCon "VTypedImpl" (PVar "tag") (PVar "word") (PVar "positions") (PVar "seen") (PVar "body")) (PAs "rest" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "word")) (EVar "positions")) (EVar "seen")) (EApp (EVar "VMulti") (EBinOp "::" (EVar "body") (EApp (EApp (EVar "map") (EVar "selectedImplBody")) (EVar "rest")))))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DTypeSig false "selectedImplBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))
+(DFunDef false "selectedImplBody" ((PCon "VTypedImpl" PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
+(DFunDef false "selectedImplBody" ((PVar "other")) (EVar "other"))
 (DTypeSig false "stripResolved" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))
@@ -6253,7 +6284,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchesTag" ((PVar "tag") (PCon "VTypedImpl" (PVar "t") (PVar "k") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "tag")) (EBinOp "==" (EVar "k") (EVar "tag"))))
 (DFunDef false "matchesTag" (PWild PWild) (EVar "True"))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EMatch (EApp (EApp (EVar "lookupEnvOpt") (EVar "env")) (EVar "evalFileTagName")) (arm (PCon "Some" (PCon "VString" (PVar "f"))) () (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "currentEvalFile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "f"))) (DoLet false false (PVar "r") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "saved"))) (DoExpr (EVar "r")))) (arm PWild () (EApp (EVar "thunk") (ELit LUnit)))))
+(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
 (DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
@@ -6875,14 +6906,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "rngDraw" (TyFun (TyCon "Unit") (TyCon "U64")))
 (DFunDef false "rngDraw" (PWild) (EApp (EVar "rngStep") (EVar "rngU64Ref")))
 (DTypeSig false "pRandomInt" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "loU") (EApp (EVar "U64.truncate") (EVar "lo"))) (DoLet false false (PVar "rangeU") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EBlock (DoLet false false (PVar "rem") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (EVar "rangeU"))) (DoExpr (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EVar "rem"))))))))))
+(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (ELetGroup ((lgb "loU" (clause () (EApp (EVar "U64.truncate") (EVar "lo")))) (lgb "below" (clause ((PVar "span")) (EBlock (DoLet false false (PVar "mask") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "s")) (EApp (EApp (EVar "U64.bitOr") (EVar "m")) (EApp (EApp (EVar "U64.shiftRight") (EVar "m")) (EVar "s"))))) (EBinOp "-" (EVar "span") (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)) (ELit (LInt 16)) (ELit (LInt 32))))) (DoLet false true (PVar "go") (ELam (PWild) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (EVar "mask"))) (DoExpr (EIf (EBinOp "<" (EVar "v") (EVar "span")) (EVar "v") (EApp (EVar "go") (ELit LUnit))))))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EApp (EVar "below") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "pRandomInt" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "randomInt: expected Int Int"))))
 (DTypeSig false "pRandomBool" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomBool" ((PVar "draw") PWild) (EApp (EVar "VBool") (EBinOp "==" (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 1))) (ELit (LInt 1)))))
 (DTypeSig false "pRandomFloat" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomFloat" ((PVar "draw") PWild) (EBlock (DoLet false false (PVar "bits") (EApp (EVar "U64.toIntTruncating") (EApp (EApp (EVar "U64.shiftRight") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 11))))) (DoExpr (EApp (EVar "VFloat") (EBinOp "-" (EBinOp "*" (EBinOp "*" (EApp (EVar "intToFloat") (EVar "bits")) (EBinOp "/" (ELit (LFloat 1.0)) (EApp (EVar "intToFloat") (ELit (LInt 9007199254740992))))) (ELit (LFloat 2.0))) (ELit (LFloat 1.0)))))))
 (DTypeSig false "pRandomChar" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EApp (EVar "U64.toIntTruncating") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (ELit (LInt 95)))))))))
+(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EMatch (EApp (EApp (EApp (EVar "pRandomInt") (EVar "draw")) (EApp (EVar "VInt") (ELit (LInt 0)))) (EApp (EVar "VInt") (ELit (LInt 94)))) (arm (PCon "VInt" (PVar "n")) () (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EVar "n")))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "randomChar: expected Int"))))))
 (DTypeSig false "charFromCodeUnsafe" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "charFromCodeUnsafe" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar " "))) (EApp (EVar "charFromCode") (EVar "n"))))
 (DTypeSig false "pSetSeed" (TyFun (TyApp (TyCon "Ref") (TyCon "U64")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
@@ -7992,12 +8023,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "noCandidateMatched" ((PVar "vs")) (EIf (EApp (EVar "isClauseGroup") (EVar "vs")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "panic") (ELit (LString "no matching impl for dispatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isClauseGroup" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Bool")))
 (DFunDef false "isClauseGroup" ((PList)) (EVar "False"))
-(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "hasFunSite")) (EVar "vs")))
+(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "isClosureClause")) (EVar "vs")))
+(DTypeSig false "isClosureClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isClosureClause" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" (PWild) (EVar "False"))
 (DTypeSig false "hasFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "hasFunSite" ((PCon "VClosure" PWild PWild PWild (PVar "site"))) (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "site"))))
 (DFunDef false "hasFunSite" (PWild) (EVar "False"))
 (DTypeSig false "markFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "markFunSite" ((PCon "VClosure" (PVar "env") PWild PWild (PVar "site"))) (EIf (EApp (EVar "isNoLoc") (EVar "site")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "markFunSite" ((PAs "v" (PCon "VClosure" (PVar "env") PWild PWild (PVar "site")))) (EIf (EApp (EVar "hasFunSite") (EVar "v")) (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "markFunSite" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "markFunSite") (EVar "v")))
 (DFunDef false "markFunSite" (PWild) (ELit LUnit))
 (DTypeSig false "stampDefiningFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))
@@ -8048,7 +8083,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowMethod" (PWild PWild (PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner")) PWild) (EApp (EVar "stripResolved") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))))
 (DFunDef false "narrowMethod" (PWild PWild (PVar "v") PWild) (EVar "v"))
 (DTypeSig false "pickByKey" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PCons (PCon "VTypedImpl" (PVar "tag") (PVar "word") (PVar "positions") (PVar "seen") (PVar "body")) (PAs "rest" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "word")) (EVar "positions")) (EVar "seen")) (EApp (EVar "VMulti") (EBinOp "::" (EVar "body") (EApp (EApp (EMethodRef "map") (EVar "selectedImplBody")) (EVar "rest")))))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DTypeSig false "selectedImplBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))
+(DFunDef false "selectedImplBody" ((PCon "VTypedImpl" PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
+(DFunDef false "selectedImplBody" ((PVar "other")) (EVar "other"))
 (DTypeSig false "stripResolved" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))
@@ -8111,7 +8149,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchesTag" ((PVar "tag") (PCon "VTypedImpl" (PVar "t") (PVar "k") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "tag")) (EBinOp "==" (EVar "k") (EVar "tag"))))
 (DFunDef false "matchesTag" (PWild PWild) (EVar "True"))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EMatch (EApp (EApp (EVar "lookupEnvOpt") (EVar "env")) (EVar "evalFileTagName")) (arm (PCon "Some" (PCon "VString" (PVar "f"))) () (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "currentEvalFile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "f"))) (DoLet false false (PVar "r") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "saved"))) (DoExpr (EVar "r")))) (arm PWild () (EApp (EVar "thunk") (ELit LUnit)))))
+(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
 (DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
@@ -8733,14 +8771,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "rngDraw" (TyFun (TyCon "Unit") (TyCon "U64")))
 (DFunDef false "rngDraw" (PWild) (EApp (EVar "rngStep") (EVar "rngU64Ref")))
 (DTypeSig false "pRandomInt" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "loU") (EApp (EVar "U64.truncate") (EVar "lo"))) (DoLet false false (PVar "rangeU") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EBlock (DoLet false false (PVar "rem") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (EVar "rangeU"))) (DoExpr (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EMethodRef "rem"))))))))))
+(DFunDef false "pRandomInt" ((PVar "draw") (PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi"))) (ELetGroup ((lgb "loU" (clause () (EApp (EVar "U64.truncate") (EVar "lo")))) (lgb "below" (clause ((PVar "span")) (EBlock (DoLet false false (PVar "mask") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "s")) (EApp (EApp (EVar "U64.bitOr") (EVar "m")) (EApp (EApp (EVar "U64.shiftRight") (EVar "m")) (EVar "s"))))) (EBinOp "-" (EVar "span") (ELit (LInt 1)))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)) (ELit (LInt 16)) (ELit (LInt 32))))) (DoLet false true (PVar "go") (ELam (PWild) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (EVar "mask"))) (DoExpr (EIf (EBinOp "<" (EVar "v") (EVar "span")) (EVar "v") (EApp (EVar "go") (ELit LUnit))))))) (DoExpr (EApp (EVar "go") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EApp (EVar "VInt") (EVar "lo")) (EIf (EVar "otherwise") (EApp (EVar "VInt") (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EVar "loU") (EApp (EVar "below") (EBinOp "+" (EBinOp "-" (EApp (EVar "U64.truncate") (EVar "hi")) (EVar "loU")) (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "pRandomInt" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "randomInt: expected Int Int"))))
 (DTypeSig false "pRandomBool" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomBool" ((PVar "draw") PWild) (EApp (EVar "VBool") (EBinOp "==" (EApp (EApp (EVar "U64.bitAnd") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 1))) (ELit (LInt 1)))))
 (DTypeSig false "pRandomFloat" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pRandomFloat" ((PVar "draw") PWild) (EBlock (DoLet false false (PVar "bits") (EApp (EVar "U64.toIntTruncating") (EApp (EApp (EVar "U64.shiftRight") (EApp (EVar "draw") (ELit LUnit))) (ELit (LInt 11))))) (DoExpr (EApp (EVar "VFloat") (EBinOp "-" (EBinOp "*" (EBinOp "*" (EApp (EVar "intToFloat") (EVar "bits")) (EBinOp "/" (ELit (LFloat 1.0)) (EApp (EVar "intToFloat") (ELit (LInt 9007199254740992))))) (ELit (LFloat 2.0))) (ELit (LFloat 1.0)))))))
 (DTypeSig false "pRandomChar" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "U64"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EApp (EVar "U64.toIntTruncating") (EBinOp "%" (EApp (EVar "draw") (ELit LUnit)) (ELit (LInt 95)))))))))
+(DFunDef false "pRandomChar" ((PVar "draw") PWild) (EMatch (EApp (EApp (EApp (EVar "pRandomInt") (EVar "draw")) (EApp (EVar "VInt") (ELit (LInt 0)))) (EApp (EVar "VInt") (ELit (LInt 94)))) (arm (PCon "VInt" (PVar "n")) () (EApp (EVar "VChar") (EApp (EVar "charToStr") (EApp (EVar "charFromCodeUnsafe") (EBinOp "+" (ELit (LInt 32)) (EVar "n")))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "randomChar: expected Int"))))))
 (DTypeSig false "charFromCodeUnsafe" (TyFun (TyCon "Int") (TyCon "Char")))
 (DFunDef false "charFromCodeUnsafe" ((PVar "n")) (EApp (EApp (EVar "optionOr") (ELit (LChar " "))) (EApp (EVar "charFromCode") (EVar "n"))))
 (DTypeSig false "pSetSeed" (TyFun (TyApp (TyCon "Ref") (TyCon "U64")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))

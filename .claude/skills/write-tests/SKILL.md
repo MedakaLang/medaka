@@ -209,14 +209,15 @@ measured, per-corpus decisions, not defaults.
 
 ## Sharp edges
 
-- **`medaka test` does not enforce the internal-extern guard.**
+- **`medaka test` enforces the internal-extern guard as `check` does.**
   `internalExterns` (`compiler/frontend/resolve.mdk`) is a module-TRUST guard,
-  not a doctest one: it restricts what an untrusted module may reference at
-  all, and it binds a `test` block exactly as much as a doctest. `medaka test`
-  switches it off for both (`compiler/tools/test_cmd.mdk`: `allowInternal =
-  True`, `trustedMods = []` — *"`medaka test` is not the internal-extern
-  enforcement surface (`check`/`--json` is)"*). So a check that passes under
-  `medaka test` can still be rejected by `medaka check`; run both.
+  not a doctest one: a `test` block, a doctest example and a property are
+  judged by their module's trust. The stdlib's modules are trusted, and the
+  entry project's own when its manifest says `allow-internal = true`; a
+  dependency's never, and `medaka test` takes no `--allow-internal` flag. A
+  test of an internal extern itself belongs in a `stdlib/*_test.mdk` sibling
+  (`stdlib/array_test.mdk`). A module's own top-level definition spelled like an
+  internal extern shadows it; an own `extern` of that spelling stays guarded.
 - **Custom prop generators follow normal instance resolution.** The runner
   consults an in-scope `Arbitrary` instance at the complete nominal carrier,
   including applied and generic carriers and their `requires` obligations.

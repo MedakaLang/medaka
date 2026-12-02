@@ -1,0 +1,46 @@
+import csv
+import os
+from pathlib import Path
+import random
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+install, sources, scratch = (Path(arg).resolve() for arg in sys.argv[1:])
+work = Path(tempfile.mkdtemp(dir=scratch, prefix="ocaml-call-cost-"))
+print(work, flush=True)
+shutil.copyfile(sources / "fib.ml.txt", work / "fib.ml")
+shutil.copyfile(sources / "fib.mdk.txt", work / "fib.mdk")
+subprocess.run(["ocamlc", "-I", "+unix", "unix.cma", "fib.ml", "-o", "fib.byte"], cwd=work, check=True)
+arms = {"ocaml": ["ocamlrun", work / "fib.byte"], "medaka": [install / "medaka", "run", "--engine=vm", work / "fib.mdk"]}
+events = ["instructions:u", "cycles:u", "branches:u", "branch-misses:u"]
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(install), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require")
+rng = random.Random(5208)
+data = {}
+with (work / "samples.tsv").open("w") as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["lap", "arm", "n", "kernel_ms", *events])
+    for lap in range(-1, 9):
+        order = [(arm, n) for arm in arms for n in (0, 35)]
+        rng.shuffle(order)
+        for arm, n in order:
+            p = subprocess.run(["perf", "stat", "-x,", "-e", ",".join(events), "-o", work / "counters", "--", *arms[arm], str(n)], cwd=work, env=env, capture_output=True, check=True)
+            answer, seconds = p.stdout.splitlines()
+            assert answer == (b"9227465" if n else b"0") and not p.stderr, (arm, n, p)
+            counters = {}
+            for row in csv.reader((work / "counters").read_text().splitlines()):
+                if len(row)>4 and row[2] in events:
+                    assert float(row[4].rstrip("%")) >= 98, row
+                    counters[row[2]] = int(row[0])
+            sample = [float(seconds)*1000, *(counters[e] for e in events)]
+            if lap >= 0:
+                data.setdefault((arm, n), []).append(sample)
+                writer.writerow([lap, arm, n, *sample])
+            stream.flush()
+for arm in arms:
+    medians = {n:list(map(statistics.median, zip(*data[arm, n]))) for n in (0,35)}
+    per_call = [(b-a)/29860702 for a,b in zip(medians[0][1:],medians[35][1:])]
+    print(arm,"kernel_ms",medians[35][0],"increment_per_call",*per_call,flush=True)

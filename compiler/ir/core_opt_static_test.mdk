@@ -1,5 +1,5 @@
 import test.{expectEqual, expectTrue}
-import frontend.ast.{Addr(..), Lit(..), Route(..)}
+import frontend.ast.{noDeclLoc, Addr(..), Lit(..), Route(..)}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import ir.core_ir.{
   CBind(..),
@@ -295,7 +295,7 @@ shown : CExpr -> String
 shown = cexprSexp defaultSexpMode
 
 site : CallSite
-site = CallSite CallDynamic False
+site = CallSite CallDynamic False noDeclLoc
 
 some : List CExpr -> CExpr
 some args = CApp (CVar "Some" AGlobal) args site

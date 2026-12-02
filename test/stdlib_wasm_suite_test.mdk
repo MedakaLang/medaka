@@ -35,9 +35,29 @@
      the `zeroAssertionModules` pins of `test/stdlib_suite_test.mdk` do.
 
    A closure check fails on a stdlib unit with no row and on a row naming a
-   unit that is not on disk. -}
+   unit that is not on disk.
 
-import compiler_cli_test_support.{emitterBin, stdlibEntries, wasmEnvPrefix}
+   `STDLIB_SUITE_ONLY=<stem>[,<stem>...]` spawns and grades only the named
+   units, stems spelled as the roster spells them (`set`, `set_test`,
+   `crypto/hmac`); every row that grades units then passes with a message
+   naming the selection when the selected units are clean. A stem that is no
+   roster row fails every such row naming it, spawning nothing. Unset or
+   blank, the whole roster runs. The closure rows spawn nothing and always
+   run whole. Grading one unit:
+
+     STDLIB_SUITE_ONLY=set medaka test --native \
+       test/stdlib_wasm_suite_test.mdk -}
+
+import compiler_cli_test_support.{
+  Selection(..),
+  emitterBin,
+  notSelected,
+  selection,
+  stdlibEntries,
+  underSelection,
+  unknownStems,
+  wasmEnvPrefix,
+}
 import json.{Json(..), get, asInt, asString, parse}
 import list.{filterMap, group, lookup, sort, zipWith}
 import string.{contains, join, lines}
@@ -104,6 +124,7 @@ roster : List (String, Expect)
 roster = [
   ("args", Runs 44),
   ("array", Runs 66),
+  ("array_test", Runs 10),
   ("async", Runs 10),
   ("async_test", Runs 2),
   ("base32", Runs 28),
@@ -203,7 +224,7 @@ roster = [
   ),
   ("random", Runs 16),
   ("random_secure_test", Runs 7),
-  ("random_state_test", Runs 3),
+  ("random_state_test", Runs 4),
   ("random_test", Runs 36),
   ("regex", Runs 102),
   ("regex_test", Runs 10),
@@ -213,8 +234,8 @@ roster = [
   ("set", Runs 69),
   ("set_test", Runs 13),
   ("stdio_async", NoAssertions),
-  ("string", Runs 135),
-  ("string_test", Runs 246),
+  ("string", Runs 137),
+  ("string_test", Runs 255),
   ("temp", Runs 7),
   ("temp_test", Refused 0 (externs ["runCommand"])),
   (
@@ -375,17 +396,51 @@ gradeRun (Ok (code, out, err)) = match reportOf code out
 clip : Int -> String -> String
 clip limit text = stringSlice 0 (min limit (stringLength text)) text
 
+-- # Selection
+
+-- The roster rows to spawn: all, the selected ones, or none when a stem is
+-- unknown.
+spawnedNames : Selection -> List String
+spawnedNames Everything = rosterNames
+spawnedNames (Only _ stems) =
+  if isEmpty (unknownStems rosterNames stems) then
+    filter (n => elem n stems) rosterNames
+  else
+    []
+
+{- | The verdict of a row that grades units: `problems` as ever when the whole
+   roster ran, a failure naming the unknown stems, or a pass naming the
+   selection when the selected units are clean. -}
+gradedProblems : String -> List String -> <Env "STDLIB_SUITE_ONLY"> Expectation
+gradedProblems what problems =
+  let whole = expectNoProblems what problems
+  underSelection rosterNames whole identity (selectedProblems whole problems)
+
+-- The verdict of a graded row under a selection of known stems; the stems
+-- themselves do not change it.
+selectedProblems : Expectation ->
+  List String ->
+  String ->
+  List String ->
+  Expectation
+selectedProblems _ [] raw _ =
+  let said = "the selected units graded; the rest \{notSelected raw}"
+  Pass said said
+selectedProblems whole _ _ _ = whole
+
 {- | Every unit run once, side by side, memoised so each `test` below reads
    the same batch: a spawn read from two `test` declarations executes once. -}
 reportsCell : Ref (Option (List (String, Result String Report)))
 reportsCell = Ref None
 
-reports : Unit -> <Exec, IO> List (String, Result String Report)
+reports : Unit ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (String, Result String Report)
 reports () = match !reportsCell
   Some v => v
   None =>
-    let spawned = runCommandBatch "sh" (testJobs ()) (map unitArgv rosterNames)
-    let v = zipWith (name run => (name, gradeRun run)) rosterNames spawned
+    let names = spawnedNames (selection ())
+    let spawned = runCommandBatch "sh" (testJobs ()) (map unitArgv names)
+    let v = zipWith (name run => (name, gradeRun run)) names spawned
     reportsCell := Some v
     v
 
@@ -433,7 +488,8 @@ staleLedger expect report =
     (ledgerRows expect)
 
 -- Every unit that produced a report, with its roster row.
-reported : Unit -> <Exec, IO> List (String, (Expect, Report))
+reported : Unit ->
+  <Exec, IO, Env "STDLIB_SUITE_ONLY"> List (String, (Expect, Report))
 reported () =
   flatMap
     ((name, run) => match (lookup name roster, run)
@@ -446,7 +502,7 @@ expectNoProblems _ [] = pass
 expectNoProblems what problems = fail "\{what}:\n  \{join "\n  " problems}"
 
 test "every unit's Wasm run produced a report" =
-  expectNoProblems
+  gradedProblems
     "units whose `medaka test --engines wasm --json` run gave no report"
     (flatMap
       ((name, run) => match run
@@ -455,7 +511,7 @@ test "every unit's Wasm run produced a report" =
       (reports ()))
 
 test "no unit has a failing row outside its ledger" =
-  expectNoProblems
+  gradedProblems
     "rows that fail on Wasm and are on no ledger"
     (flatMap
       ((name, (expect, report)) =>
@@ -466,7 +522,7 @@ test "no unit has a failing row outside its ledger" =
       (reported ()))
 
 test "every ledger row still fails on Wasm" =
-  expectNoProblems
+  gradedProblems
     "ledger rows that now pass (stale: delete the row)"
     (flatMap
       ((name, (expect, report)) =>
@@ -494,7 +550,7 @@ refusalProblems name needles report = match notPassing report
       (unreportedRefusals needles report)
 
 test "every refused unit still reports its refusal on every row that did not pass" =
-  expectNoProblems
+  gradedProblems
     "refusals that drained or changed"
     (flatMap
       ((name, (expect, report)) => match expect
@@ -516,7 +572,7 @@ skipProblems name skip report = match notPassing report
       (unreportedRefusals [skip] report)
 
 test "every unit whose doctests the runner skips still reports the skip on each row that did not pass" =
-  expectNoProblems
+  gradedProblems
     "doctest skips that drained or changed"
     (flatMap
       ((name, (expect, report)) => match expect
@@ -525,7 +581,7 @@ test "every unit whose doctests the runner skips still reports the skip on each 
       (reported ()))
 
 test "a unit's exit status agrees with its rows" =
-  expectNoProblems
+  gradedProblems
     "units whose exit status contradicts their rows"
     (flatMap
       ((name, (_, report)) =>
@@ -554,7 +610,7 @@ failMessages es =
     es
 
 test "every unit meets its floor of passed assertions" =
-  expectNoProblems
+  gradedProblems
     "units below their floor on Wasm"
     (failMessages
       (flatMap
@@ -565,7 +621,7 @@ test "every unit meets its floor of passed assertions" =
         (reported ())))
 
 test "a unit with no assertions runs exactly 0 on Wasm" =
-  expectNoProblems
+  gradedProblems
     "zero-assertion units that now run assertions"
     (flatMap
       ((name, (expect, report)) => match expect
@@ -581,10 +637,29 @@ test "a unit with no assertions runs exactly 0 on Wasm" =
 
 -- How many units had at least one assertion pass on Wasm: the units that
 -- cross the boundary this gate exists for.
-unitsPassing : Unit -> <Exec, IO> Int
+unitsPassing : Unit -> <Exec, IO, Env "STDLIB_SUITE_ONLY"> Int
 unitsPassing () = count ((_, (_, report)) => report.passed > 0) (reported ())
 
-test "the roster crosses the Wasm boundary" = expectAtLeast 81 (unitsPassing ())
+-- Under a selection the bar is the selected units that commit a floor above
+-- 0, not the whole roster's.
+test "the roster crosses the Wasm boundary" =
+  let passing = unitsPassing ()
+  underSelection
+    rosterNames
+    (expectAtLeast 81 passing)
+    identity
+    (committedFloors passing)
+
+-- The bar of a selection of known stems: that many units must pass.
+committedFloors : Int -> String -> List String -> Expectation
+committedFloors passing _ stems =
+  expectAtLeast
+    (count
+      (n => match lookup n roster |> flatMap floorOf
+        Some floor => floor > 0
+        None => False)
+      stems)
+    passing
 
 -- # Roster closure
 

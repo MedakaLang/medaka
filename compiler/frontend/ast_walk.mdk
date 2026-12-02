@@ -310,6 +310,29 @@ public export data BodyOwner =
 
 public export data DeclBody = DeclBody BodyOwner Expr
 
+-- Apply the traversal once at each expression root of the declaration.
+export
+mapDeclBodies : (Expr -> Expr) -> Decl -> Decl
+mapDeclBodies f (DFunDef pub n ps e site bid) = DFunDef pub n ps (f e) site bid
+mapDeclBodies f (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (mapIfaceMethod f) methods }
+mapDeclBodies f (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map (mapImplMethod f) methods }
+mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
+mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
+mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
+mapDeclBodies f (DLetGroup pub binds) = DLetGroup pub (map (mapLetBind f) binds)
+mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
+mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (mapFunClause f) cs))) mloc
+
+mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
+mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (f e)
+
 -- Every expression body directly held by one top-level declaration, in source
 -- order; an attributed declaration yields the bodies of the one it wraps.
 export

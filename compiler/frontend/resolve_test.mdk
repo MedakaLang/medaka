@@ -51,8 +51,11 @@ import frontend.resolve.{
   aliasCtx,
   aliasShadowedCtors,
   bestOfNames,
+  contiguityErrors,
+  dbName,
   filterNsInSetFor,
   findExports,
+  firstExprLoc,
   importNamesIn,
   ownModuleOrigin,
   importedNamesMM,
@@ -65,6 +68,7 @@ import frontend.resolve.{
   resolveFile,
   resolvedScopes,
   resolveGraph,
+  resolveGraphWithCheckedLibraries,
   resolveLastAgain,
   resolveModule,
   resolveModulesToLines,
@@ -321,6 +325,25 @@ test "a second signature for one name is located at its name" =
     (sigErrorSpans
       "R-DUPLICATE-SIGNATURE"
       "f : a -> a\nf x = x\nf : b -> b\nmain = 1\n")
+
+test "only names absent from the previous group reopen a clause run" =
+  match (parse
+    "let rec a x = x\nlet rec b x = x\nlet rec c x = x\na : Int -> Int\ndata Gap = Gap\n")
+    [DLetGroup pub [a], DLetGroup _ [b], DLetGroup _ [c], sig, gap] =>
+      expectEqual
+        ["a", "b", "a"]
+        (map
+          dbName
+          (contiguityErrors [
+            DLetGroup pub [a, b],
+            sig,
+            DLetGroup pub [b, c],
+            DLetGroup pub [a, b],
+            gap,
+            DLetGroup pub [b, a],
+          ]))
+    _ =>
+      fail "expected three singleton groups, a signature and a data declaration"
 
 splitGroupMessages : String -> List String
 splitGroupMessages src =
@@ -2102,6 +2125,20 @@ programView r = (
   map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
 )
 
+test "reusing a library check preserves project and entry body diagnostics" =
+  let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
+  let walk =
+    { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
+  let checked = resolveGraphWithCheckedLibraries ["a", "b", "entry"] walk graph
+  expectEqual
+    [
+      ("a", []),
+      ("b", ["unbound variable `missing`"]),
+      ("c", []),
+      ("entry", ["unbound variable `absent`"]),
+    ]
+    (snd (programView checked))
+
 -- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
 -- derives it from the written graph's value, beside a whole resolve of the
 -- appended graph.
@@ -2249,4 +2286,20 @@ baz = 0
 main = nothing
 """),
     ),
+  ]
+
+test "a diagnostic finds the first located expression in source order" =
+  let a = Loc "spans.mdk" 3 2 3 5
+  let b = Loc "spans.mdk" 8 2 8 5
+  let plain = EVar "x"
+  let left = ELoc a plain
+  let right = ELoc b plain
+  let firstLine expr = map ((Loc _ line _ _ _) => line) (firstExprLoc expr)
+  expectAll [
+    expectEqual (Some 3) (firstLine (EApp left right)),
+    expectEqual (Some 8) (firstLine (EIf plain plain right)),
+    expectEqual
+      (Some 3)
+      (firstLine (EBlock [DoExpr plain, DoExpr left, DoExpr right])),
+    expectNone (firstLine (EListLit [plain, plain])),
   ]

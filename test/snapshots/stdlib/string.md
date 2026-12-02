@@ -1,5 +1,5 @@
 # META
-source_lines=1384
+source_lines=1406
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -710,7 +710,8 @@ firstSpace a i n
 
 {- | The string with every ASCII letter in uppercase.
 
-   Other characters are unchanged, so `ß` stays `ß`.
+   Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
+   ASCII is what you mean.
 
    > toUpper "Straße"
    "STRAßE" -}
@@ -718,15 +719,36 @@ export
 toUpper : String -> String
 toUpper s = stringToUpper s
 
+{- | The string with every lowercase ASCII letter in uppercase.
+
+   Every other code point is unchanged, so `ß` stays `ß`.
+
+   > toUpperAscii "straße"
+   "STRAßE" -}
+export
+toUpperAscii : String -> String
+toUpperAscii s = stringToUpper s
+
 {- | The string with every ASCII letter in lowercase.
 
-   Other characters are unchanged.
+   Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
+   mean.
 
    > toLower "HÉLLO"
    "hÉllo" -}
 export
 toLower : String -> String
 toLower s = stringToLower s
+
+{- | The string with every uppercase ASCII letter in lowercase.
+
+   Every other code point is unchanged, so `É` stays `É`.
+
+   > toLowerAscii "HÉllo"
+   "hÉllo" -}
+export
+toLowerAscii : String -> String
+toLowerAscii s = stringToLower s
 
 {- | Whether two strings are the same except for the case of ASCII letters.
 
@@ -1493,8 +1515,12 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
+(DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
 (DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -1725,8 +1751,12 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
+(DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "equalsIgnoreCaseAscii" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringByteLength") (EVar "a"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EVar "n") (EApp (EVar "stringByteLength") (EVar "b"))) (EApp (EApp (EApp (EVar "foldedEqualFrom") (EVar "a")) (EVar "b")) (EVar "n"))))))
 (DTypeSig false "foldedEqualFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool")))))

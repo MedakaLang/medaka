@@ -1,6 +1,8 @@
 import test_process.{withScratchDir, boundedVerbSeconds, underRoot}
 import test.{Expectation, fail, expectTextContainsAll}
-import frontend.ast.{TyConOrigin(..), Addr(..), Pat(..), BinderId(..)}
+import frontend.ast.{
+  TyConOrigin(..), noDeclLoc, Addr(..), Pat(..), BinderId(..)
+}
 import ir.core_ir.{
   CArm(..), CTree(..), CTBranch(..), CHead(..), CallSite(..), CallMode(..)
 }
@@ -227,7 +229,10 @@ physicalProgram shape outcome =
   let failure = divisionAt loc
   let payload =
     CDecision
-      (CApp (CVar "B" AGlobal) [CLit (LInt 42)] (CallSite CallExact False))
+      (CApp
+        (CVar "B" AGlobal)
+        [CLit (LInt 42)]
+        (CallSite CallExact False noDeclLoc))
       [
         CArm (PCon "B" OriginUnresolved [PLit (LInt 42)]) [] success,
         CArm PWild [] failure,

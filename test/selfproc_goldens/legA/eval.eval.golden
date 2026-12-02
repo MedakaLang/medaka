@@ -221,6 +221,7 @@ ioExternBindings : Unit -> List (String, Value <IO>)
 ioHostExterns : Unit -> List (String, Value <IO>)
 isAppSpine : Expr -> Bool
 isClauseGroup : List (Value a) -> Bool
+isClosureClause : Value a -> Bool
 isDispatching : Value a -> Bool
 isInheritedEntry : String -> String -> Bool
 isMethodBinding : Value a -> Bool
@@ -545,6 +546,7 @@ runtimeTypeTag : Value a -> Option String
 scopedFileBound : Bool -> Value a
 seedRunRng : Int -> Unit
 selectByName : String -> List (String, (Int, Value a)) -> List (Int, Value a)
+selectedImplBody : Value a -> Value a
 selfBind : String -> (String, String)
 shadowedFun : List String -> Decl -> Bool
 sharedDefaultValue : EvalEnv (Value a) -> List Int -> List Pat -> Expr -> String -> Value a

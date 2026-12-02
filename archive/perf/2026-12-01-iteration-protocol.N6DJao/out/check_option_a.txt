@@ -1,0 +1,21 @@
+next : Seq a -> Option (a, Seq a)
+unfold : (a -> Option (b, a)) -> a -> Seq b
+drop : Int -> Seq a -> Seq a
+takeWhile : (a -> Bool) -> Seq a -> Seq a
+dropWhile : (a -> Bool) -> Seq a -> Seq a
+zip : Seq a -> Seq b -> Seq (a, b)
+append : Seq a -> Seq a -> Seq a
+flatMap : (a -> Seq b) -> Seq a -> Seq b
+iterate : (a -> a) -> a -> Seq a
+repeat : a -> Seq a
+cycle : Seq a -> Seq a
+range : Int -> Int -> Seq Int
+chunks : Int -> Seq a -> Seq (Array a)
+indexed : Seq a -> Seq (Int, a)
+scan : (a -> b -> a) -> a -> Seq b -> Seq a
+nextChar : StrCursor -> Option (Char, StrCursor)
+startCursor : String -> StrCursor
+chars : String -> Seq Char
+main : <Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_a.mdk: ok (19 declaration(s) checked, 0 errors)
+exit 0

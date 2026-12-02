@@ -1,0 +1,5 @@
+n : Int
+sumIt : Iterator a Int => a -> Int
+main : <IO, Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_t_vb_iface.mdk: ok (3 declaration(s) checked, 0 errors)
+exit 0

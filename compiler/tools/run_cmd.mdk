@@ -32,8 +32,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetSearchRoots, dropPathTriple, modIdToPath, projectTrustedMods,
-  stdlibOwnership
+  targetSearchRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -208,6 +207,8 @@ data RunInvocation =
 
 -- The runner builds one object per probe and invokes a fresh child for each
 -- selected section. Its scratch module stands for the original test sibling.
+-- The build allows internal externs: the `medaka test` supervisor judged them
+-- at the target's real path, as `check` does, before any probe is built.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ["run", path] = match executeVmProbe path
@@ -290,7 +291,7 @@ runInvocation invocation sourcesMatch argv =
       let coreD = desugaredPrelude csrc
       let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
       takeShippedPrelude (deferredInto jsonMode) prelude
-      let trusted = projectTrustedMods target roots stdlibDir mods
+      let (trusted, classes) = projectTrust target roots stdlibDir mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
       let inputs = preludeDriveInputs
@@ -315,8 +316,7 @@ runInvocation invocation sourcesMatch argv =
         dfInterfaces = not (interfacesDisabled ()),
         dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
       }
-      let seededTrees =
-        seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
+      let seeded = seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       let program = match modsWithPath
@@ -327,14 +327,19 @@ runInvocation invocation sourcesMatch argv =
       let frontOf drove =
         frontEnd
           (cliStdlibExports stdlibDir)
-          (d => elaborateRun runAbort drove seededTrees d executionDriver)
+          (d => elaborateRun runAbort drove seeded d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
             fiTrusted = trusted,
+            fiClasses = classes,
             fiRuntimeSrc = rsrc,
             fiCoreSrc = csrc,
-            fiPolicy = NeverDriveRejected,
+            fiPolicy =
+              if drove == ServeStdlib then
+                PlainRunLibraries seeded
+              else
+                NeverDriveRejected,
             fiProgram = program,
           }
       let front = frontOf drive

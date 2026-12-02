@@ -230,12 +230,12 @@ defaultReceiverDict method = "$self_\{method}"
 -- witness itself — one file may declare both `data Foo = Foo` and
 -- `interface Foo a where …` and check clean, so the two populations must
 -- never meet on one key.
--- ⚠️ `test/references_fixtures/iface_ty_collide/` is NOT the regression
--- fixture for that tag, and an earlier draft of this comment cited it as if
--- it were.  `resolve.mdk`'s `importAmbiguity` says what it actually
--- witnesses: that a module's scope answers the type and the interface
--- namespace apart, with no key encoding at all.  It pins the separation, not
--- the encoding.
+-- In `test/references_fixtures/iface_ty_collide/`, the type and the
+-- interface share a spelling. The module scope holds their import rows
+-- in separate namespace tables, so each occurrence resolves through the
+-- row for its own namespace. The fixture exercises that separation.
+-- The string tag above belongs to the origin table, which represents
+-- the namespaces together in one map.
 public export data Ns =
   | NsType
   | NsIface

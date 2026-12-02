@@ -240,8 +240,8 @@ importFormIn _ _ = NoBareImport
 -- `import m as A`.  That import exists so the elaborated tree has the origin name the
 -- alias-qualified spelling resolves to after inference; the source never wrote it, and
 -- an alias binds no bare method name (docs/spec/SYNTAX.md § "Import aliasing"), so it
--- must not witness a declaration on rung 1 or 2.  It is recognised by carrying the
--- alias import's own module path and location.
+-- must not witness a declaration on rung 1 or 2. Its module path and
+-- `aliasMethodLoc` identify the synthesized group.
 export
 writtenImportsOf : List Decl -> List Decl
 writtenImportsOf prog = match aliasImportSites prog
@@ -268,8 +268,15 @@ aliasImportSites (_ :: rest) = aliasImportSites rest
 isAliasMethodImport : List AliasSite -> Decl -> Bool
 isAliasMethodImport sites (DAttrib _ d) = isAliasMethodImport sites d
 isAliasMethodImport sites (DUse _ (UseGroup quals _) loc) =
-  anyList (s => s.asQuals == quals && s.asLoc == loc) sites
+  anyList (s => s.asQuals == quals && aliasMethodLoc s.asLoc == loc) sites
 isAliasMethodImport _ _ = False
+
+-- An unlocated tree gives every written import the same placeholder span.
+-- Its synthesized group needs a distinct site. The members retain the alias site.
+export
+aliasMethodLoc : Loc -> Loc
+aliasMethodLoc (Loc _ 1 0 1 0) = Loc "<typecheck:alias-method>" 1 0 1 0
+aliasMethodLoc loc = loc
 
 -- The public interface of a resolved module
 -- (exp_fields is dropped — consumers only read field OWNERS).
@@ -692,41 +699,49 @@ public export data ValueDecl = ValueDecl {
 -- its export surface is all of it.
 export
 coreExports : List Decl -> ModuleExports
-coreExports preludeDecls = indexExports
-  ModuleExports {
-    modId = "core",
-    expValues = preludeValueNames preludeDecls,
-    expTypes = dataRecordNames preludeDecls,
-    -- the prelude ignores visibility markers, so none of its types withholds
-    -- constructors
-    expAbstractData = [],
-    expCtors = ctorNames preludeDecls,
-    expTypeCtors = typeCtorsAllOf preludeDecls,
-    expFieldOwners = fieldOwnersOf preludeDecls,
-    expInterfaces = map fst (interfaceList preludeDecls),
-    expIfaceMethods = interfaceList preludeDecls,
-    expIfaceOrigins = map (i => (fst i, "core")) (interfaceList preludeDecls),
-    expTypeOrigins = map (n => (n, "core")) (dataRecordNames preludeDecls),
-    expCtorOrigins = map (n => (n, "core")) (ctorNames preludeDecls),
-    expValueOrigins = valueOrigins (coreValueRows preludeDecls),
-    expEffects = effectNames preludeDecls,
-    expEffectOrigins = map (n => (n, "core")) (effectNames preludeDecls),
-    expAbstractCtors = [],
-    expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
-    nameSet = omEmpty,
-    ctorTypes = omEmpty,
-    ctorSet = omEmpty,
-    typeSet = omEmpty,
-    ifaceSet = omEmpty,
-  }
+coreExports preludeDecls =
+  let values = preludeValueNames preludeDecls
+  let types = dataRecordNames preludeDecls
+  let ctors = ctorNames preludeDecls
+  let interfaces = interfaceList preludeDecls
+  let effects = effectNames preludeDecls
+  indexExports
+    ModuleExports {
+      modId = "core",
+      expValues = values,
+      expTypes = types,
+      -- the prelude ignores visibility markers, so none of its types withholds
+      -- constructors
+      expAbstractData = [],
+      expCtors = ctors,
+      expTypeCtors = typeCtorsAllOf preludeDecls,
+      expFieldOwners = fieldOwnersOf preludeDecls,
+      expInterfaces = map fst interfaces,
+      expIfaceMethods = interfaces,
+      expIfaceOrigins = map (i => (fst i, "core")) interfaces,
+      expTypeOrigins = map (n => (n, "core")) types,
+      expCtorOrigins = map (n => (n, "core")) ctors,
+      expValueOrigins = valueOrigins (coreValueRows interfaces values),
+      expEffects = effects,
+      expEffectOrigins = map (n => (n, "core")) effects,
+      expAbstractCtors = [],
+      expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
+      nameSet = omEmpty,
+      ctorTypes = omEmpty,
+      ctorSet = omEmpty,
+      typeSet = omEmpty,
+      ifaceSet = omEmpty,
+    }
 
 -- The prelude's own value rows: a name an interface of the prelude declares is
 -- a method, any other a value.
-coreValueRows : List Decl -> List (String, ValueDecl)
-coreValueRows preludeDecls =
-  let methods = omFromNames (flatMap snd (interfaceList preludeDecls)) omEmpty
+coreValueRows : List (String, List String) ->
+  List String ->
+  List (String, ValueDecl)
+coreValueRows interfaces values =
+  let methods = omFromNames (flatMap snd interfaces) omEmpty
   let nsOf n = if omHasKey n methods then NsMethod else NsValue
-  map (n => ownValueRow "core" (nsOf n) n) (preludeValueNames preludeDecls)
+  map (n => ownValueRow "core" (nsOf n) n) values
 
 -- type → its ctors, ignoring visibility (`nsTypeCtors`' vis-filtered direct rule
 -- is for a real module's public surface; the prelude has no private names).  Feeds

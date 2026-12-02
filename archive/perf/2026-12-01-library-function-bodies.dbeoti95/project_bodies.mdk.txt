@@ -1,0 +1,17 @@
+import frontend.ast.{Decl(..), Expr(..), Lit(..)}
+import types.interface_frame.{noGate}
+import types.prelude_decls.{readModuleDecls, encodeModuleDecls}
+
+withoutBody : Decl -> Decl
+withoutBody (DFunDef pub name pats _ loc id) =
+  DFunDef pub name pats (ELit (LInt 0)) loc id
+withoutBody (DAttrib attrs inner) = DAttrib attrs (withoutBody inner)
+withoutBody d = d
+
+main = match args ()
+  [path] => match readFile path
+    Ok text => match readModuleDecls noGate text
+      Ok (key, decls) => putStr (encodeModuleDecls key (map withoutBody decls))
+      Err _ => panic "module declarations did not decode"
+    Err reason => panic reason
+  _ => panic "expected one module declaration file"

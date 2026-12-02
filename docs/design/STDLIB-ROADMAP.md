@@ -14,37 +14,64 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Eleven sprints landed between 2026-11-26 and 2026-11-29. Their tracking issues hold the
+Twelve sprints landed between 2026-11-26 and 2026-12-01. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
-`MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`, and the two
-earliest, which landed as GitLab merge requests 26 and 32. A twelfth is running
-(`MedakaLang/medaka#5477`).
+`MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
+`MedakaLang/medaka#5477`, and the two earliest, which landed as GitLab merge requests 26
+and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
 
 ### Built
 
 | Area | What exists now |
 |---|---|
 | New modules | `deque`, `heap`, `random`, `crypto.sha1` |
-| `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version |
+| `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates |
-| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint` |
+| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint` |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
-| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet` |
+| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
 | Instances | `Traversable Array`; `Semigroup` and `Monoid (Option a)`; `Arbitrary` for `Result`, tuples of arity 2 to 5 and `Array`; `Ord` and `Hashable (Vector a)`. The instance matrix of `MedakaLang/medaka#425` is closed |
 | JSON | A nesting ceiling of 2048 that holds at any width on every engine |
 | Generated code | `core.derivedDebugWrap`, so `deriving (Debug)` renders a field as the prelude's own types do |
+| Builtins | a builtin applied to fewer arguments than it takes builds and runs on every engine (`MedakaLang/medaka#5371`) |
 | Testing the library | `medaka test --engines wasm` is an opt-in third engine, and a gate runs every stdlib unit on it. `medaka test` counts each row once per engine in its text, its JSON and its exit code |
 
 ### Approved, being built
 
-`MedakaLang/medaka#5464` is the approval record. In the running sprint:
-`array.partitionPoint : (a -> <e> Bool) -> Array a -> <e> Int` (the first index where the
-predicate is false), `list.unsnoc : List a -> Option (List a, a)`,
-`list.isSortedBy : (a -> a -> <e> Bool) -> List a -> <e> Bool` and
-`list.isSorted : Ord a => List a -> Bool`.
+Approved by Val on 2026-12-01 and not yet built (step 2 of B5; the record is on
+`MedakaLang/medaka#417`). No signature changes and no new exports:
+
+- `string.toUpper` performs full Unicode uppercase mapping: locale-independent, with the
+  one-to-many mappings (`toUpper "straße"` is `"STRASSE"`).
+- `string.toLower` performs full Unicode lowercase mapping, with the Greek final-sigma
+  rule (`toLower "ΟΔΥΣΣΕΥΣ"` is `"οδυσσευς"`), so it does not distribute over `++`.
+- `string.capitalize` maps its first character through Unicode's titlecase mapping and
+  leaves the rest unchanged (`capitalize "ßa"` is `"Ssa"`).
+- `string.isUpper` and `string.isLower` stay ASCII in this step.
+
+The compiler callers still on `toUpper`/`toLower` (the B5 row lists them) move to the
+`Ascii` names first. Expected values in tests come from the Unicode data, not from the
+new binary's output.
+
+Approved by Val on 2026-12-01 and not yet built (B8, the `seq` surface that follows the
+iteration-protocol ruling; every signature, edge case and example row is on
+`MedakaLang/medaka#5535`). Twenty rows, no changed signatures:
+
+- Instances on `Seq`: `Foldable`, `Semigroup` and `Monoid`. `++` appends two sequences,
+  so there is no `seq.append`; `Seq` is not `Mappable`, `Filterable` or `Thenable`,
+  because a lazy transformer cannot run an effectful callback.
+- Transformers named as in `list`, with pure callbacks: `drop`, `takeWhile`, `dropWhile`,
+  `zip`, `indexed`, `scanLeft`, `chunks` (groups are lists), `flatMap`.
+- Generators: `range` (half-open, as `list.range`), `iterate`, `repeat` and `cycle`;
+  the last three are infinite, and `cycle` of an empty sequence is empty.
+- Adapters, free functions on persistent containers only: `map.toSeq`, `map.toSeqFrom`,
+  `set.toSeq`, `set.toSeqFrom`, `string.toSeq`.
+
+Every consumer and every skipping transformer is written in chunks and carries a
+100,000-element row on every engine ("Limits" below).
 
 ### Declined
 
@@ -68,14 +95,19 @@ add when a caller appears.
 ### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): after 0.1.0, by Val's ruling.
-- The `randomInt` builtin becomes exactly uniform on every engine, and the seeded stream
-  changes once, before 0.1.0 (`MedakaLang/medaka#5441`, ruled 2026-11-29).
 - A dispatch site whose instance is statically resolved depends only on the impl it
   resolved to, so a literal constant is no longer rejected as an initialisation cycle
   (`MedakaLang/medaka#5413`; adopted under decision triage, a specification amendment).
+  Building it needs the check moved to where instance resolution is final, and the edge
+  set must cover every local impl a resolved dictionary is built from, including
+  `requires` arguments and superclasses.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
+- The iteration protocol (`MedakaLang/medaka#4513`, D2; ruled by Val on 2026-12-01, see
+  [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)): a pure `seq.Seq a` is
+  the one external iterator beside `Foldable`, and it is pure, so effectful iteration
+  stays in the byte streams of D1 as folds. Its `seq` surface is approved (above).
 
 ### Limits a library author meets today
 
@@ -101,6 +133,8 @@ add when a caller appears.
   `tail` or `reduce` ambiguous.
 - `fs.mkdirAll` needs `FileRead` in its caller's effect row.
 - `findWithDefault` is `getOr` in `map` and `hash_map`.
+- A seed from before this change gives different `randomInt` and `randomChar` draws for a
+  span that is not a power of two; a power-of-two span draws as before.
 
 ## 1. Summary
 
@@ -115,8 +149,8 @@ set in section 2, the gaps fall into five groups.
 2. **Thin modules.** `hash_map` (12 names then, 22 now), `hash_set` (6, now 12) and
    `nonempty` (5, now 9) had a small fraction of the surface their peers carry in
    every reference library, and `time` could not add a duration to a date. Those
-   are filled as far as the tree has callers for. `seq` (10 names) still waits on
-   the iteration protocol.
+   are filled as far as the tree has callers for. `seq` (10 names) has its
+   additions approved (section 0) and not built.
 3. **Missing modules that every reference library ships.** `random`, a queue and
    a priority queue are built. Still missing: Unicode case mapping, logging,
    environment and signals, UDP.
@@ -210,12 +244,12 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Area | Medaka today | Reference norm | Verdict |
 |---|---|---|---|
 | Prelude types and interfaces | `Option`, `Result`, `Ordering`, the functor family, `Foldable`, `Traversable`, `Hashable`, `Generic` | same | solid; the instance matrix is closed, `MedakaLang/medaka#83` (Enum for ranges) is open |
-| Lists | 77 names | Haskell `Data.List`, Elixir `Enum` | solid; `unsnoc`, `isSorted` and `isSortedBy` are approved and being built; sliding windows and `zipLongest` are held |
-| Arrays and `vector` | construction, sort, in-place writes; `Vector` is `Ord` and `Hashable` | Rust slices and `Vec` | solid; `array.partitionPoint` (the bound search) is approved and being built; `retain`, `truncate`, `chunks` are held |
+| Lists | 77 names | Haskell `Data.List`, Elixir `Enum` | solid; `unsnoc`, `isSorted` and `isSortedBy` are built; sliding windows and `zipLongest` are held |
+| Arrays and `vector` | construction, sort, in-place writes; `Vector` is `Ord` and `Hashable` | Rust slices and `Vec` | solid; `array.partitionPoint` (the bound search) is built; `retain`, `truncate`, `chunks` are held |
 | Ordered `map` and `set` | weight-balanced trees, 35 and 19 names, with `map.unions` and `set.filter` | Haskell `containers` | solid for what the tree calls; held: `alter`/`update`, `mapKeys`, `partition`, `fromListWith`, and for `set` `partition`, `isDisjoint` and a mapping function |
 | `hash_map` and `hash_set` | 22 and 12 names | Rust `HashMap` (entry API), Python `dict` | solid; no entry-style `getOrInsertWith`, no `clear` |
 | Queue, deque, priority queue | `deque` and `heap` | Rust `VecDeque`/`BinaryHeap`, Python `deque`/`heapq`, Go `container/heap`, OCaml `Queue` | solid; no keyed heap |
-| Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin, and blocked on `MedakaLang/medaka#4513` (iteration protocol) |
+| Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin; `MedakaLang/medaka#4513` (iteration protocol) is ruled (D2) and the additions are approved, not built (`MedakaLang/medaka#5535`) |
 | `nonempty` | 9 names, with `last`, `tail` and `reduce` | Haskell `Data.List.NonEmpty` | thin, and unused in the tree; held: `cons`, `reverse`, grouping into non-empty groups |
 | Graph algorithms | reachability and Tarjan's components, private and string-keyed, in `compiler/support/graph.mdk` and `scc.mdk` | Haskell Data.Graph, Python graphlib | missing from the public surface |
 | Numbers | `Int`, `Float`, `U8` to `U64`, `I32`, `I64`, checked arithmetic, `math` | same | solid; no arbitrary-precision integer, rational or decimal |
@@ -297,19 +331,19 @@ Approved or already filed. No placement question remains; only signatures. State
 ### Phase B: finish the thin modules
 
 State as of 2026-11-29: B1 to B4 went through the surface review. What the tree has
-callers for is built or being built; the rest of each row is held (section 0). B5 to B8
-are untouched except the JSON depth ceiling.
+callers for is built or being built; the rest of each row is held (section 0). B5 has
+its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON depth ceiling.
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
 | B1 | `hash_map`: `update`, `getOrInsertWith`, `union`, `unionWith`, `filterWithKey`, `mapWithKey`, `foldWithKey`, `clear`. `hash_set`: `union`, `intersection`, `difference`, `isSubsetOf`, `clear` | Rust `HashMap`, convention 5 | **Built** as the parity list in section 0. Not built: `update`, `getOrInsertWith`, `foldWithKey`, `clear` |
 | B2 | `map`: `alter`, `update`, `mapKeys`, `partition`, `filterMap`, `unions`, `fromListWith`, `split` at a key. `set`: `filter`, `partition`, `isDisjoint`, `unions`, an element map under a non-clashing name | Haskell `containers` | **Built:** `map.unions`, `set.filter` (`map.filterMap` already existed through `Filterable`). Held: the rest |
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** `last`, `tail`, `reduce`. Held: the rest. Total peers are licensed by convention 1 |
-| B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Approved and being built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
-| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
+| B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
+| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2, full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize`, is **approved** and not built (section 0). Not reviewed yet, as one unit: whether the `Char` predicates and mappings (`isAlpha`, `isAlphaNum`, `isUpper`, `isLower`, the runtime's `charToUpper` and `charToLower`), all ASCII today, become Unicode or take `Ascii` in the name. Callers left on the old names, for step 2 to move (all ASCII-intent): `compiler/backend/bc_emit_prim.mdk`, `compiler/driver/package_graph_test.mdk`, `compiler/support/manifest.mdk`, `compiler/tools/check_policy.mdk`, `compiler/tools/doc.mdk`, `compiler/tools/lint_rule_internal_directive_reason.mdk`, `compiler/tools/snapshot.mdk`, `compiler/tools/vm_run_test.mdk`, `compiler/types/ffi_bindings.mdk`; `git grep -n -w -E 'toUpper|toLower' -- '*.mdk'` finds them. Left on the old names on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`, `stdlib/regex.mdk`. Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
-| B8 | `seq`: `drop`, `takeWhile`, `dropWhile`, `zip`, `append`, `flatMap`, `iterate`, `repeat`, `cycle`, `range`, `chunks`, `indexed`, `scan` | OCaml `Seq`, Elixir `Stream` | After D2 rules on the protocol, so the names are written once |
+| B8 | `seq`: instances (`Foldable`, `Semigroup`, `Monoid`), `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat`, `cycle`, and the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`, `string.toSeq` | OCaml `Seq`, Elixir `Stream` | **Approved** by Val on 2026-12-01 and not built (section 0; the tables are on `MedakaLang/medaka#5535`). `append` became the `Semigroup` instance and `scan` became `scanLeft`. `seq` is edited after B5 step 2, which also edits `string` |
 
 ### Phase C: new modules
 
@@ -337,7 +371,7 @@ many signatures. None should start as code.
 | # | Design | Why it cannot wait long | Reference |
 |---|---|---|---|
 | D1 | **Byte streams** (design note written: [`BYTE-STREAMS-DESIGN.md`](BYTE-STREAMS-DESIGN.md)). One `Reader` and one `Writer` interface that `file`, `net`, `process` and standard input and output all implement, with buffering and line reading written once | Every protocol library (HTTP client, TLS, gzip, SQLite) currently picks one concrete transport or takes callbacks. The effect row each stream performs, and the blocking versus async split (`net` and `net_async`, `process` and `process_async`), are the open design questions | Go `io`, Rust `std::io`; Haskell's lack of one is its cautionary tale |
-| D2 | **Iteration protocol.** Whether a `next`-style iterator sits beside `Foldable` | `seq`, the string cursor, lockstep walks and fused pipelines all wait on it | `MedakaLang/medaka#4513` (iteration protocol) |
+| D2 | **Iteration protocol** (design note written and ruled 2026-12-01: [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)). A pure `seq.Seq a` is the one `next`-style iterator beside `Foldable` | `seq`, the `string.toSeq` adapter and lockstep walks are approved as B8 and not built; the string cursor is built, and fused pipelines are the optimizer's | `MedakaLang/medaka#4513` (iteration protocol) |
 | D3 | **Async vocabulary.** A channel between tasks, `timeout`, and the `Deadline` and `CancelToken` types lifted from `process_async` into `async` so network code uses the same ones | Two async modules already carry their own deadline handling | Go channels and `context`, Elixir `Task` |
 | D4 | **Codec interfaces.** `ToJson` and `FromJson` with defaults through `Generic`, so a record gets a codec from `deriving` | Hand-written codecs are the top complaint about Elm and Gleam; `Generic` already exists | Rust `serde`, Haskell `aeson` |
 
@@ -377,7 +411,7 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 ## 7. Order
 
 Steps 1, 3 and 5 are done, and step 2's first half. What is left, in order: the design
-notes of step 4 (D1 is written, D2 is not), then steps 6 and 7; the second half of step 2
+notes of step 4 (D1 and D2 are written; D2 is ruled), then steps 6 and 7; the second half of step 2
 waits for 0.1.0.
 
 1. **A1 and A2.** Done. Approved, pure, small, and they cleared the oldest promises.
@@ -393,7 +427,7 @@ waits for 0.1.0.
 4. **D1 and D2 as design notes**, in parallel with the above. They gate B8, the
    ring 2 protocol packages, and D3.
 5. **B1 to B4**, the container fill. Done as far as the tree has callers for; the
-   last four names are in the running sprint.
+   last four names are built.
 6. **B5 and B6**, Unicode and time. Larger, table-driven, self-contained.
 7. **C3 to C10** as their consumers appear; C4 (`log`) first, because it is the one
    whose absence compounds.
@@ -410,7 +444,7 @@ Adopted under decision triage. Each can be overturned in one line.
 | # | Decision | Settled by |
 |---|---|---|
 | R | The three rings and the tests in section 3 | Restates the rulings of 2026-09-16, 2026-09-24 and 2026-11-17; Go (`golang.org/x`), Elm (`elm/*`) and Haskell's boot packages all run a first-party ring |
-| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
+| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name (confirmed by Val, 2026-11-30 and 2026-12-01) | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
 | Z | The standard library carries UTC and fixed offsets; named time zones are a package | Elixir ships exactly this split and does not regret it; Rust ships less |
 | N | Arbitrary-precision integers are not planned for ring 1 | Rust and OCaml leave them to a package without regret; no consumer in the tree |
 | M | `Reader`, `Writer` and `State` monads are declined | One mechanism: the effect system |
@@ -423,7 +457,7 @@ Adopted under decision triage. Each can be overturned in one line.
 
 Ruled by Val, 2026-11-25: **the order in section 7 stands** (optimize for not
 building anything twice). The design notes D1 and D2 run alongside phase A as
-notes; each still ends in its own ruling before any code.
+notes; each still ends in its own ruling before any code (D2's came on 2026-12-01).
 
 Ruled by Val since, each through the surface review:
 

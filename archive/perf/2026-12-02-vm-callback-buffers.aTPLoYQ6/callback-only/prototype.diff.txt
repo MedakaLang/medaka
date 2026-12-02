@@ -1,0 +1,156 @@
+diff --git a/runtime/vm/interp.c b/runtime/vm/interp.c
+index 84d7ef15d1..a6c96880d2 100644
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -105,7 +105,7 @@ typedef struct program_return {
+ 
+ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                    const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+-                   mdk_vm_result *result, mdk_vm_fault *fault) {
++                   mdk_vm_result *result, mdk_vm_fault *fault, mdk_vm_callback_storage *local) {
+   if (fault) *fault = (mdk_vm_fault){NULL, UINT32_MAX, 0, 0};
+   if (result) memset(result, 0, sizeof(*result));
+   if (!program || !result || (!closure && entry >= program->function_count))
+@@ -124,6 +124,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
+     if (fault) fault->stack_limit = 1;
+     return 0;
+   }
++  if (local) mdk_vm_stack_use_local(&stack, local);
+   struct mdk_file_bound *file_checkpoint = mdk_file_bound_checkpoint();
+ 
+   static void *const dispatch[MDK_VM_DISPATCH_COUNT] = {
+@@ -996,7 +997,7 @@ int mdk_vm_initialize(mdk_vm_program *program, mdk_vm_limits limits, mdk_vm_faul
+   const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
+   mdk_vm_package_initialize(program->library, program->needed, program->needed_count);
+   if (program->initializer != UINT32_MAX) {
+-    ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault);
++    ok = execute(program, program->initializer, 0, NULL, 0, limits, &result, fault, NULL);
+     if (ok && result.value != 1)
+       ok = mdk_vm_error(fault, program->initializer, 0, "initializer did not return Unit");
+   }
+@@ -1029,9 +1030,9 @@ static int public_entry(const mdk_vm_program *program, uint32_t entry,
+ 
+ static int execute_entry(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                          const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+-                         mdk_vm_result *result, mdk_vm_fault *fault) {
++                         mdk_vm_result *result, mdk_vm_fault *fault, mdk_vm_callback_storage *local) {
+   const struct mdk_site_file_table *previous = mdk_swap_site_files(&program->site_files);
+-  int ok = execute(program, entry, closure, arguments, count, limits, result, fault);
++  int ok = execute(program, entry, closure, arguments, count, limits, result, fault, local);
+   mdk_swap_site_files(previous);
+   return ok;
+ }
+@@ -1039,7 +1040,7 @@ static int execute_entry(const mdk_vm_program *program, uint32_t entry, mdk_vm_w
+ int mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
+                mdk_vm_result *result, mdk_vm_fault *fault) {
+   if (!public_entry(program, entry, result, fault)) return 0;
+-  return execute_entry(program, entry, 0, NULL, 0, limits, result, fault);
++  return execute_entry(program, entry, 0, NULL, 0, limits, result, fault, NULL);
+ }
+ 
+ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
+@@ -1056,5 +1057,6 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
+     if (info.owner->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(info.owner))
+       return mdk_vm_error(fault, info.target, 0, "VM program is not initialized");
+   } else if (!public_entry(info.owner, info.target, result, fault)) return 0;
+-  return execute_entry(info.owner, info.target, closure, arguments, count, limits, result, fault);
++  mdk_vm_callback_storage local;
++  return execute_entry(info.owner, info.target, closure, arguments, count, limits, result, fault, &local);
+ }
+diff --git a/runtime/vm/stack.c b/runtime/vm/stack.c
+index b0448e50f4..a8d4017eae 100644
+--- a/runtime/vm/stack.c
++++ b/runtime/vm/stack.c
+@@ -18,13 +18,26 @@ int mdk_vm_stack_init(mdk_vm_stack *stack, size_t words, size_t frames) {
+   return 1;
+ }
+ 
++/* The callback owns the storage on its GC-scanned C stack. A nested budget
++   can reduce the available words before the callback installs its buffer. */
++void mdk_vm_stack_use_local(mdk_vm_stack *stack, mdk_vm_callback_storage *local) {
++  size_t words = sizeof(local->words) / sizeof(*local->words);
++  memset(local->words, 0, sizeof(local->words));
++  stack->local = local;
++  stack->words = local->words;
++  stack->word_capacity = stack->word_limit < words ? stack->word_limit : words;
++  stack->frames = &local->frame;
++  stack->frame_capacity = 1;
++}
++
+ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
+   if (need <= stack->word_capacity) return 1;
+   if (need > stack->word_limit) {
+     stack->limit_hit = 1;
+     return 0;
+   }
+-  size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
++  int was_local = stack->local && stack->words == stack->local->words;
++  size_t capacity = capacity_for(was_local ? 0 : stack->word_capacity, need, stack->word_limit);
+   mdk_vm_word *words = GC_malloc_uncollectable(capacity * sizeof(*words));
+   if (!words) return 0;
+   /* Uncollectable blocks are cleared and scanned even without an ordinary
+@@ -32,7 +45,8 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
+      Explicit root ranges can merge, so remove_roots cannot safely free one. */
+   if (stack->words) {
+     memcpy(words, stack->words, stack->word_count * sizeof(*words));
+-    GC_free(stack->words);
++    if (was_local) memset(stack->local->words, 0, sizeof(stack->local->words));
++    else GC_free(stack->words);
+   }
+   stack->words = words;
+   stack->word_capacity = capacity;
+@@ -51,10 +65,12 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
+       stack->limit_hit = 1;
+       return 0;
+     }
+-    size_t capacity = capacity_for(stack->frame_capacity,
++    int was_local = stack->local && stack->frames == &stack->local->frame;
++    size_t capacity = capacity_for(was_local ? 0 : stack->frame_capacity,
+                                   stack->frame_count + 1, stack->frame_limit);
+-    mdk_vm_frame *frames = realloc(stack->frames, capacity * sizeof(*frames));
++    mdk_vm_frame *frames = realloc(was_local ? NULL : stack->frames, capacity * sizeof(*frames));
+     if (!frames) return 0;
++    if (was_local) frames[0] = stack->local->frame;
+     stack->frames = frames;
+     stack->frame_capacity = capacity;
+   }
+@@ -63,9 +79,7 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
+ }
+ 
+ void mdk_vm_stack_destroy(mdk_vm_stack *stack) {
+-  if (stack->words) {
+-    GC_free(stack->words);
+-  }
+-  free(stack->frames);
++  if (stack->words && (!stack->local || stack->words != stack->local->words)) GC_free(stack->words);
++  if (!stack->local || stack->frames != &stack->local->frame) free(stack->frames);
+   memset(stack, 0, sizeof(*stack));
+ }
+diff --git a/runtime/vm/stack.h b/runtime/vm/stack.h
+index 6bd5f02a90..6bffc24c1b 100644
+--- a/runtime/vm/stack.h
++++ b/runtime/vm/stack.h
+@@ -20,6 +20,11 @@ typedef struct {
+   size_t operands;
+ } mdk_vm_frame;
+ 
++typedef struct {
++  mdk_vm_word words[8];
++  mdk_vm_frame frame;
++} mdk_vm_callback_storage;
++
+ typedef struct {
+   mdk_vm_word *words;
+   size_t word_count;
+@@ -32,9 +37,11 @@ typedef struct {
+   size_t peak_words;
+   size_t peak_frames;
+   int limit_hit;
++  mdk_vm_callback_storage *local;
+ } mdk_vm_stack;
+ 
+ int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);
++void mdk_vm_stack_use_local(mdk_vm_stack *, mdk_vm_callback_storage *);
+ void mdk_vm_stack_destroy(mdk_vm_stack *);
+ int mdk_vm_stack_resize(mdk_vm_stack *, size_t words);
+ int mdk_vm_stack_reserve(mdk_vm_stack *, size_t words);

@@ -75,7 +75,7 @@ import support.util.{
   lookupAssoc,
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
-import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies, mapDeclBodies}
 import string.{startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
@@ -208,31 +208,7 @@ mapInterp g (InterpExpr e) = InterpExpr (g e)
 
 export
 mapDecl : (Expr -> Expr) -> Decl -> Decl
-mapDecl f (DFunDef pub n ps e site bid) =
-  DFunDef pub n ps (mapExpr f e) site bid
-mapDecl f (d@(DInterface { methods, ... })) =
-  DInterface { d | methods = map (mapIfaceMethod f) methods }
-mapDecl f (d@(DImpl { methods, ... })) =
-  DImpl { d | methods = map (mapImplMethod f) methods }
-mapDecl f (DProp pub name params body) = DProp pub name params (mapExpr f body)
-mapDecl f (DTest pub name body) = DTest pub name (mapExpr f body)
-mapDecl f (DAttrib attrs d) = DAttrib attrs (mapDecl f d)
-mapDecl f (DLetGroup pub binds) =
-  DLetGroup pub (map (mapLetBind (mapExpr f)) binds)
-mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
-  d
-
-mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
-mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
-    mloc
-
-mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
-mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
+mapDecl f = mapDeclBodies (mapExpr f)
 
 -- exported: the method_marker stage reuses this bottom-up traversal engine
 export
@@ -309,11 +285,11 @@ rewriteSugar (m@(EMatch e arms)) =
 rewriteSugar e = e
 
 -- ── Pass: rewrite_assign_index (`a[i] := v` → `setIndex a i v`) ───────────
--- Runs BEFORE rewriteSugar.  Because mapExpr is post-order, the EIndex LHS of a
--- `:=` would be rewritten to `index a i` before the parent `:=` node is ever
--- visited, so a single combined arm on rewriteSugar could never fire.  This
--- first pass discriminates the `:=` LHS while the EIndex node is still intact;
--- a non-EIndex LHS is left as a plain `:=` for rewriteSugar to lower to setRef.
+-- An indexed assignment must see its original left-hand side before the
+-- index read is lowered. The remaining sugar inspects the rewritten children.
+lowerSugar : Expr -> Expr
+lowerSugar e = rewriteSugar (mapChildren lowerSugar (rewriteAssignIndex e))
+
 rewriteAssignIndex : Expr -> Expr
 rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
@@ -1403,12 +1379,6 @@ concatLists (xs :: rest) = xs ++ concatLists rest
 -- `Name { a, b }` (all bare vars, no `=`) parses as ESetLit; when Name is a
 -- record type this is pun sugar for `Name { a = a, b = b }` → ERecordCreate.
 -- Runs before container-literal lowering so genuine Map/Set literals remain.
--- With no record names no `ESetLit` can match, so the traversal is skipped.
-desugarRecordPuns : List Decl -> List Decl
-desugarRecordPuns prog = match collectRecordNames prog
-  [] => prog
-  recordNames => mapProg (rewriteRecordPun recordNames) prog
-
 -- Names that can head a record-literal brace = every ConNamed constructor of a
 -- `data` decl (records are the `data X = { … }` short form, whose synthesized
 -- ctor is the type name; explicit named-payload ctors `data T = MkT { … }`
@@ -1448,19 +1418,26 @@ punField _ = FieldAssign "" (EVar "")
 --   Set { e1, … }        ⇒  (fromEntries [e1, …]       :~ Name _a)
 -- The `:~` head-pin (EHeadAnnot) fixes the result type so `fromEntries`
 -- dispatches by the literal's named type.  (Runs after record puns.)
-lowerContainerLiterals : List Decl -> List Decl
-lowerContainerLiterals prog = mapProg rewriteContainerLit prog
+-- Classify a record pun before descending: a single-expression do block can
+-- lower to a variable, but was not a written field pun. Do lowering sees
+-- the lowered child literals when it computes statement spans.
+lowerLiteralsAndDo : List String -> Expr -> Expr
+lowerLiteralsAndDo records = go
+  where
+    go e =
+      rewriteDo
+        (lowerContainerLiterals (mapChildren go (rewriteRecordPun records e)))
 
-rewriteContainerLit : Expr -> Expr
-rewriteContainerLit (EMapLit name kvs) =
+lowerContainerLiterals : Expr -> Expr
+lowerContainerLiterals (EMapLit name kvs) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit (map kvToTuple kvs)))
     (pinType name [TyVar "_k", TyVar "_v"])
-rewriteContainerLit (ESetLit name items) =
+lowerContainerLiterals (ESetLit name items) =
   EHeadAnnot
     (EApp (preludeRef "fromEntries") (EListLit items))
     (pinType name [TyVar "_a"])
-rewriteContainerLit e = e
+lowerContainerLiterals e = e
 
 kvToTuple : (Expr, Expr) -> Expr
 kvToTuple (k, v) = ETuple [k, v]
@@ -1533,7 +1510,7 @@ qualifiedAt _ _ e = e
 
 -- ── The pass pipeline ─────────────────────────────────────────────────────
 -- Pass order: qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
--- desugarRecordPuns → lowerContainerLiterals → rewriteDo → rewriteAssignIndex →
+-- record puns → container literals → do blocks → indexed assignment →
 -- rewriteSugar → scopePreludeRefs → stampBinderIds → renameSentinelExtern. The
 -- stamp step mints every binder's id, with `""` as the module half; `desugarIn`
 -- is the same pipeline for a caller that knows the module.
@@ -1545,14 +1522,11 @@ export
 desugarIn : String -> List Decl -> List Decl
 desugarIn mid prog =
   stageBump "desugar"
-  qualifyAliasRefs prog
-    |> mergeIfaceDefaults
-    |> concatMapDecl expandDecl
-    |> desugarRecordPuns
-    |> lowerContainerLiterals
-    |> mapProg rewriteDo
-    |> mapProg rewriteAssignIndex
-    |> mapProg rewriteSugar
+  let expanded =
+    qualifyAliasRefs prog |> mergeIfaceDefaults |> concatMapDecl expandDecl
+  let literals = lowerLiteralsAndDo (collectRecordNames expanded)
+  map (mapDeclBodies literals) expanded
+    |> map (mapDeclBodies lowerSugar)
     |> scopePreludeRefs (programIsCore prog)
     |> stampBinderIds mid
     |> map renameSentinelExtern

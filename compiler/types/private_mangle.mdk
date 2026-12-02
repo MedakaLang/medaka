@@ -1,8 +1,6 @@
 import frontend.runtime_constructors.{namedRuntimeCtor}
 import support.symbol_encoding.{encodePair}
-import types.symbol_origins.{
-  SymbolOrigins, emptyOrigins, unitOrigins, mergeOrigins
-}
+import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
 --
 -- The gap-tolerant / multi-module emit drivers FLATTEN every module's decls into
@@ -201,6 +199,16 @@ mangleUnits coreDecls modules =
   let (coreOut, modsOut, _) = mangleUnitsEv coreDecls modules
   (coreOut, modsOut)
 
+-- Local function, let-group and extern names can be indexed before any
+-- body in the unit needs its imports or lexical scope.
+public export data ScopedUnit = ScopedUnit {
+  unitId : String,
+  unitDecls : List Decl,
+  scopeName : String -> String,
+  scopeLocalName : String -> String,
+  scopeDecl : Decl -> Decl,
+}
+
 -- The same rename for the target check's reach (`ir.dce.reachedExternChains`),
 -- which must tell which declaration each reference denotes.  Every extern takes
 -- its module-scoped name, with bind clauses or without, so a reference
@@ -213,12 +221,10 @@ export
 scopeUnitNames : Option (String, List Decl) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
-scopeUnitNames None coreDecls modules =
-  renameUnits scopedExternName [] coreDecls modules
+  (ScopedUnit, List ScopedUnit)
+scopeUnitNames None coreDecls modules = renameUnits [] coreDecls modules
 scopeUnitNames (Some (mid, decls)) coreDecls modules =
   renameUnits
-    scopedExternName
     (map (n => (n, mid)) (externDeclNames decls))
     coreDecls
     ((mid, decls) :: modules)
@@ -229,15 +235,13 @@ scopedExternName mid ed = mangledName mid ed.edName
 externDeclNames : List Decl -> List String
 externDeclNames decls = map fst (externDeclEntries (ed => ed.edName) decls)
 
--- `externName` names an extern program-wide from its module and declaration.
 -- `implicit` is in scope in every unit after the prelude, each name with the
 -- module that defines it.
-renameUnits : (String -> ExternDecl -> String) ->
-  List (String, String) ->
+renameUnits : List (String, String) ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl))
-renameUnits externName implicit coreDecls modules =
+  (ScopedUnit, List ScopedUnit)
+renameUnits implicit coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
   let surfaces = unitSurfaces allUnits
@@ -247,12 +251,38 @@ renameUnits externName implicit coreDecls modules =
       implicit
       (fnExportsFrom (_ => ExportedView) allUnits surfaces)
   let ctorExportsPerUnit = ctorExportsFrom surfaces
-  let externExports = externExportsFrom externName allUnits surfaces
+  let externExports = externExportsFrom scopedExternName allUnits surfaces
   let exports = exportMaps exportsPerUnit ctorExportsPerUnit externExports
-  let scoped =
-    unit =>
-      renameUnitEntry (unitRenameMapEntry entryMid externName exports unit)
-  (snd (scoped ("core", coreDecls)), map scoped modules)
+  let scoped = targetUnit entryMid exports
+  (scoped ("core", coreDecls), map scoped modules)
+
+targetUnit : String -> ExportMaps -> (String, List Decl) -> ScopedUnit
+targetUnit entryMid exports (mid, decls) =
+  let prefix = mangledName mid ""
+  let cached = Ref None
+  let plan () = match !cached
+    Some p => p
+    None =>
+      let p =
+        makeRenamePlan
+          (buildUnitRenameMap entryMid mid scopedExternName exports decls)
+      cached := Some p
+      p
+  let local n =
+    if n == "main" && mid == entryMid then
+      renameDefName (plan ()) n
+    else
+      prefix ++ n
+  let scoped d =
+    let p = plan ()
+    if omSize p.globals == 0 then d else renameDecl p d
+  ScopedUnit {
+    unitId = mid,
+    unitDecls = decls,
+    scopeName = n => renameDefName (plan ()) n,
+    scopeLocalName = local,
+    scopeDecl = scoped,
+  }
 
 -- The entry unit is the LAST one: the loader hands modules dependency-first (the
 -- invariant `driver/main_autoprint.entryPair` also reads), and a single-file
@@ -306,7 +336,7 @@ mangleUnitsEvFor siblings coreDecls modules =
     _ :: rest => rest
   let origins =
     fold
-      (acc (mid, (rm, decls)) => mergeOrigins acc (unitOrigins mid rm decls))
+      (acc (mid, (rm, decls)) => addUnitOrigins acc mid rm decls)
       emptyOrigins
       units
   (coreOut, modsOut, origins)

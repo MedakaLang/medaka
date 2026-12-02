@@ -1,6 +1,6 @@
 #include "native.h"
 #include "value.h"
-#include "closure.h"
+#include "apply.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <limits.h>
@@ -106,8 +106,8 @@ mdk_vm_word mdk_vm_enter_native(mdk_vm_word closure, const mdk_vm_word *argument
   if (program->arguments) mdk_args_scope_enter(&scope, program->arguments);
   mdk_vm_result result = {0};
   mdk_vm_fault fault;
-  int ok = mdk_vm_apply(closure, arguments, arity,
-                        (mdk_vm_limits){64000000, 4000000, 0}, &result, &fault);
+  int ok = mdk_vm_apply_resolved(program, MDK_VM_NATIVE_FRAME, closure, arguments, arity,
+                                 (mdk_vm_limits){64000000, 4000000, 0}, &result, &fault);
   if (program->arguments) mdk_args_scope_leave(&scope);
   if (!ok) mdk_panic_source(mdk_runtime_string(fault.reason), NULL);
   mdk_vm_word value = result.value;

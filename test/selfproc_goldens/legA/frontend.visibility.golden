@@ -1,5 +1,6 @@
 addProvenance : Map String (List String) -> String -> String -> Map String (List String)
 aliasImportSites : List Decl -> List AliasSite
+aliasMethodLoc : Loc -> Loc
 bindsNonCtorExport : ModuleExports -> String -> Bool
 boundIn : Ns -> UsePath -> ModuleExports -> List (String, Bool) -> List String
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
@@ -17,7 +18,7 @@ carriedTypeCtorsFrom : ModuleExports -> List String -> List String -> List (Stri
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
-coreValueRows : List Decl -> List (String, ValueDecl)
+coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorNames : List Decl -> List String
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 dataRecordNames : List Decl -> List String

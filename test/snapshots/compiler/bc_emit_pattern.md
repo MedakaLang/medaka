@@ -1,5 +1,5 @@
 # META
-source_lines=214
+source_lines=223
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{
@@ -51,12 +51,14 @@ checkLiteral env input value = do
   Ok (checkHead env input 22 [index])
 
 fieldPattern : PatternEmit -> Int -> Int -> Pat -> Result EmitFault Unit
-fieldPattern env input ordinal pattern =
-  let slot = freshSlot env.output
-  instruction env.output 1 [input]
-  instruction env.output 16 [ordinal]
-  instruction env.output 2 [slot]
-  matchPattern env slot pattern
+fieldPattern env input ordinal = go
+  where
+    go PWild = Ok ()
+    go (PAnn pattern _) = go pattern
+    go pattern =
+      instruction env.output 1 [input]
+      instruction env.output 16 [ordinal]
+      consumePattern env pattern
 
 fieldPatterns : PatternEmit -> Int -> List Pat -> Result EmitFault Unit
 fieldPatterns env input = go 0
@@ -209,13 +211,20 @@ emitPattern : EmitState ->
   Result EmitFault Unit
 emitPattern state output pattern bindings failed = do
   env <- patternEnv state output pattern bindings failed
-  match (pattern, bindings)
-    (PVar _ _ _, [binding]) => Ok (instruction output 2 [binding.slot])
-    (PWild, []) => Ok (instruction output 3 [])
-    _ =>
-      let input = freshSlot output
-      instruction output 2 [input]
-      matchPattern env input pattern
+  consumePattern env pattern
+
+-- A binder consumes the operand directly. A refutable pattern retains its
+-- subject so that a failed alternative can try the same value again.
+consumePattern : PatternEmit -> Pat -> Result EmitFault Unit
+consumePattern env (PVar name _ _) = match M.get name env.bindings
+  Some slot => Ok (instruction env.output 2 [slot])
+  None => failure env.output "pattern binder has no frame slot"
+consumePattern env PWild = Ok (instruction env.output 3 [])
+consumePattern env (PAnn pattern _) = consumePattern env pattern
+consumePattern env pattern =
+  let input = freshSlot env.output
+  instruction env.output 2 [input]
+  matchPattern env input pattern
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitState" false) (mem "FunctionEmit" false) (mem "EmitFault" false) (mem "failure" false) (mem "instruction" false) (mem "write" false) (mem "freshSlot" false) (mem "freshLabel" false) (mem "literal" false))))
@@ -240,7 +249,7 @@ emitPattern state output pattern bindings failed = do
 (DTypeSig false "checkLiteral" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Lit") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "checkLiteral" ((PVar "env") (PVar "input") (PVar "value")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EFieldAccess (EVar "env") "state")) (EVar "value"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "checkHead") (EVar "env")) (EVar "input")) (ELit (LInt 22))) (EListLit (EVar "index")))))))
 (DTypeSig false "fieldPattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
-(DFunDef false "fieldPattern" ((PVar "env") (PVar "input") (PVar "ordinal") (PVar "pattern")) (EBlock (DoLet false false (PVar "slot") (EApp (EVar "freshSlot") (EFieldAccess (EVar "env") "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 1))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 16))) (EListLit (EVar "ordinal")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "slot")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "slot")) (EVar "pattern")))))
+(DFunDef false "fieldPattern" ((PVar "env") (PVar "input") (PVar "ordinal")) (ELetGroup ((lgb "go" (clause ((PCon "PWild")) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCon "PAnn" (PVar "pattern") PWild)) (EApp (EVar "go") (EVar "pattern"))) (clause ((PVar "pattern")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 1))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 16))) (EListLit (EVar "ordinal")))) (DoExpr (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern"))))))) (EVar "go")))
 (DTypeSig false "fieldPatterns" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "fieldPatterns" ((PVar "env") (PVar "input")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PVar "ordinal") (PCons (PVar "pattern") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "fieldPattern") (EVar "env")) (EVar "input")) (EVar "ordinal")) (EVar "pattern"))) (ELam (PWild) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "ordinal") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "constructorPattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
@@ -261,7 +270,12 @@ emitPattern state output pattern bindings failed = do
 (DTypeSig true "emitParameter" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))))
 (DFunDef false "emitParameter" ((PVar "state") (PVar "output") (PVar "slot") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "slot")) (EVar "pattern")))))
 (DTypeSig true "emitPattern" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))))
-(DFunDef false "emitPattern" ((PVar "state") (PVar "output") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EMatch (ETuple (EVar "pattern") (EVar "bindings")) (arm (PTuple (PCon "PVar" PWild PWild PWild) (PList (PVar "binding"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EFieldAccess (EVar "binding") "slot"))))) (arm (PTuple (PCon "PWild") (PList)) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 3))) (EListLit)))) (arm PWild () (EBlock (DoLet false false (PVar "input") (EApp (EVar "freshSlot") (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "input")) (EVar "pattern")))))))))
+(DFunDef false "emitPattern" ((PVar "state") (PVar "output") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern")))))
+(DTypeSig false "consumePattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PVar" (PVar "name") PWild PWild)) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "env") "bindings")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "slot"))))) (arm (PCon "None") () (EApp (EApp (EVar "failure") (EFieldAccess (EVar "env") "output")) (ELit (LString "pattern binder has no frame slot"))))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PWild")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 3))) (EListLit))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PAnn" (PVar "pattern") PWild)) (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern")))
+(DFunDef false "consumePattern" ((PVar "env") (PVar "pattern")) (EBlock (DoLet false false (PVar "input") (EApp (EVar "freshSlot") (EFieldAccess (EVar "env") "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "input")) (EVar "pattern")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "bc_emit_state") ((mem "EmitState" false) (mem "FunctionEmit" false) (mem "EmitFault" false) (mem "failure" false) (mem "instruction" false) (mem "write" false) (mem "freshSlot" false) (mem "freshLabel" false) (mem "literal" false))))
@@ -286,7 +300,7 @@ emitPattern state output pattern bindings failed = do
 (DTypeSig false "checkLiteral" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Lit") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "checkLiteral" ((PVar "env") (PVar "input") (PVar "value")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "literal") (EFieldAccess (EVar "env") "state")) (EVar "value"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "checkHead") (EVar "env")) (EVar "input")) (ELit (LInt 22))) (EListLit (EMethodRef "index")))))))
 (DTypeSig false "fieldPattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
-(DFunDef false "fieldPattern" ((PVar "env") (PVar "input") (PVar "ordinal") (PVar "pattern")) (EBlock (DoLet false false (PVar "slot") (EApp (EVar "freshSlot") (EFieldAccess (EVar "env") "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 1))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 16))) (EListLit (EVar "ordinal")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "slot")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "slot")) (EVar "pattern")))))
+(DFunDef false "fieldPattern" ((PVar "env") (PVar "input") (PVar "ordinal")) (ELetGroup ((lgb "go" (clause ((PCon "PWild")) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PCon "PAnn" (PVar "pattern") PWild)) (EApp (EVar "go") (EVar "pattern"))) (clause ((PVar "pattern")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 1))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 16))) (EListLit (EVar "ordinal")))) (DoExpr (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern"))))))) (EVar "go")))
 (DTypeSig false "fieldPatterns" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))
 (DFunDef false "fieldPatterns" ((PVar "env") (PVar "input")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit))) (clause ((PVar "ordinal") (PCons (PVar "pattern") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "fieldPattern") (EVar "env")) (EVar "input")) (EVar "ordinal")) (EVar "pattern"))) (ELam (PWild) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "ordinal") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "constructorPattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))
@@ -307,4 +321,9 @@ emitPattern state output pattern bindings failed = do
 (DTypeSig true "emitParameter" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Int") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))))))
 (DFunDef false "emitParameter" ((PVar "state") (PVar "output") (PVar "slot") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "slot")) (EVar "pattern")))))
 (DTypeSig true "emitPattern" (TyFun (TyCon "EmitState") (TyFun (TyCon "FunctionEmit") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "SlotBinding")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit"))))))))
-(DFunDef false "emitPattern" ((PVar "state") (PVar "output") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EMatch (ETuple (EVar "pattern") (EVar "bindings")) (arm (PTuple (PCon "PVar" PWild PWild PWild) (PList (PVar "binding"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EFieldAccess (EVar "binding") "slot"))))) (arm (PTuple (PCon "PWild") (PList)) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 3))) (EListLit)))) (arm PWild () (EBlock (DoLet false false (PVar "input") (EApp (EVar "freshSlot") (EVar "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EVar "output")) (ELit (LInt 2))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "input")) (EVar "pattern")))))))))
+(DFunDef false "emitPattern" ((PVar "state") (PVar "output") (PVar "pattern") (PVar "bindings") (PVar "failed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "patternEnv") (EVar "state")) (EVar "output")) (EVar "pattern")) (EVar "bindings")) (EVar "failed"))) (ELam ((PVar "env")) (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern")))))
+(DTypeSig false "consumePattern" (TyFun (TyCon "PatternEmit") (TyFun (TyCon "Pat") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Unit")))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PVar" (PVar "name") PWild PWild)) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "env") "bindings")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "slot"))))) (arm (PCon "None") () (EApp (EApp (EVar "failure") (EFieldAccess (EVar "env") "output")) (ELit (LString "pattern binder has no frame slot"))))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PWild")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 3))) (EListLit))))
+(DFunDef false "consumePattern" ((PVar "env") (PCon "PAnn" (PVar "pattern") PWild)) (EApp (EApp (EVar "consumePattern") (EVar "env")) (EVar "pattern")))
+(DFunDef false "consumePattern" ((PVar "env") (PVar "pattern")) (EBlock (DoLet false false (PVar "input") (EApp (EVar "freshSlot") (EFieldAccess (EVar "env") "output"))) (DoExpr (EApp (EApp (EApp (EVar "instruction") (EFieldAccess (EVar "env") "output")) (ELit (LInt 2))) (EListLit (EVar "input")))) (DoExpr (EApp (EApp (EApp (EVar "matchPattern") (EVar "env")) (EVar "input")) (EVar "pattern")))))
