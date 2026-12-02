@@ -56,6 +56,7 @@ not bound, so the call is rejected or aborts.
 | `appendFile` | refused | real | refused | real | real | real |
 | `appendFileExceptStdout` | canned | real | canned | real | refused | real |
 | `fileExists` | refused | real | refused | real | real | real |
+| `pathEntryExists` | refused | real | refused | real | real | real |
 | `fileMode` | refused | real | refused | real | real | real |
 | `canonicalizePath` | refused | real | refused | real | real | real |
 | `listDir` | refused | real | refused | real | real | real |

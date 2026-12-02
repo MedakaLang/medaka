@@ -70,6 +70,14 @@ static void child_case(int mode) {
   long long reports = table(), fallback = text("{\"site\":\"fallback\",\"code\":\"\1\",\"msg\":\"\2\"}");
   long long envelope = text("{\"entries\":[\3]}"), clean = text(mode == 5 ? "" : "{\"entries\":[]}");
   long long nil = MDK_TAG_NIL * 2 + 1;
+  if (mode == 15 || mode == 16) {
+    long long *format = (long long *)(uintptr_t)mdk_array_make(5, 1);
+    format[1] = text("\1range-v1");
+    format[2] = text("{\"file\":\"\4\",\"start\":[\5,\6],\"end\":[\7,\10]}");
+    (void)execute(fixture(mode == 15 ? 1 : 2, 0), nil, 1,
+                  (long long)(uintptr_t)format, fallback, envelope, clean);
+    _exit(120);
+  }
   if (mode >= 9 && mode <= 12) {
     int init = mode == 11 ? 2 : mode == 12 ? 3 : 1;
     long long result = execute(fixture(1, init), nil, mode == 9 ? 199 : mode == 10 ? 1 : 3,
@@ -81,16 +89,17 @@ static void child_case(int mode) {
     (void)execute(fixture(kind, mode == 4), nil, mode == 4 ? 3 : 1, reports, fallback, envelope, clean);
     _exit(120);
   }
-  struct mdk_source_location *locations = malloc(2 * sizeof(*locations));
+  const struct mdk_source_location locations[] = {{0}, {"outer.mdk", 9, 2, 3, 2, 4}};
   char **entries = malloc(2 * sizeof(*entries));
   struct mdk_abort_scope outer = {0}, inner = {0};
-  if (!locations || !entries) _exit(121);
+  if (!entries) _exit(121);
   entries[0] = owned("{\"scope\":\"zero\",\"code\":\"\1\",\"msg\":\"\2\"}");
   entries[1] = owned("{\"scope\":\"outer\",\"code\":\"\1\",\"msg\":\"\2\"}");
   outer.envelope = owned("{\"entries\":[\3]}"); outer.fallback = owned("{\"scope\":\"fallback\",\"code\":\"\1\",\"msg\":\"\2\"}");
   outer.clean = owned(""); outer.entries = (const char *const *)entries;
   outer.source_base = (uintptr_t)locations; outer.source_count = 2;
   inner.envelope = owned("wrong-inner"); inner.fallback = owned("wrong-inner"); inner.clean = owned("");
+  if (mode == 17) outer.located = owned("{\"file\":\"\4\",\"start\":[\5,\6],\"end\":[\7,\10]}");
   mdk_abort_scope_enter(&outer); mdk_abort_scope_enter(&inner); mdk_abort_scope_leave(&inner);
   if (mode == 13) { (void)GC_get_oom_fn()(123); _exit(125); }
   if (mode == 14) { raise(SIGSEGV); _exit(126); }
@@ -100,6 +109,11 @@ static void child_case(int mode) {
         !is_error(execute(fixture(0, 0), nil, 0, reports, fallback, envelope, clean)) ||
         !is_error(execute(fixture(0, 0), nil, 1, badtable, fallback, envelope, clean)) ||
         !is_error(execute(fixture(0, 0), nil, 1, reports, 0, envelope, clean))) _exit(122);
+  }
+  if (mode == 17) {
+    const char name[] = "f\"é.mdk";
+    struct mdk_source_location elsewhere = {name, sizeof(name) - 1, 3, 5, 6, 1};
+    mdk_panic_source(text("foreign"), &elsewhere);
   }
   struct mdk_source_location foreign = {0};
   mdk_panic_source(text("quoted\"\n"), mode == 8 ? &foreign : &locations[1]);
@@ -128,6 +142,9 @@ int vm_json_report_tests(void) {
       isolated(4, 1, located) && isolated(5, 7, "") && isolated(6, 1, outer) &&
       isolated(7, 1, outer) && isolated(8, 1, foreign) && isolated(9, 0, "") &&
       isolated(10, 0, "") && isolated(11, 0, "") && isolated(12, 0, "") &&
-      isolated(13, 1, oom) && isolated(14, 139, signal)) return 0;
+      isolated(13, 1, oom) && isolated(14, 139, signal) &&
+      isolated(15, 1, "{\"entries\":[{\"file\":\"x.mdk\",\"start\":[1,3],\"end\":[1,4]}]}\n") &&
+      isolated(16, 1, fallback) &&
+      isolated(17, 1, "{\"entries\":[{\"file\":\"f\\\"é.mdk\",\"start\":[2,5],\"end\":[5,1]}]}\n")) return 0;
   fputs("VM JSON report regression failed\n", stderr); return 1;
 }

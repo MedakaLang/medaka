@@ -13,10 +13,10 @@ import string.{contains, drop, endsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
-  expectFalse, expectOkThen, fail, pass
+  expectFalse, expectOkThen, expectTrue, fail, pass
 }
 import io.{ownerOnlyMode, runVerb}
-import test_process.{scratchDir, withScratchDir}
+import test_process.{makeSymlink, scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
 -- and its error names the path and the raw route.
@@ -31,6 +31,20 @@ test "readFile of a file that is not UTF-8 is an Err naming readFileBytes" =
           expectErrContains
             "EILSEQ: \{path}: not valid UTF-8 (use readFileBytes for raw bytes)"
             (readFile path)
+
+test "a dangling link names an entry and a trailing slash requires a directory" = withScratchDir
+  (dir =>
+    let link = joinPath dir "link"
+    match makeSymlink "missing" link
+      Err e => fail e
+      Ok _ => expectAll [
+        expectTrue (pathEntryExists link),
+        expectFalse (fileExists link),
+        expectFalse (pathEntryExists (link ++ "/")),
+        expectFalse (pathEntryExists (link ++ "/.")),
+        expectTrue (pathEntryExists (dir ++ "/")),
+        expectFalse (pathEntryExists (link ++ "\0")),
+      ])
 
 -- The token a host `Err` opens with, `"Ok"` for a success.
 codeOf : Result String a -> String

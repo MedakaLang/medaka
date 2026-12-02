@@ -81,9 +81,18 @@ test "wildcard fields keep the outer head test and read only the bound field" =
     emitPattern state output (PCons PWild (p "rest")) [binding "rest" 2] 99
   expectAll [
     expectEqual (Ok ()) result,
-    expectTrue (elem (Emit 24 []) !output.code),
-    expectEqual 0 (count (== Emit 16 [Immediate 0]) !output.code),
-    expectEqual 1 (count (== Emit 16 [Immediate 1]) !output.code),
+    expectEqual
+      [
+        Emit 2 [Immediate 8],
+        Emit 1 [Immediate 8],
+        Emit 24 [],
+        Emit 20 [LabelTarget 99],
+        Emit 1 [Immediate 8],
+        Emit 16 [Immediate 1],
+        Emit 2 [Immediate 2],
+      ]
+      (reverse !output.code),
+    expectEqual 9 !output.nextSlot,
   ]
 
 test "irrefutable pattern classification retains refutable aliases" = expectAll

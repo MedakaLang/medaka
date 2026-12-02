@@ -219,7 +219,8 @@ in doubt, serial.
    progress.
 4. **Land.** Where the contract names a stdlib `SURFACE.md`, run `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>` at the final head and require `verdict: EXACT` (exit 0) first. `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
-   answer. Mark the PR ready (`gh pr ready N`), then start
+   answer. A local red read at box load above twice `nproc` is unattributed until the
+   gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start
    `sh scripts/pr.sh land --number N` as one background Bash call. Do not
    write your own poll. The merge queue runs the full gate suite. It is the
    correctness authority, not your local runs. `land` arms auto-merge and

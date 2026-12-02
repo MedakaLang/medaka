@@ -656,13 +656,9 @@ exprLoc _ = None
 lowerDo : Bool -> List DoStmt -> Expr
 lowerDo _ [DoExpr e] = e
 lowerDo d [DoBind pat e] =
-  callAndThen
-    d
-    e
-    (doCont pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit)))
-lowerDo d ((DoExpr e) :: rest) = callAndThen d e (ELam [PWild] (lowerDo d rest))
-lowerDo d ((DoBind pat e) :: rest) =
-  callAndThen d e (doCont pat (lowerDo d rest))
+  callAndThen d e pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit))
+lowerDo d ((DoExpr e) :: rest) = callAndThen d e PWild (lowerDo d rest)
+lowerDo d ((DoBind pat e) :: rest) = callAndThen d e pat (lowerDo d rest)
 lowerDo d ((DoLet _ isFun pat e site) :: rest) =
   let lowered = ELet site isFun pat e (lowerDo d rest)
   match site
@@ -742,18 +738,21 @@ outerLocs e acc =
 -- Falls back to a plain (untagged) `andThen` callee when the scrutinee carries
 -- no `Loc` (rare — `exprLoc` bottoms out); `inferApp` then falls back to the
 -- general container/List/Array message, which is safe, just less precise.
-callAndThen : Bool -> Expr -> Expr -> Expr
-callAndThen d e cont = locatedAt (exprSpanLoc e) (match exprLoc e
-  Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
-  None => callPrelude (bindMethodName d) e cont)
+callAndThen : Bool -> Expr -> Pat -> Expr -> Expr
+callAndThen d e pat body =
+  let site = exprSpanLoc e
+  let cont = doCont site pat body
+  locatedAt site (match exprLoc e
+    Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
+    None => callPrelude (bindMethodName d) e cont)
 
--- bind continuation: a variable or wildcard binds directly; any other pattern
--- goes through a one-arm match so the exhaustiveness check judges the user's
--- pattern alone and a missed bind is a match miss at runtime.
-doCont : Pat -> Expr -> Expr
-doCont (pat@(PVar _ _ _)) body = ELam [pat] body
-doCont PWild body = ELam [PWild] body
-doCont pat body = ELam [genPVar doX] (EMatch (EVar doX) [Arm pat [] body])
+-- A refutable bind matches inside a callback. Its miss belongs to the bound
+-- expression even when the monad invokes the callback from a different site.
+doCont : Option Loc -> Pat -> Expr -> Expr
+doCont _ (pat@(PVar _ _ _)) body = ELam [pat] body
+doCont _ PWild body = ELam [PWild] body
+doCont site pat body =
+  ELam [genPVar doX] (locatedAt site (EMatch (EVar doX) [Arm pat [] body]))
 
 -- ── Pass: expand_decl (`deriving` → generated impls) ──────────────────────
 -- The Eq/Debug/Display/Ord/Generic

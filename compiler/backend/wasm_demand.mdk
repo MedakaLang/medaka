@@ -872,7 +872,7 @@ cexprStamp prog env (CBlock stmts) = blockStamp prog env stmts
 cexprStamp prog env (CStatic e) = cexprStamp prog env e
 cexprStamp prog env (CDecision _ arms _) = armsStamp prog env arms
 cexprStamp prog env (CMatch _ arms) = armsStamp prog env arms
-cexprStamp prog env (app@(CApp _ _ (CallSite mode _))) = match mode
+cexprStamp prog env (app@(CApp _ _ (CallSite mode _ _))) = match mode
   CallPartial _ => RTValue
   CallOver _ => RTValue
   _ => match appHead app
@@ -1213,7 +1213,9 @@ sourceRoots source str clos keys js acc =
       acc
       hostHelperRoots
   let acc =
-    if contains "mdk_file_exists" keys || contains "mdk_os_entropy" keys then
+    if contains "mdk_file_exists" keys
+      || contains "mdk_path_entry_exists" keys
+      || contains "mdk_os_entropy" keys then
       need acc "ioRefusedPanicLines"
     else
       acc
@@ -1270,6 +1272,7 @@ hostHelperRoots = [
   ("mdk_read_file", "ioReadFileLines"),
   ("mdk_fetch_text", "ioFetchTextLines"),
   ("mdk_file_exists", "ioFileExistsLines"),
+  ("mdk_path_entry_exists", "ioPathEntryExistsLines"),
   ("mdk_canonicalize_path", "ioCanonicalizeLines"),
   ("mdk_write_file", "ioWriteFileLines"),
   ("mdk_append_file", "ioAppendFileLines"),
@@ -1869,6 +1872,7 @@ helperOrder = [
   "ioReadFileLines",
   "ioFetchTextLines",
   "ioFileExistsLines",
+  "ioPathEntryExistsLines",
   "ioCanonicalizeLines",
   "ioWriteFileLines",
   "ioAppendFileLines",
@@ -2137,6 +2141,13 @@ helperManifestWith _ _ _ "ioFileExistsLines" =
   helperFunctions
     [("mdk_file_exists_io", 2)]
     ["mdk_push_grant", "mdk_push_path", "mdk_file_exists", "mdk_refused_panic"]
+helperManifestWith _ _ _ "ioPathEntryExistsLines" =
+  helperFunctions
+    [("mdk_path_entry_exists_io", 2)]
+    [
+      "mdk_push_grant", "mdk_push_path", "mdk_path_entry_exists",
+      "mdk_refused_panic"
+    ]
 helperManifestWith _ _ _ "ioCanonicalizeLines" =
   helperFunctions
     [("mdk_canonicalize_path_io", 2)]
@@ -2389,6 +2400,7 @@ helperNamedUses _ "ioReadFileLines" = [
 ]
 helperNamedUses _ "ioFetchTextLines" = resultStrUses
 helperNamedUses _ "ioFileExistsLines" = [(WasmType "str", 1)]
+helperNamedUses _ "ioPathEntryExistsLines" = [(WasmType "str", 1)]
 helperNamedUses _ "ioCanonicalizeLines" = resultStrUses
 helperNamedUses _ "ioWriteFileLines" = [
   (WasmType "C_Err", 1),
@@ -2547,6 +2559,8 @@ helperDependencies _ "ioExecutablePathLines" = ["ioResultLines"]
 helperDependencies _ "ioFetchTextLines" = ["ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioFileExistsLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
+helperDependencies _ "ioPathEntryExistsLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
 helperDependencies _ "ioFileModeLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ "ioFsyncLines" =
@@ -2632,6 +2646,7 @@ helperHostKeys "ioCanonicalizeLines" = ["mdk_canonicalize_path"]
 helperHostKeys "ioExecutablePathLines" = ["mdk_executable_path"]
 helperHostKeys "ioFetchTextLines" = ["mdk_fetch_text"]
 helperHostKeys "ioFileExistsLines" = ["mdk_file_exists"]
+helperHostKeys "ioPathEntryExistsLines" = ["mdk_path_entry_exists"]
 helperHostKeys "ioFileModeLines" = ["mdk_file_mode", "mdk_stat_field"]
 helperHostKeys "ioFsyncLines" = ["mdk_fsync"]
 helperHostKeys "ioGetEnvLines" = ["mdk_get_env"]
@@ -2682,6 +2697,7 @@ helperTypes "ioArgsLines" = ["C_Cons", "str", "u8arr"]
 helperTypes "ioCanonicalizeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFetchTextLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFileExistsLines" = ["str"]
+helperTypes "ioPathEntryExistsLines" = ["str"]
 helperTypes "ioFileModeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFsyncLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioGetEnvLines" = ["C_Some", "str"]
@@ -2840,6 +2856,7 @@ hostImportAbiOf "mdk_path_reset" = Some ([], None)
 hostImportAbiOf "mdk_path_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_read_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_file_exists" = Some ([], Some "i32")
+hostImportAbiOf "mdk_path_entry_exists" = Some ([], Some "i32")
 hostImportAbiOf "mdk_get_env" = Some ([], Some "i32")
 hostImportAbiOf "mdk_read_line" = Some ([], Some "i32")
 hostImportAbiOf "mdk_read_all" = Some ([], None)

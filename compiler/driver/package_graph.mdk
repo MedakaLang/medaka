@@ -1032,7 +1032,7 @@ rootDependent (ShadowingName _ what) = match what.shOwner
 rootDependent (MissingDirectory _) = True
 -- replaced when the root names it too; a git line clashing in the root's graph is not judged
 rootDependent (NotADirectory _) = True
--- a named line is replaced when the root names it too; one that guesses no name never is
+-- a named line is replaced when the root names it too; one whose name is only guessed never is
 rootDependent (BadForm l _) = not (guessesName l)
 -- replaced when the root names it too; a git line clashing in the root's graph is not judged
 rootDependent (NotFetched _) = True

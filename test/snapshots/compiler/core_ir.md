@@ -1,5 +1,5 @@
 # META
-source_lines=1008
+source_lines=1009
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -226,7 +226,7 @@ public export data CallMode =
 -- `CallOver` the flag means the final application of the result is the tail
 -- call.  The flag is positional only: whether an emitter turns it into a jump
 -- is the emitter's decision.
-public export data CallSite = CallSite CallMode Bool
+public export data CallSite = CallSite CallMode Bool Loc
 
 -- An application whose mode is not decided yet.  A lowering's `stampCallModes`
 -- decides every mode it returns, and an emitter's own rewrites read none.  A
@@ -235,11 +235,12 @@ public export data CallSite = CallSite CallMode Bool
 export
 mkApp : CExpr -> List CExpr -> CExpr
 mkApp f [] = f
-mkApp (CApp f args _) more = CApp f (args ++ more) undecidedCall
+mkApp (CApp f args (CallSite _ _ loc)) more =
+  CApp f (args ++ more) (CallSite CallDynamic False loc)
 mkApp f args = CApp f args undecidedCall
 
 undecidedCall : CallSite
-undecidedCall = CallSite CallDynamic False
+undecidedCall = CallSite CallDynamic False noDeclLoc
 
 -- the leading `$dict_*` parameters dict-passing prepended to a default's clause.
 -- Lives here, not in `core_ir_lower`, so an analysis that only counts them does
@@ -554,7 +555,7 @@ public export data Unfolding =
   -- the one argument itself
   | Identity
   -- the head applied to the arguments, of which there are the arity
-  | Forward Int UnfoldHead
+  | Forward Int UnfoldHead Loc
 
 -- A head an unfolding may carry: a name, or a method or constrained-function
 -- occurrence, each as the Core node of that name holds it.
@@ -1042,13 +1043,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
-(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool")))) ())
+(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())
 (DTypeSig true "mkApp" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "mkApp" ((PVar "f") (PList)) (EVar "f"))
-(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "undecidedCall")))
+(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "loc"))))
 (DFunDef false "mkApp" ((PVar "f") (PVar "args")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "undecidedCall")))
 (DTypeSig false "undecidedCall" (TyCon "CallSite"))
-(DFunDef false "undecidedCall" () (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")))
+(DFunDef false "undecidedCall" () (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "noDeclLoc")))
 (DTypeSig true "leadingDictParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "leadingDictParams" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x")) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "leadingDictParams") (EVar "rest"))) (ELit (LInt 0))))
 (DFunDef false "leadingDictParams" (PWild) (ELit (LInt 0)))
@@ -1108,7 +1109,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "LinkedInstance" () ((variant "LinkedInstance" (ConNamed (field "liKey" (TyCon "String")) (field "liIface" (TyCon "String")) (field "liSupers" (TyCon "Int")) (field "liRequires" (TyCon "Int")) (field "liSlots" (TyCon "Int")) (field "liMethods" (TyApp (TyCon "List") (TyCon "LinkedMethod")))))) ())
 (DImpl true "Eq" ((TyCon "LinkedInstance")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$b0")) (rf "liIface" (PVar "$der$b1")) (rf "liSupers" (PVar "$der$b2")) (rf "liRequires" (PVar "$der$b3")) (rf "liSlots" (PVar "$der$b4")) (rf "liMethods" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "LinkedInstance")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedInstance {")) (ELit (LString " liKey = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", liIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", liSupers = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", liRequires = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", liSlots = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", liMethods = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead")))) ())
+(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead") (TyCon "Loc")))) ())
 (DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())
@@ -1268,13 +1269,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
-(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool")))) ())
+(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())
 (DTypeSig true "mkApp" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "mkApp" ((PVar "f") (PList)) (EVar "f"))
-(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "undecidedCall")))
+(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "loc"))))
 (DFunDef false "mkApp" ((PVar "f") (PVar "args")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "undecidedCall")))
 (DTypeSig false "undecidedCall" (TyCon "CallSite"))
-(DFunDef false "undecidedCall" () (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")))
+(DFunDef false "undecidedCall" () (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "noDeclLoc")))
 (DTypeSig true "leadingDictParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "leadingDictParams" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x")) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "leadingDictParams") (EVar "rest"))) (ELit (LInt 0))))
 (DFunDef false "leadingDictParams" (PWild) (ELit (LInt 0)))
@@ -1334,7 +1335,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "LinkedInstance" () ((variant "LinkedInstance" (ConNamed (field "liKey" (TyCon "String")) (field "liIface" (TyCon "String")) (field "liSupers" (TyCon "Int")) (field "liRequires" (TyCon "Int")) (field "liSlots" (TyCon "Int")) (field "liMethods" (TyApp (TyCon "List") (TyCon "LinkedMethod")))))) ())
 (DImpl true "Eq" ((TyCon "LinkedInstance")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$b0")) (rf "liIface" (PVar "$der$b1")) (rf "liSupers" (PVar "$der$b2")) (rf "liRequires" (PVar "$der$b3")) (rf "liSlots" (PVar "$der$b4")) (rf "liMethods" (PVar "$der$b5"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))))))))
 (DImpl true "Debug" ((TyCon "LinkedInstance")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LinkedInstance" ((rf "liKey" (PVar "$der$a0")) (rf "liIface" (PVar "$der$a1")) (rf "liSupers" (PVar "$der$a2")) (rf "liRequires" (PVar "$der$a3")) (rf "liSlots" (PVar "$der$a4")) (rf "liMethods" (PVar "$der$a5"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkedInstance {")) (ELit (LString " liKey = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", liIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", liSupers = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", liRequires = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", liSlots = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", liMethods = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString " }"))))))))
-(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead")))) ())
+(DData Public "Unfolding" () ((variant "Literal" (ConPos (TyCon "Lit"))) (variant "Identity" (ConPos)) (variant "Forward" (ConPos (TyCon "Int") (TyCon "UnfoldHead") (TyCon "Loc")))) ())
 (DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())

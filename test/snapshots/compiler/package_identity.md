@@ -1,5 +1,5 @@
 # META
-source_lines=394
+source_lines=426
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -16,7 +16,8 @@ import backend.runtime_layout.{
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
-import map.{entries, fromList, get}
+import map.{Map, entries, fromList, get, set, size}
+import list.{sortOn}
 
 public export data PackageIdentity = PackageIdentity {
   fingerprint : String,
@@ -396,6 +397,37 @@ packSite plan (loc@(Loc f line col _ _)) =
     None => panic "identity: missing file \{f}"
     Some n =>
       n * shiftLeft 1 siteFileShift + line * shiftLeft 1 siteLineShift + col
+
+-- A package token identifies a full range even when two expressions start at
+-- the same column. The ordinary packed start resolves through the caller's
+-- file table, so the binary carries no installation-specific paths.
+export type PackageSiteMap = Map (Int, Int, Int) Int
+
+export
+packageRangeToken : Ref PackageSiteMap -> Int -> Loc -> Int
+packageRangeToken sites start (Loc _ sl sc el ec) =
+  if start == 0
+    || sl <= 0
+    || el < sl
+    || el == sl && ec < sc
+    || ec < 0
+    || el > 4294967295
+    || ec > 4294967295 then
+    start
+  else
+    let key = (start, el, ec)
+    let table = !sites
+    let index = match get key table
+      Some n => n
+      None =>
+        let n = size table
+        sites := set key n table
+        n
+    shiftLeft 1 (siteFileShift + siteFileBits) + index
+
+export
+packageRangeRows : PackageSiteMap -> List (Int, Int, Int)
+packageRangeRows sites = map fst (sortOn snd (entries sites))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
@@ -403,7 +435,8 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
-(DUse false (UseGroup ("map") ((mem "entries" false) (mem "fromList" false) (mem "get" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "fromList" false) (mem "get" false) (mem "set" false) (mem "size" false))))
+(DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DData Public "PackageIdentity" () ((variant "PackageIdentity" (ConNamed (field "fingerprint" (TyCon "String")) (field "abi" (TyCon "Int")) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "files" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "typeHigh" (TyCon "Int")) (field "fileHigh" (TyCon "Int"))))) ())
 (DData Public "IdentityPlan" () ((variant "IdentityPlan" (ConNamed (field "imported" (TyCon "PackageIdentity")) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "files" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "orderedFiles" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "IdentityKind" () ((variant "TypeIdentity" (ConPos)) (variant "FileIdentity" (ConPos))) ())
@@ -527,6 +560,11 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "importDefect" ((PVar "label") (PVar "table") (PTuple (PVar "name") (PVar "n"))) (EIf (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")) (EApp (EVar "Some") (EVar "n"))) (EListLit) (EListLit (EApp (EApp (EVar "ImportedChanged") (EVar "label")) (EVar "name")))))
 (DTypeSig true "packSite" (TyFun (TyCon "IdentityPlan") (TyFun (TyCon "Loc") (TyCon "Int"))))
 (DFunDef false "packSite" ((PVar "plan") (PAs "loc" (PCon "Loc" (PVar "f") (PVar "line") (PVar "col") PWild PWild))) (EIf (EApp (EVar "not") (EApp (EVar "sitePackable") (EVar "loc"))) (ELit (LInt 0)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "plan") "files")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "identity: missing file ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EBinOp "+" (EBinOp "*" (EVar "n") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileShift"))) (EBinOp "*" (EVar "line") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineShift")))) (EVar "col"))))))
+(DTypeAlias true "PackageSiteMap" () (TyApp (TyApp (TyCon "Map") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Int")))
+(DTypeSig true "packageRangeToken" (TyFun (TyApp (TyCon "Ref") (TyCon "PackageSiteMap")) (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Int")))))
+(DFunDef false "packageRangeToken" ((PVar "sites") (PVar "start") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EBinOp "<=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "el") (EVar "sl"))) (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "<" (EVar "ec") (EVar "sc")))) (EBinOp "<" (EVar "ec") (ELit (LInt 0)))) (EBinOp ">" (EVar "el") (ELit (LInt 4294967295)))) (EBinOp ">" (EVar "ec") (ELit (LInt 4294967295)))) (EVar "start") (EBlock (DoLet false false (PVar "key") (ETuple (EVar "start") (EVar "el") (EVar "ec"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "sites"))) (DoLet false false (PVar "index") (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "table")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "size") (EVar "table"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "sites")) (EApp (EApp (EApp (EVar "set") (EVar "key")) (EVar "n")) (EVar "table")))) (DoExpr (EVar "n")))))) (DoExpr (EBinOp "+" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EBinOp "+" (EVar "siteFileShift") (EVar "siteFileBits"))) (EVar "index"))))))
+(DTypeSig true "packageRangeRows" (TyFun (TyCon "PackageSiteMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "packageRangeRows" ((PVar "sites")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "sortOn") (EVar "snd")) (EApp (EVar "entries") (EVar "sites")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
@@ -534,7 +572,8 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
-(DUse false (UseGroup ("map") ((mem "entries" false) (mem "fromList" false) (mem "get" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "fromList" false) (mem "get" false) (mem "set" false) (mem "size" false))))
+(DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DData Public "PackageIdentity" () ((variant "PackageIdentity" (ConNamed (field "fingerprint" (TyCon "String")) (field "abi" (TyCon "Int")) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "files" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "typeHigh" (TyCon "Int")) (field "fileHigh" (TyCon "Int"))))) ())
 (DData Public "IdentityPlan" () ((variant "IdentityPlan" (ConNamed (field "imported" (TyCon "PackageIdentity")) (field "types" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "files" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "orderedFiles" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "IdentityKind" () ((variant "TypeIdentity" (ConPos)) (variant "FileIdentity" (ConPos))) ())
@@ -658,3 +697,8 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DFunDef false "importDefect" ((PVar "label") (PVar "table") (PTuple (PVar "name") (PVar "n"))) (EIf (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")) (EApp (EVar "Some") (EVar "n"))) (EListLit) (EListLit (EApp (EApp (EVar "ImportedChanged") (EVar "label")) (EVar "name")))))
 (DTypeSig true "packSite" (TyFun (TyCon "IdentityPlan") (TyFun (TyCon "Loc") (TyCon "Int"))))
 (DFunDef false "packSite" ((PVar "plan") (PAs "loc" (PCon "Loc" (PVar "f") (PVar "line") (PVar "col") PWild PWild))) (EIf (EApp (EVar "not") (EApp (EVar "sitePackable") (EVar "loc"))) (ELit (LInt 0)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "plan") "files")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "identity: missing file ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ""))))) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EBinOp "+" (EBinOp "*" (EVar "n") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileShift"))) (EBinOp "*" (EVar "line") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineShift")))) (EVar "col"))))))
+(DTypeAlias true "PackageSiteMap" () (TyApp (TyApp (TyCon "Map") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Int")))
+(DTypeSig true "packageRangeToken" (TyFun (TyApp (TyCon "Ref") (TyCon "PackageSiteMap")) (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Int")))))
+(DFunDef false "packageRangeToken" ((PVar "sites") (PVar "start") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EBinOp "<=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "el") (EVar "sl"))) (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "<" (EVar "ec") (EVar "sc")))) (EBinOp "<" (EVar "ec") (ELit (LInt 0)))) (EBinOp ">" (EVar "el") (ELit (LInt 4294967295)))) (EBinOp ">" (EVar "ec") (ELit (LInt 4294967295)))) (EVar "start") (EBlock (DoLet false false (PVar "key") (ETuple (EVar "start") (EVar "el") (EVar "ec"))) (DoLet false false (PVar "table") (EUnOp "!" (EVar "sites"))) (DoLet false false (PVar "index") (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "table")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "size") (EVar "table"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "sites")) (EApp (EApp (EApp (EVar "set") (EVar "key")) (EVar "n")) (EVar "table")))) (DoExpr (EVar "n")))))) (DoExpr (EBinOp "+" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EBinOp "+" (EVar "siteFileShift") (EVar "siteFileBits"))) (EMethodRef "index"))))))
+(DTypeSig true "packageRangeRows" (TyFun (TyCon "PackageSiteMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "packageRangeRows" ((PVar "sites")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "sortOn") (EVar "snd")) (EApp (EVar "entries") (EVar "sites")))))

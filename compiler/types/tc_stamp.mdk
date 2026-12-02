@@ -1,5 +1,6 @@
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
--- graph, and report what the drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`,
+-- graph, run each module's initialisation step after its stamp steps, and report what the
+-- drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`, `runInitStep`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
 -- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
 -- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
@@ -14,9 +15,9 @@
 
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
-  BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvVal(..), Expr(..),
-  ExternDecl(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
-  Pat(..), PropParam(..), Route(..), Super(..), Ty(..), TyConOrigin(..),
+  BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvId(..), EvVal(..),
+  Expr(..), ExternDecl(..), FunClause(..), Ident(..), LetBind(..), Loc(..),
+  Ns(..), Pat(..), PropParam(..), Route(..), Super(..), Ty(..), TyConOrigin(..),
   UseMember(..), UsePath(..), Variant(..), EvTable
 }
 import types.runtime_types.{
@@ -33,8 +34,8 @@ import types.tc_types.{
   ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
   NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
   PendingBinder(..), PendingEntry(..), RecDictApp(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), SiteCtx(..), SiteKind(..), StampCtx(..),
-  StampStep(..), TcEnv(..), siteFor
+  ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..), SiteKind(..),
+  StampCtx(..), StampStep(..), TcEnv(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -48,6 +49,7 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
+import types.tc_diag.{recordTypeError}
 import types.tc_mono.{monoUnboundIds, resultAfterArrows}
 import support.util.{
   anyList, dedupBy, filterList, isEmptyL, joinWith, lenKey, listLen, reverseL
@@ -84,8 +86,8 @@ obligationRoutes o = match o.oDest
 
 -- The predicate mono behind each slot, aligned by position with
 -- `obligationRoutes`'s answer for the SAME obligation. `GKMethodDict`'s slots
--- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono` (#8251), so
--- it answers `None` per slot rather than reconstructing one.
+-- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono`, so it
+-- answers `None` per slot rather than reconstructing one.
 obligationPredicateMonos : Obligation -> List (Option Mono)
 obligationPredicateMonos o = match o.oPayload
   GPSite _ m _ => [Some m]
@@ -133,38 +135,37 @@ noteEvidenceObservation gctx o = match gctx.trace
     if sink.tsEvidenceObservationEnabled then
       let routes = obligationRoutes o
       let predicates = obligationPredicateMonos o
-      let arity = listLen routes
       sink.tsEvidenceObservationEntries :=
-        evidenceObservationEntriesGo o routes predicates arity 0
+        evidenceObservationEntries o routes predicates
           ++ sink.tsEvidenceObservationEntries.value
   None => ()
 
-evidenceObservationEntriesGo : Obligation ->
+evidenceObservationEntries : Obligation ->
   List Route ->
   List (Option Mono) ->
-  Int ->
-  Int ->
   List EvidenceObservationEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-evidenceObservationEntriesGo _ [] _ _ _ = []
-evidenceObservationEntriesGo o (r :: rs) preds arity slot =
-  let (predHere, predsRest) = match preds
-    p :: ptail => (p, ptail)
-    [] => (None, [])
-  EvidenceObservationEntry {
-      eoeEv = o.oEv,
-      eoeGoalKind = goalKindName o.oKind,
-      eoeSlot = slot,
-      eoeArity = arity,
-      eoePredicate = map ppMono predHere,
-      eoeOutcome = routeOutcomeKind r,
-      eoeGivenBinder = routeGivenBinder r,
-      eoeInstanceKey = routeInstanceKey r,
-      eoePrerequisites = map renderRouteIdentity (routePrerequisiteRoutes r),
-      eoeScope = o.oScope,
-    }
-    :: evidenceObservationEntriesGo o rs predsRest arity (slot + 1)
+evidenceObservationEntries o routes0 predicates0 = go routes0 predicates0 0
+  where
+    arity = listLen routes0
+    go [] _ _ = []
+    go (r :: rs) preds slot =
+      let (predHere, predsRest) = match preds
+        p :: ptail => (p, ptail)
+        [] => (None, [])
+      EvidenceObservationEntry {
+          eoeEv = o.oEv,
+          eoeGoalKind = goalKindName o.oKind,
+          eoeSlot = slot,
+          eoeArity = arity,
+          eoePredicate = map ppMono predHere,
+          eoeOutcome = routeOutcomeKind r,
+          eoeGivenBinder = routeGivenBinder r,
+          eoeInstanceKey = routeInstanceKey r,
+          eoePrerequisites =
+            map renderRouteIdentity (routePrerequisiteRoutes r),
+          eoeScope = o.oScope,
+        }
+        :: go rs predsRest (slot + 1)
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
@@ -359,15 +360,20 @@ numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
 numlitSince gctx mark =
   moduleWindow gctx.graphRun.numlitN.value mark gctx.graphRun.numlitRefs.value
 
+-- A module's initialisation step (`StampCtx.scInit`, whose field repeats this type: keep
+-- the two in step).
+export type InitStep = (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
+
 -- The stamp context of the module [mid] whose record is [mctx]: the module's run
 -- fields, and its tables dropped (`moduleCtxFrom`).
 stampCtxOf : ModuleCtx ->
   String ->
   List Decl ->
+  Option InitStep ->
   List Obligation ->
   List (Mono, Ref (Option Float), Int, Ref Route) ->
   StampCtx
-stampCtxOf mctx mid implDecls goals numlits =
+stampCtxOf mctx mid implDecls init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   dropped.mcCells.superDeclsRef := filterList isInterfaceDecl implDecls
   StampCtx {
@@ -377,6 +383,7 @@ stampCtxOf mctx mid implDecls goals numlits =
     scGoals = goals,
     scNumlits = numlits,
     scLiveLocs = liveLocsOf mctx goals,
+    scInit = init,
   }
 
 -- The spans of [goals] and of the module's admitted-set occurrences whose types
@@ -417,16 +424,17 @@ isInterfaceDecl (DInterface {}) = True
 isInterfaceDecl _ = False
 
 -- This module's windows, cut now — see `goalsOfKindIn`.  [mctx] is the record the
--- module was checked in.
+-- module was checked in, and [init] the initialisation step the drain runs for it.
 export
-enqueueStampCtx : ModuleCtx -> String -> List Decl -> Unit
-enqueueStampCtx mctx mid implDecls =
+enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option InitStep -> Unit
+enqueueStampCtx mctx mid implDecls init =
   let mk = currentModuleMarks mctx.mcGraph ()
   let ctx =
     stampCtxOf
       mctx
       mid
       implDecls
+      init
       (goalsSince mctx.mcGraph mk.mGoals)
       (numlitSince mctx.mcGraph mk.mNumlit)
   mctx.mcGraph.graphRun.stampCtxs :=
@@ -511,17 +519,31 @@ captureTypeErrors mctx act =
   reverseL added
 
 -- Runs every queued stamping context, then judges the evidence they finished.
--- Returns the verdicts the drain decides (held live-root goals, admitted-set
--- occurrences) and one `T-UNROUTED-DISPATCH` per hole, each under its module.
--- [saved] is the record the drain begins with; each stamp context's walk runs in the
--- record the drain enters for it (`enterStampCtx`).
+-- Returns the verdicts the drain decides (each module's I2 and I3, held live-root
+-- goals, admitted-set occurrences) and one `T-UNROUTED-DISPATCH` per hole, each under
+-- its module.  A module's I2 and I3 verdicts precede every other finding of the drain,
+-- as a module's own errors precede its drain findings in its report.  [saved] is the
+-- record the drain begins with; each stamp context's walk runs in the record the drain
+-- enters for it (`enterStampCtx`).
 export
 drainStampQueue : ModuleCtx -> List DrainFinding
 drainStampQueue saved =
+  let (found, arm) = drainStampQueueArming saved
+  arm ()
+  found
+
+-- `drainStampQueue` with the arming of the I2 and I3 verdicts left to the caller:
+-- the findings, and the action that records each verdict in the sticky type-error
+-- cells.  A caller that rolls those cells back around the drain
+-- (`checkGraphFinish`) runs the action after its restore, so an initialisation
+-- verdict still arms them and the drain's other findings do not.
+export
+drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)
+drainStampQueueArming saved =
   let ctxs = reverseL saved.mcGraph.graphRun.stampCtxs.value
   defaultLiveNumRoots saved
   let held = judgeLiveGoals saved ctxs
-  let verdicts = runStampCtxs saved ctxs
+  let (inits, verdicts) = runStampCtxs saved ctxs
   let liveLocs = omFromNames (flatMap (c => c.scLiveLocs) ctxs) omEmpty
   let holes =
     map
@@ -534,7 +556,54 @@ drainStampQueue saved =
       (judgeEvidence saved.mcGraph ctxs)
   materializeBinderTypes saved.mcGraph ()
   saved.mcGraph.graphRun.stampCtxs := []
-  held ++ verdicts ++ holes
+  (
+    inits ++ withoutLiveBeside inits (held ++ verdicts ++ holes),
+    _ => armInitVerdicts saved (dedupBy (c => c.scModule) ctxs) inits,
+  )
+
+-- Records [inits] in the sticky cells as the module's check would have: each module's
+-- verdicts after that module's other sticky diagnostics and before those of the
+-- modules checked after it.  [ctxs] holds one context per module, in check order.
+armInitVerdicts : ModuleCtx -> List StampCtx -> List DrainFinding -> Unit
+armInitVerdicts _ _ [] = ()
+armInitVerdicts mctx ctxs inits =
+  mctx.mcGraph.typeErrorsSticky := True
+  mctx.mcGraph.typeErrorsStickyDiags :=
+    placeInitVerdicts
+      (map (c => c.scModule) ctxs)
+      inits
+      mctx.mcGraph.typeErrorsStickyDiags.value
+
+-- [sticky], newest first, with each module's [inits] entered above that module's own
+-- entries and below its successors'.
+placeInitVerdicts : List String ->
+  List DrainFinding ->
+  List (String, TcDiag) ->
+  List (String, TcDiag)
+placeInitVerdicts [] _ sticky = sticky
+placeInitVerdicts (m :: later) inits sticky =
+  let mine =
+    reverseL
+      (map (f => (m, f.dfDiag)) (filterList (f => f.dfModule == m) inits))
+  placeInitVerdicts later inits (enterBelow later mine sticky)
+
+enterBelow : List String ->
+  List (String, TcDiag) ->
+  List (String, TcDiag) ->
+  List (String, TcDiag)
+enterBelow later mine = go
+  where
+    go [] = mine
+    go (e :: rest)
+      | anyList (== fst e) later = e :: go rest
+      | otherwise = mine ++ (e :: rest)
+
+-- [found] less its live findings when [inits] holds an I2 or I3 verdict: that is an
+-- error of its module, and a live finding is dropped beside any module's error
+-- (`attachDrainFindings`, which sees only the errors a module's check reported).
+withoutLiveBeside : List DrainFinding -> List DrainFinding -> List DrainFinding
+withoutLiveBeside inits found =
+  if isEmptyL inits then found else filterList (f => not f.dfLive) found
 
 -- The completeness judgment (`types/evidence_complete.mdk`) over the evidence this
 -- drain finished: every method cell minted since the last drain, and the goals of
@@ -667,23 +736,152 @@ cellHeadKey n OriginBuiltin = "builtin|\{n}"
 cellHeadKey n OriginUnresolved = "unresolved|\{n}"
 cellHeadKey n (OriginModule m) = "module \{m}|\{n}"
 
--- Stamps each context in turn and decides its admitted-set occurrences
--- (`checkAdmittedOccObls`), with the selector their routes commit through, against
--- the same final solution.
-runStampCtxs : ModuleCtx -> List StampCtx -> List DrainFinding
+-- Stamps each context in turn, runs its initialisation step (`runInitStep`) and
+-- decides its admitted-set occurrences (`checkAdmittedOccObls`), with the selector
+-- their routes commit through, against the same final solution.  The step's verdicts
+-- and the occurrences' come back apart, each in context order.
+runStampCtxs : ModuleCtx ->
+  List StampCtx ->
+  (List DrainFinding, List DrainFinding)
 runStampCtxs saved ctxs =
-  reverseL (fold (acc ctx => reverseL (runStampCtx saved ctx) ++ acc) [] ctxs)
+  let (inits, verdicts) =
+    fold
+      (acc ctx => match runStampCtx saved ctx
+        (i, v) => (reverseL i ++ fst acc, reverseL v ++ snd acc))
+      ([], [])
+      ctxs
+  (reverseL inits, reverseL verdicts)
 
-runStampCtx : ModuleCtx -> StampCtx -> List DrainFinding
+runStampCtx : ModuleCtx -> StampCtx -> (List DrainFinding, List DrainFinding)
 runStampCtx saved ctx =
   let stamp = enterStampCtx saved ctx
   refileDeterminedRows stamp ()
   runStampSteps stamp ctx moduleStampOrder
   recordEvidence saved.mcGraph ctx.scGoals
+  let inits = runInitStep stamp ctx
   let liveSpans = omFromNames ctx.scLiveLocs omEmpty
-  map
-    (d => verdictFinding ctx.scModule (isLiveSpan liveSpans (tcLoc d)) d)
-    (captureTypeErrors stamp (_ => checkAdmittedOccObls stamp ()))
+  (
+    inits,
+    map
+      (d => verdictFinding ctx.scModule (isLiveSpan liveSpans (tcLoc d)) d)
+      (captureTypeErrors stamp (_ => checkAdmittedOccObls stamp ())),
+  )
+
+-- The module's initialisation step, after its stamp steps: each I2 and I3 diagnostic
+-- becomes a verdict of the module's, never a live one; the module's order row is
+-- placed.  The module's check arms nothing for these verdicts; a verdict sets the flag
+-- that arms `hadTypeErrors` here, at once, because the drain's later stamping and
+-- `requiresRouteWalkCut` read it.  The diagnostics enter the sticky list at the drain's
+-- end (`armInitVerdicts`).  [stamp] is the record the drain entered for [ctx].  The
+-- step reads each dispatch site's routes as the stamp steps left them.
+runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
+runInitStep stamp ctx = match ctx.scInit
+  None => []
+  Some step =>
+    let (diags, place) = step (solvedRoutesOf stamp.mcGraph ctx.scGoals)
+    let cross = stamp.mcGraph.crossRun
+    cross.initOrdersRef := place cross.initOrdersRef.value
+    let notLive = False
+    let found =
+      map
+        (verdictFinding ctx.scModule notLive)
+        (captureTypeErrors stamp (_ => each (recordTypeError stamp) diags))
+    if isEmptyL found then () else stamp.mcGraph.typeErrorsSticky := True
+    found
+
+-- The routes the stamp steps wrote for the dispatch site [ev] of the module whose goals
+-- are [goals]: a method occurrence's dispatch, `requires` and method dictionaries (its
+-- `evCells` cell), an operator's or literal's route (its `siteCells` cell; a literal
+-- defaulted to `Float` takes no dictionary, an operator left `RNone` as
+-- `siteDictionaries` says), and a constrained call's dictionaries (its `GKDictApp`
+-- goal).  `None` for a site no cell or goal of this graph answers under [ev]'s module
+-- and ordinal.
+export
+solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
+solvedRoutesOf gctx goals =
+  let calls = dictAppRoutes goals
+  let unrouted = unroutedOperator goals
+  let g = gctx.graphRun
+  ev => match ev
+    EvId _ n =>
+      let i = n - g.evBase
+      if n < 0 || i < 0 then
+        None
+      else
+        let inSites = _ => siteRoutes unrouted g.siteCells.value i ev
+        let inCalls = _ => callRoutes calls ev
+        orElseWith (cellRoutes g.evCells.value i ev) (_ =>
+          orElseWith (inSites ()) inCalls)
+
+-- `EvId` has no `Eq`; `tc_init.madeAt` is the other comparison of two of them, which this
+-- module cannot import (the layer table puts `tc_init` above it).
+sameEvId : EvId -> EvId -> Bool
+sameEvId (EvId mod n) (EvId mod2 n2) = n == n2 && mod == mod2
+
+cellRoutes : Array (Option EvCell) -> Int -> EvId -> Option (List Route)
+cellRoutes cells i ev
+  | i >= arrayLength cells = None
+  | otherwise = do
+    c <- arrayGetUnsafe i cells
+    match c.ecId
+      cellId if sameEvId cellId ev =>
+        Some (c.ecTag.value :: c.ecImpl.value ++ c.ecMeth.value)
+      _ => None
+
+siteRoutes : List Route ->
+  Array (Option (EvId, SiteCell)) ->
+  Int ->
+  EvId ->
+  Option (List Route)
+siteRoutes unrouted sites i ev
+  | i >= arrayLength sites = None
+  | otherwise = match arrayGetUnsafe i sites
+    Some (siteId, cell) if sameEvId siteId ev => match cell
+      OpSite r => Some (siteDictionaries unrouted r.value)
+      LitSite f r => match f.value
+        Some _ => Some []
+        None => Some [r.value]
+      HeadSite _ => None
+    _ => None
+
+-- The dictionaries an `OpSite` (an operator's cell, or a wide literal's) passes, with
+-- [unrouted] for one the stamp steps left `RNone`.  The contract of that `RNone` is no
+-- dictionary at run time, the final answer `evidence_complete` reads too: a primitive
+-- operation, an operand with no instance (a type error), an operand with no grounded
+-- head and no assumption (`entailFallback`), an `++` on an impl's abstract `requires`
+-- variable, and a wide literal, admitted only at the builtin `U64`.  An arithmetic
+-- operator checked without the prelude's `Num` breaks it: `recordBinopGoals` gives it a
+-- `GKArithSite` goal, whose stamp step leaves a non-scalar operand's `RNone` as the
+-- unsolved seed (`unroutedOperator`).
+siteDictionaries : List Route -> Route -> List Route
+siteDictionaries unrouted RNone = unrouted
+siteDictionaries _ route = [route]
+
+-- What an `OpSite` left `RNone` passes in the module whose goals are [goals]: no
+-- dictionary, or the unsolved `RNone` itself in a module with a `GKArithSite` goal.  A
+-- cell does not record the goal that wrote it, so there every `RNone` operator counts
+-- as unsolved and keeps its edges.
+unroutedOperator : List Obligation -> List Route
+unroutedOperator goals =
+  if anyList (o => goalKindTag o.oKind == goalKindTag GKArithSite) goals then
+    [RNone]
+  else
+    []
+
+callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
+callRoutes calls (EvId mod n) = match IdMap.get n calls
+  Some (mod2, routes) if mod2 == mod => Some routes
+  _ => None
+
+-- Each constrained call's dictionary routes among [goals], by its site's ordinal.
+dictAppRoutes : List Obligation -> Map Int (String, List Route)
+dictAppRoutes goals =
+  fold
+    (acc o => match (o.oPayload, o.oDest, o.oEv)
+      (GPDictApp _, EvRoutes rs, EvId mod n) => IdMap.set n (mod, rs.value) acc
+      _ => acc)
+    Tip
+    goals
 
 -- Publish this module's solved evidence, AFTER its stampers have run and
 -- read back out of the cells they wrote.  Deriving the table any other way would make

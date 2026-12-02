@@ -12,7 +12,8 @@ import backend.runtime_layout.{
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
-import map.{entries, fromList, get}
+import map.{Map, entries, fromList, get, set, size}
+import list.{sortOn}
 
 public export data PackageIdentity = PackageIdentity {
   fingerprint : String,
@@ -392,3 +393,34 @@ packSite plan (loc@(Loc f line col _ _)) =
     None => panic "identity: missing file \{f}"
     Some n =>
       n * shiftLeft 1 siteFileShift + line * shiftLeft 1 siteLineShift + col
+
+-- A package token identifies a full range even when two expressions start at
+-- the same column. The ordinary packed start resolves through the caller's
+-- file table, so the binary carries no installation-specific paths.
+export type PackageSiteMap = Map (Int, Int, Int) Int
+
+export
+packageRangeToken : Ref PackageSiteMap -> Int -> Loc -> Int
+packageRangeToken sites start (Loc _ sl sc el ec) =
+  if start == 0
+    || sl <= 0
+    || el < sl
+    || el == sl && ec < sc
+    || ec < 0
+    || el > 4294967295
+    || ec > 4294967295 then
+    start
+  else
+    let key = (start, el, ec)
+    let table = !sites
+    let index = match get key table
+      Some n => n
+      None =>
+        let n = size table
+        sites := set key n table
+        n
+    shiftLeft 1 (siteFileShift + siteFileBits) + index
+
+export
+packageRangeRows : PackageSiteMap -> List (Int, Int, Int)
+packageRangeRows sites = map fst (sortOn snd (entries sites))

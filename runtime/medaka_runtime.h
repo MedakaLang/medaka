@@ -13,22 +13,41 @@ struct mdk_source_location {
   uint32_t end_line, end_column;
 };
 
+struct mdk_call_scope {
+  struct mdk_call_scope *previous;
+  const struct mdk_source_location *(*lookup)(const struct mdk_call_scope *, struct mdk_source_location *);
+};
+void mdk_enter_call_scope(struct mdk_call_scope *);
+void mdk_leave_call_scope(const struct mdk_call_scope *);
+
 /* Linked bytecode owns its extra native file ids and the counted paths in its
    image. Its rows are sorted by id and never overlap the host's file table. */
 struct mdk_site_file { uint32_t id; const unsigned char *path; uint32_t size; };
-struct mdk_site_file_table { uint32_t count; struct mdk_site_file *rows; };
+struct mdk_package_site { uint64_t start; uint32_t end_line, end_column; };
+struct mdk_package_sites { size_t count; const struct mdk_package_site *rows; };
+struct mdk_site_file_table {
+  uint32_t count;
+  struct mdk_site_file *rows;
+  const struct mdk_package_sites *ranges;
+  uint32_t object_count;
+  const struct mdk_source_location *object_sites;
+};
 size_t mdk_binary_site_file_count(void);
 const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *);
 int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *source);
 
 /* Report strings and the entry table must remain in malloc-owned storage while
    active: fatal-signal reporting cannot depend on GC reachability. */
+struct mdk_abort_message;
 struct mdk_abort_scope {
   struct mdk_abort_scope *previous;
   const char *envelope, *fallback, *clean;
+  const char *located;
   const char *const *entries;
   uintptr_t source_base;
   size_t source_count;
+  void (*render)(const struct mdk_abort_scope *, unsigned long long,
+                 const struct mdk_source_location *, const struct mdk_abort_message *);
 };
 void mdk_abort_scope_enter(struct mdk_abort_scope *);
 void mdk_abort_scope_leave(struct mdk_abort_scope *);
@@ -95,6 +114,8 @@ struct mdk_apply_transfer {
   long long closure;
   const long long *arguments;
 };
+long long mdk_apply_at(long long closure, long long argc, const long long *argv,
+                       struct mdk_apply_transfer *transfer, unsigned long long packed);
 long long mdk_apply_tail(long long closure, long long argc, const long long *argv,
                          struct mdk_apply_transfer *transfer);
 

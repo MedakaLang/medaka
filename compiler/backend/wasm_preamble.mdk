@@ -1940,6 +1940,7 @@ hostImportSigOf "mdk_path_reset" = Some ""
 hostImportSigOf "mdk_path_push" = Some " (param i32)"
 hostImportSigOf "mdk_read_file" = Some " (result i32)"
 hostImportSigOf "mdk_file_exists" = Some " (result i32)"
+hostImportSigOf "mdk_path_entry_exists" = Some " (result i32)"
 hostImportSigOf "mdk_get_env" = Some " (result i32)"
 hostImportSigOf "mdk_read_line" = Some " (result i32)"
 hostImportSigOf "mdk_read_all" = Some ""
@@ -2283,13 +2284,21 @@ ioHostRuntimeLines callW tailW keys =
     ++ gatedOn "mdk_rename" keys (ioPushGrantMoreLines callW tailW)
     ++ gatedOn "mdk_result_len" keys (ioResultLines callW tailW)
     ++ (if contains "mdk_file_exists" keys
+      || contains "mdk_path_entry_exists" keys
       || contains "mdk_os_entropy" keys then
       ioRefusedPanicLines callW tailW
     else
       [])
     ++ gatedOn "mdk_read_file" keys (ioReadFileLines callW tailW)
     ++ gatedOn "mdk_fetch_text" keys (ioFetchTextLines callW tailW)
-    ++ gatedOn "mdk_file_exists" keys (ioFileExistsLines callW tailW)
+    ++ gatedOn
+      "mdk_file_exists"
+      keys
+      (ioPathPresenceLines "mdk_file_exists" callW)
+    ++ gatedOn
+      "mdk_path_entry_exists"
+      keys
+      (ioPathPresenceLines "mdk_path_entry_exists" callW)
     ++ gatedOn "mdk_canonicalize_path" keys (ioCanonicalizeLines callW tailW)
     ++ gatedOn "mdk_write_file" keys (ioWriteFileLines callW tailW)
     ++ gatedOn "mdk_append_file" keys (ioAppendFileLines callW tailW)
@@ -2764,16 +2773,14 @@ ioFetchTextLines callW _tailW = [
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_io_result_to_str" 0})))))",
 ]
 
-ioFileExistsLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String
-ioFileExistsLines callW _tailW = [
-  "  ;; fileExists : $str path -> Bool (i31 ordinal: False=0 / True=1); 2 = refused.",
-  "  (func $mdk_file_exists_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
+ioPathPresenceLines : String -> (String -> Int -> String) -> List String
+ioPathPresenceLines symbol callW = [
+  "  ;; \{symbol} : $str path -> Bool (i31 ordinal: False=0 / True=1); 2 = refused.",
+  "  (func $\{symbol}_io (param $path (ref $str)) (param $g (ref eq)) (result (ref eq))",
   "    (local $r i32)",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $path))",
-  "    (local.set $r (\{callW "mdk_file_exists" 0}))",
+  "    (local.set $r (\{callW symbol 0}))",
   "    (if (i32.eq (local.get $r) (i32.const 2)) (then (\{callW "mdk_refused_panic" 0})))",
   "    (ref.i31 (local.get $r)))",
 ]
@@ -4023,8 +4030,10 @@ plannedHelperBlock callW tailW _plan _files "ioReadFileLines" =
   ioReadFileLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioFetchTextLines" =
   ioFetchTextLines callW tailW
-plannedHelperBlock callW tailW _plan _files "ioFileExistsLines" =
-  ioFileExistsLines callW tailW
+plannedHelperBlock callW _ _plan _files "ioFileExistsLines" =
+  ioPathPresenceLines "mdk_file_exists" callW
+plannedHelperBlock callW _ _plan _files "ioPathEntryExistsLines" =
+  ioPathPresenceLines "mdk_path_entry_exists" callW
 plannedHelperBlock callW tailW _plan _files "ioCanonicalizeLines" =
   ioCanonicalizeLines callW tailW
 plannedHelperBlock callW tailW _plan _files "ioWriteFileLines" =

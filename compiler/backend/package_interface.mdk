@@ -4,7 +4,7 @@
 -- identity travels through its own codec as one quoted atom, so its integrity
 -- check and ABI gate stay where they are.
 
-import backend.package_identity.{PackageIdentity(..)}
+import backend.package_identity.{PackageIdentity(..), packageFileMark}
 import backend.package_identity_sexp.{
   encodePackageIdentity, decodeEmbeddedIdentity, renderPackageIdentityError,
   hash
@@ -18,12 +18,13 @@ import ir.core_ir.{
   LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
   Unfolding(..), linkedRowsOf
 }
-import frontend.ast.{Addr(..), Lit(..), Route(..)}
+import frontend.ast.{Addr(..), Lit(..), Route(..), Loc(..), noDeclLoc}
 import support.sexp_value.{
   SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
 }
 import map as M
 import list.{reverse}
+import string.{stripPrefix}
 
 public export data PackageInterface = PackageInterface {
   identity : PackageIdentity,
@@ -31,10 +32,11 @@ public export data PackageInterface = PackageInterface {
   plan : PackagePlan,
   sourceDigests : List (String, String),
   unfoldings : List LinkedUnfolding,
+  nativeRanges : Bool,
 }
 
 formatVersion : String
-formatVersion = "5"
+formatVersion = "6"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -71,7 +73,7 @@ instanceRow i = SList [
 body : PackageInterface -> SExp
 body p = SList [
   SAtom "package-interface",
-  SAtom formatVersion,
+  SAtom (if p.nativeRanges then formatVersion else "5"),
   SAtom (encodePackageIdentity p.identity),
   atoms p.modules,
   SList (map bindingRow p.plan.bindings),
@@ -94,7 +96,14 @@ unfoldingRow row = match row.luTarget
 shapeNode : Unfolding -> SExp
 shapeNode (Literal l) = SList [SAtom "lit", litNode l]
 shapeNode Identity = SAtom "id"
-shapeNode (Forward n head) = SList [SAtom "fwd", int n, headNode head]
+shapeNode (Forward n head (Loc "" _ _ _ _)) =
+  SList [SAtom "fwd", int n, headNode head]
+shapeNode (Forward n head (Loc file sl sc el ec)) = SList [
+  SAtom "fwd",
+  int n,
+  headNode head,
+  SList [SAtom file, int sl, int sc, int el, int ec],
+]
 
 -- A Float is written as `floatToString` prints it, the shortest text that reads
 -- back to the same bits.
@@ -201,11 +210,31 @@ readUnfolding _ = shapeErr "invalid unfolding row"
 readShape : SExp -> Result String Unfolding
 readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
 readShape (SAtom "id") = Ok Identity
-readShape (SList [SAtom "fwd", n, head]) = do
+readShape (SList [SAtom "fwd", n, head]) = readForward n head noDeclLoc
+readShape (SList [SAtom "fwd", n, head, SList [SAtom file, a, b, c, d]]) = do
+  sl <- sexpErr (atomInt "start line" a)
+  sc <- sexpErr (atomInt "start column" b)
+  el <- sexpErr (atomInt "end line" c)
+  ec <- sexpErr (atomInt "end column" d)
+  if file == ""
+    || sl <= 0
+    || sc < 0
+    || ec < 0
+    || el < sl
+    || el == sl && ec < sc
+    || el > 4294967295
+    || sc > 4294967295
+    || ec > 4294967295 then
+    shapeErr "invalid unfolding source range"
+  else
+    readForward n head (Loc file sl sc el ec)
+readShape _ = shapeErr "invalid unfolding row"
+
+readForward : SExp -> SExp -> Loc -> Result String Unfolding
+readForward n head loc = do
   arity <- sexpErr (atomInt "arity" n)
   h <- readHead head
-  Ok (Forward arity h)
-readShape _ = shapeErr "invalid unfolding row"
+  Ok (Forward arity h loc)
 
 readLit : SExp -> Result String Lit
 readLit (SList [SAtom "int", n]) = map LInt (sexpErr (atomInt "int" n))
@@ -278,14 +307,14 @@ readList _ _ = shapeErr "expected a list of rows"
 
 readBody : SExp -> Result String PackageInterface
 readBody (SList ((SAtom "package-interface") :: (SAtom version) :: fields)) =
-  if version /= formatVersion then
+  if version /= formatVersion && version /= "5" then
     shapeErr "incompatible format"
   else
-    readFields fields
+    readFields (version == formatVersion) fields
 readBody _ = shapeErr "malformed body"
 
-readFields : List SExp -> Result String PackageInterface
-readFields [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
+readFields : Bool -> List SExp -> Result String PackageInterface
+readFields nativeRanges [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
   do
     identity <- mapErr
       renderPackageIdentityError
@@ -303,8 +332,9 @@ readFields [SAtom identityText, mods, bindings, methods, inits, instances, sourc
         modules
         (PackagePlan bs ms is insts)
         digests
-        us)
-readFields _ = shapeErr "malformed body"
+        us
+        nativeRanges)
+readFields _ _ = shapeErr "malformed body"
 
 readSourceDigest : SExp -> Result String (String, String)
 readSourceDigest (SList [SAtom mid, SAtom digest]) = Ok (mid, digest)
@@ -332,8 +362,8 @@ decodeInterface text = map snd (decodeInterfaceWithDigest text)
 -- instance's counts with the value arity of every method row of its key, and
 -- each trivial definition's unfolding.
 export
-linkedRowsOfPackage : PackageInterface -> LinkedRows
-linkedRowsOfPackage p =
+linkedRowsOfPackage : String -> PackageInterface -> LinkedRows
+linkedRowsOfPackage stdlibRoot p =
   let byKey =
     fold
       (acc (m : PackageMethod) =>
@@ -365,7 +395,17 @@ linkedRowsOfPackage p =
         liMethods = reverse (optionOr [] (M.get i.key byKey)),
       })
       p.plan.instances)
-    p.unfoldings
+    (map (relocateUnfolding stdlibRoot) p.unfoldings)
+
+relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
+relocateUnfolding stdlibRoot row = match row.luUnfolding
+  Forward n head (Loc file sl sc el ec) =>
+    match stripPrefix packageFileMark file
+      Some path => { row |
+        luUnfolding = Forward n head (Loc "\{stdlibRoot}/\{path}" sl sc el ec),
+      }
+      None => row
+  _ => row
 
 -- One message per wanted row (owner, name, physical arity, 0 for a value)
 -- the interface does not export as asked.

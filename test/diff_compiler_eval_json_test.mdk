@@ -153,7 +153,7 @@ test "a returned imported callback leaves the failing call at its caller's site"
     let entry = dir ++ "/entry.mdk"
     let helper =
       "export\nvalPlus : Option Int -> Int\nvalPlus = (Some x) => x + 1\n"
-    let run options values = do
+    let run engine options values = do
       _ <- writeFile
         entry
         ("import helper.{valPlus}\nmain = println (map valPlus ["
@@ -161,14 +161,14 @@ test "a returned imported callback leaves the failing call at its caller's site"
           ++ "])\n")
       boundedVerb
         (medakaBin ())
-        (["run", "--engine=eval"] ++ options ++ [entry])
+        (["run", "--engine=" ++ engine] ++ options ++ [entry])
     match writeFile (dir ++ "/helper.mdk") helper
       Err why => fail why
       Ok () =>
         let line =
           entry
             ++ ":2:16: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n"
-        match run ["--json"] "None"
+        match run "eval" ["--json"] "None"
           Ok (1, "", err) => match J.parse err
             Err why => fail (debug why)
             Ok envelope =>
@@ -177,8 +177,14 @@ test "a returned imported callback leaves the failing call at its caller's site"
                   ["files", "0", "diagnostics", "0", "range", edge, key]
                   envelope
               expectAll [
-                expectEqual (Ok (1, "", line)) (run [] "Some 4, None"),
-                expectEqual (Ok (1, "", err)) (run ["--json"] "Some 4, None"),
+                expectEqual (Ok (1, "", line)) (run "eval" [] "Some 4, None"),
+                expectEqual
+                  (Ok (1, "", err))
+                  (run "eval" ["--json"] "Some 4, None"),
+                expectEqual (Ok (1, "", line)) (run "vm" [] "Some 4, None"),
+                expectEqual
+                  (Ok (1, "", err))
+                  (run "vm" ["--json"] "Some 4, None"),
                 expectEqual
                   (Ok (J.JString entry))
                   (J.atPath ["files", "0", "file"] envelope),
@@ -317,14 +323,10 @@ test "trap_site: `medaka run` names the start of the trapping expression" =
     (map trapSiteRow trapSiteRows
       ++ map trapSiteImportedRow trapSiteImportedRows)
 
--- The fixtures whose trap a built binary still prints unlocated.  Reading
--- `c[i]` on a constrained parameter calls the `Index` impl through its
--- dictionary, and the impl passes its out-of-range error no site; a native
--- build locates only an `xs[i]` whose impl is known where it is written.  A
--- `do` bind that misses its pattern traps in the match it lowers to, which a
--- native build does not locate.
+-- A native read through an Index dictionary reaches the implementation
+-- without a source site for the indexing expression.
 nativeUnlocatedStems : List String
-nativeUnlocatedStems = ["index_through_dictionary", "do_bind_pattern_refuted"]
+nativeUnlocatedStems = ["index_through_dictionary"]
 
 -- `medaka build` of [entry], run once: (exit code, stdout, stderr), compared
 -- with `medaka run`'s exit code and stdout and [line] as the whole stderr.
@@ -383,7 +385,7 @@ test "trap_site: a built binary reports the trap where `medaka run` does" = inSc
 
 -- The unlocated rows print `medaka run`'s line without its location.  A
 -- change that locates one moves it out of `nativeUnlocatedStems`.
-test "trap_site: a read through a dictionary or a missed do bind is unlocated in a built binary" =
+test "trap_site: a read through a dictionary is unlocated in a built binary" =
   let rows = filter ((n, _, _) => elem n nativeUnlocatedStems) trapSiteRows
   inScratch "unlocated" (scratch =>
     expectEach

@@ -888,6 +888,14 @@ static int call_panicAt(const mdk_vm_word *args, mdk_vm_word *result, const stru
   mdk_panic_source(args[1], source);
 }
 
+extern long long mdk_path_entry_exists(long long, long long);
+static int call_pathEntryExists(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  return mdk_vm_native_tag(mdk_path_entry_exists(args[0], args[1]), "Bool", result);
+}
+
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1490,6 +1498,7 @@ static const mdk_vm_extern externs[] = {
   {"osEntropyBytes", 1, call_osEntropyBytes, 0},
   {"panic", 1, call_panic, 0},
   {"panicAt", 2, call_panicAt, 1},
+  {"pathEntryExists", 2, call_pathEntryExists, 0},
   {"pow", 2, call_pow, 0},
   {"putStr", 1, call_putStr, 0},
   {"putStrLn", 1, call_putStrLn, 0},

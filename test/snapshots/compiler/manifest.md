@@ -1,5 +1,5 @@
 # META
-source_lines=530
+source_lines=525
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -312,16 +312,11 @@ export
 readManifestAt : String -> <IO> Option (List ManifestLine)
 readManifestAt dir = resultOr None (tryReadManifestAt dir)
 
-{- | Whether the directory [dir] holds a manifest: its listing names
-   `medaka.toml`, whatever the entry is.  A dangling link or a link loop is
-   there, though `fileExists` answers `False` for it. -}
+{- | Whether [dir] has a `medaka.toml` entry, including a dangling or looping
+   symbolic link. The read can then report the unreadable manifest. -}
 export
 manifestThere : String -> <IO> Bool
-manifestThere dir =
-  fileExists "\{dir}/medaka.toml"
-    || (match listDir dir
-      Ok names => any (== "medaka.toml") names
-      Err _ => False)
+manifestThere dir = pathEntryExists "\{dir}/medaka.toml"
 
 {- | The lines of `<dir>/medaka.toml`, `Ok None` when [dir] holds no manifest
    (`manifestThere`), and `Err` with the host's reason when it does and the
@@ -588,7 +583,7 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestThere" ((PVar "dir")) (EBinOp "||" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "medaka.toml"))))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False")))))
+(DFunDef false "manifestThere" ((PVar "dir")) (EApp (EVar "pathEntryExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))
 (DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))
 (DFunDef false "tryReadManifestAt" ((PVar "dir")) (EIf (EApp (EVar "manifestThere") (EVar "dir")) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "Ok") (EVar "None"))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -685,7 +680,7 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "manifestThere" ((PVar "dir")) (EBinOp "||" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "medaka.toml"))))) (EVar "names"))) (arm (PCon "Err" PWild) () (EVar "False")))))
+(DFunDef false "manifestThere" ((PVar "dir")) (EApp (EVar "pathEntryExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))
 (DTypeSig true "tryReadManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine")))))))
 (DFunDef false "tryReadManifestAt" ((PVar "dir")) (EIf (EApp (EVar "manifestThere") (EVar "dir")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "readManifestText") (EVar "src"))))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (EApp (EVar "Ok") (EVar "None"))))
 (DTypeSig true "notAString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

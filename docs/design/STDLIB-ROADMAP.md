@@ -14,12 +14,12 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Twelve sprints landed between 2026-11-26 and 2026-12-01. Their tracking issues hold the
+Fourteen sprints landed since 2026-11-26. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
 `MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
-`MedakaLang/medaka#5477`, and the two earliest, which landed as GitLab merge requests 26
-and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
+`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, and the
+two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Built
 
@@ -38,6 +38,7 @@ and 32. A thirteenth is running (`MedakaLang/medaka#5516`).
 | Generated code | `core.derivedDebugWrap`, so `deriving (Debug)` renders a field as the prelude's own types do |
 | Builtins | a builtin applied to fewer arguments than it takes builds and runs on every engine (`MedakaLang/medaka#5371`) |
 | Testing the library | `medaka test --engines wasm` is an opt-in third engine, and a gate runs every stdlib unit on it. `medaka test` counts each row once per engine in its text, its JSON and its exit code |
+| Initialisation | a top-level value whose dispatch resolves to impls outside its own module is not an initialisation cycle; `json` and `vector` keep their chunk sizes as constants (`MedakaLang/medaka#5413`) |
 
 ### Approved, being built
 
@@ -95,12 +96,6 @@ add when a caller appears.
 ### Decided, not yet built
 
 - The `IoError` type (`MedakaLang/medaka#3756`): after 0.1.0, by Val's ruling.
-- A dispatch site whose instance is statically resolved depends only on the impl it
-  resolved to, so a literal constant is no longer rejected as an initialisation cycle
-  (`MedakaLang/medaka#5413`; adopted under decision triage, a specification amendment).
-  Building it needs the check moved to where instance resolution is final, and the edge
-  set must cover every local impl a resolved dictionary is built from, including
-  `requires` arguments and superclasses.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
@@ -135,6 +130,9 @@ add when a caller appears.
 - `findWithDefault` is `getOr` in `map` and `hash_map`.
 - A seed from before this change gives different `randomInt` and `randomChar` draws for a
   span that is not a power of two; a power-of-two span draws as before.
+- A top-level value whose dispatch resolves to impls outside its module, such as an `Int`
+  constant in a module that declares its own `impl Eq`, is no longer rejected as an
+  initialisation cycle.
 
 ## 1. Summary
 

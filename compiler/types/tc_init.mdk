@@ -24,6 +24,7 @@ import frontend.ast.{
   Constraint(..),
   Decl(..),
   DoStmt(..),
+  EvId(..),
   Expr(..),
   FieldAssign(..),
   FunClause(..),
@@ -37,24 +38,28 @@ import frontend.ast.{
   MethodDefault(..),
   Pat(..),
   Require(..),
+  Route(..),
   Section(..),
   Super(..),
   Ty(..),
   UsePath(..),
   ifaceIdentity,
+  isUnminted,
   patBoundNames,
 }
-import list.{last}
+import list.{last, span}
 import map as M
 import string.{nextChar, split, startCursor, stripPrefix}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup,
-  omMapValues
+  omMapValues, omSize
 }
 import support.scc.{tarjanSCCs}
 import support.util.{isEmptyL, isNonEmptyL, joinWith, reverseL}
 import types.effect_rows.{renderAtoms, rowFlat}
+import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
+import types.route_key.{implRouteKeyWord}
 import types.tc_env.{
   ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsAll, ieScopedFor,
   methodRowIface
@@ -123,11 +128,15 @@ public export data InitEdgeKind =
   | ByClosure
   deriving (Eq, Debug)
 
+-- [mentionSite] is the dispatch site whose edge this is, `None` for an edge no site with
+-- an id makes (a section, a sugar method, an id-less `EMethodRef` or `EDictApp`), which
+-- `narrowSolvedSites` leaves as it is.
 public export data InitMention = InitMention {
   mentionTarget : String,
   mentionKind : InitEdgeKind,
   mentionPosition : InitPosition,
-} deriving (Eq, Debug)
+  mentionSite : Option EvId,
+}
 
 -- A function node's body runs when it is called and a constrained nullary binding is a
 -- function of its dictionaries (I6), so only a `ValueNode` is initialised.  A
@@ -151,10 +160,13 @@ public export data InitNode = InitNode {
   inodeMentions : List InitMention,
 }
 
--- [igraphNotInitialised] holds the value nodes I4 and I6 exempt from initialisation.
+-- [igraphNotInitialised] holds the value nodes I4 and I6 exempt from initialisation;
+-- [igraphImplWords] maps each local impl's dictionary word (`implRouteKeyWord`) to its
+-- node.
 public export data InitGraph = InitGraph {
   igraphNodes : List InitNode,
   igraphNotInitialised : OrdMap Unit,
+  igraphImplWords : OrdMap (List String),
 }
 
 -- ── the rules ────────────────────────────────────────────────────────────────
@@ -535,8 +547,8 @@ defaultReachKey ifaceKey method = "default \{ifaceKey} \{method}"
 
 -- ── nodes ────────────────────────────────────────────────────────────────────
 
--- One node before its walk: [rnodeArity] is the declared parameter count and [rnodeKey] an
--- impl's interface key.
+-- One node before its walk: [rnodeArity] is the declared parameter count, [rnodeKey] an
+-- impl's interface key and [rnodeWord] its dictionary word.
 data RawNode = RawNode {
   rnodeName : String,
   rnodeLabel : String,
@@ -545,15 +557,18 @@ data RawNode = RawNode {
   rnodeLoc : Option Loc,
   rnodeBodies : List (List Pat, Expr),
   rnodeKey : String,
+  rnodeWord : String,
 }
 
 -- The walk's fixed context: the inputs, each local top-level binding's arity, the local
--- impl nodes (all, and by interface key), and the local method names.
+-- impl nodes (all, by interface key, and those of an unknown interface), and the local
+-- method names.
 data InitWalk = InitWalk {
   iwInputs : InitInputs,
   iwTop : OrdMap Int,
   iwImpls : List String,
   iwImplsByKey : OrdMap (List String),
+  iwImplsUnknown : List String,
   iwLocalMethods : OrdMap Unit,
 }
 
@@ -597,6 +612,7 @@ rawNodesGo k ((DImpl { iface, tys, methods, implOrigin }) :: rest) acc =
           ImplMethod _ ps body => (ps, body))
         methods,
     rnodeKey = ifaceIdentity implOrigin iface,
+    rnodeWord = implRouteKeyWord implOrigin iface tys None,
   }
   rawNodesGo (k + 1) rest (node :: acc)
 rawNodesGo k ((DTypeSig _ _ _ _) :: rest) acc = rawNodesGo k rest acc
@@ -642,6 +658,7 @@ bindingNode n bodies loc = RawNode {
   rnodeLoc = loc,
   rnodeBodies = bodies,
   rnodeKey = "",
+  rnodeWord = "",
 }
 
 -- The default body of method [method] of the local interface [iface], keyed [ifaceKey]; a
@@ -661,6 +678,7 @@ defaultNode ifaceKey iface method clauses = RawNode {
         FunClause ps body => (ps, body))
       clauses,
   rnodeKey = ifaceKey,
+  rnodeWord = "",
 }
 
 -- One default method body of a local interface.
@@ -722,9 +740,15 @@ initGraphOf inputs =
     iwImpls = map (n => n.rnodeName) impls,
     iwImplsByKey =
       fold
-        (acc n => addSteps n.rnodeKey [n.rnodeName] acc)
+        (acc n => match knownIface n.rnodeKey
+          Some key => addSteps key [n.rnodeName] acc
+          None => acc)
         omEmpty
         (reverseL impls),
+    iwImplsUnknown =
+      map
+        (n => n.rnodeName)
+        (filter (n => isNone (knownIface n.rnodeKey)) impls),
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
@@ -742,7 +766,112 @@ initGraphOf inputs =
             acc)
         omEmpty
         raw,
+    igraphImplWords =
+      fold (acc n => addSteps n.rnodeWord [n.rnodeName] acc) omEmpty impls,
   }
+
+-- [g] with each solved dispatch site's edges narrowed to the local impls its dictionaries
+-- are built from: the impls the words of its routes name, which are the selected
+-- instance, the instances its `requires` and the method's own constraints select, and
+-- the supers each dictionary carries, at every depth.  A site whose routes [solved]
+-- does not answer, or that hold a dictionary parameter, a projection or no route,
+-- keeps every edge.  The dispatch closure holds every interface a solved route can
+-- name, so narrowing only removes edges.
+export
+narrowSolvedSites : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
+narrowSolvedSites solved g =
+  if omSize g.igraphImplWords == 0 then
+    g
+  else
+    { g |
+      igraphNodes =
+        map
+          (n => { n |
+            inodeMentions =
+              narrowMentions solved g.igraphImplWords n.inodeMentions,
+          })
+          g.igraphNodes,
+    }
+
+-- The part of [g] that narrowing can change a verdict or the order through: the nodes an
+-- initialised value may reach over any mention, or `None` when none of them has an edge
+-- a dispatch site makes, so that `narrowSolvedSites` keeps every edge they have.
+-- Narrowing only removes edges, so a node no value may reach before it is reached by none
+-- after, and the verdicts and the order depend only on the nodes the values reach
+-- (`orderOf`, `valueReach`).
+export
+narrowablePart : InitGraph -> Option InitGraph
+narrowablePart g =
+  let values = initialisedValues g
+  if omSize g.igraphImplWords == 0 || isEmptyL values then
+    None
+  else
+    let reached = reachedFrom (adjacency g) values g.igraphNodes
+    if any (n => any (m => isSome m.mentionSite) n.inodeMentions) reached then
+      Some ({ g | igraphNodes = reached })
+    else
+      None
+
+-- A site's mentions are adjacent: one reference adds them all.
+narrowMentions : (EvId -> Option (List Route)) ->
+  OrdMap (List String) ->
+  List InitMention ->
+  List InitMention
+narrowMentions solved words ms0 = go ms0 []
+  where
+    go [] acc = reverseL acc
+    go (m :: rest) acc = match m.mentionSite
+      None => go rest (m :: acc)
+      Some ev =>
+        let (run, after) = span (madeAt ev) (m :: rest)
+        go after (fold (a x => x :: a) acc (narrowRun solved words ev run))
+
+-- Whether [m] is an edge of site [ev].  `EvId` has no `Eq`; `tc_stamp.sameEvId` is the
+-- other comparison of two of them.  The layer table lets this module import `tc_stamp`,
+-- but that import would pull `tc_stamp`'s whole closure into this one's.
+madeAt : EvId -> InitMention -> Bool
+madeAt (EvId mod n) m = match m.mentionSite
+  Some (EvId mod2 n2) => n == n2 && mod == mod2
+  None => False
+
+narrowRun : (EvId -> Option (List Route)) ->
+  OrdMap (List String) ->
+  EvId ->
+  List InitMention ->
+  List InitMention
+narrowRun solved words ev run = match solved ev
+  None => run
+  Some routes => match solvedRouteWords routes
+    None => run
+    Some ws =>
+      let impls =
+        omFromNames (flatMap (w => optionOr [] (omLookup w words)) ws) omEmpty
+      filter (m => omHasKey m.mentionTarget impls) run
+
+-- The dictionary words of [routes], `None` once any part is unsolved.  A word without a
+-- type part names a head, not an instance, and a scalar tag is no dictionary.  The solver
+-- shares one sub-route between every path that reaches it, so a walk is exponential in
+-- the depth of a branching `requires` chain: past `routeReadLimit` routes the site
+-- counts as unsolved and keeps its edges.  `evidence_complete` ("Below the top") answers
+-- the same hazard by reading only the top routes and a summary the solver noted.
+solvedRouteWords : List Route -> Option (List String)
+solvedRouteWords routes0 = go routeReadLimit routes0 []
+  where
+    go _ [] ws = Some ws
+    go 0 _ _ = None
+    go n ((RKey word reqs sups) :: rest) ws =
+      if isInstanceKey word then
+        go (n - 1) (reqs ++ sups ++ rest) (word :: ws)
+      else
+        None
+    go n ((RScalar _) :: rest) ws = go (n - 1) rest ws
+    go _ (RNone :: _) _ = None
+    go _ ((RDict _) :: _) _ = None
+    go _ ((RDictFwd _) :: _) _ = None
+    go _ ((RProj _ _) :: _) _ = None
+
+routeReadLimit : Int
+routeReadLimit = 256
 
 -- A nullary binding is a value unless it carries a class constraint (I6).
 classify : InitInputs -> RawNode -> RawNode
@@ -860,19 +989,21 @@ walk w ctx bound (EMatch e0 arms) acc =
   walkArms w ctx bound arms (walk w (evalCtx ctx) bound e0 acc)
 walk w ctx bound (EIf c t e) acc =
   walk w ctx bound e (walk w ctx bound t (walk w (evalCtx ctx) bound c acc))
-walk w ctx bound (EBinOp op l r _) acc =
+walk w ctx bound (EBinOp op l r ev) acc =
   if op == "::" then
     walk w (componentCtx ctx) bound r (walk w (componentCtx ctx) bound l acc)
   else
     operatorRef
       w
       ctx
+      (siteOf ev)
       (w.iwInputs.iiBinopMethod op)
       (walk w (evalCtx ctx) bound r (walk w (evalCtx ctx) bound l acc))
-walk w ctx bound (EUnOp op x _) acc =
+walk w ctx bound (EUnOp op x ev) acc =
   operatorRef
     w
     ctx
+    (siteOf ev)
     (w.iwInputs.iiUnopMethod op)
     (walk w (evalCtx ctx) bound x acc)
 walk w ctx bound (EInfix op l r) acc =
@@ -954,16 +1085,23 @@ walk w ctx bound (ESetLit _ es) acc =
   sugarMethodRef w ctx "fromEntries" (walkAll w (evalCtx ctx) bound es acc)
 walk w ctx bound (EAsPat _ e0) acc = walk w (evalCtx ctx) bound e0 acc
 walk w ctx bound (EOrPat es) acc = walkAll w (evalCtx ctx) bound es acc
-walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n acc
-walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n acc
+walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n None acc
+walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n None acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (ERef n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EMethodAt m _ _) acc = methodRef w ctx bound m acc
-walk w ctx bound (EDictAt n _ _) acc = dictRef w ctx bound n acc
+walk w ctx bound (EMethodAt m _ ev) acc =
+  methodRef w ctx bound m (siteOf ev) acc
+walk w ctx bound (EDictAt n _ ev) acc = dictRef w ctx bound n (siteOf ev) acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
 walk w ctx bound (EDoOrigin _ e0) acc = walk w ctx bound e0 acc
-walk w ctx _ (ENumLit _ _ _) acc = operatorRef w ctx (Some "fromInt") acc
-walk w ctx _ (EWideLit _ _ _ _) acc = operatorRef w ctx (Some "fromInt") acc
+walk w ctx _ (ENumLit _ ev _) acc =
+  operatorRef w ctx (siteOf ev) (Some "fromInt") acc
+walk w ctx _ (EWideLit _ _ ev _) acc =
+  operatorRef w ctx (siteOf ev) (Some "fromInt") acc
+
+-- The dispatch site an occurrence's id names: none for an unminted id.
+siteOf : EvId -> Option EvId
+siteOf ev = if isUnminted ev then None else Some ev
 
 walkAll : InitWalk ->
   WalkCtx ->
@@ -1085,8 +1223,9 @@ sectionOp w ctx bound op acc =
     (operatorRef
       w
       ctx
+      None
       (w.iwInputs.iiBinopMethod op)
-      (operatorRef w ctx (w.iwInputs.iiUnopMethod op) acc))
+      (operatorRef w ctx None (w.iwInputs.iiUnopMethod op) acc))
 
 -- ── applications ─────────────────────────────────────────────────────────────
 
@@ -1216,6 +1355,7 @@ mention t k p = InitMention {
   mentionTarget = t,
   mentionKind = k,
   mentionPosition = p,
+  mentionSite = None,
 }
 
 -- A plain name: a local binder reaches nothing, a top-level binding is a node, and any
@@ -1232,47 +1372,52 @@ nameRef w ctx bound n acc
   | otherwise =
     let pos = namePos ctx
     let viaMethod = match methodKeys w n
-      Some keys => dispatchTo w ByDispatch pos keys acc
+      Some keys => dispatchTo w (prototype ByDispatch pos None) keys acc
       None => acc
     viaMethod
 
--- A constrained call (`EDictAt`): a local callee is a node; another reaches the local
--- impls of its constraints' dispatch closures, and every local impl when its constraints are
--- unknown.
+-- A constrained call (`EDictAt`, or the id-less `EDictApp` with no [site]): a local
+-- callee is a node; another reaches the local impls of its constraints' dispatch
+-- closures, and every local impl when its constraints are unknown.
 dictRef : InitWalk ->
   WalkCtx ->
   OrdMap Unit ->
   String ->
+  Option EvId ->
   List InitMention ->
   List InitMention
-dictRef w ctx bound n acc
+dictRef w ctx bound n site acc
   | omHasKey n bound = acc
   | omHasKey n w.iwTop = mention n ByName (namePos ctx) :: acc
   | otherwise =
     let pos = namePos ctx
+    let proto = prototype ByDispatch pos site
     let viaDict = match omLookup n w.iwInputs.iiCalleeIfaces
-      Some keys => dispatchTo w ByDispatch pos keys acc
-      None => toEvery w ByDispatch pos acc
+      Some keys => dispatchTo w proto keys acc
+      None => toEvery w proto acc
     viaDict
 
--- A method occurrence: a top-level binding may share the method's spelling; the method
--- reaches every local impl when its spelling is unknown.
+-- A method occurrence (`EMethodAt`, or the id-less `EMethodRef` with no [site]): a
+-- top-level binding may share the method's spelling; the method reaches every local
+-- impl when its spelling is unknown.
 methodRef : InitWalk ->
   WalkCtx ->
   OrdMap Unit ->
   String ->
+  Option EvId ->
   List InitMention ->
   List InitMention
-methodRef w ctx bound m acc =
+methodRef w ctx bound m site acc =
   let pos = namePos ctx
   let asName =
     if omHasKey m w.iwTop && not (omHasKey m bound) then
       mention m ByName pos :: acc
     else
       acc
+  let proto = prototype ByDispatch pos site
   match methodKeys w m
-    Some keys => dispatchTo w ByDispatch pos keys asName
-    None => toEvery w ByDispatch pos asName
+    Some keys => dispatchTo w proto keys asName
+    None => toEvery w proto asName
 
 -- A method the desugarer introduced for sugar that survived to this tree.
 sugarMethodRef : InitWalk ->
@@ -1280,20 +1425,24 @@ sugarMethodRef : InitWalk ->
   String ->
   List InitMention ->
   List InitMention
-sugarMethodRef w ctx m acc = match methodKeys w m
-  Some keys => dispatchTo w ByDispatch (namePos (evalCtx ctx)) keys acc
-  None => toEvery w ByDispatch (namePos (evalCtx ctx)) acc
+sugarMethodRef w ctx m acc =
+  let proto = prototype ByDispatch (namePos (evalCtx ctx)) None
+  match methodKeys w m
+    Some keys => dispatchTo w proto keys acc
+    None => toEvery w proto acc
 
 -- An operator or literal runs its method where it is evaluated.  A method no interface
--- declares has no impl to reach.
+-- declares has no impl to reach.  A section's operator carries no [site].
 operatorRef : InitWalk ->
   WalkCtx ->
+  Option EvId ->
   Option String ->
   List InitMention ->
   List InitMention
-operatorRef _ _ None acc = acc
-operatorRef w ctx (Some m) acc = match methodKeys w m
-  Some keys => dispatchTo w ByOperator (namePos (evalCtx ctx)) keys acc
+operatorRef _ _ _ None acc = acc
+operatorRef w ctx site (Some m) acc = match methodKeys w m
+  Some keys =>
+    dispatchTo w (prototype ByOperator (namePos (evalCtx ctx)) site) keys acc
   None => acc
 
 methodKeys : InitWalk -> String -> Option (List String)
@@ -1306,57 +1455,64 @@ methodKeys w n =
       Some seg if seg /= bare => omLookup seg table
       _ => None
 
+-- An edge of [kind] at [pos] made by [site], its target not yet known: what `toImpls`
+-- copies once per impl reached.
+prototype : InitEdgeKind -> InitPosition -> Option EvId -> InitMention
+prototype kind pos site = InitMention {
+  mentionTarget = "",
+  mentionKind = kind,
+  mentionPosition = pos,
+  mentionSite = site,
+}
+
 -- The local impls a site dispatching on [keys] reaches: for each key, the impls of every
--- interface of its dispatch closure, and the impls whose interface is unknown.
+-- interface of its dispatch closure, and the impls whose interface is unknown.  Each
+-- edge is a copy of [proto].
 dispatchTo : InitWalk ->
-  InitEdgeKind ->
-  InitPosition ->
+  InitMention ->
   List String ->
   List InitMention ->
   List InitMention
-dispatchTo w kind pos keys acc =
+dispatchTo w proto keys acc =
   if isEmptyL w.iwImpls then
     acc
   else
-    fold (acc2 key => dispatchKey w kind pos key acc2) acc keys
+    fold (acc2 key => dispatchKey w proto key acc2) acc keys
+
+-- An interface key `ifaceIdentity` could not give (`""`) is an unknown interface.
+knownIface : String -> Option String
+knownIface "" = None
+knownIface key = Some key
 
 dispatchKey : InitWalk ->
-  InitEdgeKind ->
-  InitPosition ->
+  InitMention ->
   String ->
   List InitMention ->
   List InitMention
-dispatchKey w kind pos key acc
-  | key == "" = toEvery w kind pos acc
-  | otherwise =
-    let closure = optionOr [key] (omLookup key w.iwInputs.iiDispatchClosure)
+dispatchKey w proto key acc = match knownIface key
+  None => toEvery w proto acc
+  Some own =>
+    let closure = optionOr [own] (omLookup own w.iwInputs.iiDispatchClosure)
     fold
-      (acc2 k =>
-        if k == "" then
-          toEvery w kind pos acc2
-        else
+      (acc2 k => match knownIface k
+        None => toEvery w proto acc2
+        Some other =>
           toImpls
-            (if k == key then kind else ByClosure)
-            pos
-            (optionOr [] (omLookup k w.iwImplsByKey))
+            (if other == own then
+              proto
+            else
+              { proto | mentionKind = ByClosure })
+            (optionOr [] (omLookup other w.iwImplsByKey))
             acc2)
-      (toImpls kind pos (optionOr [] (omLookup "" w.iwImplsByKey)) acc)
+      (toImpls proto w.iwImplsUnknown acc)
       closure
 
-toEvery : InitWalk ->
-  InitEdgeKind ->
-  InitPosition ->
-  List InitMention ->
-  List InitMention
-toEvery w kind pos acc = toImpls kind pos w.iwImpls acc
+toEvery : InitWalk -> InitMention -> List InitMention -> List InitMention
+toEvery w proto acc = toImpls proto w.iwImpls acc
 
-toImpls : InitEdgeKind ->
-  InitPosition ->
-  List String ->
-  List InitMention ->
-  List InitMention
-toImpls kind pos impls acc =
-  fold (acc2 i => mention i kind pos :: acc2) acc impls
+toImpls : InitMention -> List String -> List InitMention -> List InitMention
+toImpls proto impls acc =
+  fold (acc2 i => { proto | mentionTarget = i } :: acc2) acc impls
 
 -- ── binders ──────────────────────────────────────────────────────────────────
 

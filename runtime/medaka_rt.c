@@ -673,6 +673,27 @@ __attribute__((weak)) const char *const *mdk_site_files = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
+static _Thread_local struct mdk_call_scope *active_call_scope;
+
+void mdk_enter_call_scope(struct mdk_call_scope *scope) {
+  scope->previous = active_call_scope;
+  active_call_scope = scope;
+}
+
+void mdk_leave_call_scope(const struct mdk_call_scope *scope) {
+  active_call_scope = scope->previous;
+}
+
+static const struct mdk_source_location *call_source(unsigned long long site,
+    const struct mdk_source_location *source, struct mdk_source_location *scratch) {
+  if (site || (source && source->file)) return source;
+  for (const struct mdk_call_scope *scope = active_call_scope; scope; scope = scope->previous) {
+    source = scope->lookup(scope, scratch);
+    if (source) return source;
+  }
+  return NULL;
+}
+
 size_t mdk_binary_site_file_count(void) {
   const char *const *table = mdk_site_files;
   size_t count = 0;
@@ -699,12 +720,6 @@ const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file
 static char *volatile mdk_abort_note = 0;
 static char *volatile mdk_abort_tmpl = 0;
 static _Thread_local struct mdk_abort_scope *volatile mdk_active_abort_scope;
-
-void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
-  scope->previous = mdk_active_abort_scope;
-  atomic_signal_fence(memory_order_seq_cst);
-  mdk_active_abort_scope = scope;
-}
 
 void mdk_abort_scope_leave(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope->previous;
@@ -784,14 +799,31 @@ static void mdk_abort_put_source(const struct mdk_source_location *source) {
   mdk_abort_write(a.b, a.n);
 }
 
-int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
+static int packed_site_in(const struct mdk_site_file_table *object, unsigned long long site,
+                          struct mdk_source_location *result) {
+  struct mdk_source_location source = {0};
+  /* A linked call can carry a range from its bytecode object or its native package. */
+  const unsigned shift = MDK_SITE_FILE_SHIFT + MDK_SITE_FILE_BITS;
+  const unsigned long long kind = site >> shift;
+  const uint64_t index = site & ((UINT64_C(1) << shift) - 1);
+  if (kind == 2) {
+    if (!object || index >= object->object_count || !object->object_sites[index].file) return 0;
+    *result = object->object_sites[index];
+    return 1;
+  }
+  if (kind > 2) return 0;
+  if (kind == 1) {
+    if (!object || !object->ranges || index >= object->ranges->count) return 0;
+    const struct mdk_package_site *row = &object->ranges->rows[index];
+    site = row->start;
+    source.end_line = row->end_line;
+    source.end_column = row->end_column;
+  }
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
   if (!file) return 0;
-  struct mdk_source_location source = {
-    .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
-    .column = site & MDK_SITE_COLUMN_MASK
-  };
-  const struct mdk_site_file_table *object = active_site_files;
+  source.line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK;
+  source.column = site & MDK_SITE_COLUMN_MASK;
+
   if (object) {
     size_t lo = 0, hi = object->count;
     while (lo < hi) {
@@ -815,6 +847,35 @@ int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *
   source.file_size = strlen(source.file);
   *result = source;
   return 1;
+}
+
+int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
+  return packed_site_in(active_site_files, site, result);
+}
+
+/* The linked package's packed file number belongs to the calling object.
+   A callback can enter another object before a trap asks for this location. */
+struct native_call_site {
+  struct mdk_call_scope scope;
+  const struct mdk_site_file_table *files;
+  unsigned long long packed;
+};
+
+static const struct mdk_source_location *native_call_source(const struct mdk_call_scope *scope,
+                                                             struct mdk_source_location *scratch) {
+  const struct native_call_site *site = (const struct native_call_site *)scope;
+  return packed_site_in(site->files, site->packed, scratch) ? scratch : NULL;
+}
+
+mdk_i64 mdk_apply_at(mdk_i64 cw, mdk_i64 count, const mdk_i64 *args,
+                     struct mdk_apply_transfer *transfer, unsigned long long packed) {
+  if (transfer) transfer->entry = NULL;
+  if (!packed || !active_call_scope) return mdk_apply_loop(cw, count, args, transfer);
+  struct native_call_site site = {{NULL, native_call_source}, active_site_files, packed};
+  mdk_enter_call_scope(&site.scope);
+  mdk_i64 result = mdk_apply_loop(cw, count, args, transfer);
+  mdk_leave_call_scope(&site.scope);
+  return result;
 }
 
 static void mdk_abort_put_site(unsigned long long site) {
@@ -860,27 +921,77 @@ static void mdk_abort_write_json_escaped(const char *bytes, size_t blen) {
   mdk_abort_write(bytes + run, blen - run);
 }
 
-static void mdk_abort_write_template(const char *tmpl, const char *code,
-                                     const char *pre, const char *bytes,
-                                     size_t blen, const char *post,
-                                     const char *entry) {
-  const char *run = tmpl;
-  const char *p = tmpl;
-  for (; *p; p++) {
-    if (*p != '\x01' && *p != '\x02' && !(*p == '\x03' && entry)) continue;
+static void mdk_abort_write_coordinate(unsigned char slot, const struct mdk_source_location *source) {
+  uint32_t values[] = {source->line - 1, source->column, source->end_line - 1, source->end_column};
+  struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
+  mdk_abuf_u64(&a, values[slot - 5]);
+  mdk_abort_write(a.b, a.n);
+}
+
+struct mdk_abort_message {
+  const char *code, *pre, *bytes, *post;
+  size_t size;
+};
+
+static void mdk_abort_write_message(const char *text, const char *end,
+                                    const struct mdk_abort_message *m) {
+  const char *run = text;
+  for (const char *p = text; p < end; ++p) {
+    if (*p != '\x01' && *p != '\x02') continue;
     mdk_abort_write(run, (size_t)(p - run));
     if (*p == '\x01') {
-      mdk_abort_write(code, strlen(code));
-    } else if (*p == '\x02') {
-      mdk_abort_write_json_escaped(pre, strlen(pre));
-      if (bytes) mdk_abort_write_json_escaped(bytes, blen);
-      if (post) mdk_abort_write_json_escaped(post, strlen(post));
+      mdk_abort_write(m->code, strlen(m->code));
     } else {
-      mdk_abort_write_template(entry, code, pre, bytes, blen, post, NULL);
+      mdk_abort_write_json_escaped(m->pre, strlen(m->pre));
+      if (m->bytes) mdk_abort_write_json_escaped(m->bytes, m->size);
+      if (m->post) mdk_abort_write_json_escaped(m->post, strlen(m->post));
     }
     run = p + 1;
   }
-  mdk_abort_write(run, (size_t)(p - run));
+  mdk_abort_write(run, (size_t)(end - run));
+}
+
+static void mdk_abort_write_template(const char *tmpl, const struct mdk_abort_message *m,
+                                     const char *entry, const struct mdk_source_location *source) {
+  const char *run = tmpl, *p = tmpl;
+  for (; *p; ++p) {
+    if (!(*p == '\x03' && entry) && !(source && *p >= '\x04' && *p <= '\x08')) continue;
+    mdk_abort_write_message(run, p, m);
+    if (*p == '\x03') mdk_abort_write_template(entry, m, NULL, source);
+    else if (*p == '\x04') mdk_abort_write_json_escaped(source->file, source->file_size);
+    else mdk_abort_write_coordinate((unsigned char)*p, source);
+    run = p + 1;
+  }
+  mdk_abort_write_message(run, p, m);
+}
+
+/* Only an installed report scope needs the VM's range and envelope renderer. */
+static void mdk_abort_write_scope(const struct mdk_abort_scope *scope, unsigned long long site,
+                                  const struct mdk_source_location *source,
+                                  const struct mdk_abort_message *message) {
+  const char *entry = scope->fallback;
+  uintptr_t address = (uintptr_t)source;
+  const struct mdk_source_location *range = NULL;
+  struct mdk_source_location resolved;
+  if (scope->located) {
+    if (!source && site && mdk_packed_site_source(site, &resolved)) source = &resolved;
+    if (source && source->file && source->line && source->end_line) {
+      entry = scope->located;
+      range = source;
+    }
+  } else if (source && address >= scope->source_base) {
+    uintptr_t offset = address - scope->source_base;
+    if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
+      entry = scope->entries[offset / sizeof(*source)];
+  }
+  mdk_abort_write_template(scope->envelope, message, entry, range);
+}
+
+void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
+  scope->render = mdk_abort_write_scope;
+  scope->previous = mdk_active_abort_scope;
+  atomic_signal_fence(memory_order_seq_cst);
+  mdk_active_abort_scope = scope;
 }
 
 static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
@@ -890,22 +1001,16 @@ static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site
   char *tmpl = mdk_take_abort_slot(&mdk_abort_tmpl);
   char *note = mdk_take_abort_slot(&mdk_abort_note);
   struct mdk_abort_scope *scope = mdk_active_abort_scope;
+  struct mdk_abort_message message = {code, pre, bytes, post, blen};
   if (scope) {
     mdk_active_abort_scope = NULL;
     atomic_signal_fence(memory_order_seq_cst);
-    const char *entry = scope->fallback;
-    uintptr_t address = (uintptr_t)source;
-    if (source && address >= scope->source_base) {
-      uintptr_t offset = address - scope->source_base;
-      if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
-        entry = scope->entries[offset / sizeof(*source)];
-    }
-    mdk_abort_write_template(scope->envelope, code, pre, bytes, blen, post, entry);
+    scope->render(scope, site, source, &message);
     mdk_abort_write("\n", 1);
     return;
   }
   if (tmpl) {
-    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post, NULL);
+    mdk_abort_write_message(tmpl, tmpl + strlen(tmpl), &message);
     mdk_abort_write("\n", 1);
     return;
   }
@@ -1907,7 +2012,8 @@ noreturn void mdk_int_overflow_source(long long op, long long a, long long b, co
 }
 static noreturn void mdk_nonexhaustive_match_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site) {
@@ -1947,7 +2053,8 @@ static noreturn void mdk_oob_at_located(long long idx, unsigned long long site, 
   mdk_abuf_int(&buf, idx);
   mdk_abuf_str(&buf, " out of bounds");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-INDEX-OOB", buf.b, 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-INDEX-OOB", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {
@@ -1965,8 +2072,10 @@ static noreturn void mdk_panic_located(long long w, unsigned long long site, con
   mdk_flush_run_stdout_on_abort();
   if (!mdk_active_abort_scope && byte_len > 0 && bytes[0] == '\x01')
     mdk_abort_verbatim(bytes + 1, (size_t)(byte_len - 1));
-  else
-    mdk_abort_coded_source(site, source, "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  else {
+    struct mdk_source_location inherited;
+    mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  }
   exit(1);
 }
 noreturn void mdk_panic_at(long long w, unsigned long long site) {
@@ -4314,12 +4423,26 @@ long long mdk_file_mode(long long path, long long grant) {
   return mdk_ok(((((long long)st.st_mode) & 07777) << 1) | 1);
 }
 
-/* fileExists : String -> Bool — raw 0/1, emitter tags via tagInt. */
-long long mdk_file_exists(long long path, long long grant) {
+static long long path_present(long long path, long long grant, int entry) {
   if (mdk_path_has_nul(path)) return 0;
-  long long refused = mdk_confine_bounds(path, grant, 0, 0);
+  const char *name = (const char *)path + 24;
+  /* A trailing slash or dot requires the host to resolve the preceding link. */
+  const char *last = entry ? strrchr(name, '/') : NULL;
+  const char *leaf = last ? last + 1 : name;
+  int inspect_entry = entry && *leaf && strcmp(leaf, ".") != 0;
+  long long refused = mdk_confine_bounds(path, grant, 0, inspect_entry);
   if (refused) mdk_panic(refused);
-  return access((const char *)path + 24, F_OK) == 0 ? 1 : 0;
+  if (!entry) return access(name, F_OK) == 0;
+  struct stat st;
+  return lstat(name, &st) == 0;
+}
+
+long long mdk_file_exists(long long path, long long grant) {
+  return path_present(path, grant, 0);
+}
+
+long long mdk_path_entry_exists(long long path, long long grant) {
+  return path_present(path, grant, 1);
 }
 
 /* canonicalizePath : String -> Result String String — Ok realpath(3) / Err

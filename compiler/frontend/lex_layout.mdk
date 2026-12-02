@@ -141,6 +141,8 @@ layoutWith : (Token -> Int -> Int -> a) ->
 -- lint-disable-next-line rule-threaded-invariant
 layoutWith project [] stack _frames _prev _opener =
   closeAllPairs project stack 0
+layoutWith project ((REnd end) :: _) stack _frames _prev _opener =
+  closeAllPairs project stack end
 layoutWith project ((RTok t s e) :: rest) stack frames _prev opener
   | bracketOpener t =
     project t s e

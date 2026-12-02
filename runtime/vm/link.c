@@ -509,7 +509,7 @@ static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_inde
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_RESUME_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_CALL_SITE_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -600,7 +600,10 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
     case MDK_BC_CLOSURE:
     case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
+    case MDK_BC_CALL_EXACT_AT: case MDK_BC_TAIL_EXACT_AT: case MDK_BC_CALL_OVER_AT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if ((op == MDK_BC_CALL_EXACT_AT || op == MDK_BC_TAIL_EXACT_AT || op == MDK_BC_CALL_OVER_AT) &&
+               args[2] >= p->site_count) reason = "source site out of bounds";
       else if (p->references[args[0]].kind > 1) reason = "reference is not a callable function";
       else {
         const mdk_vm_reference *ref = p->references + args[0];
@@ -615,11 +618,14 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
         if (op == MDK_BC_CLOSURE) {
           if (args[1] != captures) reason = "closure capture count disagrees with target";
         } else if (captures) reason = "direct call targets capturing function";
-        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER) {
+        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER || op == MDK_BC_CALL_OVER_AT) {
           if (op == MDK_BC_CALL_PARTIAL ? args[1] >= arity : args[1] <= arity)
             reason = "call mode disagrees with target arity";
         } else if (args[1] != arity) reason = "call arity disagrees with target";
       }
+      break;
+    case MDK_BC_CALL_DYNAMIC_AT: case MDK_BC_TAIL_DYNAMIC_AT:
+      if (args[1] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED: case MDK_BC_VARIANT_MISS:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
@@ -666,9 +672,41 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
+typedef struct {
+  mdk_vm_unary_call *rows;
+  size_t used, capacity;
+} unary_call_table;
+
+/* Only the load-slot instruction changes meaning. Its operand indexes the
+   decoded call; each interior instruction keeps its original operands. */
+static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
+                                  unsigned char *load, const unsigned char *binary,
+                                  unsigned binary_words, uint32_t target, uint32_t return_pc) {
+  if (calls->used == calls->capacity) {
+    size_t capacity = calls->capacity ? calls->capacity * 2 : 8;
+    if (capacity <= calls->capacity || capacity > SIZE_MAX / sizeof(*calls->rows) ||
+        calls->used > UINT32_MAX) return;
+    size_t bytes = capacity * sizeof(*calls->rows);
+    /* The constant is a tagged scalar. Its source, if any, belongs to p->sites. */
+    void *rows = calls->rows ? GC_realloc(calls->rows, bytes) : GC_malloc_atomic(bytes);
+    if (!rows) return;
+    calls->rows = rows;
+    calls->capacity = capacity;
+  }
+  uint32_t index = (uint32_t)calls->used++;
+  calls->rows[index] = (mdk_vm_unary_call){
+    .slot = mdk_vm_u32(load + 1), .constant = p->constants[mdk_vm_u32(load + 6)].value,
+    .opcode = *binary, .source = binary_words == 2 ? &p->sites[mdk_vm_u32(binary + 5)] : NULL,
+    .target = target, .return_pc = return_pc
+  };
+  *load = MDK_VM_SLOT_INT_CALL;
+  for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
+}
+
 /* Keep every byte offset and instruction entry point. Branches into the
    middle of a sequence still execute the original constant or binary op. */
-static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
+                                     unary_call_table *calls) {
   unsigned char *code = p->image + (f->code - p->image);
   for (uint32_t at = 0; f->code_size - at >= 15;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
@@ -678,14 +716,17 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
           (p->constants[mdk_vm_u32(code + at + 6)].value & 1)) {
         code[at] = MDK_VM_SLOT_CONST_INT;
-        uint32_t next = at + 11 + 4 * ((f->layout[at + 10] - 1u) & 3u);
+        unsigned binary_words = (f->layout[at + 10] - 1u) & 3u;
+        uint32_t next = at + 11 + 4 * binary_words;
         if (*binary >= MDK_BC_EQ && next < f->code_size && code[next] == MDK_BC_BRANCH_FALSE)
           code[at] = MDK_VM_SLOT_INT_BRANCH;
-        else if (f->code_size - next >= 9 && code[next] == MDK_BC_CALL_EXACT &&
+        else if (f->code_size - next >= 9 &&
+                 (code[next] == MDK_BC_CALL_EXACT || code[next] == MDK_BC_CALL_EXACT_AT) &&
                  mdk_vm_u32(code + next + 5) == 1) {
           const mdk_vm_reference *ref = p->references + mdk_vm_u32(code + next + 1);
           if (ref->kind == 0 && p->functions[ref->function].slots == 1)
-            code[at] = MDK_VM_SLOT_INT_CALL;
+            specialize_unary_call(p, calls, code + at, binary, binary_words, ref->function,
+                                  next + (code[next] == MDK_BC_CALL_EXACT_AT ? 13 : 9));
         }
       }
     }
@@ -827,6 +868,7 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
   p->needed_count = n;
   if (!digest || r->failed) return;
+  p->site_files.ranges = mdk_vm_package_sites(library);
   uint32_t files = count(r, 8);
   if (!files) return;
   size_t binary_files = mdk_binary_site_file_count();
@@ -842,7 +884,8 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   qsort(rows, files, sizeof(*rows), site_file_order);
   for (uint32_t i = 1; i < files; ++i)
     if (rows[i - 1].id == rows[i].id) { reject(r, "site file id repeated"); return; }
-  p->site_files = (struct mdk_site_file_table){files, rows};
+  p->site_files.count = files;
+  p->site_files.rows = rows;
 }
 
 mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
@@ -900,6 +943,8 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
           reject(&r, "source site needs an ordered positive range");
       } else if (kind != 0) reject(&r, "unknown source site tag");
     }
+    p->site_files.object_count = p->site_count;
+    p->site_files.object_sites = p->sites;
     unsigned has_initializer = byte(&r);
     if (has_initializer == 1) {
       p->initializer = word(&r);
@@ -929,8 +974,10 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  unary_call_table calls = {0};
   for (uint32_t i = 0; i < p->function_count; ++i)
-    specialize_int_sequences(p, &p->functions[i]);
+    specialize_int_sequences(p, &p->functions[i], &calls);
+  p->unary_calls = calls.rows;
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }
