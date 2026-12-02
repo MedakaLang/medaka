@@ -647,7 +647,7 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 23, 20, 1, 16, 2, 1, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
     expectEqual
       [Instruction 16 [0]]

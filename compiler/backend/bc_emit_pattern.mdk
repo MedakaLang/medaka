@@ -47,13 +47,14 @@ checkLiteral env input value = do
   Ok (checkHead env input 22 [index])
 
 fieldPattern : PatternEmit -> Int -> Int -> Pat -> Result EmitFault Unit
-fieldPattern _ _ _ PWild = Ok ()
-fieldPattern env input ordinal pattern =
-  let slot = freshSlot env.output
-  instruction env.output 1 [input]
-  instruction env.output 16 [ordinal]
-  instruction env.output 2 [slot]
-  matchPattern env slot pattern
+fieldPattern env input ordinal = go
+  where
+    go PWild = Ok ()
+    go (PAnn pattern _) = go pattern
+    go pattern =
+      instruction env.output 1 [input]
+      instruction env.output 16 [ordinal]
+      consumePattern env pattern
 
 fieldPatterns : PatternEmit -> Int -> List Pat -> Result EmitFault Unit
 fieldPatterns env input = go 0
@@ -206,10 +207,17 @@ emitPattern : EmitState ->
   Result EmitFault Unit
 emitPattern state output pattern bindings failed = do
   env <- patternEnv state output pattern bindings failed
-  match (pattern, bindings)
-    (PVar _ _ _, [binding]) => Ok (instruction output 2 [binding.slot])
-    (PWild, []) => Ok (instruction output 3 [])
-    _ =>
-      let input = freshSlot output
-      instruction output 2 [input]
-      matchPattern env input pattern
+  consumePattern env pattern
+
+-- A binder consumes the operand directly. A refutable pattern retains its
+-- subject so that a failed alternative can try the same value again.
+consumePattern : PatternEmit -> Pat -> Result EmitFault Unit
+consumePattern env (PVar name _ _) = match M.get name env.bindings
+  Some slot => Ok (instruction env.output 2 [slot])
+  None => failure env.output "pattern binder has no frame slot"
+consumePattern env PWild = Ok (instruction env.output 3 [])
+consumePattern env (PAnn pattern _) = consumePattern env pattern
+consumePattern env pattern =
+  let input = freshSlot env.output
+  instruction env.output 2 [input]
+  matchPattern env input pattern
