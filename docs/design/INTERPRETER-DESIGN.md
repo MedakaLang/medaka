@@ -943,6 +943,10 @@ named so overturning is cheap.
 
 ## 12. Milestones
 
+The table records the November 11 plan. By December 2 the installed VM could link
+the stdlib package, call its closures and interface methods, and lower only user
+modules for both survey programs. Section 9 tracks the default-switch results.
+
 | milestone | delivers | done when | issues | state 2026-11-11 |
 |---|---|---|---|---|
 | Interp: V0 (the ABI is a contract) | the layout header, the conformance test, the ABI version, method-table dictionaries, stable type and site ids, strict ordered initialisation with per-module initialisers (L1), `RUNTIME-DESIGN.md` §8 re-derived | both physical backends emit the new layout; every engines gate green; the header is the only definition of the layout | #4783 #4784 #4785 #4786 #4787 #4788 #4789; #4790 found by the census | done except #4789: representation-changing calls and engine boundaries remain |
