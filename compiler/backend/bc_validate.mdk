@@ -427,6 +427,7 @@ checkCallNode tables owner node = do
   let countValid = match node.row.name
     "CALL_PARTIAL" => supplied < arity
     "CALL_OVER" => supplied > arity
+    "CALL_OVER_AT" => supplied > arity
     _ => supplied == arity
   require owner node.at countValid "call mode disagrees with function arity"
   requireClosed tables owner node.at node.operands[0]
@@ -476,9 +477,12 @@ checkNode tables entry owner nodes checkedSwitches node = do
         (node.operands[1] == captures)
         "closure capture count disagrees with target"
     "CALL_EXACT" => checkCallNode tables owner node
+    "CALL_EXACT_AT" => checkCallNode tables owner node
     "CALL_PARTIAL" => checkCallNode tables owner node
     "CALL_OVER" => checkCallNode tables owner node
+    "CALL_OVER_AT" => checkCallNode tables owner node
     "TAIL_EXACT" => checkCallNode tables owner node
+    "TAIL_EXACT_AT" => checkCallNode tables owner node
     "GLOBAL_INIT" => do
       reference <- referenceAt tables owner node.at node.operands[0]
       match reference
