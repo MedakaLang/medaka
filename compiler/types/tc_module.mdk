@@ -201,10 +201,7 @@ import types.tc_foreign.{
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
   ffiStampMode
 }
-import frontend.resolve.{
-  externTyOriginScope, firstExprLoc, stampDeclWith, stampTopScope,
-  stampTyOrigins
-}
+import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
@@ -957,10 +954,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     (envs.deIfaces, declEnvsOrdOf mid envs)
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
   rejectCyclicAliases mctx prog
-  -- #1280: `prog` reached here through a driver's stamping walk already, and
-  -- `stampTyHead` is first-write-immune, so the builtins-only scope can only fill
-  -- a head no driver could attribute — an `extern` written in a FLAT user file,
-  -- where there is no module id and the primitive heads are all that is knowable.
+  -- #1280: `prog` reached here through the graph stamp already, which gave its
+  -- externs' heads and labels what the module's scope answers.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern
   -- DECLARATION site (the program under check).  It builds the declared type
   -- verbatim; the two guards below are what hold a user extern to its row.
@@ -968,7 +963,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   recordMethodGrants gctx currentMethodRows
   let visibleMethodRows = ifaceMethodSchemeRows mctx implDecls
   let visibleMethodRowIndex = methodRowsByIdentity visibleMethodRows regEmpty
-  let externS = userExternSchemes mctx (externTyOriginScope []) prog
+  let externS = userExternSchemes mctx prog
   let globalS = legacyMethodSchemes currentMethodRows ++ externS
   -- #2074 / F1 (epic #2070): the USER-EXTERN DECLARATION guards, all gated on
   -- the same `ffiStampMode` ownership Bool — a stdlib-owned program's externs ARE
@@ -1427,12 +1422,8 @@ liveVarIdsOf mctx m =
 -- `checkBodyImpl` seam): a user extern's terminal row must ALREADY name `FFI`,
 -- whatever else it names, or the declaration is a located type error.  The scheme
 -- built here is the declaration verbatim.
-userExternSchemes : ModuleCtx ->
-  OrdMap TyConOrigin ->
-  List Decl ->
-  List (String, Scheme)
-userExternSchemes mctx scope decls =
-  externSchemesGo mctx (stampTyOrigins scope (externDecls decls))
+userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
+userExternSchemes mctx decls = externSchemesGo mctx (externDecls decls)
 
 -- The pre-#1280 body, unchanged, over the ORIGIN-STAMPED list.  It is split out
 -- rather than folded into `externSchemes` so that the recursion cannot re-enter

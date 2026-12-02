@@ -294,6 +294,17 @@ nameScopeWith key prelude prog surfaces =
     scSpacesOf = _ => spaceTables key prog surfaces,
   }
 
+-- The prelude tables [scope] was built over: every scope built against one
+-- prelude answers the same, so a caller holding one need not build them again.
+export
+scopePreludeNames : NameScope -> PreludeNames
+scopePreludeNames scope = PreludeNames {
+  pnBindings = scope.scPrelude,
+  pnCtors = scope.scPreludeCtors,
+  pnSpaces = scope.scPreludeSpaces,
+  pnExterns = scope.scExterns,
+}
+
 -- The collisions among the module's own declarations alone: `nameScopeOf`'s
 -- `scopeCollisions` for a module with no imports, without the prelude tables.
 export

@@ -8,6 +8,7 @@
 import frontend.ast.{
   BinderId(..),
   NameRef(..),
+  Ns,
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -967,15 +968,48 @@ public export data DriveInputs = DriveInputs {
 -- What the program's module scopes answer, by module id: a bare name's class at
 -- rungs 2 to 5, an alias key's binding, and the declaration a spelling names,
 -- typed as `MarkSets` holds them, since this module cannot name
--- `frontend.name_scope.NameScope`.  [saRuntime] is the runtime catalog the
--- prelude rung answers its externs from.
+-- `frontend.name_scope.NameScope`.  [saNamespace] is the declaration a spelling
+-- names in one namespace, which resolve's origin stamp writes; [saPrelude] is
+-- the same answer from the prelude rung alone over the prelude a drive checks
+-- the program after, for the runtime catalog, which no module's scope holds.
+-- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
   saHeadReference : String -> String -> Option NameRef,
+  saNamespace : String -> Ns -> String -> Option NameRef,
+  saPrelude : List Decl -> PreludeAnswer,
   saRuntime : List Decl,
 }
+
+-- What the prelude rung binds a spelling to in a namespace.
+export type PreludeAnswer = Ns -> String -> Option NameRef
+
+-- The drive's scope answers, or the gap that left a drive without them: a
+-- function of its own so a test can read the text, since a `test` cannot catch
+-- the panic `driveScopeAnswers` raises on the gap.
+export
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn (Some found) = Ok found
+scopeAnswersIn None =
+  Err
+    "drive entered with no scope answers (no `withRejected` filled its inputs)"
+
+-- The drive's scope answers; a drive that never filled them is refused, since
+-- marking and stamping without them would answer every name with none.
+export
+driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
+driveScopeAnswers answers = match scopeAnswersIn answers
+  Ok found => found
+  Err gap => panic gap
+
+-- What the prelude rung of the drive [inputs] over its prelude [core] answers,
+-- which the runtime catalog's signatures are stamped from.
+export
+drivePrelude : DriveInputs -> List Decl -> PreludeAnswer
+drivePrelude inputs core =
+  (driveScopeAnswers inputs.diScopeAnswers).saPrelude core
 
 -- The source keys of a keyed drive, one per module, and whether it records the
 -- interfaces of the modules it checks.  A `ReadOnly` drive serves what the process

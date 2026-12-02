@@ -29,6 +29,7 @@ import types.tc_types.{
   ScopeClass(..),
   ScopeAnswers(..),
   AliasKeyBinding(..),
+  driveScopeAnswers,
 }
 import types.tc_mono.{
   patVarsListTc,
@@ -113,7 +114,9 @@ import map as IdMap
 import frontend.resolve.{
   ResolvedProgram,
   primitiveConstructors,
+  resolvedCore,
   resolvedCoreScope,
+  resolvedPreludeScope,
   resolvedRuntime,
   resolvedScopes,
 }
@@ -666,9 +669,7 @@ markSetsOf : GraphCtx ->
   Option ScopeAnswers ->
   MarkSets
 markSetsOf gctx pmf coreDecls modules allDecls answers =
-  let scopes = match scopeAnswersIn answers
-    Ok found => found
-    Err gap => panic gap
+  let scopes = driveScopeAnswers answers
   let units = ("core", coreDecls) :: modules
   let userDecls = flatMap snd modules
   gctx.argDispatchIdxByIdRef :=
@@ -753,13 +754,16 @@ declaredIn units =
 -- prelude rung answers from.  Core marks its own names without a scope class,
 -- whichever module resolve scoped as `core`; its occurrences are stamped from
 -- core's scope under both ids a drive checks core by: `""`, the prelude pass,
--- and `core`, core's text as the program's module.
+-- and `core`, core's text as the program's module.  A type, interface or label
+-- of the prelude's text is answered by the program's prelude rung, which binds
+-- each declaration of core's by its declaring module, as core's scope does.
 export
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeAnswersOf rp =
   let scopes = resolvedScopes rp
   let userScopes = omDelete "core" scopes
   let built = Ref None
+  let rung = Ref None
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
@@ -770,8 +774,30 @@ scopeAnswersOf rp =
         else
           referenceFrom userScopes mid,
     saHeadReference = headReferenceOf built scopes rp,
+    saNamespace = namespaceReferenceOf rung scopes rp,
+    saPrelude =
+      core =>
+        let scope = resolvedPreludeScope rp core
+        ns n => referenceOf (namespaceBinding scope ns n),
     saRuntime = resolvedRuntime rp,
   }
+
+-- What module [mid]'s scope binds a spelling to in a namespace
+-- (`namespaceBinding`): core's text under test by its own scope, the prelude's
+-- by the program's prelude rung, kept in [rung] for the drive.
+namespaceReferenceOf : Ref (Option NameScope) ->
+  OrdMap NameScope ->
+  ResolvedProgram ->
+  String ->
+  Ns ->
+  String ->
+  Option NameRef
+namespaceReferenceOf rung scopes rp mid =
+  if mid == "" || mid == "core" then
+    ns n => referenceOf (namespaceBinding (coreSpacesIn rung scopes rp) ns n)
+  else match omLookup mid scopes
+    Some scope => ns n => referenceOf (namespaceBinding scope ns n)
+    None => _ _ => None
 
 -- What module [mid]'s scope binds a constructor or record head to
 -- (`recordHeadBinding`), from the scope `saReference` reads for the same id.
@@ -809,14 +835,25 @@ coreScopeIn built scopes rp = match !built
     built := Some scope
     scope
 
--- The drive's scope answers, or the gap that left a drive without them.  It is
--- `toResult` with the panic's text, a function of its own so a test can read that
--- text: a `test` cannot catch the panic `markSetsOf` raises on the gap.
-scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
-scopeAnswersIn (Some found) = Ok found
-scopeAnswersIn None =
-  Err
-    "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"
+-- The scope core's types, interfaces and labels are answered from: the program's
+-- own `core` module when it has one, else the prelude rung over the program's
+-- prelude, built on the first question.
+coreSpacesIn : Ref (Option NameScope) ->
+  OrdMap NameScope ->
+  ResolvedProgram ->
+  NameScope
+coreSpacesIn rung scopes rp = match omLookup "core" scopes
+  Some own => own
+  None => preludeRungIn rung rp
+
+-- The prelude rung over the program's prelude, kept in [rung] once built.
+preludeRungIn : Ref (Option NameScope) -> ResolvedProgram -> NameScope
+preludeRungIn rung rp = match !rung
+  Some scope => scope
+  None =>
+    let scope = resolvedPreludeScope rp (resolvedCore rp)
+    rung := Some scope
+    scope
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
 scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass

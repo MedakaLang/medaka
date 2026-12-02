@@ -42,6 +42,7 @@ import frontend.name_scope.{
   recordHeadBinding,
   recordHeadContest,
   scopeCollisions,
+  scopePreludeNames,
   spellingNs,
 }
 import frontend.parser.{parseLocated}
@@ -287,6 +288,37 @@ test "L2: a core declaration answers over a catalog extern of its spelling" =
   expectEqual
     (Some (Bound RungPrelude (valueId "core" "optionOr")))
     (bareBinding scope "optionOr")
+
+test "a built scope gives back the prelude tables it was built over" =
+  let names =
+    preludeNamesOf
+      (omFromNames ["intToString", "Ref"] omEmpty)
+      BuiltinNames { bnCtors = ["True"], bnTypes = ["Int"], bnLabels = ["IO"] }
+      prelude
+  let rebuilt =
+    scopePreludeNames
+      (nameScopeWith mainKey names (declsOf "data T = MkT\nmain = 0\n") [])
+  -- One spelling per table: a core value, a catalog extern, a builtin
+  -- constructor, a builtin type, a core interface and a builtin label.
+  let asked = [
+    (NsValue, "optionOr"),
+    (NsValue, "intToString"),
+    (NsCtor, "True"),
+    (NsType, "Int"),
+    (NsIface, "Foldable"),
+    (NsEffect, "IO"),
+  ]
+  let answersOver =
+    tables =>
+      let scope = nameScopeWith mainKey tables (declsOf "main = 0\n") []
+      map ((ns, n) => namespaceBinding scope ns n) asked
+  expectEach [
+    (
+      "every table answers",
+      expectEqual 6 (count isSome (answersOver names)),
+    ),
+    ("the same answers", expectEqual (answersOver names) (answersOver rebuilt)),
+  ]
 
 test "a builtin constructor answers at the prelude rung of the constructor namespace" =
   let scope = catalogScopeOf [] "main = True\n"

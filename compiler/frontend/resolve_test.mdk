@@ -56,6 +56,7 @@ import frontend.resolve.{
   filterNsInSetFor,
   findExports,
   firstExprLoc,
+  mapOriginsInDecl,
   importNamesIn,
   ownModuleOrigin,
   importedNamesMM,
@@ -96,6 +97,9 @@ import frontend.ast.{
   Ns(..),
   PropParam(..),
   SiblingPair(..),
+  KindAnn(..),
+  Ty(..),
+  EffAtomTy(..),
   TyConOrigin(..),
   patBinders,
   injectIntoLast,
@@ -121,7 +125,7 @@ import frontend.visibility.{
 }
 import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
-import support.util.{contains, filterList, lookupAssoc}
+import support.util.{contains, dedup, filterList, lookupAssoc}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
 import fs.{fixtureDirs, fixtureFilesIn}
@@ -1466,7 +1470,7 @@ test "an own, explicitly imported, wildcard-imported and prelude constructor hol
   ]
 
 test "only two segments owned by an alias lose their qualifier" =
-  let ctx = aliasCtx ["Δ"] omEmpty
+  let ctx = aliasCtx ["Δ"] (_ _ => None)
   let shorten = unqualIfExported (n _ => n /= "Δ.Hidden") ctx
   expectEach [
     ("Unicode alias", expectEqual "葉" (shorten "Δ.葉")),
@@ -1497,12 +1501,16 @@ useAlias = L.Node 5
 test "an alias-qualified constructor the strip shortens holds the identity its written spelling names" =
   let answers = answersOfGraph aliasOnlyGraph
   let mainOf mods = optionOr [] (lookupAssoc "main" mods)
-  let stamped =
+  let stampWith reference =
     mainOf
       (snd
-        (stampGraphTyOrigins [] answers.saReference scopeCore aliasOnlyGraph))
-  let unanswered =
-    mainOf (snd (stampGraphTyOrigins [] (_ _ => None) scopeCore aliasOnlyGraph))
+        (stampGraphTyOrigins
+          reference
+          answers.saNamespace
+          scopeCore
+          aliasOnlyGraph))
+  let stamped = stampWith answers.saReference
+  let unanswered = stampWith (_ _ => None)
   expectEach [
     (
       "lib's Node",
@@ -1515,10 +1523,177 @@ test "an alias-qualified constructor the strip shortens holds the identity its w
         [bareVarsOf "Node" stamped, bareVarsOf "L.Node" stamped],
     ),
     (
-      "no answer: shortened, unstamped",
+      "no reference: shortened, unstamped",
       expectEqual 1 (bareVarsOf "Node" unanswered),
     ),
   ]
+
+-- `lib` declares a type, an interface, a label and a value; `main` reads each
+-- through a wildcard import or the alias `L`, and the prelude's `Option` and the
+-- builtin `Int` through no import.
+originGraph : List (String, List Decl)
+originGraph = [
+  (
+    "lib",
+    desugar
+      (parse
+        """
+public export data T = T
+
+export
+interface Shape a where
+  area : a -> Int
+
+export effect Store
+
+export
+size : Int
+size = 1
+"""),
+  ),
+  (
+    "main",
+    desugar
+      (parse
+        """
+import lib.*
+import lib as L
+
+data Box a = Box a
+
+f : T -> Option Int -> Int
+f _ _ = 1
+
+g : Shape a => a -> Int
+g x = area x
+
+interface Shape2 a requires Shape a where
+  area2 : a -> Int
+
+impl Shape (Box a) requires Shape a where
+  area _ = 1
+
+h : Int -> <Store> Int
+h x = x
+
+data Dir (d : Authority Store) = Dir
+
+useCtor = L.T
+useValue = L.size
+"""),
+  ),
+]
+
+-- Every origin the stamp left on [decls] by carrier and spelling: a type head as
+-- `type T`, a label as `label L`, an interface occurrence by its carrier, and a
+-- label in a kind as `kind L`.
+originRows : List Decl -> List (String, TyConOrigin)
+originRows decls =
+  let rows = Ref []
+  let noteTy t = match t
+    TyCon { tyConName = n, tyConOrigin = o, ... } =>
+      rows := ("type \{n}", o) :: !rows
+      (t, False)
+    TyEffect atoms _ _ =>
+      rows := map (a => ("label \{a.eatLabel}", a.eatOrigin)) atoms ++ !rows
+      (t, False)
+    _ => (t, False)
+  let noteIface tag n o =
+    rows := ("\{tag} \{n}", o) :: !rows
+    o
+  let _ = map (mapOriginsInDecl noteTy noteIface) decls
+  !rows ++ flatMap kindRows decls
+
+kindRows : Decl -> List (String, TyConOrigin)
+kindRows (DData { dataParamKinds = ks, ... }) = flatMap authorityRow ks
+kindRows _ = []
+
+authorityRow : Option KindAnn -> List (String, TyConOrigin)
+authorityRow (Some (KindAuthority l o _ _)) = [("kind \{l}", o)]
+authorityRow _ = []
+
+-- The origins [rows] hold for [key], one per occurrence, as `mod:<id>`,
+-- `builtin` or `unresolved`.
+originsAt : String -> List (String, TyConOrigin) -> List String
+originsAt key rows =
+  map (r => originText (snd r)) (filterList (r => fst r == key) rows)
+
+originText : TyConOrigin -> String
+originText OriginBuiltin = "builtin"
+originText (OriginModule m) = "mod:\{m}"
+originText _ = "unresolved"
+
+test "every head, label and interface occurrence takes the declaring module of what the module's scope binds its spelling to" =
+  let answers = answersOfGraph originGraph
+  let stamped =
+    optionOr
+      []
+      (lookupAssoc
+        "main"
+        (snd
+          (stampGraphTyOrigins
+            answers.saHeadReference
+            answers.saNamespace
+            scopeCore
+            originGraph)))
+  let rows = originRows stamped
+  let lib = "mod:lib"
+  expectEach [
+    ("type head", expectEqual [lib] (originsAt "type T" rows)),
+    (
+      "prelude type",
+      expectEqual ["mod:core"] (originsAt "type Option" rows),
+    ),
+    (
+      "builtin type",
+      expectEqual ["builtin"] (dedup (originsAt "type Int" rows)),
+    ),
+    ("constraint", expectEqual [lib] (originsAt "constraintOrigin Shape" rows)),
+    ("super", expectEqual [lib] (originsAt "superOrigin Shape" rows)),
+    ("impl", expectEqual [lib] (originsAt "implOrigin Shape" rows)),
+    ("require", expectEqual [lib] (originsAt "requireOrigin Shape" rows)),
+    ("label", expectEqual [lib] (originsAt "label Store" rows)),
+    ("kind authority", expectEqual [lib] (originsAt "kind Store" rows)),
+    ("strip yes", expectEqual [declRef NsCtor "lib" "T"] (refsOf "T" stamped)),
+    (
+      "strip no for a value",
+      expectEqual
+        [1, 0]
+        [bareVarsOf "L.size" stamped, bareVarsOf "size" stamped],
+    ),
+  ]
+
+-- `a` and `b` each export a type `T`, and `main` imports both by wildcard.
+ambiguousTypeGraph : List (String, List Decl)
+ambiguousTypeGraph = [
+  ("a", desugar (parse "public export data T = A\n")),
+  ("b", desugar (parse "public export data T = B\n")),
+  (
+    "main",
+    desugar (parse """
+import a.*
+import b.*
+
+f : T -> Int
+f _ = 1
+"""),
+  ),
+]
+
+test "a head the module's scope binds to two declarations is left unresolved" =
+  let answers = answersOfGraph ambiguousTypeGraph
+  let stamped =
+    optionOr
+      []
+      (lookupAssoc
+        "main"
+        (snd
+          (stampGraphTyOrigins
+            answers.saHeadReference
+            answers.saNamespace
+            scopeCore
+            ambiguousTypeGraph)))
+  expectEqual ["unresolved"] (originsAt "type T" (originRows stamped))
 
 test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =
   let decls = stampedWith "m" "f = optionOr 0 None\n"
