@@ -1,4 +1,5 @@
 addCellHead : Decl -> Map String Unit -> Map String Unit
+armInitVerdicts : ModuleCtx -> List StampCtx -> List DrainFinding -> Unit
 callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
 captureTypeErrors : ModuleCtx -> (Unit -> Unit) -> List TcDiag
 cellHeadKey : String -> TyConOrigin -> String
@@ -7,7 +8,9 @@ cellTypeHeads : List Decl -> Map String Unit
 cutRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
 dictAppRoutes : List Obligation -> Map Int (String, List Route)
 drainStampQueue : ModuleCtx -> List DrainFinding
+drainStampQueueArming : ModuleCtx -> (List DrainFinding, Unit -> Unit)
 enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> Unit
+enterBelow : List String -> List (String, TcDiag) -> List (String, TcDiag) -> List (String, TcDiag)
 evEntriesOf : List Obligation -> List EvEntry
 evValueOf : EvDest -> EvVal
 evidenceObservationEntries : Obligation -> List Route -> List (Option Mono) -> List EvidenceObservationEntry
@@ -28,6 +31,7 @@ noteEvidenceObservation : GraphCtx -> Obligation -> Unit
 numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
 obligationPredicateMonos : Obligation -> List (Option Mono)
 obligationRoutes : Obligation -> List Route
+placeInitVerdicts : List String -> List DrainFinding -> List (String, TcDiag) -> List (String, TcDiag)
 prependInterfaces : List Decl -> List Decl -> List Decl
 recordEvidence : GraphCtx -> List Obligation -> Unit
 renderRouteIdentity : Route -> String
