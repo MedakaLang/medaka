@@ -26,6 +26,7 @@ import test_process.{
   mdkModuleStem,
   missingTestFiles,
   missingUnits,
+  testAssertionCount,
   testAssertionCounts,
   underRoot,
   ungradedRosterRows,
@@ -560,11 +561,25 @@ floorExpectation name = match lookup name excluded
 test "pds/test/skeleton_test.mdk executed >= 2 assertions" =
   floorExpectation "skeleton_test"
 
-test "pds/test/httpclient_test.mdk executed >= 12 assertions" =
+test "pds/test/httpclient_test.mdk executed >= 16 assertions" =
   floorExpectation "httpclient_test"
 
-test "pds/test/http_test.mdk executed >= 85 assertions" =
+test "pds/test/http_test.mdk executed >= 86 assertions" =
   floorExpectation "http_test"
+
+vmHttpFloor : String -> <Exec, IO> Expectation
+vmHttpFloor name = match lookup name interpreterSuites
+  None => Fail "missing HTTP suite \{name} in the interpreter roster" "" ""
+  Some floor =>
+    let path = "pds/test/\{name}.mdk"
+    expectFloor
+      "\{path} [vm]"
+      floor
+      (testAssertionCount (underRoot path) ["--engines", "vm"])
+
+test "the VM runs the PDS HTTP client assertions" =
+  vmHttpFloor "httpclient_test"
+test "the VM runs the PDS HTTP parser assertions" = vmHttpFloor "http_test"
 
 test "pds/test/xrpc_test.mdk executed >= 29 assertions" =
   floorExpectation "xrpc_test"

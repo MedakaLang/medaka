@@ -77,7 +77,7 @@ import json.{Json(..), jObject, jArray}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
 import set as S
-import string.{toLower, trimAscii}
+import string.{toLowerAscii, trimAscii}
 import regex.{
   Regex, Match, mustCompile, isMatch, replaceAll, escape, find, findAll
 }
@@ -1220,14 +1220,14 @@ renderRun tbl entries run = go False run
         :: go (underSection || isSection e) rest
 
 -- The prelude-only page publishes host externs whose `<type><Op>` names sit
--- beside the library layer's (`stringToUpper` / `string.toUpper`); the page
+-- beside the library layer's (`stringToUpper` / `string.toUpperAscii`); the page
 -- says which layer it is so the two do not read as rival APIs.  Rendered from
 -- the module name, so it reaches library mode and single-file `medaka doc`
 -- alike.
 primitiveLayerBanner : String -> String
 primitiveLayerBanner moduleName
   | preludeOnlyModule moduleName =
-    "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n"
+    "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n"
   | otherwise = ""
 
 -- The entries the page renders before its closing "Instances" section: every
@@ -1528,7 +1528,7 @@ renderModulePage (ModuleDoc name header entries _) =
 --      privately declares `T` and publicly writes `impl Debug T` loses that impl
 --      to whatever module happens to be named `t` — silently, with no
 --      warning.);
---   2. failing that, the module whose page NAME equals `toLower T` AND which
+--   2. failing that, the module whose page NAME equals `toLowerAscii T` AND which
 --      independently MENTIONS `T` in one of its own entries' signatures.  This
 --      is the OPAQUE-BUILTIN clause: a type the compiler builds in has no
 --      declaration to find, but the module that exists to operate on it is
@@ -1590,7 +1590,7 @@ ownerOfType : List (String, String) ->
 ownerOfType owners mentions tyName = match lookupStrDoc tyName owners
   Some m => Some m
   None =>
-    let lowered = toLower tyName
+    let lowered = toLowerAscii tyName
     do
       sigs <- lookupSigsDoc lowered mentions
       if anyMentions tyName sigs then Some lowered else None
@@ -1691,7 +1691,7 @@ nonSlugRunRe = mustCompile "[^a-z0-9_-]+"
 
 slugifyAnchor : String -> String
 slugifyAnchor name =
-  stringTrimDashes (replaceAll nonSlugRunRe "-" (toLower name))
+  stringTrimDashes (replaceAll nonSlugRunRe "-" (toLowerAscii name))
 
 -- One resolved anchor per heading a page renders: (heading text, source line,
 -- entry tag, anchor).  The tag tells a section / impl / ordinary entry apart,
@@ -1907,7 +1907,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
@@ -2187,7 +2187,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderRun" (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderRun" ((PVar "tbl") (PVar "entries") (PVar "run")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "underSection") (PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderEntry") (EVar "underSection")) (EVar "tbl")) (EVar "entries")) (EVar "e")) (EApp (EApp (EVar "go") (EBinOp "||" (EVar "underSection") (EApp (EVar "isSection") (EVar "e")))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "run"))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
 (DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
 (DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
@@ -2274,7 +2274,7 @@ loadFailureText filename roots =
 (DTypeSig false "entrySigOf" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entrySigOf" ((PCon "DocEntry" PWild (PVar "sig") PWild PWild PWild PWild)) (EVar "sig"))
 (DTypeSig false "ownerOfType" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "ownerOfType" ((PVar "owners") (PVar "mentions") (PVar "tyName")) (EMatch (EApp (EApp (EVar "lookupStrDoc") (EVar "tyName")) (EVar "owners")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EVar "tyName"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupSigsDoc") (EVar "lowered")) (EVar "mentions"))) (ELam ((PVar "sigs")) (EIf (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "sigs")) (EApp (EVar "Some") (EVar "lowered")) (EVar "None")))))))))
+(DFunDef false "ownerOfType" ((PVar "owners") (PVar "mentions") (PVar "tyName")) (EMatch (EApp (EApp (EVar "lookupStrDoc") (EVar "tyName")) (EVar "owners")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLowerAscii") (EVar "tyName"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupSigsDoc") (EVar "lowered")) (EVar "mentions"))) (ELam ((PVar "sigs")) (EIf (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "sigs")) (EApp (EVar "Some") (EVar "lowered")) (EVar "None")))))))))
 (DTypeSig false "lookupSigsDoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "lookupSigsDoc" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupSigsDoc" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupSigsDoc") (EVar "k")) (EVar "rest"))))
@@ -2303,7 +2303,7 @@ loadFailureText filename roots =
 (DTypeSig false "nonSlugRunRe" (TyCon "Regex"))
 (DFunDef false "nonSlugRunRe" () (EApp (EVar "mustCompile") (ELit (LString "[^a-z0-9_-]+"))))
 (DTypeSig false "slugifyAnchor" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLower") (EVar "name")))))
+(DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLowerAscii") (EVar "name")))))
 (DTypeAlias false "AnchorTable" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "String"))))
 (DTypeSig false "entryTag" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryTag" ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (ELit (LString "s")) (EIf (EApp (EVar "isImpl") (EVar "e")) (ELit (LString "i")) (EIf (EVar "otherwise") (ELit (LString "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
@@ -2374,7 +2374,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseAlias ("set") "S"))
-(DUse false (UseGroup ("string") ((mem "toLower" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "Match" false) (mem "mustCompile" false) (mem "isMatch" false) (mem "replaceAll" false) (mem "escape" false) (mem "find" false) (mem "findAll" false))))
 (DTypeSig true "docHelpText" (TyCon "String"))
 (DFunDef false "docHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka doc — Generate Markdown documentation for a file or module library\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka doc <file.mdk>\n")) (ELit (LString "  medaka doc --out DIR <file.mdk> [<file.mdk> ...]\n")) (ELit (LString "\n")) (ELit (LString "Single-file mode prints Markdown for every PUBLIC declaration (with\n")) (ELit (LString "inferred type schemes) in <file.mdk> to stdout.\n")) (ELit (LString "\n")) (ELit (LString "Library mode (--out DIR) writes one Markdown page per module, an\n")) (ELit (LString "index.md linking them, and an inventory.json (name -> module ->\n")) (ELit (LString "signature) into DIR.\n")) (ELit (LString "\n")) (ELit (LString "  --out DIR   output directory; enables library mode\n")))))
@@ -2654,7 +2654,7 @@ loadFailureText filename roots =
 (DTypeSig false "renderRun" (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderRun" ((PVar "tbl") (PVar "entries") (PVar "run")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "underSection") (PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "renderEntry") (EVar "underSection")) (EVar "tbl")) (EVar "entries")) (EVar "e")) (EApp (EApp (EVar "go") (EBinOp "||" (EVar "underSection") (EApp (EVar "isSection") (EVar "e")))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "run"))))
 (DTypeSig false "primitiveLayerBanner" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpper`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "primitiveLayerBanner" ((PVar "moduleName")) (EIf (EApp (EVar "preludeOnlyModule") (EVar "moduleName")) (ELit (LString "> These are the host primitives. They are in scope everywhere without an\n> import, and their `<type><Op>` names (`stringToUpper`, `intToString`)\n> mark them as the primitive layer. Prefer the library name where one\n> exists (`string.toUpperAscii`, `string.toFloat`), and reach for a name on this\n> page only when no library module covers it.\n\n")) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainRun" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
 (DFunDef false "mainRun" ((PVar "entries")) (EApp (EVar "dropEmptySections") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isListedImpl") (EVar "e"))))) (EVar "entries"))))
 (DTypeSig false "dropEmptySections" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry"))))
@@ -2741,7 +2741,7 @@ loadFailureText filename roots =
 (DTypeSig false "entrySigOf" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entrySigOf" ((PCon "DocEntry" PWild (PVar "sig") PWild PWild PWild PWild)) (EVar "sig"))
 (DTypeSig false "ownerOfType" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "ownerOfType" ((PVar "owners") (PVar "mentions") (PVar "tyName")) (EMatch (EApp (EApp (EVar "lookupStrDoc") (EVar "tyName")) (EVar "owners")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EVar "tyName"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupSigsDoc") (EVar "lowered")) (EVar "mentions"))) (ELam ((PVar "sigs")) (EIf (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "sigs")) (EApp (EVar "Some") (EVar "lowered")) (EVar "None")))))))))
+(DFunDef false "ownerOfType" ((PVar "owners") (PVar "mentions") (PVar "tyName")) (EMatch (EApp (EApp (EVar "lookupStrDoc") (EVar "tyName")) (EVar "owners")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLowerAscii") (EVar "tyName"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupSigsDoc") (EVar "lowered")) (EVar "mentions"))) (ELam ((PVar "sigs")) (EIf (EApp (EApp (EVar "anyMentions") (EVar "tyName")) (EVar "sigs")) (EApp (EVar "Some") (EVar "lowered")) (EVar "None")))))))))
 (DTypeSig false "lookupSigsDoc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "lookupSigsDoc" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupSigsDoc" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupSigsDoc") (EVar "k")) (EVar "rest"))))
@@ -2770,7 +2770,7 @@ loadFailureText filename roots =
 (DTypeSig false "nonSlugRunRe" (TyCon "Regex"))
 (DFunDef false "nonSlugRunRe" () (EApp (EVar "mustCompile") (ELit (LString "[^a-z0-9_-]+"))))
 (DTypeSig false "slugifyAnchor" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLower") (EVar "name")))))
+(DFunDef false "slugifyAnchor" ((PVar "name")) (EApp (EVar "stringTrimDashes") (EApp (EApp (EApp (EVar "replaceAll") (EVar "nonSlugRunRe")) (ELit (LString "-"))) (EApp (EVar "toLowerAscii") (EVar "name")))))
 (DTypeAlias false "AnchorTable" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "String") (TyCon "String"))))
 (DTypeSig false "entryTag" (TyFun (TyCon "DocEntry") (TyCon "String")))
 (DFunDef false "entryTag" ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (ELit (LString "s")) (EIf (EApp (EVar "isImpl") (EVar "e")) (ELit (LString "i")) (EIf (EVar "otherwise") (ELit (LString "p")) (EApp (EVar "$fallthrough") (ELit LUnit))))))

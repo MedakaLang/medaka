@@ -125,9 +125,10 @@ Go `regexp` contract. Consequences, all deliberate:
 one codepoint (`stdlib/string.mdk` header), so the engine matches over
 codepoints. `.` matches any codepoint except `\n` (flag `s` lifts that).
 `[a-z]` and `[^…]` are codepoint ranges. `\d \w \s \b` and case folding
-under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlpha`,
-`toUpper` are today. A non-ASCII letter is not `\w`. This keeps the module
-consistent with its neighbour and avoids shipping Unicode tables.
+under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlpha` and
+`toUpperAscii` are. A non-ASCII letter is not `\w`. This keeps the module
+consistent with its neighbour; `string` ships Unicode case tables, but the
+engine does not consult them.
 
 ### Syntax accepted in v1
 

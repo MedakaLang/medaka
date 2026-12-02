@@ -4,9 +4,11 @@ Operations on `String` and `Char`.
 
 A string is an immutable sequence of Unicode codepoints, and a `Char` is
 one codepoint. Positions and lengths count codepoints, not bytes and not
-grapheme clusters. Character classification and case mapping are ASCII
-only: a non-ASCII character is never a letter, digit, or space to these
-functions, and passes through `toUpper` and `toLower` unchanged.
+grapheme clusters. Character classification is ASCII only: a non-ASCII
+character is never a letter, digit, or space to these functions. Case
+mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
+depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
+only.
 
 `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
 Use `s == ""` to test whether a string is empty.
@@ -76,6 +78,8 @@ isUpper c
 
 Whether `c` is an ASCII uppercase letter.
 
+Non-ASCII letters such as `É` are not, though `toLower` maps them.
+
 ### `isLower`
 
 ```
@@ -84,6 +88,8 @@ isLower c
 ```
 
 Whether `c` is an ASCII lowercase letter.
+
+Non-ASCII letters such as `é` are not, though `toUpper` maps them.
 
 ### `isPunct`
 
@@ -683,14 +689,17 @@ toUpper : String -> String
 toUpper s
 ```
 
-The string with every ASCII letter in uppercase.
+The string with every letter in uppercase, by Unicode's full case mapping.
 
-Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
-ASCII is what you mean.
+The mapping does not depend on locale, and one letter can become several:
+`ß` becomes `SS`. Characters without an uppercase form are unchanged. Use
+`toUpperAscii` to change only the ASCII letters.
 
 ```medaka
-> toUpper "Straße"
-"STRAßE"
+> toUpper "straße"
+"STRASSE"
+> toUpper "héllo"
+"HÉLLO"
 ```
 
 ### `toUpperAscii`
@@ -716,14 +725,18 @@ toLower : String -> String
 toLower s
 ```
 
-The string with every ASCII letter in lowercase.
+The string with every letter in lowercase, by Unicode's full case mapping.
 
-Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
-mean.
+The mapping does not depend on locale. `Σ` becomes the final form `ς` at
+the end of a word and `σ` elsewhere, so `toLower (a ++ b)` can differ from
+`toLower a ++ toLower b`. Characters without a lowercase form are
+unchanged. Use `toLowerAscii` to change only the ASCII letters.
 
 ```medaka
+> toLower "ΟΔΥΣΣΕΥΣ"
+"οδυσσευς"
 > toLower "HÉLLO"
-"hÉllo"
+"héllo"
 ```
 
 ### `toLowerAscii`
@@ -786,11 +799,17 @@ capitalize : String -> String
 capitalize s
 ```
 
-The string with its first character in uppercase.
+The string with its first character in titlecase and the rest unchanged.
+
+Titlecase is Unicode's mapping for the start of a word: it differs from
+uppercase for digraphs such as `ǆ`, which becomes `ǅ` rather than `Ǆ`, and
+one character can become several, as `ß` does.
 
 ```medaka
-> capitalize "hello"
-"Hello"
+> capitalize "élan"
+"Élan"
+> capitalize "ǆungla"
+"ǅungla"
 ```
 
 ### `replace`
