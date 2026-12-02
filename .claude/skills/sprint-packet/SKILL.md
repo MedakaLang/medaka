@@ -78,6 +78,11 @@ remote main (the sprint's cut SHA), never a sprint-branch commit, and states the
 measured. A "red at base" measured against a branch that contains the slice's own commit
 is not a base measurement.
 
+A packet that adds or moves a diagnostic's remedy text lists the doors that print the
+diagnostic and probes the command or flag the text names on each; a door that lacks it
+gets a text that works there (names-nm4-qualified-occurrences; packages-every-manifest,
+EM4: `--allow-internal` exists on 3 of the 7 doors that print `R-INTERNAL-EXTERN`).
+
 An example or printed value that acceptance names is run at the packet's base before dispatch,
 and the packet records its `Checked-at:` result. A value that only holds after the fix is
 reached by a spike with the fix applied, or the packet lists the open findings it depends on.

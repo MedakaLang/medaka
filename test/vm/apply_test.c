@@ -20,14 +20,14 @@ typedef struct { unsigned char data[1024]; size_t n; } object;
 static void word(object *o, uint32_t v) {
   for (unsigned i = 0; i < 4; ++i) o->data[o->n++] = (unsigned char)(v >> (8 * i));
 }
-static void captured_function(object *o, char name, unsigned arity, unsigned captures,
-                              const unsigned char *code, size_t n) {
+static void function_layout(object *o, char name, unsigned arity, unsigned slots,
+                            unsigned captures, const unsigned char *code, size_t n) {
   word(o, 1); o->data[o->n++] = (unsigned char)name;
-  word(o, arity); word(o, arity); word(o, captures); word(o, (uint32_t)n);
+  word(o, arity); word(o, slots); word(o, captures); word(o, (uint32_t)n);
   memcpy(o->data + o->n, code, n); o->n += n;
 }
 static void function(object *o, char name, unsigned arity, const unsigned char *code, size_t n) {
-  captured_function(o, name, arity, 0, code, n);
+  function_layout(o, name, arity, arity, 0, code, n);
 }
 static object make_object(unsigned constant) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
@@ -52,7 +52,7 @@ static object make_object(unsigned constant) {
   function(&o, 'w', 33, wide, sizeof(wide));
   const unsigned char next[] = {MDK_BC_LOAD_CAPTURE, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char identity[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_RETURN};
-  captured_function(&o, 'n', 0, 1, next, sizeof(next));
+  function_layout(&o, 'n', 0, 2, 1, next, sizeof(next));
   function(&o, 'i', 1, identity, sizeof(identity));
   const unsigned char both[] = {
     MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
@@ -394,6 +394,29 @@ static int input_constants(void) {
   return ok;
 }
 
+static int saturated_capture_limits(mdk_vm_program *program) {
+  mdk_vm_word captured = 85;
+  mdk_vm_word closure = mdk_vm_closure_new(program, 6, &captured);
+  mdk_vm_result result = {0};
+  mdk_vm_fault fault;
+  if (!mdk_vm_apply(closure, NULL, 0, (mdk_vm_limits){4,1,3}, &result, &fault)) return 0;
+  int ok = result.value == captured && result.steps == 3 &&
+           result.peak_words == 4 && result.peak_frames == 1;
+  mdk_vm_result_destroy(&result);
+  const struct { mdk_vm_limits limits; uint32_t function, offset; int stack; } cases[] = {
+    {{2,1,3}, MDK_VM_APPLY_FRAME,0,1}, {{3,1,3}, 6,0,1},
+    {{4,1,1}, 6,0,0}, {{4,1,2}, 6,5,0},
+  };
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    ok = !mdk_vm_apply(closure, NULL, 0, cases[i].limits, &result, &fault) &&
+         fault.function == cases[i].function && fault.offset == cases[i].offset &&
+         fault.stack_limit == cases[i].stack && fault.reason &&
+         !strcmp(fault.reason, cases[i].stack ? "VM stack limit reached" : "VM instruction limit reached");
+    mdk_vm_result_destroy(&result);
+  }
+  return ok;
+}
+
 int vm_apply_tests(void) {
   if (!integer_argument_call()) {
     fprintf(stderr, "integer argument call changed a result, stack limit or instruction location\n");
@@ -402,7 +425,7 @@ int vm_apply_tests(void) {
   object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};
-  if (!program) goto fail;
+  if (!program || !saturated_capture_limits(program)) goto fail;
   const mdk_vm_limits limits = {256, 32, 1000};
   mdk_vm_word values[] = {3, 5, 7};
   const mdk_vm_word factory_args[] = {3, 5, 7};
