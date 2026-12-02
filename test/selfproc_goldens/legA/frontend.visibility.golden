@@ -2,7 +2,7 @@ addProvenance : Map String (List String) -> String -> String -> Map String (List
 aliasImportSites : List Decl -> List AliasSite
 aliasMethodLoc : Loc -> Loc
 bindsNonCtorExport : ModuleExports -> String -> Bool
-boundIn : Ns -> UsePath -> ModuleExports -> List (String, Bool) -> List String
+boundIn : Ns -> UsePath -> ModuleExports -> List Spelling -> List String
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 buildSurface : ExportView -> ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 carriedEffectOrigins : List (String, String) -> List (String, String) -> List (String, String)
@@ -20,6 +20,7 @@ carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 carriedWithoutCtors : ModuleExports -> String -> Option String
 coreExports : List Decl -> ModuleExports
 coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
+ctorEntry : Loc -> String -> ExpandedMember
 ctorNames : List Decl -> List String
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 dataRecordNames : List Decl -> List String
@@ -28,10 +29,9 @@ declExportsIn : ExpNs a -> Decl -> Bool
 declUseIds : Decl -> List String
 directIn : ExpNs a -> List Decl -> List a
 directUnder : ExportView -> ExpNs a -> List Decl -> List a
-dropLocOfExpanded : (String, String, Loc, Bool) -> (String, String)
 dropShadowedWild : Map String Unit -> (a -> String) -> (ImportForm, List a) -> List a
 effectNames : List Decl -> List String
-expandMemberNames : ModuleExports -> UseMember -> List (String, String, Loc, Bool)
+expandMemberNames : ModuleExports -> UseMember -> List ExpandedMember
 explicitImportNames : (Decl -> List String) -> List Decl -> Map String Unit
 explicitOverWild : (a -> String) -> (a -> Bool) -> (Decl -> List a) -> List Decl -> List a
 exportedValueNames : List Decl -> List String
@@ -55,6 +55,7 @@ isNewtypeExport : String -> ModuleExports -> Bool
 isPubExp : ModuleExports -> String -> Bool
 isSubjectIn : List SiblingPair -> String -> Bool
 localsExportedFrom : List String -> List (String, String) -> List String
+memberEntry : UseMember -> ExpandedMember
 newtypeTypeOfCtor : String -> ModuleExports -> Option String
 noCarry : UsePath -> ModuleExports -> List a
 nsAbstractCtors : ExpNs (String, String)
@@ -78,7 +79,7 @@ overPubUse : ModuleExports -> Map String ModuleExports -> (UsePath -> ModuleExpo
 ownSettled : List (String, ValueDecl) -> List (String, ValueDecl) -> List (String, ValueDecl)
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownersForTypes : Map String Unit -> List (String, String) -> List (String, String)
-pathBoundNames : UsePath -> ModuleExports -> List (String, Bool)
+pathBoundNames : UsePath -> ModuleExports -> List Spelling
 plainUsePaths : List Decl -> List UsePath
 preludeValueNames : List Decl -> List String
 privilegedCarry : ModuleExports -> ModuleExports -> UsePath -> List String
@@ -111,7 +112,7 @@ valueRowKey : (String, ValueDecl) -> String
 variantFieldOwners : Variant -> List (String, String)
 viewFor : List SiblingPair -> String -> String -> ExportView
 viewOf : Option String -> String -> ExportView
-wildBoundNames : ModuleExports -> List (String, Bool)
+wildBoundNames : ModuleExports -> List Spelling
 withSubjectView : ModuleExports -> Map String ModuleExports -> Option (String, List Decl) -> Map String ModuleExports
 withoutShadowedWild : Map String Unit -> (a -> String) -> (Decl -> List a) -> List Decl -> List a
 writtenImportsOf : List Decl -> List Decl
