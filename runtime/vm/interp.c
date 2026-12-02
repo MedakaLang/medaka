@@ -103,6 +103,33 @@ typedef struct program_return {
   uint32_t function;
 } program_return;
 
+/* Keep entry preparation out of the bytecode dispatch loop's register allocation. */
+static __attribute__((noinline)) const char *start_frame(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                               const mdk_vm_word *arguments, uint32_t count, mdk_vm_stack *stack,
+                               mdk_vm_budget *budget, uint32_t *owner) {
+  size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
+  if (!mdk_vm_stack_resize(stack, entry_words) ||
+      !mdk_vm_stack_frame(stack, closure
+        ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
+        : (mdk_vm_frame){entry, 0, 0, entry_words}))
+    return "VM allocation failure";
+  if (count) memcpy(stack->words, arguments, (size_t)count * sizeof(*arguments));
+  /* A validated bytecode closure with all its arguments already has the
+     callee's slot order. Charge the application before growing its locals,
+     as the general apply continuation does. */
+  if (closure && entry != MDK_VM_NATIVE_FRAME &&
+      count == program->functions[entry].arguments &&
+      ((const mdk_vm_word *)(uintptr_t)closure)[0] != MDK_PAP_HEADER) {
+    *owner = MDK_VM_APPLY_FRAME;
+    if (!mdk_vm_budget_tick(budget)) return "VM instruction limit reached";
+    entry_words = (size_t)program->functions[entry].slots + 1;
+    if (!mdk_vm_stack_grow(stack, entry_words)) return "VM allocation failure";
+    stack->frames[0] = (mdk_vm_frame){entry, 0, 0, entry_words};
+  }
+  stack->words[entry_words - 1] = closure;
+  return NULL;
+}
+
 static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
                    const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
                    mdk_vm_result *result, mdk_vm_fault *fault) {
@@ -211,14 +238,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   mdk_vm_frame *frame;
   program_return *boundary = NULL;
   const mdk_vm_function *function;
-  size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
-  if (!mdk_vm_stack_resize(&stack, entry_words) ||
-      !mdk_vm_stack_frame(&stack, closure
-        ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
-        : (mdk_vm_frame){entry, 0, 0, entry_words}))
-    goto failed;
-  if (count) memcpy(stack.words, arguments, (size_t)count * sizeof(*arguments));
-  stack.words[entry_words - 1] = closure;
+  const char *entry_error = start_frame(program, entry, closure, arguments, count, &stack, &budget, &owner);
+  if (entry_error) { reason = entry_error; goto failed; }
 
   /* A call or continuation can replace the frame or grow the frame array.
      Ordinary instructions keep their cursor locally. A caller saves its next
