@@ -1,5 +1,5 @@
 # META
-source_lines=11093
+source_lines=11097
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -4643,12 +4643,17 @@ emitLitStrData prog bytes cpc n =
 strBytesW : String -> List Int
 strBytesW s = strBytesGoW (stringToChars s) 0
 
+-- The bytes of `cs[i..]`.  Built from the last char backwards so the walk is one tail
+-- loop: a generated stdlib literal is thousands of chars, and the playground compiler
+-- runs on a ~1 MB wasm stack.
 strBytesGoW : Array Char -> Int -> List Int
-strBytesGoW cs i =
-  if i >= arrayLength cs then
-    []
-  else
-    utf8BytesW (charCode (arrayGetUnsafe i cs)) ++ strBytesGoW cs (i + 1)
+strBytesGoW cs i = back (arrayLength cs - 1) []
+  where
+    back j acc =
+      if j < i then
+        acc
+      else
+        back (j - 1) (utf8BytesW (charCode (arrayGetUnsafe j cs)) ++ acc)
 
 -- encode one Unicode codepoint to its UTF-8 bytes (0..255).  Bit fields are disjoint,
 -- so `or` is `+` and the masks are `% 64`; no bitwise primitive needed.
@@ -4672,8 +4677,7 @@ utf8BytesW cp =
 -- hex per wasm-tools convention; uppercase also parses, lowercase keeps the emitted
 -- text stable vs a `wasm-tools print` round-trip).
 escWatBytes : List Int -> String
-escWatBytes [] = ""
-escWatBytes (b :: rest) = "\\\{hex2W b}\{escWatBytes rest}"
+escWatBytes bytes = stringConcat (map (b => "\\\{hex2W b}") bytes)
 
 hex2W : Int -> String
 hex2W b = hexDigitW (b / 16) ++ hexDigitW (b % 16)
@@ -11864,12 +11868,11 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "strBytesW" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "strBytesW" ((PVar "s")) (EApp (EApp (EVar "strBytesGoW") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "strBytesGoW" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "strBytesGoW" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EBinOp "++" (EApp (EVar "utf8BytesW") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EApp (EVar "strBytesGoW") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "strBytesGoW" ((PVar "cs") (PVar "i")) (ELetGroup ((lgb "back" (clause ((PVar "j") (PVar "acc")) (EIf (EBinOp "<" (EVar "j") (EVar "i")) (EVar "acc") (EApp (EApp (EVar "back") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EBinOp "++" (EApp (EVar "utf8BytesW") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs")))) (EVar "acc"))))))) (EApp (EApp (EVar "back") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "utf8BytesW" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "utf8BytesW" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EListLit (EVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (EListLit (EBinOp "+" (ELit (LInt 192)) (EBinOp "/" (EVar "cp") (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (EListLit (EBinOp "+" (ELit (LInt 224)) (EBinOp "/" (EVar "cp") (ELit (LInt 4096)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EListLit (EBinOp "+" (ELit (LInt 240)) (EBinOp "/" (EVar "cp") (ELit (LInt 262144)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 4096))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64)))))))))
 (DTypeSig false "escWatBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "escWatBytes" ((PList)) (ELit (LString "")))
-(DFunDef false "escWatBytes" ((PCons (PVar "b") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2W") (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escWatBytes") (EVar "rest")))) (ELit (LString ""))))
+(DFunDef false "escWatBytes" ((PVar "bytes")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2W") (EVar "b")))) (ELit (LString ""))))) (EVar "bytes"))))
 (DTypeSig false "hex2W" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hex2W" ((PVar "b")) (EBinOp "++" (EApp (EVar "hexDigitW") (EBinOp "/" (EVar "b") (ELit (LInt 16)))) (EApp (EVar "hexDigitW") (EBinOp "%" (EVar "b") (ELit (LInt 16))))))
 (DTypeSig false "hexDigitW" (TyFun (TyCon "Int") (TyCon "String")))
@@ -13621,12 +13624,11 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "strBytesW" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "strBytesW" ((PVar "s")) (EApp (EApp (EVar "strBytesGoW") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "strBytesGoW" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "strBytesGoW" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EBinOp "++" (EApp (EVar "utf8BytesW") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")))) (EApp (EApp (EVar "strBytesGoW") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "strBytesGoW" ((PVar "cs") (PVar "i")) (ELetGroup ((lgb "back" (clause ((PVar "j") (PVar "acc")) (EIf (EBinOp "<" (EVar "j") (EVar "i")) (EVar "acc") (EApp (EApp (EVar "back") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EBinOp "++" (EApp (EVar "utf8BytesW") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs")))) (EVar "acc"))))))) (EApp (EApp (EVar "back") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "utf8BytesW" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "utf8BytesW" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EListLit (EVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (EListLit (EBinOp "+" (ELit (LInt 192)) (EBinOp "/" (EVar "cp") (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (EListLit (EBinOp "+" (ELit (LInt 224)) (EBinOp "/" (EVar "cp") (ELit (LInt 4096)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EListLit (EBinOp "+" (ELit (LInt 240)) (EBinOp "/" (EVar "cp") (ELit (LInt 262144)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 4096))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64)))))))))
 (DTypeSig false "escWatBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "escWatBytes" ((PList)) (ELit (LString "")))
-(DFunDef false "escWatBytes" ((PCons (PVar "b") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2W") (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escWatBytes") (EVar "rest")))) (ELit (LString ""))))
+(DFunDef false "escWatBytes" ((PVar "bytes")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2W") (EVar "b")))) (ELit (LString ""))))) (EVar "bytes"))))
 (DTypeSig false "hex2W" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hex2W" ((PVar "b")) (EBinOp "++" (EApp (EVar "hexDigitW") (EBinOp "/" (EVar "b") (ELit (LInt 16)))) (EApp (EVar "hexDigitW") (EBinOp "%" (EVar "b") (ELit (LInt 16))))))
 (DTypeSig false "hexDigitW" (TyFun (TyCon "Int") (TyCon "String")))
