@@ -4411,7 +4411,19 @@ resolveModuleG : List String ->
   String ->
   List Decl ->
   (ModuleExports, List ResError, NameScope)
-resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
+resolveModuleG = resolveModuleUnder False
+
+resolveModuleUnder : Bool ->
+  List String ->
+  Option (String, List Decl) ->
+  Option (Int, Int) ->
+  List Decl ->
+  List Decl ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  (ModuleExports, List ResError, NameScope)
+resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
   let seen = withSubjectView ps.psCoreExports known subject
@@ -4429,7 +4441,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
         (buildErrors scope preludeDecls ps.psCoreExports prog
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
-          ++ flatMap (checkDecl env) prog))
+          ++ (if checked then [] else flatMap (checkDecl env) prog)))
   let exp = buildExports ps.psCoreExports known modId prog env
   (exp, errs, scope)
 
@@ -4541,7 +4553,7 @@ resolveModulesErrorsPairsG : ResolveWalk ->
   List (String, List Decl) ->
   List (String, List ResError)
 resolveModulesErrorsPairsG walk known mods =
-  map moduleErrorPair (resolveGraphFrom walk known mods)
+  map moduleErrorPair (resolveGraphFrom omEmpty walk known mods)
 
 -- Flat union of every module's raw errors, in dependency-first order — the shape
 -- `resolveModulesErrors` wants.
@@ -4647,19 +4659,31 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph walk mods =
-  assembleResolved walk (resolveGraphFrom walk omEmpty mods)
+resolveGraph = resolveGraphWithCheckedLibraries []
 
-resolveGraphFrom : ResolveWalk ->
+-- A verified interface records a successful check of the module and its
+-- import closure. Resolve still builds its live scope and checks its imports.
+export
+resolveGraphWithCheckedLibraries : List String ->
+  ResolveWalk ->
+  List (String, List Decl) ->
+  ResolvedProgram
+resolveGraphWithCheckedLibraries libraries walk mods =
+  let checked = omFromNames libraries omEmpty
+  assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
+
+resolveGraphFrom : OrdMap Unit ->
+  ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
   List ResolvedModule
-resolveGraphFrom walk known0 mods = go known0 mods
+resolveGraphFrom checked walk known0 mods = go known0 mods
   where
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let m = resolveModuleIn walk (subjectOf mid) known mid prog
+      let verified = omHasKey mid checked && isNonEmptyL rest
+      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -4672,10 +4696,20 @@ resolveModuleIn : ResolveWalk ->
   String ->
   List Decl ->
   ResolvedModule
-resolveModuleIn walk subject known mid prog =
+resolveModuleIn = resolveGraphModule False
+
+resolveGraphModule : Bool ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveGraphModule checked walk subject known mid prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
-    resolveModuleG
+    resolveModuleUnder
+      (checked && trusted && isNone subject)
       (internalGuardFor trusted)
       subject
       walk.rwPreludeKey

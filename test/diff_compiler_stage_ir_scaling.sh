@@ -492,9 +492,9 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # ── THE MULTI-MODULE ARM ─────────────────────────────────────────────────────
 #
 # Added by S-frontend-ir-arm part 1b. Everything above this line runs ONE driver
-# (profile_main) over ONE file. The frontend stage entry points a multi-module
-# compile actually calls are DIFFERENT FUNCTIONS — `resolveGraph` not
-# `resolveFile`, `checkModules` not `checkModulesEntryReportOut` — and `loadProgram` has no single-file counterpart at all.
+# (profile_main) over ONE file. The multi-module driver resolves the graph
+# through `resolveGraphWithCheckedLibraries` with an empty set of checked
+# libraries. It typechecks through `checkModules` and loads through `loadProgram`.
 # So the single-file rows above are not "the frontend, covered": they are one of
 # two drivers, and the O(modules^2) family (#153/#154) lands on stages ONLY this
 # arm can name.
@@ -579,7 +579,7 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 MOD_SYMS="parse=$(stage_symbol frontend.parser parseResult) \
 load=$(stage_symbol driver.loader loadProgram) \
 desugar=$(stage_symbol frontend.desugar desugarIn) \
-resolve=$(stage_symbol frontend.resolve resolveGraph) \
+resolve=$(stage_symbol frontend.resolve resolveGraphWithCheckedLibraries) \
 typecheck=$(stage_symbol types.typecheck checkModules)"
 
 # ── KNOWN SLOW — a self-draining ledger, NOT a skip list ────────────────────

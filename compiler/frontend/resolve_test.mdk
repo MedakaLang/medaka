@@ -68,6 +68,7 @@ import frontend.resolve.{
   resolveFile,
   resolvedScopes,
   resolveGraph,
+  resolveGraphWithCheckedLibraries,
   resolveLastAgain,
   resolveModule,
   resolveModulesToLines,
@@ -2118,6 +2119,20 @@ programView r = (
   map ((mid, decls) => (mid, programToSexp decls)) (resolvedModules r),
   map ((mid, es) => (mid, map ppResError es)) (resolvedErrorsByModule r),
 )
+
+test "reusing a library check preserves project and entry body diagnostics" =
+  let graph = restrictionGraph ++ [("entry", desugar (parse "main = absent\n"))]
+  let walk =
+    { openWalk [] [] | rwAllowInternal = False, rwTrusted = ["a", "entry"] }
+  let checked = resolveGraphWithCheckedLibraries ["a", "b", "entry"] walk graph
+  expectEqual
+    [
+      ("a", []),
+      ("b", ["unbound variable `missing`"]),
+      ("c", []),
+      ("entry", ["unbound variable `absent`"]),
+    ]
+    (snd (programView checked))
 
 -- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
 -- derives it from the written graph's value, beside a whole resolve of the
