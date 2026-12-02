@@ -285,10 +285,7 @@ next_frame:
     int located = transfer.kind == MDK_VM_NATIVE_TRANSFER_AT;
     uint64_t vector_words = (uint64_t)transfer.count + located;
     if ((!located && transfer.kind != MDK_VM_NATIVE_TRANSFER) ||
-        vector_words > SIZE_MAX / sizeof(mdk_vm_word) ||
-        (transfer.arguments && mdk_vm_budget_borrows(transfer.arguments)) ||
-        (vector_words ? !mdk_vm_heap_cell((mdk_vm_word)(uintptr_t)transfer.arguments, (size_t)vector_words)
-                      : transfer.arguments != NULL)) {
+        !mdk_vm_transfer_owns(transfer.arguments, vector_words)) {
       reason = "invalid native VM transfer"; goto failed;
     }
     if (located) {
