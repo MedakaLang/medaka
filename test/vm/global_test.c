@@ -119,7 +119,7 @@ static int worker(void *(*fn)(void *), lifetime *t) {
   pthread_t thread;
   return pthread_create(&thread, NULL, fn, t) == 0 && pthread_join(thread, NULL) == 0;
 }
-static int escaped_global(void) {
+int vm_global_ownership_test(void) {
   lifetime t = {0}; t.result = calloc(1, sizeof(*t.result));
   t.weak = GC_malloc_atomic_uncollectable(3 * sizeof(*t.weak));
   if (!t.result || !t.weak) goto fail;
@@ -131,16 +131,19 @@ static int escaped_global(void) {
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect(); if (!worker(check_weak, &t)) goto fail; alive = t.ok;
   }
-  if (alive) goto fail;
+  if (alive) {
+    fputs("escaped global still reachable after destroying its result\n", stderr);
+    goto fail;
+  }
   for (int i = 0; i < 3; ++i) GC_unregister_disappearing_link(&t.weak[i]);
-  GC_free(t.weak); free(t.result); return 1;
+  GC_free(t.weak); free(t.result); return 0;
 fail:
   if (t.weak) {
     for (int i = 0; i < 3; ++i) GC_unregister_disappearing_link(&t.weak[i]);
     GC_free(t.weak);
   }
   if (t.result) { mdk_vm_result_destroy(t.result); free(t.result); }
-  return 0;
+  return 1;
 }
 
 int vm_global_tests(void) {
@@ -209,7 +212,6 @@ int vm_global_tests(void) {
   mdk_vm_word *tuple = (void *)(uintptr_t)result.value;
   if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 85) goto fail;
   mdk_vm_result_destroy(&result);
-  if (!escaped_global()) goto fail;
   return 0;
 fail:
   mdk_vm_result_destroy(&result); mdk_vm_program_destroy(p);
