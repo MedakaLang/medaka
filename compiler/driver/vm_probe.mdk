@@ -19,7 +19,7 @@ import driver.diagnostics.{
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
-import backend.bc_emit.{emitProgramObjectWithNatives}
+import backend.bc_emit.{NativeSiteEncoding(..), emitProgramObjectWithNatives}
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
@@ -332,6 +332,7 @@ runVmSplit mode libs entryPath arguments = do
   object <- mapErr
     display
     (emitProgramObjectWithNatives
+      PackedStarts
       (nativeNamesOwnedBy nativeLibs declared binds)
       importedKeys
       RawUnchecked

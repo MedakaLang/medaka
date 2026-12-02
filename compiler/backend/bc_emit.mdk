@@ -30,7 +30,7 @@ import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.bc_object.{BytecodeObject(..), FunctionCode(..), Reference(..)}
 import backend.bc_isa.{isaVersion}
 import backend.bc_validate.{validateObject}
-import backend.runtime_layout.{abiVersion}
+import backend.runtime_layout.{abiVersion, siteFileShift, siteFileBits}
 import backend.emit_plan.{EmitPlan}
 import backend.package_identity.{packSite}
 import backend.emit_target.{Backend(..)}
@@ -288,16 +288,25 @@ emitOrdinaryCall state output head args mode tail loc =
   let resolvedMode = match (direct, mode)
     (Some (_, (_, arity)), CallDynamic) if length args == arity => CallExact
     _ => mode
+  let directCall =
+    opcode located index =>
+      let site = sourceSite state loc
+      let operands = [index, length args]
+      if site == 0 then
+        instruction output opcode operands
+      else
+        instruction output located (operands ++ [site])
   match (direct, resolvedMode)
     (Some (_, (index, _)), CallExact) => do
       emitArgs output args
-      Ok (instruction output (if tail then 33 else 29) [index, length args])
+      Ok
+        (directCall (if tail then 33 else 29) (if tail then 112 else 111) index)
     (Some (_, (index, _)), CallPartial _) => do
       emitArgs output args
       Ok (instruction output 30 [index, length args])
     (Some (_, (index, _)), CallOver _) if not tail => do
       emitArgs output args
-      Ok (instruction output 31 [index, length args])
+      Ok (directCall 31 113 index)
     _ => do
       emitExpr state output head
       emitArgs { output | stackBase = output.stackBase + 1 } args
@@ -768,7 +777,13 @@ emitObject : ManifestRequirement ->
   EmitPlan ->
   Result EmitFault BytecodeObject
 emitObject requirement moduleName =
-  emitObjectWith False (byName moduleName []) [] requirement moduleName
+  emitObjectWith
+    False
+    PackedStarts
+    (byName moduleName [])
+    []
+    requirement
+    moduleName
 
 -- A closed program owns every supplied definition in one artifact. Its local
 -- type names retain canonical source owners; no imported BCO is linked here.
@@ -779,21 +794,32 @@ emitProgramObject : ManifestRequirement ->
   EmitPlan ->
   Result EmitFault BytecodeObject
 emitProgramObject requirement moduleName =
-  emitObjectWith True (byName moduleName []) [] requirement moduleName
+  emitObjectWith
+    True
+    PackedStarts
+    (byName moduleName [])
+    []
+    requirement
+    moduleName
+
+-- A package built before full ranges expects packed file, line and column words.
+public export data NativeSiteEncoding = PackedStarts | ObjectRanges
 
 -- `importedKeys` are the instance keys whose dictionaries the native half
 -- owns: they get no impl frames and are linked by reference.
 export
-emitProgramObjectWithNatives : List String ->
+emitProgramObjectWithNatives : NativeSiteEncoding ->
+  List String ->
   List String ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObjectWithNatives nativeNames importedKeys requirement moduleName =
+emitProgramObjectWithNatives sites nativeNames importedKeys requirement moduleName =
   emitObjectWith
     True
+    sites
     (byName moduleName nativeNames)
     importedKeys
     requirement
@@ -804,15 +830,17 @@ emitProgramObjectWithNatives nativeNames importedKeys requirement moduleName =
 -- reference (`linkedNativeSelections`), and every linked instance's dictionary
 -- is imported. The program holds no binding or impl entry of the library.
 export
-emitProgramObjectLinked : List NativeSelection ->
+emitProgramObjectLinked : NativeSiteEncoding ->
+  List NativeSelection ->
   ManifestRequirement ->
   String ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitProgramObjectLinked natives requirement moduleName (cp@(CProgram _ _ _ _ _ facts)) =
+emitProgramObjectLinked sites natives requirement moduleName (cp@(CProgram _ _ _ _ _ facts)) =
   emitObjectWith
     True
+    sites
     (_ binds => Ok (binds, natives))
     (map ((i : LinkedInstance) => i.liKey) facts.factLinked.linkedInstances)
     requirement
@@ -832,6 +860,7 @@ byName moduleName names facts binds =
 -- [natives] splits the program's bindings into those the object emits and the
 -- native references it reserves.
 emitObjectWith : Bool ->
+  NativeSiteEncoding ->
   (DeclFacts -> List CBind -> Result EmitFault (List CBind, List NativeSelection)) ->
   List String ->
   ManifestRequirement ->
@@ -839,7 +868,7 @@ emitObjectWith : Bool ->
   CProgram ->
   EmitPlan ->
   Result EmitFault BytecodeObject
-emitObjectWith whole selectNatives importedKeys requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
+emitObjectWith whole sites selectNatives importedKeys requirement moduleName (cp@(CProgram binds _ _ impls _ facts)) plan =
   let checked =
     validateForEmission
       VmBackend
@@ -874,14 +903,20 @@ emitObjectWith whole selectNatives importedKeys requirement moduleName (cp@(CPro
             Ok identity => Ok identity
             Err _ =>
               Err (EmitFault moduleName "invalid planned type identities")
+          let encode = match sites
+            PackedStarts => packSite identity
+            ObjectRanges =>
+              loc =>
+                let index = sourceSite state loc
+                if index == 0 then
+                  0
+                else
+                  shiftLeft 2 (siteFileShift + siteFileBits) + index
           let _ =
             state.nativeSites :=
               fold
                 (table native =>
-                  M.set
-                    (native : NativeSelection).name
-                    (loc => packSite identity loc)
-                    table)
+                  M.set (native : NativeSelection).name encode table)
                 empty
                 natives
           let constructors =

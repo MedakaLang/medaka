@@ -5,7 +5,7 @@ import tools.repl_session.{
   ReplInput, ReplSession, inputOwner, inputCodeUnits, prepareInput,
   acceptExpression, prepareExpression
 }
-import backend.bc_emit.{emitProgramObjectLinked}
+import backend.bc_emit.{NativeSiteEncoding(..), emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
 import backend.bc_object.{BytecodeObject, FunctionCode}
 import backend.emit_plan.{buildEmitPlan}
@@ -58,6 +58,7 @@ phrase input rows = do
   obj <- mapErr
     display
     (emitProgramObjectLinked
+      PackedStarts
       selected
       typed.code.inputRequirement
       owner

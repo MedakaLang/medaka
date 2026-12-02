@@ -2,7 +2,8 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), nativeCall
 }
 import backend.package_identity.{
-  IdentityPlan(..), IdentityDefect, packSite, packageFileBase
+  PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
+  IdentityDefect, packSite, packageFileBase
 }
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -857,6 +858,7 @@ data Emit = Emit {
   rawWorkers : Ref (OrdMap RawWorker),
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
+  packageSites : Option (Ref PackageSiteMap),
   siteTraps : Ref (List String),
   -- A bytecode host reserves the package's file-id range and keeps the
   -- writable site-table symbol expected by earlier ABI-compatible runtimes.
@@ -2572,6 +2574,12 @@ emitFileExtern e env "fileExists" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_exists" (i64Ops [p, g]))
     (tagInt e r, LTBool)
   _ => panic "llvm: fileExists takes one argument and its grant"
+emitFileExtern e env "pathEntryExists" args = match emitArgs e env args
+  [p, g] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_path_entry_exists" (i64Ops [p, g]))
+    (tagInt e r, LTBool)
+  _ => panic "llvm: pathEntryExists takes one argument and its grant"
 emitFileExtern e env "canonicalizePath" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e
@@ -5341,7 +5349,13 @@ siteImm e l = intToString (sitePacked e l)
 
 sitePacked : Emit -> Loc -> Int
 sitePacked e loc =
-  if e.input.emitHalf == emitHalfPrelude then 0 else packSite (identityOf e) loc
+  if e.input.emitHalf == emitHalfPrelude then
+    0
+  else
+    let start = packSite (identityOf e) loc
+    match e.packageSites
+      None => start
+      Some sites => packageRangeToken sites start loc
 
 -- Native packed sites retain the start of the literal's full source range.
 emitSiteLiteral : Emit -> List CExpr -> (String, LTy)
@@ -6482,6 +6496,12 @@ emitApp e env app =
 sourceCallModifier : CExpr -> CallModifier
 sourceCallModifier ex = if isTailCall ex then TailCall else NoTailCall
 
+-- Only a linked package can synchronously call a bytecode closure.
+packageCallSite : Emit -> CExpr -> String
+packageCallSite e (CApp _ _ (CallSite _ _ loc)) =
+  if packageMode e.input then siteImm e loc else "0"
+packageCallSite _ _ = "0"
+
 emitAppBody : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitAppBody e env app =
   let (hd, args, mode) = appParts app
@@ -6520,7 +6540,7 @@ emitAppBody e env app =
         -- emitTagMatch [] slice-7 build reject — while `medaka run` was always
         -- correct (eval treats the param as the local it is).  Mirrors emitVar's
         -- isLocal-first priority for the same name in VALUE position.
-        emitIndirect e env hd args mode
+        emitIndirect e env hd args mode (packageCallSite e app)
       else if isAnyExtern e fname && hasArgs args then
         emitExternApplied e env fname args
       else if isFfiExtern e fname && hasArgs args then
@@ -6548,14 +6568,14 @@ emitAppBody e env app =
         else if isFallthroughSentinel fname then
           emitFallthrough e fname
         else
-          emitIndirect e env hd args mode
+          emitIndirect e env hd args mode (packageCallSite e app)
     CMethod name (MethodEvidence iface arity route implRoutes methRoutes) =>
       let argOps = emitArgs e env args
       emitMethod e env name iface arity route implRoutes methRoutes argOps mode
     CDict name routes =>
       let argOps = emitArgs e env args
       emitDictApp e env name routes argOps mode
-    _ => emitIndirect e env hd args mode
+    _ => emitIndirect e env hd args mode (packageCallSite e app)
 
 -- A known top-level function applied to arguments: its raw worker when it has one
 -- of this arity, else the uniform-ABI call in the application's mode.
@@ -6606,8 +6626,9 @@ emitIndirect : Emit ->
   CExpr ->
   List CExpr ->
   CallMode ->
+  String ->
   (String, LTy)
-emitIndirect e env hd args mode =
+emitIndirect e env hd args mode site =
   let (cw, _) = emitExpr e env hd
   let argOps = emitArgs e env args
   match directLamOf e cw (lengthS argOps)
@@ -6625,7 +6646,7 @@ emitIndirect e env hd args mode =
       let call = wordCall e lam (cw :: argOps)
       emit e "  \{r} = \{call}"
       (r, indirectRetTy e cw hd)
-    None => emitIndirectMode e cw argOps hd mode
+    None => emitIndirectMode e cw argOps hd mode site
 
 -- the lifted symbol a saturated call through closure word `cw` may target
 -- DIRECTLY: an `e.directFn` entry whose recorded arity is exactly `nargs`.  A
@@ -6647,28 +6668,16 @@ emitIndirectMode : Emit ->
   List String ->
   CExpr ->
   CallMode ->
-  (String, LTy)
-emitIndirectMode e cw argOps hd CallExact =
-  (emitIndirectCallWords e cw argOps, indirectRetTy e cw hd)
-emitIndirectMode e cw argOps _ (CallPartial missing) =
-  emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
-emitIndirectMode e cw argOps _ (CallOver _) = (emitApplyAny e cw argOps, LTInt)
-emitIndirectMode e cw argOps hd CallDynamic =
-  (emitApplyAny e cw argOps, indirectRetTy e cw hd)
-
--- Physical arity and native-entry availability are checked even when Core
--- knows the source function arity: a value may be a runtime PAP or VM closure.
-emitIndirectCallWords : Emit -> String -> List String -> String
-emitIndirectCallWords e cw argOps =
-  emitIndirectCallWordsWith e OrdinaryCall cw argOps
-
-emitIndirectCallWordsWith : Emit ->
-  CallModifier ->
   String ->
-  List String ->
-  String
-emitIndirectCallWordsWith e modifier cw argOps =
-  emitApplyAnyWith e modifier cw argOps
+  (String, LTy)
+emitIndirectMode e cw argOps hd CallExact site =
+  (emitApplyAnyWith e OrdinaryCall site cw argOps, indirectRetTy e cw hd)
+emitIndirectMode e cw argOps _ (CallPartial missing) _ =
+  emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
+emitIndirectMode e cw argOps _ (CallOver _) site =
+  (emitApplyAt e site cw argOps, LTInt)
+emitIndirectMode e cw argOps hd CallDynamic site =
+  (emitApplyAt e site cw argOps, indirectRetTy e cw hd)
 
 -- Only the guarded native arm may use the individual-word tailcc entry.
 emitNativeClosureCall : Emit -> CallModifier -> String -> List String -> String
@@ -7201,11 +7210,19 @@ emitOverApp e sym argOps arity resTy =
 -- takes the runtime path.  Uses an alloca result slot (like emitIf) so no phi
 -- predecessor-label bookkeeping is needed.
 emitApplyAny : Emit -> String -> List String -> String
-emitApplyAny _ cw [] = cw
-emitApplyAny e cw argOps = emitApplyAnyWith e OrdinaryCall cw argOps
+emitApplyAny e cw args = emitApplyAt e "0" cw args
 
-emitApplyAnyWith : Emit -> CallModifier -> String -> List String -> String
-emitApplyAnyWith e modifier cw argOps =
+emitApplyAt : Emit -> String -> String -> List String -> String
+emitApplyAt _ _ cw [] = cw
+emitApplyAt e site cw args = emitApplyAnyWith e OrdinaryCall site cw args
+
+emitApplyAnyWith : Emit ->
+  CallModifier ->
+  String ->
+  String ->
+  List String ->
+  String
+emitApplyAnyWith e modifier site cw argOps =
   let cmp = emitNativeEntryTest e cw (lengthS argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
@@ -7219,7 +7236,7 @@ emitApplyAnyWith e modifier cw argOps =
   emit e "  store i64 \{rf}, ptr \{slot}"
   emit e ("  br label %" ++ endL)
   emit e (slowL ++ ":")
-  let rs = emitApplyRuntime e cw argOps
+  let rs = emitApplyRuntime e site cw argOps
   emit e "  store i64 \{rs}, ptr \{slot}"
   emit e ("  br label %" ++ endL)
   emit e (endL ++ ":")
@@ -7230,8 +7247,8 @@ emitApplyAnyWith e modifier cw argOps =
 -- `emitApplyAny` in the tail position of its define: each branch returns
 -- its own result, so the exact-count call is followed by its `ret` with no join
 -- block between them.
-emitApplyAnyRet : Emit -> String -> List String -> Unit
-emitApplyAnyRet e cw argOps =
+emitApplyAnyRet : Emit -> String -> String -> List String -> Unit
+emitApplyAnyRet e site cw argOps =
   let cmp = emitNativeEntryTest e cw (lengthS argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
@@ -7247,14 +7264,9 @@ emitApplyAnyRet e cw argOps =
     e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
     withProgramScope e (_ => emitTailApplyHelper e sym arity)
   let r = freshReg e
+  let words = if packageMode e.input then site :: cw :: argOps else cw :: argOps
   let call =
-    checkedDirectCall
-      e
-      MustTailCall
-      TailCC
-      (Generated sym)
-      "i64"
-      (i64Ops (cw :: argOps))
+    checkedDirectCall e MustTailCall TailCC (Generated sym) "i64" (i64Ops words)
   emit e "  \{r} = \{call}"
   emit e "  ret i64 \{r}"
 
@@ -7266,7 +7278,9 @@ emitTailApplyHelper e sym arity =
   bufRef e := []
   let scope = beginDefine e
   let args = wordNames "%arg" arity 0
-  let params = map (name => LlvmParam "i64" name) ("%clos" :: args)
+  let located = packageMode e.input
+  let names = if located then "%site" :: "%clos" :: args else "%clos" :: args
+  let params = map (name => LlvmParam "i64" name) names
   defineHeaderAs
     e
     "define internal"
@@ -7278,14 +7292,14 @@ emitTailApplyHelper e sym arity =
   emit e "  %argv = alloca i64, i64 \{n}"
   emit e "  %transfer = alloca { ptr, i64, ptr }"
   storeArgv e "%argv" args 0
-  emit
-    e
-    (rtLine e "%value" "i64" "mdk_apply_tail" [
-      ("i64", "%clos"),
-      ("i64", n),
-      ("ptr", "%argv"),
-      ("ptr", "%transfer"),
-    ])
+  let operands =
+    [("i64", "%clos"), ("i64", n), ("ptr", "%argv"), ("ptr", "%transfer")]
+  if located then
+    emit
+      e
+      (rtLine e "%value" "i64" "mdk_apply_at" (operands ++ [("i64", "%site")]))
+  else
+    emit e (rtLine e "%value" "i64" "mdk_apply_tail" operands)
   emit e "  %adapter = load ptr, ptr %transfer"
   emit e "  %ready = icmp ne ptr %adapter, null"
   emit e "  br i1 %ready, label %invoke, label %done"
@@ -7356,20 +7370,25 @@ spliceGo newestFirst (l :: rest) acc =
 
 -- the runtime-generic path: materialize `argOps` into an [N x i64] alloca and call
 -- @mdk_apply(cw, N, ptr).  Handles partial / over application + PAP flatten.
-emitApplyRuntime : Emit -> String -> List String -> String
-emitApplyRuntime e cw argOps =
+emitApplyRuntime : Emit -> String -> String -> List String -> String
+emitApplyRuntime e site cw argOps =
   let n = lengthS argOps
   let arr = freshReg e
   emitEntryAlloca e "  \{arr} = alloca i64, i64 \{intToString n}"
   storeArgv e arr argOps 0
   let r = freshReg e
-  emit
-    e
-    (rtLine e r "i64" "__mdk_apply" [
-      ("i64", cw),
-      ("i64", intToString n),
-      ("ptr", arr),
-    ])
+  let operands = [("i64", cw), ("i64", intToString n), ("ptr", arr)]
+  if site == "0" then
+    emit e (rtLine e r "i64" "__mdk_apply" operands)
+  else
+    emit
+      e
+      (rtLine
+        e
+        r
+        "i64"
+        "mdk_apply_at"
+        (operands ++ [("ptr", "null"), ("i64", site)]))
   r
 
 -- store each arg word into the argv alloca at index `i` (getelementptr i64 stride).
@@ -7469,7 +7488,7 @@ emitPapDefineIndirect e papName supplied remaining =
   let innerCw = loadField e "%clos" (closureCaptureStart - 1)
   let capOps = loadPapCaptures e (supplied + 1) 1
   let allArgs = capOps ++ argNames remaining 0
-  emitApplyAnyRet e innerCw allArgs
+  emitApplyAnyRet e "0" innerCw allArgs
   closeDefine e
   emit e ""
   let lamLines = (bufRef e).value
@@ -7744,7 +7763,7 @@ emitSlotTailCall e env name (MethodEvidence iface _ dict _ methRoutes) args i _ 
   let dictPtr = dictWordOfRoute e env dict
   let methWords = dictWordsOf e env methRoutes
   let clos = loadSlot e iface name dictPtr i
-  emitApplyAnyRet e clos (dictPtr :: methWords ++ argOps)
+  emitApplyAnyRet e "0" clos (dictPtr :: methWords ++ argOps)
 
 -- The field of dictionary [iface]'s slot [i]: a constant past the supers, or in
 -- the prelude half of a prelude-object build, the slot index added to the
@@ -8472,7 +8491,7 @@ emitLocalDictApp : Emit ->
 emitLocalDictApp e env name routes argOps mode =
   let (cw, _) = lookupVarG e env name
   let dictWords = dictWordsOf e env routes
-  emitIndirectMode e cw (dictWords ++ argOps) (CVar name AGlobal) mode
+  emitIndirectMode e cw (dictWords ++ argOps) (CVar name AGlobal) mode "0"
 
 -- the plain direct constrained-fn call: dict words followed by the real arg words,
 -- in the order dict_pass bound `name`'s leading dict params (the historical lowering).
@@ -13059,7 +13078,7 @@ emitTailLeaf e env self ex orValue =
         Some (name, evidence, args, i, slot) =>
           emitSlotTailCall e env name evidence args i slot
         None => match closureTailOperands e env ex
-          Some (cw, ops) => emitApplyAnyRet e cw ops
+          Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
           None => emitValueRet e env ex
   else
     orValue ()
@@ -13892,7 +13911,7 @@ emitArrayMakeWith e env [nExpr, fExpr] =
   emit e "  br i1 \{cmp}, label %\{doneL}, label %\{bodyL}"
   emit e (bodyL ++ ":")
   let ti = tagInt e iv
-  let elem = emitIndirectCallWordsWith e NoTailCall fw [ti]
+  let elem = emitApplyAnyWith e NoTailCall "0" fw [ti]
   let off1 = freshReg e
   emit e "  \{off1} = add i64 \{iv}, 1"
   let off = freshReg e
@@ -14133,10 +14152,13 @@ emitImageRegistration e =
     Some rows => reverseL !rows
     None => []
   let vectors = map (tailVectorRow e) (reverseL !e.vectorArities)
+  let ranges = match e.packageSites
+    Some sites => map packageRangeRow (packageRangeRows !sites)
+    None => []
   withProgramScope e (_ =>
     if isSome e.staticCells || libraryHalf e.input then
-      if not (isEmptyL cells && isEmptyL vectors) then
-        emitRegistrationThunk e cells vectors
+      if not (isEmptyL cells && isEmptyL vectors && isEmptyL ranges) then
+        emitRegistrationThunk e cells vectors ranges
     else match vectors
       [] => ()
       _ =>
@@ -14146,6 +14168,10 @@ emitImageRegistration e =
         emitGlobal
           e
           "@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @\{rows}, i64 \{count} }")
+
+packageRangeRow : (Int, Int, Int) -> String
+packageRangeRow (start, el, ec) =
+  "{ i64, i32, i32 } { i64 \{display start}, i32 \{display el}, i32 \{display ec} }"
 
 tailVectorRow : Emit -> Int -> String
 tailVectorRow e n =
@@ -14172,8 +14198,22 @@ emitRegistrationRows e register rowTy entries =
       ("i64", intToString (lengthS entries)),
     ])
 
-emitRegistrationThunk : Emit -> List (String, Int) -> List String -> Unit
-emitRegistrationThunk e cells vectors =
+emitRegistrationThunk : Emit ->
+  List (String, Int) ->
+  List String ->
+  List String ->
+  Unit
+emitRegistrationThunk e cells vectors ranges =
+  if isNonEmptyL ranges then
+    let decl =
+      RuntimeDecl
+        ""
+        "void"
+        "mdk_register_package_sites"
+        ["ptr", "ptr", "i64"]
+        ""
+    registerL e (declareRuntime moduleOrigin [decl])
+    emit e (declareLine decl)
   let thunk = generatedName e LN.GenDictCell ""
   let entries =
     map
@@ -14190,6 +14230,15 @@ emitRegistrationThunk e cells vectors =
   emit e "entry:"
   emitRegistrationRows e "mdk_register_static_cells" "{ ptr, i64 }" entries
   emitRegistrationRows e "mdk_register_tail_vectors" "{ ptr, ptr, i64 }" vectors
+  if isNonEmptyL ranges then
+    let table = emitImageRows e "{ i64, i32, i32 }" ranges
+    emit
+      e
+      (rtLine e "" "void" "mdk_register_package_sites" [
+        ("ptr", "@mdk_vm_export_table"),
+        ("ptr", "@" ++ table),
+        ("i64", intToString (lengthS ranges)),
+      ])
   emit e "  ret void"
   closeDefine e
   endDefine e scope
@@ -14745,6 +14794,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
+    packageSites = if packageMode input then Some (Ref BM.Tip) else None,
     siteTraps = Ref [],
     loadsObjects = Ref False,
     symbols =

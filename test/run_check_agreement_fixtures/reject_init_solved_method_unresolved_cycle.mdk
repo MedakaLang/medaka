@@ -1,0 +1,14 @@
+-- Shows: c = g 1 2 reaches the local impl Eq T through a constrained helper g, which reads c.
+-- Expected: rejected with the init-cycle message through c -> g -> impl Eq T -> c.
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+g : Eq a => a -> a -> Bool
+g x y = eq x y
+
+c : Bool
+c = g 1 2
+
+main = println (debug c)

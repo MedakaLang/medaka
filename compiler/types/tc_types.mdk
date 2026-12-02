@@ -3619,6 +3619,8 @@ public export data StampStep =
 -- when it began for those two (`enterStampCtx`).  The other five are empty: nothing
 -- the drain runs after `enterStampCtx` reads them, a reachability claim that, unlike
 -- the run fields', rests on the drain's call graph and must be re-made when it grows.
+-- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s
+-- (`initStepOf`): it reads what it captured when the module closed, never this record.
 public export data StampCtx = StampCtx {
   scModule : String,
   scModuleCtx : ModuleCtx,
@@ -3628,6 +3630,11 @@ public export data StampCtx = StampCtx {
   -- the spans (`locKey`) of the goals and admitted-set occurrences whose types
   -- mention a live root's variable when the module closed (`liveLocsOf`)
   scLiveLocs : List String,
+  -- the module's initialisation rules and order (`types/tc_init`), run after its
+  -- stamp steps: given each evidence site's solved routes (`None` while unsolved), the
+  -- I2 and I3 diagnostics and the placing of the module's `CrossRun.initOrdersRef` row;
+  -- the same type as `tc_stamp.InitStep` (which this module cannot import): keep in step
+  scInit : Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))),
 }
 
 -- A finding of the graph-end drain, under the module it belongs to: a verdict the

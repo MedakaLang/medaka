@@ -168,6 +168,10 @@ extern appendFileExceptStdout : (path : String) ->
 -- | Whether a path exists.
 extern fileExists : (path : String) -> <FileRead path> Bool
 
+-- | Whether the path names a directory entry, including a dangling symbolic
+-- link. A trailing slash requires the target to be a directory.
+extern pathEntryExists : (path : String) -> <FileRead path> Bool
+
 -- | A path's permission bits, `0` to `4095` (`384` is `rw-------`), or
 -- `Err` with the host's message. Symbolic links are followed.
 extern fileMode : (path : String) -> <FileRead path> Result String Int

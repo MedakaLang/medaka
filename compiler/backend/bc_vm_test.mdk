@@ -1,5 +1,6 @@
 import backend.bc_emit.{
-  emitObject, emitProgramObjectWithNatives, emitProgramObjectLinked
+  NativeSiteEncoding(..), emitObject, emitProgramObjectWithNatives,
+  emitProgramObjectLinked
 }
 import backend.bc_native_exports.{linkedNativeSelections}
 import backend.llvm_emit_test_support_test.{llOf}
@@ -103,7 +104,7 @@ compileInputObject owner nativeNames source = do
     if isEmpty nativeNames then
       emitObject
     else
-      emitProgramObjectWithNatives nativeNames []
+      emitProgramObjectWithNatives PackedStarts nativeNames []
   match (emit
     RawUnchecked
     owner
@@ -141,6 +142,7 @@ test "a saved VM closure is callable from another checked input" =
     later <- mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         [saved]
         []
         RawUnchecked
@@ -200,6 +202,7 @@ test "session declarations expose initialized cells and unapplied functions" =
     later <- mapErr
       display
       (emitProgramObjectLinked
+        PackedStarts
         (linkedNativeSelections rows body)
         RawUnchecked
         "consumer"
@@ -372,30 +375,34 @@ opcodeSupport dir = match boundedVerb (dir ++ "/probe") ["--supported-opcodes"]
     fail "VM opcode support probe failed (\{code}): \{out}\{err}"
   Err e => fail e
 
+-- Conservative roots from earlier tests can retain a later allocation at the
+-- same address. Observe the result's weak pointer in a fresh process.
+runtimeChecks : String -> List String -> <Exec, IO> Expectation
+runtimeChecks dir environment =
+  let probe = environment ++ [dir ++ "/probe"]
+  expectAll [
+    expectEqual
+      (Ok (0, "", ""))
+      (boundedVerb "env" (probe ++ ["--result-ownership"])),
+    expectEqual
+      (Ok (0, "VM runtime self-tests passed\n", ""))
+      (boundedVerb "env" (probe ++ ["--self-test"])),
+  ]
+
+-- Cross a one-byte call index. Every call uses a different operand and target.
+manyUnaryCalls : String
+manyUnaryCalls =
+  let row i = "f\{i} : Int -> Int\nf\{i} n = 1 + f\{i + 1} (n + \{i})\n"
+  "f260 n = n\n" ++ join "" (map row [0..260]) ++ "main = f0 0\n"
+
 runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     opcodeSupport dir,
-    expectEqual
-      (Ok (
-        0,
-        "VM runtime self-tests passed\n",
-        "",
-      ))
-      (boundedVerb "env" [
-        "-u",
-        "GC_ALL_INTERIOR_POINTERS",
-        dir ++ "/probe",
-        "--self-test",
-      ]),
-    expectEqual
-      (Ok (0, "VM runtime self-tests passed\n", ""))
-      (boundedVerb "env" [
-        "GC_ALL_INTERIOR_POINTERS=1",
-        dir ++ "/probe",
-        "--self-test",
-      ]),
+    checkSource dir manyUnaryCalls 33930 261,
+    runtimeChecks dir ["-u", "GC_ALL_INTERIOR_POINTERS"],
+    runtimeChecks dir ["GC_ALL_INTERIOR_POINTERS=1"],
     expectEqual
       (Ok (
         1,
@@ -1808,6 +1815,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
       object <- mapErr
         display
         (emitProgramObjectWithNatives
+          PackedStarts
           names
           []
           RawUnchecked
@@ -2035,6 +2043,7 @@ exportTableAt opt dir =
     object <- mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         names
         []
         RawUnchecked
@@ -2064,6 +2073,7 @@ test "a bytecode half imports a library global value and defines no copy of it" 
     mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         names
         []
         RawUnchecked
@@ -2150,6 +2160,7 @@ importObject chooseKeys = do
   object <- mapErr
     display
     (emitProgramObjectWithNatives
+      PackedStarts
       [mangledName "lib" "usePt"]
       (chooseKeys keys)
       RawUnchecked

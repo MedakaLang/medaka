@@ -1,0 +1,1 @@
+TYPE ERROR: top-level value `c` evaluates itself while it is initialised, through `c -> impl Eq T -> c`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `c () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call

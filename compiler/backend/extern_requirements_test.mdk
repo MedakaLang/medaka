@@ -334,6 +334,7 @@ nativeArityMismatches = [
   "netTrySendBytesFrom",
   "netTrySendFrom",
   "panicAt",
+  "pathEntryExists",
   "pow",
   "randomInt",
   "readFile",

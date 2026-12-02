@@ -48,8 +48,8 @@ runDriveFor : DriveFacts -> RunDrive
 runDriveFor facts = match (facts.dfEngine, facts.dfLink)
   (VmEngine, Ok verdict) if facts.dfInterfaces
     && facts.dfStdlibImport
-    && vmPathFor verdict.linkPolicy facts.dfJson verdict.linkApplicable
-      == ViaPackage => ServeStdlib
+    && not facts.dfJson
+    && vmPathFor False verdict == ViaPackage => ServeStdlib
   (EvalEngine, _) if facts.dfInterfaces
     && facts.dfStdlibImport
     && not facts.dfJson => ServeTrees

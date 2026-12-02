@@ -1,5 +1,5 @@
 # META
-source_lines=1740
+source_lines=1739
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -664,13 +664,9 @@ exprLoc _ = None
 lowerDo : Bool -> List DoStmt -> Expr
 lowerDo _ [DoExpr e] = e
 lowerDo d [DoBind pat e] =
-  callAndThen
-    d
-    e
-    (doCont pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit)))
-lowerDo d ((DoExpr e) :: rest) = callAndThen d e (ELam [PWild] (lowerDo d rest))
-lowerDo d ((DoBind pat e) :: rest) =
-  callAndThen d e (doCont pat (lowerDo d rest))
+  callAndThen d e pat (EApp (preludeRef (pureMethodName d)) (ELit LUnit))
+lowerDo d ((DoExpr e) :: rest) = callAndThen d e PWild (lowerDo d rest)
+lowerDo d ((DoBind pat e) :: rest) = callAndThen d e pat (lowerDo d rest)
 lowerDo d ((DoLet _ isFun pat e site) :: rest) =
   let lowered = ELet site isFun pat e (lowerDo d rest)
   match site
@@ -750,18 +746,21 @@ outerLocs e acc =
 -- Falls back to a plain (untagged) `andThen` callee when the scrutinee carries
 -- no `Loc` (rare — `exprLoc` bottoms out); `inferApp` then falls back to the
 -- general container/List/Array message, which is safe, just less precise.
-callAndThen : Bool -> Expr -> Expr -> Expr
-callAndThen d e cont = locatedAt (exprSpanLoc e) (match exprLoc e
-  Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
-  None => callPrelude (bindMethodName d) e cont)
+callAndThen : Bool -> Expr -> Pat -> Expr -> Expr
+callAndThen d e pat body =
+  let site = exprSpanLoc e
+  let cont = doCont site pat body
+  locatedAt site (match exprLoc e
+    Some l => EApp (EApp (EDoOrigin l (preludeRef (bindMethodName d))) e) cont
+    None => callPrelude (bindMethodName d) e cont)
 
--- bind continuation: a variable or wildcard binds directly; any other pattern
--- goes through a one-arm match so the exhaustiveness check judges the user's
--- pattern alone and a missed bind is a match miss at runtime.
-doCont : Pat -> Expr -> Expr
-doCont (pat@(PVar _ _ _)) body = ELam [pat] body
-doCont PWild body = ELam [PWild] body
-doCont pat body = ELam [genPVar doX] (EMatch (EVar doX) [Arm pat [] body])
+-- A refutable bind matches inside a callback. Its miss belongs to the bound
+-- expression even when the monad invokes the callback from a different site.
+doCont : Option Loc -> Pat -> Expr -> Expr
+doCont _ (pat@(PVar _ _ _)) body = ELam [pat] body
+doCont _ PWild body = ELam [PWild] body
+doCont site pat body =
+  ELam [genPVar doX] (locatedAt site (EMatch (EVar doX) [Arm pat [] body]))
 
 -- ── Pass: expand_decl (`deriving` → generated impls) ──────────────────────
 -- The Eq/Debug/Display/Ord/Generic
@@ -2004,9 +2003,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "exprLoc" (PWild) (EVar "None"))
 (DTypeSig false "lowerDo" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "Expr"))))
 (DFunDef false "lowerDo" (PWild (PList (PCon "DoExpr" (PVar "e")))) (EVar "e"))
-(DFunDef false "lowerDo" ((PVar "d") (PList (PCon "DoBind" (PVar "pat") (PVar "e")))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "doCont") (EVar "pat")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "pureMethodName") (EVar "d")))) (EApp (EVar "ELit") (EVar "LUnit"))))))
-(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))))
-(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "doCont") (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))))
+(DFunDef false "lowerDo" ((PVar "d") (PList (PCon "DoBind" (PVar "pat") (PVar "e")))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "pureMethodName") (EVar "d")))) (EApp (EVar "ELit") (EVar "LUnit")))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "PWild")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoLet" PWild (PVar "isFun") (PVar "pat") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "isFun")) (EVar "pat")) (EVar "e")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))) (DoExpr (EMatch (EVar "site") (arm (PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) () (EVar "lowered")) (arm PWild () (EApp (EApp (EVar "locatedAt") (EApp (EVar "doResultLoc") (EVar "rest"))) (EVar "lowered")))))))
 (DFunDef false "lowerDo" (PWild PWild) (EVar "fallthrough"))
 (DTypeSig false "doResultLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
@@ -2034,12 +2033,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "outerLocs" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild) (PVar "acc")) (EApp (EApp (EVar "outerLocs") (EVar "a")) (EApp (EApp (EVar "outerLocs") (EVar "b")) (EVar "acc"))))
 (DFunDef false "outerLocs" ((PCon "EFieldAccess" (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EVar "outerLocs") (EVar "r")) (EVar "acc")))
 (DFunDef false "outerLocs" ((PVar "e") (PVar "acc")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "acc"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "child")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "found")) (EApp (EApp (EVar "outerLocs") (EVar "child")) (EFieldAccess (EVar "found") "value")))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
-(DTypeSig false "callAndThen" (TyFun (TyCon "Bool") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "callAndThen" ((PVar "d") (PVar "e") (PVar "cont")) (EApp (EApp (EVar "locatedAt") (EApp (EVar "exprSpanLoc") (EVar "e"))) (EMatch (EApp (EVar "exprLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "preludeRef") (EApp (EVar "bindMethodName") (EVar "d"))))) (EVar "e"))) (EVar "cont"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "callPrelude") (EApp (EVar "bindMethodName") (EVar "d"))) (EVar "e")) (EVar "cont"))))))
-(DTypeSig false "doCont" (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "doCont" ((PAs "pat" (PCon "PVar" PWild PWild PWild)) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "pat"))) (EVar "body")))
-(DFunDef false "doCont" ((PCon "PWild") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
-(DFunDef false "doCont" ((PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body"))))))
+(DTypeSig false "callAndThen" (TyFun (TyCon "Bool") (TyFun (TyCon "Expr") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "callAndThen" ((PVar "d") (PVar "e") (PVar "pat") (PVar "body")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "exprSpanLoc") (EVar "e"))) (DoLet false false (PVar "cont") (EApp (EApp (EApp (EVar "doCont") (EVar "site")) (EVar "pat")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EMatch (EApp (EVar "exprLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "preludeRef") (EApp (EVar "bindMethodName") (EVar "d"))))) (EVar "e"))) (EVar "cont"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "callPrelude") (EApp (EVar "bindMethodName") (EVar "d"))) (EVar "e")) (EVar "cont"))))))))
+(DTypeSig false "doCont" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "doCont" (PWild (PAs "pat" (PCon "PVar" PWild PWild PWild)) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "pat"))) (EVar "body")))
+(DFunDef false "doCont" (PWild (PCon "PWild") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
+(DFunDef false "doCont" ((PVar "site") (PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body")))))))
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))
@@ -2643,9 +2642,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "exprLoc" (PWild) (EVar "None"))
 (DTypeSig false "lowerDo" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "Expr"))))
 (DFunDef false "lowerDo" (PWild (PList (PCon "DoExpr" (PVar "e")))) (EVar "e"))
-(DFunDef false "lowerDo" ((PVar "d") (PList (PCon "DoBind" (PVar "pat") (PVar "e")))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "doCont") (EVar "pat")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "pureMethodName") (EVar "d")))) (EApp (EVar "ELit") (EVar "LUnit"))))))
-(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))))
-(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EApp (EApp (EVar "doCont") (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))))
+(DFunDef false "lowerDo" ((PVar "d") (PList (PCon "DoBind" (PVar "pat") (PVar "e")))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EApp (EVar "pureMethodName") (EVar "d")))) (EApp (EVar "ELit") (EVar "LUnit")))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "PWild")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
+(DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoBind" (PVar "pat") (PVar "e")) (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "callAndThen") (EVar "d")) (EVar "e")) (EVar "pat")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest"))))
 (DFunDef false "lowerDo" ((PVar "d") (PCons (PCon "DoLet" PWild (PVar "isFun") (PVar "pat") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "isFun")) (EVar "pat")) (EVar "e")) (EApp (EApp (EVar "lowerDo") (EVar "d")) (EVar "rest")))) (DoExpr (EMatch (EVar "site") (arm (PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0))) () (EVar "lowered")) (arm PWild () (EApp (EApp (EVar "locatedAt") (EApp (EVar "doResultLoc") (EVar "rest"))) (EVar "lowered")))))))
 (DFunDef false "lowerDo" (PWild PWild) (EVar "fallthrough"))
 (DTypeSig false "doResultLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
@@ -2673,12 +2672,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "outerLocs" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild) (PVar "acc")) (EApp (EApp (EVar "outerLocs") (EVar "a")) (EApp (EApp (EVar "outerLocs") (EVar "b")) (EVar "acc"))))
 (DFunDef false "outerLocs" ((PCon "EFieldAccess" (PVar "r") PWild PWild) (PVar "acc")) (EApp (EApp (EVar "outerLocs") (EVar "r")) (EVar "acc")))
 (DFunDef false "outerLocs" ((PVar "e") (PVar "acc")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "acc"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "child")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "found")) (EApp (EApp (EVar "outerLocs") (EVar "child")) (EFieldAccess (EVar "found") "value")))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
-(DTypeSig false "callAndThen" (TyFun (TyCon "Bool") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "callAndThen" ((PVar "d") (PVar "e") (PVar "cont")) (EApp (EApp (EVar "locatedAt") (EApp (EVar "exprSpanLoc") (EVar "e"))) (EMatch (EApp (EVar "exprLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "preludeRef") (EApp (EVar "bindMethodName") (EVar "d"))))) (EVar "e"))) (EVar "cont"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "callPrelude") (EApp (EVar "bindMethodName") (EVar "d"))) (EVar "e")) (EVar "cont"))))))
-(DTypeSig false "doCont" (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "doCont" ((PAs "pat" (PCon "PVar" PWild PWild PWild)) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "pat"))) (EVar "body")))
-(DFunDef false "doCont" ((PCon "PWild") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
-(DFunDef false "doCont" ((PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body"))))))
+(DTypeSig false "callAndThen" (TyFun (TyCon "Bool") (TyFun (TyCon "Expr") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "callAndThen" ((PVar "d") (PVar "e") (PVar "pat") (PVar "body")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "exprSpanLoc") (EVar "e"))) (DoLet false false (PVar "cont") (EApp (EApp (EApp (EVar "doCont") (EVar "site")) (EVar "pat")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EMatch (EApp (EVar "exprLoc") (EVar "e")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "preludeRef") (EApp (EVar "bindMethodName") (EVar "d"))))) (EVar "e"))) (EVar "cont"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "callPrelude") (EApp (EVar "bindMethodName") (EVar "d"))) (EVar "e")) (EVar "cont"))))))))
+(DTypeSig false "doCont" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "doCont" (PWild (PAs "pat" (PCon "PVar" PWild PWild PWild)) (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "pat"))) (EVar "body")))
+(DFunDef false "doCont" (PWild (PCon "PWild") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "body")))
+(DFunDef false "doCont" ((PVar "site") (PVar "pat") (PVar "body")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "doX")))) (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "doX"))) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "pat")) (EListLit)) (EVar "body")))))))
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))

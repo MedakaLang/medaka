@@ -6,18 +6,41 @@ static _Thread_local mdk_vm_budget *active;
 
 /* The sites follow live applications across native callbacks. Tail transfers
    at one depth replace its entry; returning exposes the enclosing call. */
-static const struct mdk_source_location *call_source(void) {
-  for (const mdk_vm_budget *scope = active; scope; scope = scope->parent) {
-    if (scope->site_count) {
-      const mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
-      return &site->table[site->index];
+static const struct mdk_source_location *call_source(const struct mdk_call_scope *source,
+                                                     struct mdk_source_location *scratch) {
+  (void)scratch;
+  const mdk_vm_budget *scope = (const mdk_vm_budget *)source;
+  const mdk_vm_call_site *located = scope->site_count ? &scope->sites[scope->site_count - 1] : NULL;
+  const mdk_vm_program *program = scope->current_program;
+  const program_return *boundary = scope->boundary;
+  for (size_t depth = scope->stack->frame_count; depth > 1; --depth) {
+    if (located && located->depth == depth) return &located->table[located->index];
+    const mdk_vm_frame *caller = &scope->stack->frames[depth - 2];
+    uint32_t owner = caller->function;
+    if (owner == MDK_VM_RESUME_FRAME) {
+      owner = boundary->function;
+      program = boundary->caller;
+      boundary = boundary->outer;
+    }
+    /* The saved PC follows the call. A located direct call occupies one
+       opcode and three 32-bit operands. Its first byte must be an instruction
+       boundary, since an operand can have the same byte value as a call. */
+    if (owner >= program->function_count || caller->pc < 13) continue;
+    const mdk_vm_function *f = &program->functions[owner];
+    size_t at = caller->pc - 13;
+    if (caller->pc > f->code_size || !f->layout[at]) continue;
+    unsigned op = f->code[at];
+    if (op == MDK_BC_CALL_EXACT_AT || op == MDK_BC_CALL_OVER_AT) {
+      const struct mdk_source_location *site = &program->sites[mdk_vm_u32(f->code + at + 9)];
+      if (site->file) return site;
     }
   }
-  return NULL;
+  return located ? &located->table[located->index] : NULL;
 }
 
 int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
                          const struct mdk_source_location *table, uint32_t index) {
+  scope->last_tail = NULL;
   if (!table[index].file) return 1;
   if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth) {
     mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
@@ -48,6 +71,7 @@ int mdk_vm_budget_resume(mdk_vm_budget *scope, mdk_vm_frame *frame) {
   if (!scope->site_count) return 0;
   mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
   if (site->depth != scope->stack->frame_count + 1) return 0;
+  scope->last_tail = NULL;
   frame->function = site->caller;
   site->table = NULL;
   --scope->site_count;
@@ -64,7 +88,7 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
   scope->parent = active;
   scope->root = active ? active->root : scope;
   scope->stack = stack;
-  scope->program = program;
+  scope->program = scope->current_program = program;
   scope->start = scope->root->steps;
   scope->deadline = steps && steps < UINT64_MAX - scope->start
     ? scope->start + steps : UINT64_MAX;
@@ -82,7 +106,8 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
   }
   stack->word_limit = scope->word_ceiling - scope->word_base;
   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
-  scope->previous_source = mdk_swap_call_source(call_source);
+  scope->source_scope.lookup = call_source;
+  mdk_enter_call_scope(&scope->source_scope);
   active = scope;
   return 1;
 }
@@ -114,6 +139,6 @@ void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
     result->peak_words = scope->peak_words - scope->word_base;
     result->peak_frames = scope->peak_frames - scope->frame_base;
   }
-  mdk_swap_call_source(scope->previous_source);
+  mdk_leave_call_scope(&scope->source_scope);
   active = scope->parent;
 }

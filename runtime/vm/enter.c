@@ -362,7 +362,8 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
   else {
     struct mdk_abort_scope report = {
       .envelope = texts[count + 1], .fallback = texts[count], .clean = texts[count + 2],
-      .entries = (const char *const *)texts
+      .entries = (const char *const *)texts,
+      .located = count == 2 && !strcmp(texts[0], "\x01" "range-v1") ? texts[1] : NULL
     };
     mdk_abort_scope_enter(&report);
     mdk_vm_fault fault;
@@ -375,10 +376,10 @@ long long mdk_vm_execute_reported(long long bytes, long long arguments, long lon
       else if (selected == program->initializer) result = error("initializer is not a public entry");
       else if (program->functions[selected].arguments) result = error("VM entry arity mismatch");
       else if (program->functions[selected].captures) result = error("VM entry requires a closure");
-      else if (count != program->site_count) result = error("VM diagnostic table does not match source sites");
+      else if (!report.located && count != program->site_count) result = error("VM diagnostic table does not match source sites");
       else {
         report.source_base = (uintptr_t)program->sites;
-        report.source_count = count;
+        report.source_count = report.located ? 0 : count;
         struct mdk_args_scope args;
         mdk_args_scope_enter(&args, arguments);
         mdk_vm_result value = {0};

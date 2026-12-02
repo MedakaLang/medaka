@@ -66,6 +66,13 @@ nonzero limits count bytecode instructions and synthetic frame dispatches. Loade
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
+A match or index failure without its own range inherits the nearest active
+application range. For a direct call, the saved return PC identifies the call
+instruction and its source operand. Tail calls overwrite their frame, so the VM
+saves the range at that depth and replaces it on the next located tail transfer.
+Returning exposes the enclosing call. The same lookup follows a suspended
+caller across bytecode objects and native callbacks.
+
 Language entry points use an unlimited instruction budget, retaining their word
 and frame guards. Exhausting either guard reports `E-STACK-OVERFLOW` to a language
 program. An embedding receives a fault with `stack_limit` set and can recover.
@@ -373,7 +380,12 @@ instruction; the step limit does not preempt work inside an admitted C leaf.
 and `vmPackageInterface`, the interface text of the package the binary links (`mdk_pkg`,
 `None` for the weak default). `vmLoadObject` and `vmExecuteReported` load an object that
 names a package through `mdk_vm_load_with_package` against `mdk_pkg`, and any other object
-closed. `medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
+closed. For structured errors the CLI supplies a single template for the file and
+range, plus a fallback entry for an unknown site. The runtime fills the template
+from the failing operation, including a callback into another loaded object.
+Embeddings can also supply one preformatted entry for each site in the root object.
+
+`medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
 it applies, falls back to the closed object when it does not (no package in the binary, other
 stdlib sources) and refuses when it applies but
 disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
@@ -455,6 +467,14 @@ has a null range. Successful execution emits an envelope only when warnings or
 notices are pending. VM preparation failures use `E-VM-FAILURE` before program
 effects run.
 
+A version 6 native package carries full ranges for its checked operations.
+Its range table uses package-relative file IDs. Each loaded bytecode object
+resolves those IDs against its own installed paths and supplies its own ranges
+for user expressions passed into the package. A version 5 package still runs
+text commands. Structured runs use the closed VM with that package under
+`MEDAKA_VM_LINK=auto`, and `require` reports the missing range information
+before execution.
+
 The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
 share the native stream and text-decoding semantics. `flushStdout` flushes the
 native output stream. Loading a program from `medaka run --engine vm -`
@@ -476,7 +496,9 @@ If an index or pattern failure has no site of its own, the VM reports the neares
 active application with a range. A tail transfer can replace that range, and
 returning restores the caller's range. Partial application activates a range
 when the resulting function receives enough arguments to enter its body.
-Some native library callbacks still lack a range inside the package.
+When a linked native package calls a bytecode closure, the runtime retains
+the package's file table and call position until the callback returns.
+An explicit trap location inside the callback takes precedence.
 The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.

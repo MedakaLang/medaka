@@ -1,5 +1,5 @@
 # META
-source_lines=243
+source_lines=246
 stages=DESUGAR,MARK
 # SOURCE
 -- The completeness judgment over the solver's final evidence: does every
@@ -171,6 +171,9 @@ isUnrouted : Route -> Bool
 isUnrouted RNone = True
 isUnrouted _ = False
 
+-- A route word is an instance key when it carries a type part (`route_key` writes the `|`);
+-- a word without one names a head.
+export
 isInstanceKey : String -> Bool
 isInstanceKey key = contains "|" key
 
@@ -292,7 +295,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "isUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isUnrouted" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "isUnrouted" (PWild) (EVar "False"))
-(DTypeSig false "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))
@@ -379,7 +382,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DTypeSig false "isUnrouted" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isUnrouted" ((PCon "RNone")) (EVar "True"))
 (DFunDef false "isUnrouted" (PWild) (EVar "False"))
-(DTypeSig false "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isInstanceKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isInstanceKey" ((PVar "key")) (EApp (EApp (EVar "contains") (ELit (LString "|"))) (EVar "key")))
 (DTypeSig false "routeChildren" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
 (DFunDef false "routeChildren" ((PCon "RKey" PWild (PVar "ds") (PVar "ms"))) (EBinOp "++" (EVar "ds") (EVar "ms")))

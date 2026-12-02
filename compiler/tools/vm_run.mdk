@@ -12,7 +12,8 @@ import types.program_facts.{withCheckedExternSources}
 import types.capability_manifest.{EntryKey(..)}
 import types.symbol_origins.{SymbolOrigins}
 import backend.bc_emit.{
-  emitProgramObject, emitProgramObjectWithNatives, emitProgramObjectLinked
+  NativeSiteEncoding(..), emitProgramObject, emitProgramObjectWithNatives,
+  emitProgramObjectLinked
 }
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{
@@ -355,9 +356,10 @@ prepareFullVm : String ->
   String ->
   RunProgram ->
   Result String (PreparedVm, LinkCounts)
-prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
-  Ok lowered => linkLowered digest pkg stdlibRoot lowered
-  Err reason => linkWhole reason digest pkg stdlibRoot checked
+prepareFullVm digest pkg stdlibRoot checked =
+  match lowerUserOnly stdlibRoot pkg checked
+    Ok lowered => linkLowered digest pkg stdlibRoot lowered
+    Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
 -- files (`tools.run_drive.runDriveFor`): the owned modules' stamped declarations
@@ -380,7 +382,7 @@ prepareServedVm : String ->
   RunProgram ->
   <IO> Result String (PreparedVm, LinkCounts)
 prepareServedVm digest pkg stdlibRoot served checked =
-  match lowerUserOnly pkg (withServedDeclarations served checked)
+  match lowerUserOnly stdlibRoot pkg (withServedDeclarations served checked)
     Ok lowered => linkLowered digest pkg stdlibRoot lowered
     Err reason => do
       full <- served.fullDrive ()
@@ -421,8 +423,11 @@ linkLowered digest pkg stdlibRoot lowered =
 
 -- [checked]'s user modules lowered alone (`lowerUserVm`), or the class
 -- `wholeLoweringClass` names when the program cannot be linked so.
-lowerUserOnly : PackageInterface -> RunProgram -> Result String UserLowered
-lowerUserOnly pkg checked =
+lowerUserOnly : String ->
+  PackageInterface ->
+  RunProgram ->
+  Result String UserLowered
+lowerUserOnly stdlibRoot pkg checked =
   let (modules, executedFacts, owner) =
     executedUnits
       checked.paths
@@ -440,7 +445,7 @@ lowerUserOnly pkg checked =
   let pins = driverPins libs units
   let program =
     lowerUserVm
-      (linkedRowsOfPackage pkg)
+      (linkedRowsOfPackage stdlibRoot pkg)
       libs
       linkedConfig
       owner
@@ -578,10 +583,13 @@ compileSessionObject root link =
         digest
         pkg
         (omFromNames pkg.modules omEmpty)
-        (linkedRowsOfPackage pkg))
+        (linkedRowsOfPackage root pkg))
   session input => do
     emit <- compiler
     emit session input
+
+nativeSiteEncoding : PackageInterface -> NativeSiteEncoding
+nativeSiteEncoding pkg = if pkg.nativeRanges then ObjectRanges else PackedStarts
 
 compileSessionWith : String ->
   String ->
@@ -624,6 +632,7 @@ compileSessionWith root digest pkg libs lib session input = do
   emitted <- mapErr
     display
     (emitProgramObjectLinked
+      (nativeSiteEncoding pkg)
       (linkedNativeSelections facts.factLinked program)
       input.inputRequirement
       input.inputOwner
@@ -660,6 +669,7 @@ linkUserProgram digest pkg stdlibRoot unit pins lowered = do
   emitted <- mapErr
     display
     (emitProgramObjectLinked
+      (nativeSiteEncoding pkg)
       natives
       (executedMainRequirement unit.unitModules)
       unit.unitOwner
@@ -745,6 +755,7 @@ linkWholeProgram reason digest pkg stdlibRoot unit program = do
   emitted <- mapErr
     display
     (emitProgramObjectWithNatives
+      (nativeSiteEncoding pkg)
       links.natives
       imported
       (executedMainRequirement unit.unitModules)
@@ -934,7 +945,7 @@ runPreparedReporting : Option VmReportSpec ->
   <IO> Result String Unit
 runPreparedReporting None arguments prepared = runPreparedVm arguments prepared
 runPreparedReporting (Some spec) arguments prepared =
-  let report = prepareVmReport spec prepared.object.sites
+  let report = prepareVmReport spec
   vmExecuteReported
     (B.lendByteBlockUnsafe prepared.bytes)
     arguments
@@ -956,11 +967,8 @@ needsInProgramOrder libs programOrder loaded =
   let placed = nub (wanted programOrder)
   placed ++ filter (m => not (elem m placed)) (wanted libs)
 
--- How `run --engine vm` treats the package linked into this binary:
--- `MEDAKA_VM_LINK` is `auto` (the default: link when the package applies and no
--- `--json` report is asked for, else run the closed object), `require` (a
--- package that does not apply, or a `--json` report, is refused) or `closed`
--- (never link).
+-- Auto uses an applicable package. Require refuses a run that would need a
+-- closed object. Closed embeds all program and library code in bytecode.
 public export data VmLinkPolicy =
   | LinkAuto
   | LinkRequire
@@ -996,25 +1004,23 @@ public export data VmPath =
   | Refused String
   deriving (Eq, Debug)
 
--- The path for [policy] when the package's applicability is [applicable] and
--- [reported] says a `--json` report was asked for. The report names each
--- trap's file and range from the object's own sites, which only the closed
--- object carries for library code, so a report is never run against the
--- package.
+-- Older native packages have only source starts. They can still execute a
+-- text run; a structured report needs the complete range for every trap.
 export
-vmPathFor : VmLinkPolicy -> Bool -> Result String Unit -> VmPath
-vmPathFor LinkClosed _ _ = ViaClosed "MEDAKA_VM_LINK=closed"
-vmPathFor LinkAuto True _ = ViaClosed jsonReportReason
-vmPathFor LinkRequire True _ =
-  Refused "MEDAKA_VM_LINK=require: \{jsonReportReason}"
-vmPathFor _ False (Ok _) = ViaPackage
-vmPathFor LinkRequire False (Err reason) =
-  Refused "MEDAKA_VM_LINK=require: the package does not apply: \{reason}"
-vmPathFor LinkAuto False (Err reason) = ViaClosed reason
-
-jsonReportReason : String
-jsonReportReason =
-  "a --json report names the closed object's sites, so the package is not used"
+vmPathFor : Bool -> LinkVerdict -> VmPath
+vmPathFor reporting verdict =
+  let applies = do
+    _ <- verdict.linkApplicable
+    match verdict.linkPackage
+      Some (_, pkg) if reporting && not pkg.nativeRanges =>
+        Err "the native package has no full source ranges for --json"
+      _ => Ok ()
+  match (verdict.linkPolicy, applies)
+    (LinkClosed, _) => ViaClosed "MEDAKA_VM_LINK=closed"
+    (_, Ok _) => ViaPackage
+    (LinkRequire, Err reason) =>
+      Refused "MEDAKA_VM_LINK=require: the package does not apply: \{reason}"
+    (LinkAuto, Err reason) => ViaClosed reason
 
 -- What `MEDAKA_VM_LINK_REPORT` is told about one run: the counts of a program
 -- linked against the package, or why it ran closed or was refused.
@@ -1157,7 +1163,7 @@ prepareRunVm : String ->
 prepareRunVm stdlibRoot link served checked reporting = do
   verdict <- link
   match (
-    vmPathFor verdict.linkPolicy reporting verdict.linkApplicable,
+    vmPathFor reporting verdict,
     verdict.linkPackage,
   )
     (Refused reason, _) => refuseWith reason
