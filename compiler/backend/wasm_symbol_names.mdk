@@ -73,6 +73,7 @@ public export data WasmGeneratedFamily =
   | W7Aexv
   | W7Aexbits
   | W7Rub
+  | WTrapOperand
   | W7Divr
 
 public export data WasmName =
@@ -168,6 +169,7 @@ wasmFamily W7Aexf = "aexf"
 wasmFamily W7Aexv = "aexv"
 wasmFamily W7Aexbits = "aexbits"
 wasmFamily W7Rub = "rub"
+wasmFamily WTrapOperand = "trap_operand"
 wasmFamily W7Divr = "divr"
 
 -- The name prefix of every hoisted constant global; the Wasm emitter recognises a
