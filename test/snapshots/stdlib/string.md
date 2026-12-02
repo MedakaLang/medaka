@@ -1,5 +1,5 @@
 # META
-source_lines=1682
+source_lines=1683
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -726,7 +726,7 @@ firstSpace a i n
    "HÉLLO" -}
 export
 toUpper : String -> String
-toUpper s = if isAsciiText s then stringToUpper s else mapAll 0 s
+toUpper s = if isAsciiText s then stringToUpper s else mapAll Upper s
 
 {- | The string with every lowercase ASCII letter in uppercase.
 
@@ -751,7 +751,7 @@ toUpperAscii s = stringToUpper s
    "héllo" -}
 export
 toLower : String -> String
-toLower s = if isAsciiText s then stringToLower s else mapAll 1 s
+toLower s = if isAsciiText s then stringToLower s else mapAll Lower s
 
 {- | The string with every uppercase ASCII letter in lowercase.
 
@@ -831,7 +831,7 @@ capitalize s =
   if s == "" then
     ""
   else
-    mapAll 2 (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
+    mapAll Title (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
 
 {- | The string with the first occurrence of `old` replaced by `new`.
 
@@ -1434,88 +1434,107 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 -- offsets lowercase to the next code point, odd offsets uppercase and titlecase
 -- to the previous one), specialRows five fields (code point * 4 + kind, length,
 -- three code points), propRows three (lo, hi, bit 1 Cased, bit 2 Case_Ignorable).
--- Kinds are 0 upper, 1 lower, 2 title.
+-- The kind in a specialRows key is 0 upper, 1 lower, 2 title (`kindIndex`).
 --
 -- The walk is chunked: one frame per code point overflows `medaka run` on a long
 -- string, so each inner loop covers at most `caseChunk` code points. Final_Sigma
 -- looks at the whole decoded array, so its context crosses chunk boundaries.
+-- It reads Final_Sigma as CPython's str.lower and Rust's to_lowercase do: a
+-- code point that is both Cased and Case_Ignorable (U+02B0, U+0345, ...) is
+-- skipped as case-ignorable, not counted as the cased letter that Table 3-17's
+-- regex would find in it read literally.
 caseChunk : Int
 caseChunk = 1024
 
--- The row of caseRows holding cp, or -1.
-caseRowOf : Int -> Int
-caseRowOf cp = go 0 (arrayLength caseRows / 5)
+data CaseKind = Upper | Lower | Title
+
+kindIndex : CaseKind -> Int
+kindIndex Upper = 0
+kindIndex Lower = 1
+kindIndex Title = 2
+
+-- What a Final_Sigma scan found within one chunk: the first code point that is
+-- not case-ignorable decides, or the chunk held only case-ignorables.
+data Scan = ScanCased | ScanNotCased | ScanUndecided
+
+-- The kind, the decoded characters and the output buffer of one `mapAll`.
+data CaseWalk = CaseWalk {
+  kind : CaseKind,
+  chars : Array Char,
+  out : Array Char,
+}
+
+asciiLimit : Int
+asciiLimit = 128
+
+sigmaCapital : Int
+sigmaCapital = 931
+
+sigmaSmall : Int
+sigmaSmall = 963
+
+sigmaFinal : Int
+sigmaFinal = 962
+
+caseStride : Int
+caseStride = 5
+
+specialStride : Int
+specialStride = 5
+
+propStride : Int
+propStride = 3
+
+-- Field `field` of row `row` in a table of `stride` fields per row.
+rowField : Array Char -> Int -> Int -> Int -> Int
+rowField table stride row field =
+  charCode (arrayGetUnsafe (row * stride + field) table)
+
+-- The row of `table` whose field 0 and field `hiField` bound `key`.
+searchRows : Array Char -> Int -> Int -> Int -> Option Int
+searchRows table stride hiField key = go 0 (arrayLength table / stride)
   where
     go lo hi =
       if lo >= hi then
-        0 - 1
+        None
       else
         let mid = (lo + hi) / 2
-        let base = mid * 5
-        if cp < charCode (arrayGetUnsafe base caseRows) then
+        if key < rowField table stride mid 0 then
           go lo mid
-        else if cp > charCode (arrayGetUnsafe (base + 1) caseRows) then
+        else if key > rowField table stride mid hiField then
           go (mid + 1) hi
         else
-          mid
+          Some mid
 
-simpleMap : Int -> Int -> Int
-simpleMap kind cp =
-  let r = caseRowOf cp
-  if r < 0 then
-    cp
-  else
-    let base = r * 5
-    let du = charCode (arrayGetUnsafe (base + 2) caseRows)
+simpleMap : CaseKind -> Int -> Int
+simpleMap kind cp = match searchRows caseRows caseStride 1 cp
+  None => cp
+  Some r =>
+    let du = rowField caseRows caseStride r 2
     if du == caseAltMark then
-      let even = isEven (cp - charCode (arrayGetUnsafe base caseRows))
-      if kind == 1 then
+      let even = isEven (cp - rowField caseRows caseStride r 0)
+      if isLowerKind kind then
         if even then cp + 1 else cp
       else if even then
         cp
       else
         cp - 1
     else
-      cp + charCode (arrayGetUnsafe (base + 2 + kind) caseRows) - caseBias
+      cp + rowField caseRows caseStride r (2 + kindIndex kind) - caseBias
 
--- The row of specialRows for (cp, kind), or -1.
-specialOf : Int -> Int -> Int
+-- The row of specialRows for (cp, kind), if any.
+specialOf : CaseKind -> Int -> Option Int
 specialOf kind cp =
   if cp < specialLo || cp > specialHi then
-    0 - 1
+    None
   else
-    specialGo 0 (arrayLength specialRows / 5) (cp * 4 + kind)
-
-specialGo : Int -> Int -> Int -> Int
-specialGo lo hi key =
-  if lo >= hi then
-    0 - 1
-  else
-    let mid = (lo + hi) / 2
-    let k = charCode (arrayGetUnsafe (mid * 5) specialRows)
-    if key < k then
-      specialGo lo mid key
-    else if key > k then
-      specialGo (mid + 1) hi key
-    else
-      mid
+    searchRows specialRows specialStride 0 (cp * 4 + kindIndex kind)
 
 -- Bit 1 Cased, bit 2 Case_Ignorable; 0 when cp is in no row.
 propOf : Int -> Int
-propOf cp = go 0 (arrayLength propRows / 3)
-  where
-    go lo hi =
-      if lo >= hi then
-        0
-      else
-        let mid = (lo + hi) / 2
-        let base = mid * 3
-        if cp < charCode (arrayGetUnsafe base propRows) then
-          go lo mid
-        else if cp > charCode (arrayGetUnsafe (base + 1) propRows) then
-          go (mid + 1) hi
-        else
-          charCode (arrayGetUnsafe (base + 2) propRows)
+propOf cp = match searchRows propRows propStride 1 cp
+  None => 0
+  Some r => rowField propRows propStride r 2
 
 isCased : Int -> Bool
 isCased cp = propOf cp % 2 == 1
@@ -1526,37 +1545,30 @@ isIgnorable cp = propOf cp / 2 % 2 == 1
 -- Every mapping target is a scalar value, so the None arm keeps the input.
 putCode : Array Char -> Int -> Char -> Int -> Int
 putCode out k orig code =
-  if code == charCode orig then
-    arraySetUnsafe k orig out
-    k + 1
-  else match charFromCode code
-    Some c =>
-      arraySetUnsafe k c out
-      k + 1
-    None =>
-      arraySetUnsafe k orig out
-      k + 1
+  arraySetUnsafe k (optionOr orig (charFromCode code)) out
+  k + 1
 
--- Writes the mapping of chars[i] under kind at out[k]; returns the next k.
-putMapped : Int -> Array Char -> Int -> Array Char -> Int -> Int
-putMapped kind chars i out k =
-  let c = arrayGetUnsafe i chars
+-- Writes the mapping of chars[i] at out[k]; returns the next k.
+putMapped : CaseWalk -> Int -> Int -> Int
+putMapped w i k =
+  let c = arrayGetUnsafe i w.chars
   let cp = charCode c
-  if cp < 128 then
-    putCode out k c (asciiMap kind cp)
-  else if kind == 1 && cp == 931 then
-    putCode out k c (if finalSigma chars i then 962 else 963)
-  else
-    let sp = specialOf kind cp
-    if sp >= 0 then
-      putSpecial out k c (sp * 5)
-    else
-      putCode out k c (simpleMap kind cp)
+  if cp < asciiLimit then
+    putCode w.out k c (asciiMap w.kind cp)
+  else if isLowerKind w.kind && cp == sigmaCapital then
+    putCode w.out k c (if finalSigma w.chars i then sigmaFinal else sigmaSmall)
+  else match specialOf w.kind cp
+    Some sp => putSpecial w.out k c (sp * specialStride)
+    None => putCode w.out k c (simpleMap w.kind cp)
 
-asciiMap : Int -> Int -> Int
+isLowerKind : CaseKind -> Bool
+isLowerKind Lower = True
+isLowerKind _ = False
+
+asciiMap : CaseKind -> Int -> Int
 asciiMap kind cp =
-  if kind == 1 then
-    if cp >= 65 && cp <= 90 then cp + 32 else cp
+  if isLowerKind kind then
+    asciiLowerCode cp
   else if cp >= 97 && cp <= 122 then
     cp - 32
   else
@@ -1578,75 +1590,64 @@ putSpecial out k orig base =
 
 -- Final_Sigma: a cased letter before (skipping case-ignorables), none after.
 finalSigma : Array Char -> Int -> Bool
-finalSigma chars i = casedBefore chars (i - 1) && not (casedAfter chars (i + 1))
+finalSigma chars i =
+  casedFrom chars (0 - 1) (i - 1) && not (casedFrom chars 1 (i + 1))
 
--- Scans down from j, one chunk at a time: the first code point that is not
--- case-ignorable decides.
-casedBefore : Array Char -> Int -> Bool
-casedBefore chars j =
-  if j < 0 then
-    False
-  else
-    let stop = max (j - caseChunk) (0 - 1)
-    let r = scanBefore chars j stop
-    if r == 2 then casedBefore chars stop else r == 1
+-- Scans from j in direction `step` (-1 or 1), one chunk at a time.
+casedFrom : Array Char -> Int -> Int -> Bool
+casedFrom chars step first = go first
+  where
+    n = arrayLength chars
+    go j =
+      if j < 0 || j >= n then
+        False
+      else
+        let stop = max (0 - 1) (min n (j + step * caseChunk))
+        match scanCased chars step j stop
+          ScanCased => True
+          ScanNotCased => False
+          ScanUndecided => go stop
 
--- 1 cased, 0 not cased, 2 only case-ignorables down to (not including) stop.
-scanBefore : Array Char -> Int -> Int -> Int
-scanBefore chars first stop = go first
+scanCased : Array Char -> Int -> Int -> Int -> Scan
+scanCased chars step first stop = go first
   where
     go j =
-      if j <= stop then
-        2
+      if j == stop then
+        ScanUndecided
       else
         let cp = charCode (arrayGetUnsafe j chars)
-        if isIgnorable cp then go (j - 1) else if isCased cp then 1 else 0
+        if isIgnorable cp then
+          go (j + step)
+        else if isCased cp then
+          ScanCased
+        else
+          ScanNotCased
 
-casedAfter : Array Char -> Int -> Bool
-casedAfter chars j =
-  let n = arrayLength chars
-  if j >= n then
-    False
-  else
-    let stop = min (j + caseChunk) n
-    let r = scanAfter chars j stop
-    if r == 2 then casedAfter chars stop else r == 1
-
-scanAfter : Array Char -> Int -> Int -> Int
-scanAfter chars first stop = go first
-  where
-    go j =
-      if j >= stop then
-        2
-      else
-        let cp = charCode (arrayGetUnsafe j chars)
-        if isIgnorable cp then go (j + 1) else if isCased cp then 1 else 0
-
-mapAll : Int -> String -> String
+mapAll : CaseKind -> String -> String
 mapAll kind s =
   let chars = stringToChars s
   let n = arrayLength chars
   let out = arrayMake (n * 3) ' '
-  let k = fillChunks kind chars n out
+  let k = fillChunks CaseWalk { kind = kind, chars = chars, out = out } n
   let res = arrayMake k ' '
   arrayBlit out 0 res 0 k
   stringFromChars res
 
 -- Maps chars one chunk at a time; returns the output length.
-fillChunks : Int -> Array Char -> Int -> Array Char -> Int
-fillChunks kind chars n out = go 0 0
+fillChunks : CaseWalk -> Int -> Int
+fillChunks w n = go 0 0
   where
     go i k =
       if i >= n then
         k
       else
         let end = min (i + caseChunk) n
-        go end (fillFrom kind chars end out i k)
+        go end (fillFrom w end i k)
 
-fillFrom : Int -> Array Char -> Int -> Array Char -> Int -> Int -> Int
-fillFrom kind chars end out i0 k0 = go i0 k0
+fillFrom : CaseWalk -> Int -> Int -> Int -> Int
+fillFrom w end i0 k0 = go i0 k0
   where
-    go i k = if i >= end then k else go (i + 1) (putMapped kind chars i out k)
+    go i k = if i >= end then k else go (i + 1) (putMapped w i k)
 
 isAsciiText : String -> Bool
 isAsciiText s = stringByteLength s == stringLength s
@@ -1790,11 +1791,11 @@ propRows =
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (ELit (LInt 0))) (EVar "s"))))
+(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (ELit (LInt 1))) (EVar "s"))))
+(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Lower")) (EVar "s"))))
 (DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -1804,7 +1805,7 @@ propRows =
 (DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
+(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (EVar "Title")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replace" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceFirst") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1922,44 +1923,64 @@ propRows =
 (DFunDef false "sliceBetween" ((PCon "StrCursor" (PVar "s") (PVar "a")) (PCon "StrCursor" PWild (PVar "b"))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "s")))
 (DTypeSig false "caseChunk" (TyCon "Int"))
 (DFunDef false "caseChunk" () (ELit (LInt 1024)))
-(DTypeSig false "caseRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "caseRowOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (ELit (LInt 5)))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "caseRows")) (ELit (LInt 5))))))
-(DTypeSig false "simpleMap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "caseRowOf") (EVar "cp"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 0))) (EVar "cp") (EBlock (DoLet false false (PVar "base") (EBinOp "*" (EVar "r") (ELit (LInt 5)))) (DoLet false false (PVar "du") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "caseRows")))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))))) (DoExpr (EIf (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "+" (EVar "base") (ELit (LInt 2))) (EVar "kind"))) (EVar "caseRows")))) (EVar "caseBias")))))))))
-(DTypeSig false "specialOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "specialGo") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "specialRows")) (ELit (LInt 5)))) (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EVar "kind")))))
-(DTypeSig false "specialGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "specialGo" ((PVar "lo") (PVar "hi") (PVar "key")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "k") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "mid") (ELit (LInt 5)))) (EVar "specialRows")))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EVar "k")) (EApp (EApp (EApp (EVar "specialGo") (EVar "lo")) (EVar "mid")) (EVar "key")) (EIf (EBinOp ">" (EVar "key") (EVar "k")) (EApp (EApp (EApp (EVar "specialGo") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "key")) (EVar "mid")))))))
+(DData Private "CaseKind" () ((variant "Upper" (ConPos)) (variant "Lower" (ConPos)) (variant "Title" (ConPos))) ())
+(DTypeSig false "kindIndex" (TyFun (TyCon "CaseKind") (TyCon "Int")))
+(DFunDef false "kindIndex" ((PCon "Upper")) (ELit (LInt 0)))
+(DFunDef false "kindIndex" ((PCon "Lower")) (ELit (LInt 1)))
+(DFunDef false "kindIndex" ((PCon "Title")) (ELit (LInt 2)))
+(DData Private "Scan" () ((variant "ScanCased" (ConPos)) (variant "ScanNotCased" (ConPos)) (variant "ScanUndecided" (ConPos))) ())
+(DData Private "CaseWalk" () ((variant "CaseWalk" (ConNamed (field "kind" (TyCon "CaseKind")) (field "chars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "out" (TyApp (TyCon "Array") (TyCon "Char")))))) ())
+(DTypeSig false "asciiLimit" (TyCon "Int"))
+(DFunDef false "asciiLimit" () (ELit (LInt 128)))
+(DTypeSig false "sigmaCapital" (TyCon "Int"))
+(DFunDef false "sigmaCapital" () (ELit (LInt 931)))
+(DTypeSig false "sigmaSmall" (TyCon "Int"))
+(DFunDef false "sigmaSmall" () (ELit (LInt 963)))
+(DTypeSig false "sigmaFinal" (TyCon "Int"))
+(DFunDef false "sigmaFinal" () (ELit (LInt 962)))
+(DTypeSig false "caseStride" (TyCon "Int"))
+(DFunDef false "caseStride" () (ELit (LInt 5)))
+(DTypeSig false "specialStride" (TyCon "Int"))
+(DFunDef false "specialStride" () (ELit (LInt 5)))
+(DTypeSig false "propStride" (TyCon "Int"))
+(DFunDef false "propStride" () (ELit (LInt 3)))
+(DTypeSig false "rowField" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "rowField" ((PVar "table") (PVar "stride") (PVar "row") (PVar "field")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "row") (EVar "stride")) (EVar "field"))) (EVar "table"))))
+(DTypeSig false "searchRows" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "searchRows" ((PVar "table") (PVar "stride") (PVar "hiField") (PVar "key")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "None") (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "table")) (EVar "stride")) (EVar "mid")) (ELit (LInt 0)))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "key") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "table")) (EVar "stride")) (EVar "mid")) (EVar "hiField"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "Some") (EVar "mid")))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "table")) (EVar "stride")))))
+(DTypeSig false "simpleMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "caseRows")) (EVar "caseStride")) (ELit (LInt 1))) (EVar "cp")) (arm (PCon "None") () (EVar "cp")) (arm (PCon "Some" (PVar "r")) () (EBlock (DoLet false false (PVar "du") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 0)))))) (DoExpr (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "kindIndex") (EVar "kind"))))) (EVar "caseBias"))))))))
+(DTypeSig false "specialOf" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EVar "None") (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "specialRows")) (EVar "specialStride")) (ELit (LInt 0))) (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EApp (EVar "kindIndex") (EVar "kind"))))))
 (DTypeSig false "propOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "propOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (ELit (LInt 3)))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "propRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "propRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "propRows"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "propRows")) (ELit (LInt 3))))))
+(DFunDef false "propOf" ((PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "propRows")) (EVar "propStride")) (ELit (LInt 1))) (EVar "cp")) (arm (PCon "None") () (ELit (LInt 0))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "propRows")) (EVar "propStride")) (EVar "r")) (ELit (LInt 2))))))
 (DTypeSig false "isCased" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isCased" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 1))))
 (DTypeSig false "isIgnorable" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isIgnorable" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LInt 1))))
 (DTypeSig false "putCode" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EIf (EBinOp "==" (EVar "code") (EApp (EVar "charCode") (EVar "orig"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EMatch (EApp (EVar "charFromCode") (EVar "code")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "c")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))
-(DTypeSig false "putMapped" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int")))))))
-(DFunDef false "putMapped" ((PVar "kind") (PVar "chars") (PVar "i") (PVar "out") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EVar "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EBinOp "==" (EVar "cp") (ELit (LInt 931)))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EVar "chars")) (EVar "i")) (ELit (LInt 962)) (ELit (LInt 963)))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "specialOf") (EVar "kind")) (EVar "cp"))) (DoExpr (EIf (EBinOp ">=" (EVar "sp") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "putSpecial") (EVar "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (ELit (LInt 5)))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EVar "kind")) (EVar "cp")))))))))))
-(DTypeSig false "asciiMap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 65))) (EBinOp "<=" (EVar "cp") (ELit (LInt 90)))) (EBinOp "+" (EVar "cp") (ELit (LInt 32))) (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
+(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "orig")) (EApp (EVar "charFromCode") (EVar "code")))) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))
+(DTypeSig false "putMapped" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "putMapped" ((PVar "w") (PVar "i") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "w") "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EVar "asciiLimit")) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EApp (EVar "isLowerKind") (EFieldAccess (EVar "w") "kind")) (EBinOp "==" (EVar "cp") (EVar "sigmaCapital"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EFieldAccess (EVar "w") "chars")) (EVar "i")) (EVar "sigmaFinal") (EVar "sigmaSmall"))) (EMatch (EApp (EApp (EVar "specialOf") (EFieldAccess (EVar "w") "kind")) (EVar "cp")) (arm (PCon "Some" (PVar "sp")) () (EApp (EApp (EApp (EApp (EVar "putSpecial") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (EVar "specialStride")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))))))))))
+(DTypeSig false "isLowerKind" (TyFun (TyCon "CaseKind") (TyCon "Bool")))
+(DFunDef false "isLowerKind" ((PCon "Lower")) (EVar "True"))
+(DFunDef false "isLowerKind" (PWild) (EVar "False"))
+(DTypeSig false "asciiMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EApp (EVar "asciiLowerCode") (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
 (DTypeSig false "putSpecial" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "putSpecial" ((PVar "out") (PVar "k") (PVar "orig") (PVar "base")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "specialRows")))) (DoLet false false (PVar "k1") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "k1") (EBlock (DoLet false false (PVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k1")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 3)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 3))) (EVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k2")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 4)))) (EVar "specialRows")))))))))))
 (DTypeSig false "finalSigma" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EVar "casedBefore") (EVar "chars")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EVar "casedAfter") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
-(DTypeSig false "casedBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "casedBefore" ((PVar "chars") (PVar "j")) (EIf (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EVar "max") (EBinOp "-" (EVar "j") (EVar "caseChunk"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "scanBefore") (EVar "chars")) (EVar "j")) (EVar "stop"))) (DoExpr (EIf (EBinOp "==" (EVar "r") (ELit (LInt 2))) (EApp (EApp (EVar "casedBefore") (EVar "chars")) (EVar "stop")) (EBinOp "==" (EVar "r") (ELit (LInt 1))))))))
-(DTypeSig false "scanBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "scanBefore" ((PVar "chars") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "<=" (EVar "j") (EVar "stop")) (ELit (LInt 2)) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EIf (EApp (EVar "isCased") (EVar "cp")) (ELit (LInt 1)) (ELit (LInt 0)))))))))) (EApp (EVar "go") (EVar "first"))))
-(DTypeSig false "casedAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "casedAfter" ((PVar "chars") (PVar "j")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp ">=" (EVar "j") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "j") (EVar "caseChunk"))) (EVar "n"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "scanAfter") (EVar "chars")) (EVar "j")) (EVar "stop"))) (DoExpr (EIf (EBinOp "==" (EVar "r") (ELit (LInt 2))) (EApp (EApp (EVar "casedAfter") (EVar "chars")) (EVar "stop")) (EBinOp "==" (EVar "r") (ELit (LInt 1))))))))))
-(DTypeSig false "scanAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "scanAfter" ((PVar "chars") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "stop")) (ELit (LInt 2)) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EApp (EVar "isCased") (EVar "cp")) (ELit (LInt 1)) (ELit (LInt 0)))))))))) (EApp (EVar "go") (EVar "first"))))
-(DTypeSig false "mapAll" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "fillChunks") (EVar "kind")) (EVar "chars")) (EVar "n")) (EVar "out"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
-(DTypeSig false "fillChunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Int"))))))
-(DFunDef false "fillChunks" ((PVar "kind") (PVar "chars") (PVar "n") (PVar "out")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "kind")) (EVar "chars")) (EVar "end")) (EVar "out")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig false "fillFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "fillFrom" ((PVar "kind") (PVar "chars") (PVar "end") (PVar "out") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EVar "putMapped") (EVar "kind")) (EVar "chars")) (EVar "i")) (EVar "out")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
+(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "casedFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "casedFrom" ((PVar "chars") (PVar "step") (PVar "first")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "chars")))) (lgb "go" (clause ((PVar "j")) (EIf (EBinOp "||" (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EBinOp ">=" (EVar "j") (EVar "n"))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EVar "max") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "j") (EBinOp "*" (EVar "step") (EVar "caseChunk")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "scanCased") (EVar "chars")) (EVar "step")) (EVar "j")) (EVar "stop")) (arm (PCon "ScanCased") () (EVar "True")) (arm (PCon "ScanNotCased") () (EVar "False")) (arm (PCon "ScanUndecided") () (EApp (EVar "go") (EVar "stop")))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "scanCased" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Scan"))))))
+(DFunDef false "scanCased" ((PVar "chars") (PVar "step") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "==" (EVar "j") (EVar "stop")) (EVar "ScanUndecided") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (EVar "step"))) (EIf (EApp (EVar "isCased") (EVar "cp")) (EVar "ScanCased") (EVar "ScanNotCased"))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "mapAll" (TyFun (TyCon "CaseKind") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EVar "fillChunks") (ERecordCreate "CaseWalk" ((fa "kind" (EVar "kind")) (fa "chars" (EVar "chars")) (fa "out" (EVar "out"))))) (EVar "n"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
+(DTypeSig false "fillChunks" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "fillChunks" ((PVar "w") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "w")) (EVar "end")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
+(DTypeSig false "fillFrom" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "fillFrom" ((PVar "w") (PVar "end") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "putMapped") (EVar "w")) (EVar "i")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
 (DTypeSig false "isAsciiText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isAsciiText" ((PVar "s")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "s"))))
 (DTypeSig false "caseBias" (TyCon "Int"))
@@ -2082,11 +2103,11 @@ propRows =
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (ELit (LInt 0))) (EVar "s"))))
+(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (ELit (LInt 1))) (EVar "s"))))
+(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Lower")) (EVar "s"))))
 (DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2096,7 +2117,7 @@ propRows =
 (DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
+(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (EVar "Title")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replace" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceFirst") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -2214,44 +2235,64 @@ propRows =
 (DFunDef false "sliceBetween" ((PCon "StrCursor" (PVar "s") (PVar "a")) (PCon "StrCursor" PWild (PVar "b"))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "s")))
 (DTypeSig false "caseChunk" (TyCon "Int"))
 (DFunDef false "caseChunk" () (ELit (LInt 1024)))
-(DTypeSig false "caseRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "caseRowOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (ELit (LInt 5)))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "caseRows")) (ELit (LInt 5))))))
-(DTypeSig false "simpleMap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "caseRowOf") (EVar "cp"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 0))) (EVar "cp") (EBlock (DoLet false false (PVar "base") (EBinOp "*" (EVar "r") (ELit (LInt 5)))) (DoLet false false (PVar "du") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "caseRows")))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))))) (DoExpr (EIf (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "+" (EVar "base") (ELit (LInt 2))) (EVar "kind"))) (EVar "caseRows")))) (EVar "caseBias")))))))))
-(DTypeSig false "specialOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EApp (EApp (EVar "specialGo") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "specialRows")) (ELit (LInt 5)))) (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EVar "kind")))))
-(DTypeSig false "specialGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "specialGo" ((PVar "lo") (PVar "hi") (PVar "key")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "k") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "mid") (ELit (LInt 5)))) (EVar "specialRows")))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EVar "k")) (EApp (EApp (EApp (EVar "specialGo") (EVar "lo")) (EVar "mid")) (EVar "key")) (EIf (EBinOp ">" (EVar "key") (EVar "k")) (EApp (EApp (EApp (EVar "specialGo") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "key")) (EVar "mid")))))))
+(DData Private "CaseKind" () ((variant "Upper" (ConPos)) (variant "Lower" (ConPos)) (variant "Title" (ConPos))) ())
+(DTypeSig false "kindIndex" (TyFun (TyCon "CaseKind") (TyCon "Int")))
+(DFunDef false "kindIndex" ((PCon "Upper")) (ELit (LInt 0)))
+(DFunDef false "kindIndex" ((PCon "Lower")) (ELit (LInt 1)))
+(DFunDef false "kindIndex" ((PCon "Title")) (ELit (LInt 2)))
+(DData Private "Scan" () ((variant "ScanCased" (ConPos)) (variant "ScanNotCased" (ConPos)) (variant "ScanUndecided" (ConPos))) ())
+(DData Private "CaseWalk" () ((variant "CaseWalk" (ConNamed (field "kind" (TyCon "CaseKind")) (field "chars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "out" (TyApp (TyCon "Array") (TyCon "Char")))))) ())
+(DTypeSig false "asciiLimit" (TyCon "Int"))
+(DFunDef false "asciiLimit" () (ELit (LInt 128)))
+(DTypeSig false "sigmaCapital" (TyCon "Int"))
+(DFunDef false "sigmaCapital" () (ELit (LInt 931)))
+(DTypeSig false "sigmaSmall" (TyCon "Int"))
+(DFunDef false "sigmaSmall" () (ELit (LInt 963)))
+(DTypeSig false "sigmaFinal" (TyCon "Int"))
+(DFunDef false "sigmaFinal" () (ELit (LInt 962)))
+(DTypeSig false "caseStride" (TyCon "Int"))
+(DFunDef false "caseStride" () (ELit (LInt 5)))
+(DTypeSig false "specialStride" (TyCon "Int"))
+(DFunDef false "specialStride" () (ELit (LInt 5)))
+(DTypeSig false "propStride" (TyCon "Int"))
+(DFunDef false "propStride" () (ELit (LInt 3)))
+(DTypeSig false "rowField" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "rowField" ((PVar "table") (PVar "stride") (PVar "row") (PVar "field")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "row") (EVar "stride")) (EVar "field"))) (EVar "table"))))
+(DTypeSig false "searchRows" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "searchRows" ((PVar "table") (PVar "stride") (PVar "hiField") (PVar "key")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "None") (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "table")) (EVar "stride")) (EVar "mid")) (ELit (LInt 0)))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "key") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "table")) (EVar "stride")) (EVar "mid")) (EVar "hiField"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "Some") (EVar "mid")))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "table")) (EVar "stride")))))
+(DTypeSig false "simpleMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "caseRows")) (EVar "caseStride")) (ELit (LInt 1))) (EVar "cp")) (arm (PCon "None") () (EVar "cp")) (arm (PCon "Some" (PVar "r")) () (EBlock (DoLet false false (PVar "du") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 0)))))) (DoExpr (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "kindIndex") (EVar "kind"))))) (EVar "caseBias"))))))))
+(DTypeSig false "specialOf" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EVar "None") (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "specialRows")) (EVar "specialStride")) (ELit (LInt 0))) (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EApp (EVar "kindIndex") (EVar "kind"))))))
 (DTypeSig false "propOf" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "propOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (ELit (LInt 3)))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "propRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "propRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "propRows"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "propRows")) (ELit (LInt 3))))))
+(DFunDef false "propOf" ((PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EVar "searchRows") (EVar "propRows")) (EVar "propStride")) (ELit (LInt 1))) (EVar "cp")) (arm (PCon "None") () (ELit (LInt 0))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "propRows")) (EVar "propStride")) (EVar "r")) (ELit (LInt 2))))))
 (DTypeSig false "isCased" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isCased" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 1))))
 (DTypeSig false "isIgnorable" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isIgnorable" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LInt 1))))
 (DTypeSig false "putCode" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EIf (EBinOp "==" (EVar "code") (EApp (EVar "charCode") (EVar "orig"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (EMatch (EApp (EVar "charFromCode") (EVar "code")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "c")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))
-(DTypeSig false "putMapped" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int")))))))
-(DFunDef false "putMapped" ((PVar "kind") (PVar "chars") (PVar "i") (PVar "out") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EVar "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EBinOp "==" (EVar "cp") (ELit (LInt 931)))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EVar "chars")) (EVar "i")) (ELit (LInt 962)) (ELit (LInt 963)))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "specialOf") (EVar "kind")) (EVar "cp"))) (DoExpr (EIf (EBinOp ">=" (EVar "sp") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "putSpecial") (EVar "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (ELit (LInt 5)))) (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EVar "kind")) (EVar "cp")))))))))))
-(DTypeSig false "asciiMap" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "==" (EVar "kind") (ELit (LInt 1))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 65))) (EBinOp "<=" (EVar "cp") (ELit (LInt 90)))) (EBinOp "+" (EVar "cp") (ELit (LInt 32))) (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
+(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "orig")) (EApp (EVar "charFromCode") (EVar "code")))) (EVar "out"))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))
+(DTypeSig false "putMapped" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "putMapped" ((PVar "w") (PVar "i") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "w") "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EVar "asciiLimit")) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EApp (EVar "isLowerKind") (EFieldAccess (EVar "w") "kind")) (EBinOp "==" (EVar "cp") (EVar "sigmaCapital"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EFieldAccess (EVar "w") "chars")) (EVar "i")) (EVar "sigmaFinal") (EVar "sigmaSmall"))) (EMatch (EApp (EApp (EVar "specialOf") (EFieldAccess (EVar "w") "kind")) (EVar "cp")) (arm (PCon "Some" (PVar "sp")) () (EApp (EApp (EApp (EApp (EVar "putSpecial") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (EVar "specialStride")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))))))))))
+(DTypeSig false "isLowerKind" (TyFun (TyCon "CaseKind") (TyCon "Bool")))
+(DFunDef false "isLowerKind" ((PCon "Lower")) (EVar "True"))
+(DFunDef false "isLowerKind" (PWild) (EVar "False"))
+(DTypeSig false "asciiMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EApp (EVar "asciiLowerCode") (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
 (DTypeSig false "putSpecial" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "putSpecial" ((PVar "out") (PVar "k") (PVar "orig") (PVar "base")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "specialRows")))) (DoLet false false (PVar "k1") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "k1") (EBlock (DoLet false false (PVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k1")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 3)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 3))) (EVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k2")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 4)))) (EVar "specialRows")))))))))))
 (DTypeSig false "finalSigma" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EVar "casedBefore") (EVar "chars")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EVar "casedAfter") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
-(DTypeSig false "casedBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "casedBefore" ((PVar "chars") (PVar "j")) (EIf (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EMethodRef "max") (EBinOp "-" (EVar "j") (EVar "caseChunk"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "scanBefore") (EVar "chars")) (EVar "j")) (EVar "stop"))) (DoExpr (EIf (EBinOp "==" (EVar "r") (ELit (LInt 2))) (EApp (EApp (EVar "casedBefore") (EVar "chars")) (EVar "stop")) (EBinOp "==" (EVar "r") (ELit (LInt 1))))))))
-(DTypeSig false "scanBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "scanBefore" ((PVar "chars") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "<=" (EVar "j") (EVar "stop")) (ELit (LInt 2)) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EIf (EApp (EVar "isCased") (EVar "cp")) (ELit (LInt 1)) (ELit (LInt 0)))))))))) (EApp (EVar "go") (EVar "first"))))
-(DTypeSig false "casedAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "casedAfter" ((PVar "chars") (PVar "j")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoExpr (EIf (EBinOp ">=" (EVar "j") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "j") (EVar "caseChunk"))) (EVar "n"))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "scanAfter") (EVar "chars")) (EVar "j")) (EVar "stop"))) (DoExpr (EIf (EBinOp "==" (EVar "r") (ELit (LInt 2))) (EApp (EApp (EVar "casedAfter") (EVar "chars")) (EVar "stop")) (EBinOp "==" (EVar "r") (ELit (LInt 1))))))))))
-(DTypeSig false "scanAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "scanAfter" ((PVar "chars") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "stop")) (ELit (LInt 2)) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EApp (EVar "isCased") (EVar "cp")) (ELit (LInt 1)) (ELit (LInt 0)))))))))) (EApp (EVar "go") (EVar "first"))))
-(DTypeSig false "mapAll" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EApp (EApp (EVar "fillChunks") (EVar "kind")) (EVar "chars")) (EVar "n")) (EVar "out"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
-(DTypeSig false "fillChunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Int"))))))
-(DFunDef false "fillChunks" ((PVar "kind") (PVar "chars") (PVar "n") (PVar "out")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "kind")) (EVar "chars")) (EVar "end")) (EVar "out")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig false "fillFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "fillFrom" ((PVar "kind") (PVar "chars") (PVar "end") (PVar "out") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EVar "putMapped") (EVar "kind")) (EVar "chars")) (EVar "i")) (EVar "out")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
+(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "casedFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "casedFrom" ((PVar "chars") (PVar "step") (PVar "first")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "chars")))) (lgb "go" (clause ((PVar "j")) (EIf (EBinOp "||" (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EBinOp ">=" (EVar "j") (EVar "n"))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EMethodRef "max") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "j") (EBinOp "*" (EVar "step") (EVar "caseChunk")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "scanCased") (EVar "chars")) (EVar "step")) (EVar "j")) (EVar "stop")) (arm (PCon "ScanCased") () (EVar "True")) (arm (PCon "ScanNotCased") () (EVar "False")) (arm (PCon "ScanUndecided") () (EApp (EVar "go") (EVar "stop")))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "scanCased" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Scan"))))))
+(DFunDef false "scanCased" ((PVar "chars") (PVar "step") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "==" (EVar "j") (EVar "stop")) (EVar "ScanUndecided") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (EVar "step"))) (EIf (EApp (EVar "isCased") (EVar "cp")) (EVar "ScanCased") (EVar "ScanNotCased"))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "mapAll" (TyFun (TyCon "CaseKind") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EVar "fillChunks") (ERecordCreate "CaseWalk" ((fa "kind" (EVar "kind")) (fa "chars" (EVar "chars")) (fa "out" (EVar "out"))))) (EVar "n"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
+(DTypeSig false "fillChunks" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "fillChunks" ((PVar "w") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "w")) (EVar "end")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
+(DTypeSig false "fillFrom" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "fillFrom" ((PVar "w") (PVar "end") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "putMapped") (EVar "w")) (EVar "i")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
 (DTypeSig false "isAsciiText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isAsciiText" ((PVar "s")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "s"))))
 (DTypeSig false "caseBias" (TyCon "Int"))

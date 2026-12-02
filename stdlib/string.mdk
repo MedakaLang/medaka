@@ -722,7 +722,7 @@ firstSpace a i n
    "HÉLLO" -}
 export
 toUpper : String -> String
-toUpper s = if isAsciiText s then stringToUpper s else mapAll 0 s
+toUpper s = if isAsciiText s then stringToUpper s else mapAll Upper s
 
 {- | The string with every lowercase ASCII letter in uppercase.
 
@@ -747,7 +747,7 @@ toUpperAscii s = stringToUpper s
    "héllo" -}
 export
 toLower : String -> String
-toLower s = if isAsciiText s then stringToLower s else mapAll 1 s
+toLower s = if isAsciiText s then stringToLower s else mapAll Lower s
 
 {- | The string with every uppercase ASCII letter in lowercase.
 
@@ -827,7 +827,7 @@ capitalize s =
   if s == "" then
     ""
   else
-    mapAll 2 (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
+    mapAll Title (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
 
 {- | The string with the first occurrence of `old` replaced by `new`.
 
@@ -1430,88 +1430,107 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 -- offsets lowercase to the next code point, odd offsets uppercase and titlecase
 -- to the previous one), specialRows five fields (code point * 4 + kind, length,
 -- three code points), propRows three (lo, hi, bit 1 Cased, bit 2 Case_Ignorable).
--- Kinds are 0 upper, 1 lower, 2 title.
+-- The kind in a specialRows key is 0 upper, 1 lower, 2 title (`kindIndex`).
 --
 -- The walk is chunked: one frame per code point overflows `medaka run` on a long
 -- string, so each inner loop covers at most `caseChunk` code points. Final_Sigma
 -- looks at the whole decoded array, so its context crosses chunk boundaries.
+-- It reads Final_Sigma as CPython's str.lower and Rust's to_lowercase do: a
+-- code point that is both Cased and Case_Ignorable (U+02B0, U+0345, ...) is
+-- skipped as case-ignorable, not counted as the cased letter that Table 3-17's
+-- regex would find in it read literally.
 caseChunk : Int
 caseChunk = 1024
 
--- The row of caseRows holding cp, or -1.
-caseRowOf : Int -> Int
-caseRowOf cp = go 0 (arrayLength caseRows / 5)
+data CaseKind = Upper | Lower | Title
+
+kindIndex : CaseKind -> Int
+kindIndex Upper = 0
+kindIndex Lower = 1
+kindIndex Title = 2
+
+-- What a Final_Sigma scan found within one chunk: the first code point that is
+-- not case-ignorable decides, or the chunk held only case-ignorables.
+data Scan = ScanCased | ScanNotCased | ScanUndecided
+
+-- The kind, the decoded characters and the output buffer of one `mapAll`.
+data CaseWalk = CaseWalk {
+  kind : CaseKind,
+  chars : Array Char,
+  out : Array Char,
+}
+
+asciiLimit : Int
+asciiLimit = 128
+
+sigmaCapital : Int
+sigmaCapital = 931
+
+sigmaSmall : Int
+sigmaSmall = 963
+
+sigmaFinal : Int
+sigmaFinal = 962
+
+caseStride : Int
+caseStride = 5
+
+specialStride : Int
+specialStride = 5
+
+propStride : Int
+propStride = 3
+
+-- Field `field` of row `row` in a table of `stride` fields per row.
+rowField : Array Char -> Int -> Int -> Int -> Int
+rowField table stride row field =
+  charCode (arrayGetUnsafe (row * stride + field) table)
+
+-- The row of `table` whose field 0 and field `hiField` bound `key`.
+searchRows : Array Char -> Int -> Int -> Int -> Option Int
+searchRows table stride hiField key = go 0 (arrayLength table / stride)
   where
     go lo hi =
       if lo >= hi then
-        0 - 1
+        None
       else
         let mid = (lo + hi) / 2
-        let base = mid * 5
-        if cp < charCode (arrayGetUnsafe base caseRows) then
+        if key < rowField table stride mid 0 then
           go lo mid
-        else if cp > charCode (arrayGetUnsafe (base + 1) caseRows) then
+        else if key > rowField table stride mid hiField then
           go (mid + 1) hi
         else
-          mid
+          Some mid
 
-simpleMap : Int -> Int -> Int
-simpleMap kind cp =
-  let r = caseRowOf cp
-  if r < 0 then
-    cp
-  else
-    let base = r * 5
-    let du = charCode (arrayGetUnsafe (base + 2) caseRows)
+simpleMap : CaseKind -> Int -> Int
+simpleMap kind cp = match searchRows caseRows caseStride 1 cp
+  None => cp
+  Some r =>
+    let du = rowField caseRows caseStride r 2
     if du == caseAltMark then
-      let even = isEven (cp - charCode (arrayGetUnsafe base caseRows))
-      if kind == 1 then
+      let even = isEven (cp - rowField caseRows caseStride r 0)
+      if isLowerKind kind then
         if even then cp + 1 else cp
       else if even then
         cp
       else
         cp - 1
     else
-      cp + charCode (arrayGetUnsafe (base + 2 + kind) caseRows) - caseBias
+      cp + rowField caseRows caseStride r (2 + kindIndex kind) - caseBias
 
--- The row of specialRows for (cp, kind), or -1.
-specialOf : Int -> Int -> Int
+-- The row of specialRows for (cp, kind), if any.
+specialOf : CaseKind -> Int -> Option Int
 specialOf kind cp =
   if cp < specialLo || cp > specialHi then
-    0 - 1
+    None
   else
-    specialGo 0 (arrayLength specialRows / 5) (cp * 4 + kind)
-
-specialGo : Int -> Int -> Int -> Int
-specialGo lo hi key =
-  if lo >= hi then
-    0 - 1
-  else
-    let mid = (lo + hi) / 2
-    let k = charCode (arrayGetUnsafe (mid * 5) specialRows)
-    if key < k then
-      specialGo lo mid key
-    else if key > k then
-      specialGo (mid + 1) hi key
-    else
-      mid
+    searchRows specialRows specialStride 0 (cp * 4 + kindIndex kind)
 
 -- Bit 1 Cased, bit 2 Case_Ignorable; 0 when cp is in no row.
 propOf : Int -> Int
-propOf cp = go 0 (arrayLength propRows / 3)
-  where
-    go lo hi =
-      if lo >= hi then
-        0
-      else
-        let mid = (lo + hi) / 2
-        let base = mid * 3
-        if cp < charCode (arrayGetUnsafe base propRows) then
-          go lo mid
-        else if cp > charCode (arrayGetUnsafe (base + 1) propRows) then
-          go (mid + 1) hi
-        else
-          charCode (arrayGetUnsafe (base + 2) propRows)
+propOf cp = match searchRows propRows propStride 1 cp
+  None => 0
+  Some r => rowField propRows propStride r 2
 
 isCased : Int -> Bool
 isCased cp = propOf cp % 2 == 1
@@ -1522,37 +1541,30 @@ isIgnorable cp = propOf cp / 2 % 2 == 1
 -- Every mapping target is a scalar value, so the None arm keeps the input.
 putCode : Array Char -> Int -> Char -> Int -> Int
 putCode out k orig code =
-  if code == charCode orig then
-    arraySetUnsafe k orig out
-    k + 1
-  else match charFromCode code
-    Some c =>
-      arraySetUnsafe k c out
-      k + 1
-    None =>
-      arraySetUnsafe k orig out
-      k + 1
+  arraySetUnsafe k (optionOr orig (charFromCode code)) out
+  k + 1
 
--- Writes the mapping of chars[i] under kind at out[k]; returns the next k.
-putMapped : Int -> Array Char -> Int -> Array Char -> Int -> Int
-putMapped kind chars i out k =
-  let c = arrayGetUnsafe i chars
+-- Writes the mapping of chars[i] at out[k]; returns the next k.
+putMapped : CaseWalk -> Int -> Int -> Int
+putMapped w i k =
+  let c = arrayGetUnsafe i w.chars
   let cp = charCode c
-  if cp < 128 then
-    putCode out k c (asciiMap kind cp)
-  else if kind == 1 && cp == 931 then
-    putCode out k c (if finalSigma chars i then 962 else 963)
-  else
-    let sp = specialOf kind cp
-    if sp >= 0 then
-      putSpecial out k c (sp * 5)
-    else
-      putCode out k c (simpleMap kind cp)
+  if cp < asciiLimit then
+    putCode w.out k c (asciiMap w.kind cp)
+  else if isLowerKind w.kind && cp == sigmaCapital then
+    putCode w.out k c (if finalSigma w.chars i then sigmaFinal else sigmaSmall)
+  else match specialOf w.kind cp
+    Some sp => putSpecial w.out k c (sp * specialStride)
+    None => putCode w.out k c (simpleMap w.kind cp)
 
-asciiMap : Int -> Int -> Int
+isLowerKind : CaseKind -> Bool
+isLowerKind Lower = True
+isLowerKind _ = False
+
+asciiMap : CaseKind -> Int -> Int
 asciiMap kind cp =
-  if kind == 1 then
-    if cp >= 65 && cp <= 90 then cp + 32 else cp
+  if isLowerKind kind then
+    asciiLowerCode cp
   else if cp >= 97 && cp <= 122 then
     cp - 32
   else
@@ -1574,75 +1586,64 @@ putSpecial out k orig base =
 
 -- Final_Sigma: a cased letter before (skipping case-ignorables), none after.
 finalSigma : Array Char -> Int -> Bool
-finalSigma chars i = casedBefore chars (i - 1) && not (casedAfter chars (i + 1))
+finalSigma chars i =
+  casedFrom chars (0 - 1) (i - 1) && not (casedFrom chars 1 (i + 1))
 
--- Scans down from j, one chunk at a time: the first code point that is not
--- case-ignorable decides.
-casedBefore : Array Char -> Int -> Bool
-casedBefore chars j =
-  if j < 0 then
-    False
-  else
-    let stop = max (j - caseChunk) (0 - 1)
-    let r = scanBefore chars j stop
-    if r == 2 then casedBefore chars stop else r == 1
+-- Scans from j in direction `step` (-1 or 1), one chunk at a time.
+casedFrom : Array Char -> Int -> Int -> Bool
+casedFrom chars step first = go first
+  where
+    n = arrayLength chars
+    go j =
+      if j < 0 || j >= n then
+        False
+      else
+        let stop = max (0 - 1) (min n (j + step * caseChunk))
+        match scanCased chars step j stop
+          ScanCased => True
+          ScanNotCased => False
+          ScanUndecided => go stop
 
--- 1 cased, 0 not cased, 2 only case-ignorables down to (not including) stop.
-scanBefore : Array Char -> Int -> Int -> Int
-scanBefore chars first stop = go first
+scanCased : Array Char -> Int -> Int -> Int -> Scan
+scanCased chars step first stop = go first
   where
     go j =
-      if j <= stop then
-        2
+      if j == stop then
+        ScanUndecided
       else
         let cp = charCode (arrayGetUnsafe j chars)
-        if isIgnorable cp then go (j - 1) else if isCased cp then 1 else 0
+        if isIgnorable cp then
+          go (j + step)
+        else if isCased cp then
+          ScanCased
+        else
+          ScanNotCased
 
-casedAfter : Array Char -> Int -> Bool
-casedAfter chars j =
-  let n = arrayLength chars
-  if j >= n then
-    False
-  else
-    let stop = min (j + caseChunk) n
-    let r = scanAfter chars j stop
-    if r == 2 then casedAfter chars stop else r == 1
-
-scanAfter : Array Char -> Int -> Int -> Int
-scanAfter chars first stop = go first
-  where
-    go j =
-      if j >= stop then
-        2
-      else
-        let cp = charCode (arrayGetUnsafe j chars)
-        if isIgnorable cp then go (j + 1) else if isCased cp then 1 else 0
-
-mapAll : Int -> String -> String
+mapAll : CaseKind -> String -> String
 mapAll kind s =
   let chars = stringToChars s
   let n = arrayLength chars
   let out = arrayMake (n * 3) ' '
-  let k = fillChunks kind chars n out
+  let k = fillChunks CaseWalk { kind = kind, chars = chars, out = out } n
   let res = arrayMake k ' '
   arrayBlit out 0 res 0 k
   stringFromChars res
 
 -- Maps chars one chunk at a time; returns the output length.
-fillChunks : Int -> Array Char -> Int -> Array Char -> Int
-fillChunks kind chars n out = go 0 0
+fillChunks : CaseWalk -> Int -> Int
+fillChunks w n = go 0 0
   where
     go i k =
       if i >= n then
         k
       else
         let end = min (i + caseChunk) n
-        go end (fillFrom kind chars end out i k)
+        go end (fillFrom w end i k)
 
-fillFrom : Int -> Array Char -> Int -> Array Char -> Int -> Int -> Int
-fillFrom kind chars end out i0 k0 = go i0 k0
+fillFrom : CaseWalk -> Int -> Int -> Int -> Int
+fillFrom w end i0 k0 = go i0 k0
   where
-    go i k = if i >= end then k else go (i + 1) (putMapped kind chars i out k)
+    go i k = if i >= end then k else go (i + 1) (putMapped w i k)
 
 isAsciiText : String -> Bool
 isAsciiText s = stringByteLength s == stringLength s
