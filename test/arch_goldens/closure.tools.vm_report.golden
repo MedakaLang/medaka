@@ -1,4 +1,3 @@
-backend.bc_object
 backend.llvm_symbols
 backend.wasm_symbols
 driver.diagnostic_value
