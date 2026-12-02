@@ -106,7 +106,7 @@ rows = [
   -- warning goes to stderr beside the trap, on `run` as on `check`.
   (
     "nonexhaustive_empty_record_pattern",
-    Aborts "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+    AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
   ),
   (
     "nonexhaustive_empty_record_lambda",

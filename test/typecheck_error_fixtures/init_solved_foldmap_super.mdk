@@ -1,0 +1,18 @@
+-- Shows: c = match foldMap f [1, 2] reaches the local impl Semigroup T through the prelude's foldMap, and append reads c.
+-- Expected: rejected with the init-cycle message through c -> impl Semigroup T -> c.
+data T = T Int
+
+impl Semigroup T where
+  append (T a) (T b) = if c then T a else T b
+
+impl Monoid T where
+  empty = T 0
+
+f : Int -> T
+f x = T x
+
+c : Bool
+c = match foldMap f [1, 2]
+  T n => n > 0
+
+main = println (debug c)

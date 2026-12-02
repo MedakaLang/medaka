@@ -1,0 +1,28 @@
+-- Shows: c = - k at Int is the primitive negation, which passes no dictionary, so there is no cycle.
+-- Expected: accepted, prints -5 on run, vm, native and Wasm.
+data N = N Int deriving (Eq, Debug)
+
+impl Num N where
+  fromInt n = N (n + ci)
+  add (N a) (N b) = N (a + b)
+  sub (N a) (N b) = N (a - b)
+  mul (N a) (N b) = N (a * b)
+  div (N a) (N b) = N (a / b)
+  rem (N a) (N b) = N (a % b)
+  negate (N a) = N (0 - a)
+  abs (N a) = N a
+  signum (N a) = N 1
+
+ci : Int
+ci = if debug c == "x" then 0 else 1
+
+k : Int
+k = 5
+
+kf : Float
+kf = 2.5
+
+c : Int
+c = -k
+
+main = println (debug c)

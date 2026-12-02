@@ -7,14 +7,15 @@
 
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
-import list.{drop, sort, take}
+import list.{drop, reverse, sort, take}
 import frontend.ast.{Attr(..), Decl(..), Loc(..)}
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty, omFromNames}
 import types.publish.{TcDiag(..), tcCode}
 import types.tc_diag.{pushTypeError}
 import types.tc_test_support.{codesOf, fresh}
-import types.tc_types.{DrainFinding(..)}
+import types.tc_types.{DrainFinding(..), GraphCtx(..)}
+import types.tc_module.{checkGraphFinish}
 import types.tc_module_test.{
   bodyChecked, callingSz, checkEach, driven, findingsOf, importingSz,
   methodRoutes, onlyModule, prepared, Checked(..)
@@ -86,7 +87,7 @@ test "enqueueing a module's stamping context queues exactly one, which the drain
   let (m, decls) = prepared [("m", callingSz "1")]
   let ctx = bodyChecked m decls
   let before = length ctx.mcGraph.graphRun.stampCtxs.value
-  enqueueStampCtx ctx "m" []
+  enqueueStampCtx ctx "m" [] None
   let queued = length ctx.mcGraph.graphRun.stampCtxs.value
   let _ = drainStampQueue ctx
   expectEqual
@@ -144,6 +145,59 @@ test "a finding the drain makes of a hole is not a verdict" =
   let (m, decls) = prepared [("m", callingSz "True")]
   let _ = checkEach m.mcGraph [] decls
   expectEqual [False] (map (f => f.dfVerdict) (drainStampQueue m))
+
+-- ── the initialisation verdicts arm the sticky type-error state ───────────
+
+-- A value that reads itself: the module's I3 verdict, found only in the drain.
+selfReading : String
+selfReading = """
+x : Int
+x = x + 1
+"""
+
+-- The armed flag and the sticky diagnostics of [g], oldest first, as (module, code).
+stickyOf : GraphCtx -> (Bool, List (String, String))
+stickyOf g = (
+  g.typeErrorsSticky.value,
+  reverse
+    (map
+      (e => (fst e, codeText (tcCode (snd e))))
+      g.typeErrorsStickyDiags.value),
+)
+
+test "an initialisation verdict is not an error of the module's check, so the check arms nothing" =
+  let (m, decls) = prepared [("m", selfReading)]
+  let checked = checkEach m.mcGraph [] decls
+  expectEqual
+    ([Checked [("x", "Int")] [] []], (False, []))
+    (checked, stickyOf m.mcGraph)
+
+test "a drain reports an initialisation verdict and arms the sticky state with it" =
+  let (m, decls) = prepared [("m", selfReading)]
+  let _ = checkEach m.mcGraph [] decls
+  let found = findingsOf (drainStampQueue m)
+  expectEqual
+    ([("m", "T-CYCLIC-VALUE")], (True, [("m", "T-CYCLIC-VALUE")]))
+    (found, stickyOf m.mcGraph)
+
+test "a keyed drain keeps the initialisation verdict armed and drops the held goals' findings" =
+  let (m, decls) = prepared [("m", callingSz "True"), ("n", selfReading)]
+  let _ = checkEach m.mcGraph [] decls
+  let found = findingsOf (checkGraphFinish m)
+  expectEqual
+    (
+      [("n", "T-CYCLIC-VALUE"), ("m", "T-UNROUTED-DISPATCH")],
+      (True, [("m", "T-NO-IMPL"), ("n", "T-CYCLIC-VALUE")]),
+    )
+    (found, stickyOf m.mcGraph)
+
+test "a module's verdict enters the sticky list after its own diagnostics and before the next module's" =
+  let (m, decls) = prepared [("m", selfReading), ("n", callingSz "True")]
+  let _ = checkEach m.mcGraph [] decls
+  let _ = drainStampQueue m
+  expectEqual
+    (True, [("m", "T-CYCLIC-VALUE"), ("n", "T-NO-IMPL")])
+    (stickyOf m.mcGraph)
 
 -- ── errors captured out of a record ───────────────────────────────────────
 

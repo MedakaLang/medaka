@@ -33,7 +33,7 @@ import frontend.ast.{
   BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
   Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
   Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
-  identOriginFold, mkIdent
+  identOriginFold, mkIdent, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -126,7 +126,7 @@ import types.tc_occurrence.{
 }
 import types.tc_init.{
   InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
-  initRulesAndOrder
+  initRulesAndOrder, narrowSolvedSites, narrowablePart
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -169,7 +169,7 @@ import types.tc_global.{
   checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
   numCallObls
 }
-import types.tc_stamp.{drainStampQueue, enqueueStampCtx}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
   freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
@@ -204,7 +204,7 @@ import frontend.resolve.{
   externTyOriginScope, firstExprLoc, stampDeclWith, stampTopScope,
   stampTyOrigins
 }
-import list.{findMap}
+import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
 import types.tc_elab.{selfDeclArities, selfDeclMask}
@@ -1159,6 +1159,17 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferPropBodies env prog = inferPropBodiesGo env prog
 
+-- A scope opened under `parent`, at the module's current level, in `parent`'s module.
+childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
+childScope mctx parent owner =
+  let store = currentScopeStore mctx.mcGraph ()
+  Scopes.freshScope
+    store
+    (Some parent)
+    mctx.mcCells.currentLevel.value
+    (Scopes.scopeFrame store parent).sfModuleId
+    owner
+
 inferPropBodiesGo : TcEnv -> List Decl -> Unit
 inferPropBodiesGo _env [] = ()
 inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
@@ -1168,15 +1179,7 @@ inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
   let local = extendPropParams env params
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (PropOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (PropOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1210,15 +1213,7 @@ inferTestBodies outer ((DTest _ name body) :: rest) =
   let env = envAtIfSome (exprSpanLoc body) outer
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope =
-    Scopes.freshScope
-      (currentScopeStore env.teDyn.dcModule.mcGraph ())
-      (Some parentScope)
-      env.teDyn.dcModule.mcCells.currentLevel.value
-      (Scopes.scopeFrame
-        (currentScopeStore env.teDyn.dcModule.mcGraph ())
-        parentScope).sfModuleId
-      (TestOwner name)
+  let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
   openScope env.teDyn.dcModule bodyScope
   let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
   let callMark = wMark env.teDyn.dcModule.mcCells.obls
@@ -1902,15 +1897,7 @@ scopeMembers mctx parent grouped members0 = go members0
   where
     go [] = []
     go ((name, mono) :: rest) =
-      let sid =
-        Scopes.freshScope
-          (currentScopeStore mctx.mcGraph ())
-          (Some parent)
-          mctx.mcCells.currentLevel.value
-          (Scopes.scopeFrame
-            (currentScopeStore mctx.mcGraph ())
-            parent).sfModuleId
-          (BindingOwner name)
+      let sid = childScope mctx parent (BindingOwner name)
       -- This is the evaluator's topGroupValue distinction: a singleton nullary
       -- clause is a thunk, including a thunk whose result happens to be a function.
       let clauses = clausesOf name grouped
@@ -2071,15 +2058,17 @@ checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
 -- declarations, while [implDecls] lets a body dispatch against an earlier module's impl.
 -- [gctx] and [runSeed] are the drive's graph record and the module's check-run seed,
 -- passed to its mint (see `checkBodyImpl`), and the module's record is returned beside
--- its bindings.
+-- its bindings.  [initOf] makes the module's initialisation step from its check
+-- (`initStepOf`), which its stamping context carries to the drain.
 checkModuleFullImpl : GraphCtx ->
   CheckRunSeed ->
   String ->
   ModuleSeed ->
   List Decl ->
   List Decl ->
+  (ModuleBindings -> List Decl -> ModuleCtx -> Option InitStep) ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFullImpl gctx runSeed mid seedVars implDecls prog =
+checkModuleFullImpl gctx runSeed mid seedVars implDecls prog initOf =
   let (schemes, marked, mctx) =
     checkBodyImpl gctx runSeed seedVars mid implDecls prog
   -- #2705 (M2 phase 2): solving is not optional.  Every module a Module-arm driver
@@ -2088,7 +2077,7 @@ checkModuleFullImpl gctx runSeed mid seedVars implDecls prog =
   -- (`drainStampQueue`, DICT §6.2 T4).  A driver that queues and never drains
   -- leaves the queue for the next driver entry, so every Module-arm driver ends
   -- with a drain (`driveGraphK`'s, or `checkGraphFinish` on a memo path).
-  enqueueStampCtx mctx mid implDecls
+  enqueueStampCtx mctx mid implDecls (initOf schemes marked mctx)
   (schemes, marked, mctx)
 
 -- Impl-completeness is not part of this fold: it reads stage K's `CE`, whose rows carry
@@ -2976,8 +2965,16 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
   -- residual #738 fixed only for the prelude/core coreSchemeObligationsRef flow).  The
   -- source-exact keying makes it MISS for a genuinely-unconstrained same-name import
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
-  let (schemes, marked, mctx) =
-    checkModuleFullImpl gctx runSeed mid seedVars accAll prog
+  -- L1's initialisation graph (`types/tc_init`) is built from the module's check, and
+  -- its rules, purity (I2) and cycles (I3), run in the drain with the module's order.
+  let (schemes, marked, mctx) = checkModuleFullImpl
+    gctx
+    runSeed
+    mid
+    seedVars
+    accAll
+    prog
+    (b m c => Some (initStepOf CheckRules mid seedVars b m c declEnvsHere))
   -- The whole-graph `CE`, read at THIS module's ordinal (`declEnvsOrdOf mid`, the key the
   -- oracle overlays above read at).  ONE env for both members; they differ only in which
   -- population they take from it (`ceRowsOwnedBy` vs `ceRowsVisibleAt`).
@@ -2998,33 +2995,11 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
     declEnvsHere.deImpls
     (ieScopedFor mid declEnvsHere declEnvsHere.deImpls)
     ordHere
-  -- L1's initialisation graph (`types/tc_init`) and its rules: purity (I2), cycles (I3).
-  let initInputs =
-    initInputsAt
-      mid
-      seedVars
-      schemes
-      marked
-      mctx
-      declEnvsHere
-      binopDispatchMethod
-      unopMethod
-  let graph = initGraphOf initInputs
-  let (violations, order) = initRulesAndOrder initInputs graph
-  each
-    (v => match v
-      ImpureValue name row loc =>
-        pushTypeErrorAt mctx TToplevelEffect loc (topLevelEffectMsg name row)
-      CyclicValue name path loc =>
-        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path))
-    violations
   -- I4: a top-level `main` is never initialised, so no declaration may read it.
   match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
     Some (loc, spelling) =>
       pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
     None => ()
-  gctx.crossRun.initOrdersRef :=
-    (mid, order) :: gctx.crossRun.initOrdersRef.value
   (
     schemes,
     marked,
@@ -3244,61 +3219,136 @@ elabModuleStamp prev mid seedVars implDecls prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.
   let seed = plainModuleSeed seedVars
-  withPreludeOrder
+  checkModuleFullImpl
+    prev.mcGraph
+    (checkRunResidue prev)
     mid
     seed
-    (checkModuleFullImpl
-      prev.mcGraph
-      (checkRunResidue prev)
-      mid
-      seed
-      implDecls
-      prog)
+    implDecls
+    prog
+    (preludeStepOf mid seed)
 
--- The core pass's result, with the prelude's initialisation order recorded under its
--- mangle id `core`, projected as `checkModuleFullDiags` projects a module's.  The core
--- pass runs neither rule (I2, I3) on the prelude.  [mid] is the pass's module id; a
--- module that is not the prelude records nothing here.
-withPreludeOrder : String ->
+-- The core pass's initialisation step: the prelude's order alone, under its mangle id
+-- `core`, as `initStepOf` makes a module's.  The core pass runs neither rule (I2, I3)
+-- on the prelude.  [mid] is the pass's module id; a module that is not the prelude has
+-- no step here.
+preludeStepOf : String ->
   ModuleSeed ->
-  (ModuleBindings, List Decl, ModuleCtx) ->
-  (ModuleBindings, List Decl, ModuleCtx)
-withPreludeOrder mid seed (bindings, marked, mctx) =
-  let envs = mctx.mcGraph.declEnvsRef.value
-  let cross = mctx.mcGraph.crossRun
+  ModuleBindings ->
+  List Decl ->
+  ModuleCtx ->
+  Option InitStep
+preludeStepOf mid seed bindings marked mctx =
   if isPreludeMid mid then
-    let inputs =
-      initInputsAt
+    Some
+      (initStepOf
+        OrderOnly
         "core"
         seed
         bindings
         marked
         mctx
-        envs
-        binopDispatchMethod
-        unopMethod
-    cross.initOrdersRef :=
-      ("core", initOrder (initGraphOf inputs)) :: cross.initOrdersRef.value
-  (bindings, marked, mctx)
+        mctx.mcGraph.declEnvsRef.value)
+  else
+    None
+
+-- What an initialisation step decides: the rules I2 and I3 with the order, or the order
+-- alone.
+data InitRules = CheckRules | OrderOnly
+
+-- The initialisation step of the module [key] whose check left [bindings], [marked] and
+-- [mctx] (`StampCtx.scInit`): the graph is built now, and the order, with the rules
+-- I2 and I3 under `CheckRules`, is decided in the drain over the graph narrowed by the
+-- routes the drain solved (`narrowSolvedSites`).  The step holds the part of the graph
+-- that narrowing can change the answer through (`narrowablePart`), the schemes the
+-- purity rule reads and the slot of the module's order row, not the marked tree; with
+-- no such part the answer is decided now and the step holds only it.  Every module's
+-- step lives until the graph-end drain, so what it holds is held for the whole drive.
+-- The slot is taken now, so the rows stay in the order the drive closed its
+-- modules whichever drain fills them.  A violation with no location is reported where
+-- the module's check ended.
+initStepOf : InitRules ->
+  String ->
+  ModuleSeed ->
+  ModuleBindings ->
+  List Decl ->
+  ModuleCtx ->
+  DeclEnvs ->
+  InitStep
+initStepOf rules key seed bindings marked mctx envs =
+  let inputs =
+    initInputsAt
+      key
+      seed
+      bindings
+      marked
+      mctx
+      envs
+      binopDispatchMethod
+      unopMethod
+  let graph = initGraphOf inputs
+  let purity = { inputs |
+    iiDecls = [],
+    iiMethodIfaces = omEmpty,
+    iiDispatchClosure = omEmpty,
+    iiCalleeIfaces = omEmpty,
+    iiImportedValues = omEmpty,
+    iiConstrained = omEmpty,
+  }
+  let at = mctx.mcLoc
+  let cross = mctx.mcGraph.crossRun
+  let older = listLen cross.initOrdersRef.value
+  cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
+  let decide g =
+    let (violations, order) = match rules
+      CheckRules => initRulesAndOrder purity g
+      OrderOnly => ([], initOrder g)
+    (map (initViolationDiag at) violations, placeOrderRow older (key, order))
+  match narrowablePart graph
+    None =>
+      let decided = decide graph
+      _ => decided
+    Some part => solved => decide (narrowSolvedSites solved part)
+
+-- The diagnostic a violation's rule reports, at the value's binding or else at [at].
+initViolationDiag : Option Loc -> InitViolation -> TcDiag
+initViolationDiag at violation =
+  let (code, loc, msg) = match violation
+    ImpureValue name row loc =>
+      (TToplevelEffect, loc, topLevelEffectMsg name row)
+    CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
+  TcDiag code 1 (orElseLoc loc at) msg None None
+
+-- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
+placeOrderRow : Int ->
+  (String, List String) ->
+  List (String, List String) ->
+  List (String, List String)
+placeOrderRow older row rows =
+  let newer = listLen rows - older - 1
+  if newer < 0 then
+    panic "internal error: an initialisation order row with no slot"
+  else
+    updateAt newer row rows
 
 -- #2705: the drain at the core pass's freeze (`checkCoreMemoized`), at a recording
 -- module's end and at a keyed drive's graph end (`diagsServe`).  Nothing is
 -- published: a check driver has no reader of the evidence table.
 --
 -- The sticky type-error cells are saved before the drain and restored after it, so
--- a recorded interface never carries a drain's diagnostics.  An unkeyed drive
--- (`driveGraphK`) keeps them instead; the two agree because the drain raises none on
--- an accepted program.  The drain's evidence holes are returned, not recorded: a
--- per-module diagnostics list is closed before any drain, so the caller attaches
--- them to it (`attachDrainFindings`).
+-- a recorded interface never carries a drain's diagnostics; the I2 and I3 verdicts
+-- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The
+-- drain's evidence holes are returned, not recorded: a per-module diagnostics list is
+-- closed before any drain, so the caller attaches them to it (`attachDrainFindings`).
 export
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkGraphFinish mctx =
   let savedSticky = mctx.mcGraph.typeErrorsSticky.value
   let savedStickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value
-  let holes = drainStampQueue mctx
+  let (holes, arm) = drainStampQueueArming mctx
   mctx.mcGraph.typeErrorsSticky := savedSticky
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
+  arm ()
   holes
 
 -- The scope invariants of the bodies stamping produced, reported as internal errors.

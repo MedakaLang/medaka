@@ -412,14 +412,11 @@ export impl Ord (Vector a) requires Ord a where
   compare (Vector ba la) (Vector bb lb) =
     compareFrom !ba !bb (min !la !lb) (compare !la !lb)
 
--- Both walks below run in chunks of `chunkLen ()` elements: the outer loop
+-- Both walks below run in chunks of `chunkLen` elements: the outer loop
 -- recurses once per chunk and the inner loop once per element of a chunk, so
 -- `medaka run` (no tail-call optimisation) never recurses once per element.
--- `chunkLen` is a function because a top-level `Int` value referenced from an
--- instance method is rejected as a value-initialisation cycle
--- (MedakaLang/medaka#5413).
-chunkLen : Unit -> Int
-chunkLen () = 1024
+chunkLen : Int
+chunkLen = 1024
 
 -- The state after `block lo hi` has run over each chunk `[lo, hi)` of `[0, n)`
 -- in order, starting from `start` and stopping early once `finished` holds.
@@ -430,7 +427,7 @@ chunkedWalk n start block finished = outer 0 start
       if lo >= n || finished state then
         state
       else
-        outer (lo + chunkLen ()) (block lo (min n (lo + chunkLen ())) state)
+        outer (lo + chunkLen) (block lo (min n (lo + chunkLen)) state)
 
 -- `tie` is the answer when the shared prefix `[0, n)` compares equal.
 compareFrom : Ord a => Array a -> Array a -> Int -> Ordering -> Ordering
