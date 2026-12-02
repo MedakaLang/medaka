@@ -1,0 +1,12 @@
+rot : Int -> Int -> Int -> Int -> Int
+rot n a b c = if n == 0 then a*100+b*10+c else rot (n-1) b c a
+
+main = match args ()
+  [arg] =>
+    let n = optionOr 0 (stringToInt arg)
+    let start = wallTimeSec ()
+    let value = rot n 1 2 3
+    let end = wallTimeSec ()
+    println value
+    println (floatToString (end - start))
+  _ => panic "expected length"
