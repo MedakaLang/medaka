@@ -89,14 +89,13 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
-  findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, GraphJudged, judgeGraphOfTyped, overrideNotesOf,
-  targetSearchRoots, loadErrorMessage, EntryTrust(..), entryTrust
+  LoadError(..), stdlibOwnership, dropPathTriple, entryFileFrom,
+  parseCachedLocated, retainParsed, clearLoadedSourceRecords, GraphJudged,
+  judgeGraphFrom, overrideNotesOf, targetSearchRootsOf, loadErrorMessage,
+  EntryTrust(..), entryTrustFrom, DerivedProject(..), deriveProject,
+  projectDirOf, projectRootFrom
 }
-import driver.package_graph.{
-  PackageError, entryDirOf, faultSites, faultManifests
-}
+import driver.package_graph.{PackageError, faultSites, faultManifests}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -112,7 +111,7 @@ import support.source_index.{
   offsetToUtf16Position
 }
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
-import driver.profile_select.{carryManifestProfile}
+import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -828,11 +827,10 @@ projectEntryEnv : String ->
   <IO> Option HoverEnv
 projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   let rootFile = pathOfUri uri
-  let projectDir = lspProjectDir stdlibDir rootFile
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      projectDir
+      (deriveProject stdlibDir rootFile)
       rootFile
       docs
   map
@@ -845,12 +843,13 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
 -- Unsaved buffers supply their own text. The loader checks its content memo
 -- first, then asks for verified syntax for the exact dependency it read.
 editorProjectLoad : PreludeInputs ->
-  String ->
+  DerivedProject ->
   String ->
   Docs ->
   <IO> ProjectLoad
-editorProjectLoad prelude projectDir rootFile docs =
-  let (entryFile, readIn) = lspEntryRead prelude.pnStdlibDir rootFile
+editorProjectLoad prelude derived rootFile docs =
+  let projectDir = projectDirOf derived
+  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir derived rootFile
   let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
@@ -1716,11 +1715,12 @@ initializeResultFor serverVersion = jObject [
 singleDocumentDiagnostics : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir file decls =
-  let trust = entryTrust file stdlibDir
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir project file decls =
+  let trust = entryTrustFrom (projectRootFrom project) file stdlibDir
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
@@ -1833,17 +1833,18 @@ data Analysis =
 projectAnalysis : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
+projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
   let rootFile = pathOfUri uri
-  let projectDir = lspProjectDir stdlibDir rootFile
+  let projectDir = projectDirOf derived
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      projectDir
+      derived
       rootFile
       docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
@@ -1925,7 +1926,7 @@ outsideProject projectDir file =
 -- package is that package's.
 lspProjectDir : String -> String -> <IO> String
 lspProjectDir stdlibDir rootFile =
-  findProjectRootOrSelf (entryDirOf stdlibDir rootFile)
+  projectDirOf (deriveProject stdlibDir rootFile)
 
 -- The path the project load reads the open file [rootFile] at, and the reader
 -- that answers a path the load names from the open documents of a `Docs`.  An
@@ -1935,8 +1936,16 @@ lspEntryRead : String ->
   String ->
   <IO> (String, Docs -> String -> Option String)
 lspEntryRead stdlibDir rootFile =
+  lspEntryReadIn stdlibDir (deriveProject stdlibDir rootFile) rootFile
+
+-- `lspEntryRead` for the project of [rootFile] derived already.
+lspEntryReadIn : String ->
+  DerivedProject ->
+  String ->
+  <IO> (String, Docs -> String -> Option String)
+lspEntryReadIn stdlibDir derived rootFile =
   let entryFile =
-    entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
+    entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
   (
     entryFile,
     docs path =>
@@ -1956,11 +1965,12 @@ bufferPath rootFile entryFile path =
 -- the fault is the package graph's, which the analysis states.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
+  let derived = deriveProject stdlibDir (pathOfUri uri)
   bestEffort
     "the package graph states the fault the profile could not be read for"
-    (carryManifestProfile stdlibDir (pathOfUri uri))
+    (carryManifestProfileIn derived)
   let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
+    analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs
   publishJudged (docsKeep uri kept docs) uri sources judged
 
 -- The statements of the package graph judgement [judged] of the project whose
@@ -2023,15 +2033,16 @@ diagsByManifest = map ((manifest, p) => (manifest, [p]))
 analyzeDocument : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
+analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
   let own = ds => [(OwnerDoc uri, [(pathOfUri uri, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
-      let (project, atDoc) = graphJudgement stdlibDir uri text
+      let (project, atDoc) = graphJudgement stdlibDir derived uri text
       Analysis
         (project
           ++ own (parseDiagnosticToDiag "" (parseErrorDiagnostic e) :: atDoc))
@@ -2039,7 +2050,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
         None
     Ok decls =>
       if anyImport decls then
-        projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs
+        projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
@@ -2048,6 +2059,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
             runtimeSrc
             coreSrc
             stdlibDir
+            derived
             (pathOfUri uri)
             decls
         let kept = do
@@ -2056,7 +2068,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
             Some (KeptOne text (reportEnv report))
           else
             None
-        let (project, atDoc) = graphJudgement stdlibDir uri text
+        let (project, atDoc) = graphJudgement stdlibDir derived uri text
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
 -- The judgement of the package graph of the project holding a document the
@@ -2064,13 +2076,19 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
 -- load made (`graphStatements`), and the faults the document is given at the
 -- start of its first line.
 graphJudgement : String ->
+  DerivedProject ->
   String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
-graphJudgement stdlibDir uri text =
+graphJudgement stdlibDir derived uri text =
   let rootFile = pathOfUri uri
-  let dir = canonicalOrSelf (lspProjectDir stdlibDir rootFile)
-  let judged = judgeGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
+  let dir = canonicalOrSelf (projectDirOf derived)
+  let judged =
+    judgeGraphFrom
+      derived.dpHome
+      (projectRootFrom derived)
+      (targetSearchRootsOf derived stdlibDir)
+      rootFile
   let atDoc = match judged.gjResult
     Ok _ => []
     Err fault =>

@@ -7,7 +7,13 @@ import support.path.{hostText, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{LoadError(..), PackageNotes(..), findProjectRoot}
+import driver.loader.{
+  DerivedProject(..),
+  LoadError(..),
+  PackageNotes(..),
+  findProjectRoot,
+  projectRootFrom,
+}
 import driver.package_graph.{PackageError(..), entryDirOf}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
@@ -33,15 +39,19 @@ export
 manifestProfileOf : String ->
   String ->
   <IO> Result LoadError (Option TargetProfile)
-manifestProfileOf stdlibDir entry = match manifestPathOf stdlibDir entry
-  None => Ok None
-  Some path => match readFile path
-    Err e =>
-      Err (targetFault path None "cannot read the manifest: \{hostText e}")
-    Ok text =>
-      mapErr
-        (f => targetFault path f.kfLine f.kfReason)
-        (targetOf (readManifestText text))
+manifestProfileOf stdlibDir entry =
+  profileOfManifest (manifestPathOf stdlibDir entry)
+
+-- The profile of the manifest at [found], if any.
+profileOfManifest : Option String ->
+  <IO> Result LoadError (Option TargetProfile)
+profileOfManifest None = Ok None
+profileOfManifest (Some path) = match readFile path
+  Err e => Err (targetFault path None "cannot read the manifest: \{hostText e}")
+  Ok text =>
+    mapErr
+      (f => targetFault path f.kfLine f.kfReason)
+      (targetOf (readManifestText text))
 
 -- The fault of the manifest at [path] whose `[target]` selects no profile.
 targetFault : String -> Option Int -> String -> LoadError
@@ -96,6 +106,16 @@ export
 carryManifestProfile : String -> String -> <IO> Result LoadError Unit
 carryManifestProfile stdlibDir entry =
   carried (manifestProfileOf stdlibDir entry)
+
+-- `carryManifestProfile` for the entry whose project the analysis has derived
+-- already: the manifest of the root found from its home directory.
+export
+carryManifestProfileIn : DerivedProject -> <IO> Result LoadError Unit
+carryManifestProfileIn project =
+  carried
+    (profileOfManifest
+      (projectRootFrom project (canonicalOrSelf project.dpHome)
+        |> map (++ "/medaka.toml")))
 
 carried : Result e (Option TargetProfile) -> <IO> Result e Unit
 carried (Ok p) =

@@ -1061,11 +1061,14 @@ data Facts = Facts {
   fRootOnly : List PackageError,
 }
 
-readFacts : String -> List String -> <IO> Facts
-readFacts entry roots =
+readFacts : (String -> <IO> Option String) ->
+  String ->
+  List String ->
+  <IO> Facts
+readFacts findRoot entry roots =
   let stdlib = lastRoot roots
   let entryDir = dirOf entry
-  let rootDir = optionOr entryDir (findManifestDir entryDir)
+  let rootDir = optionOr entryDir (findRoot entryDir)
   let rootCanon = canonicalOrSelf rootDir
   let cachePkg = map canonicalOrSelf (packageCacheRoot ())
   let read = readPackages cachePkg rootDir rootCanon stdlib
@@ -1382,7 +1385,17 @@ export
 judgePackageGraph : String ->
   List String ->
   <IO> (GraphReading, Result (List PackageError) PackageGraph)
-judgePackageGraph entry roots = decide (readFacts entry roots)
+judgePackageGraph entry roots = judgePackageGraphBy findManifestDir entry roots
+
+-- `judgePackageGraph` finding the project root of the entry's directory with
+-- [findRoot], for a caller that has already walked to it.
+export
+judgePackageGraphBy : (String -> <IO> Option String) ->
+  String ->
+  List String ->
+  <IO> (GraphReading, Result (List PackageError) PackageGraph)
+judgePackageGraphBy findRoot entry roots =
+  decide (readFacts findRoot entry roots)
 
 decide : Facts -> (GraphReading, Result (List PackageError) PackageGraph)
 decide facts =
