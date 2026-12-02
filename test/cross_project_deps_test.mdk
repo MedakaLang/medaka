@@ -6722,3 +6722,221 @@ test "test door: a plan's note prints once when each arm of a file builds its ow
           expectEqual 1 (countOccurrences "is not searched" out),
           labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
         ]))))
+
+-- # manifest: a manifest that is there is judged on every door
+
+grantingManifest : String
+grantingManifest = "[package]\nname = \"outer\"\nallow-internal = true\n"
+
+appGrantManifest : String
+appGrantManifest = "[package]\nname = \"app\"\nallow-internal = true\n"
+
+internalMain : String
+internalMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
+
+internalTest : String
+internalTest =
+  """
+  import test.{expectEqual}
+
+  test "unsafe" = expectEqual 1 (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
+  """
+
+-- `x/` holds a granting `medaka.toml`; `x/app` holds the internal-primitive
+-- program and its test, and its `medaka.toml` is a link to [target], made
+-- under [dir] at run time.
+manifestLinkTree : String -> String -> <Exec, IO> Result String String
+manifestLinkTree dir target = do
+  _ <- putFiles "\{dir}/x" [("medaka.toml", grantingManifest)]
+  _ <- putFiles "\{dir}/x/app" [
+    ("main.mdk", internalMain),
+    ("t_test.mdk", internalTest),
+  ]
+  spawnOut "ln" ["-s", target, "\{dir}/x/app/medaka.toml"]
+
+depOneTest : String
+depOneTest =
+  """
+  import test.{expectEqual}
+
+  test "one" = expectEqual 1 1
+  """
+
+-- `app/` imports `dep`, whose `medaka.toml` is a link to `nowhere.toml`.
+depDanglingTree : String -> <Exec, IO> Result String String
+depDanglingTree dir = do
+  _ <- putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    ("main.mdk", "import dep.m.{two}\n\nmain = println (intToString two)\n"),
+    ("t_test.mdk", depOneTest),
+  ]
+  _ <- putFiles "\{dir}/dep" [("m.mdk", "export\ntwo : Int\ntwo = 2\n")]
+  spawnOut "ln" ["-s", "nowhere.toml", "\{dir}/dep/medaka.toml"]
+
+-- `shared/real.toml` grants internal primitives; `app/medaka.toml` links to it.
+liveLinkTree : String -> <Exec, IO> Result String String
+liveLinkTree dir = do
+  _ <- putFiles "\{dir}/shared" [("real.toml", appGrantManifest)]
+  _ <- putFiles "\{dir}/app" [("main.mdk", internalMain)]
+  spawnOut "ln" ["-s", "../shared/real.toml", "\{dir}/app/medaka.toml"]
+
+-- `medaka [verb] [entry]` run from [cwd] exits 1 and says each of [needles].
+rejectsSaying : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+rejectsSaying cwd verb entry needles =
+  exitsWith
+    1
+    (runFrom cwd [])
+    "\{verb} \{entry}"
+    [verb, entry]
+    (out => labelFail verb (expectTextContainsAll needles out))
+
+-- `medaka repl` run from [cwd] exits 1 and says each of [needles].
+replStopsSaying : String -> List String -> <Exec, IO> Expectation
+replStopsSaying cwd needles =
+  exitsWith
+    1
+    (runFrom cwd [])
+    "repl"
+    ["repl"]
+    (out => labelFail "repl" (expectTextContainsAll needles out))
+
+test "manifest: a dangling link under a granting parent is said, not skipped" = withScratchDir
+  (dir => needs (manifestLinkTree dir "nowhere.toml") (_ =>
+    let cwd = "\{dir}/x/app"
+    let needles =
+      ["./medaka.toml: cannot read the manifest:", "No such file or directory"]
+    expectAll [
+      exitsWith
+        1
+        (runFrom cwd [])
+        "check main.mdk"
+        ["check", "main.mdk"]
+        (out => expectAll [
+          labelFail "check" (expectTextContainsAll needles out),
+          labelFail
+            "grant"
+            (expectFalse (contains "internal-only primitive" out)),
+        ]),
+      exitsWith
+        1
+        (runFrom cwd [])
+        "test t_test.mdk"
+        ["test", "t_test.mdk"]
+        (out => expectAll [
+          labelFail "test" (expectTextContainsAll needles out),
+          labelFail
+            "grant"
+            (expectFalse (contains "internal-only primitive" out)),
+        ]),
+    ]))
+
+test "manifest: a dangling dependency manifest is said at the dependency's path" = withScratchDir
+  (dir => needs (depDanglingTree dir) (_ =>
+    let cwd = "\{dir}/app"
+    let needles = ["./../dep/medaka.toml: cannot read the manifest:"]
+    expectAll [
+      rejectsSaying cwd "check" "main.mdk" needles,
+      rejectsSaying cwd "test" "t_test.mdk" needles,
+    ]))
+
+test "manifest: a looping link is said as a loop, not skipped" = withScratchDir
+  (dir => needs (manifestLinkTree dir "medaka.toml") (_ =>
+    let cwd = "\{dir}/x/app"
+    let needles = [
+      "./medaka.toml: cannot read the manifest:",
+      "Too many levels of symbolic links"
+    ]
+    expectAll [
+      rejectsSaying cwd "check" "main.mdk" needles,
+      rejectsSaying cwd "test" "t_test.mdk" needles,
+    ]))
+
+test "manifest: a live link is the manifest it names, and the program runs" = withScratchDir
+  (dir => needs (liveLinkTree dir) (_ =>
+    let cwd = "\{dir}/app"
+    expectAll [
+      exitsWith
+        0
+        (runFrom cwd [])
+        "check main.mdk"
+        ["check", "main.mdk"]
+        (_ => pass),
+      exitsWith
+        0
+        (runFrom cwd [])
+        "run main.mdk"
+        ["run", "main.mdk"]
+        (out => labelFail "run" (expectEqualText "1" (chompNewlines out))),
+    ]))
+
+test "manifest: a test of a file with no tests is judged by its faulted manifest first" = withScratchDir
+  (dir => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\nsite-root = 5\n"),
+    ("main.mdk", "main = println \"hi\"\n"),
+  ]) (_ =>
+    exitsWith
+      1
+      (runFrom "\{dir}/app" [])
+      "test main.mdk"
+      ["test", "main.mdk"]
+      (out => expectAll [
+        labelFail
+          "test"
+          (expectTextContainsAll
+            ["./medaka.toml:3:", "`site-root` is not a string"]
+            out),
+        labelFail "doctests" (expectFalse (contains "no doctests found" out)),
+      ])))
+
+test "manifest: two faults in one manifest are both said, by test and by check" = withScratchDir
+  (dir => needs (putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\nx = junk\n\n[target]\nprofile = \"nope\"\n",
+    ),
+    ("main.mdk", "main = println \"hi\"\n"),
+  ]) (_ =>
+    let cwd = "\{dir}/app"
+    let needles = ["./medaka.toml:3:", "./medaka.toml:6: unknown target"]
+    expectAll [
+      rejectsSaying cwd "test" "main.mdk" needles,
+      rejectsSaying cwd "check" "main.mdk" needles,
+    ]))
+
+test "manifest: a test in a project that grants nothing is refused with the remedy check prints" = withScratchDir
+  (dir => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("t_test.mdk", internalTest),
+  ]) (_ =>
+    rejectsSaying "\{dir}/app" "test" "t_test.mdk" [
+      "`arrayGetUnsafe` is an internal-only primitive",
+      "add `allow-internal = true` to the project's `medaka.toml`",
+    ]))
+
+test "manifest: the repl stops at start on a manifest it cannot judge, as check says" = withScratchDir
+  (dir => needs (manifestLinkTree
+    "\{dir}/r1"
+    "nowhere.toml") (_ => needs (manifestLinkTree
+    "\{dir}/r3"
+    "medaka.toml") (_ => needs (putFiles "\{dir}/r5/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\nsite-root = 5\n"),
+    ("main.mdk", "main = println \"hi\"\n"),
+  ]) (_ => expectAll [
+    replStopsSaying "\{dir}/r1/x/app" [
+      "./medaka.toml: cannot read the manifest:", "No such file or directory"
+    ],
+    replStopsSaying "\{dir}/r3/x/app" [
+      "./medaka.toml: cannot read the manifest:",
+      "Too many levels of symbolic links"
+    ],
+    replStopsSaying "\{dir}/r5/app" [
+      "./medaka.toml:3:", "`site-root` is not a string"
+    ],
+  ]))))

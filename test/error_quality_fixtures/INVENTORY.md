@@ -155,7 +155,7 @@ previously is long fixed (the user's own panic message now surfaces as
 
 | Fixture | Intended mistake | Message (excerpt) | Observation |
 |---|---|---|---|
-| `internal_extern_use` | `arrayGetUnsafe` outside stdlib | `'arrayGetUnsafe' is an internal-only primitive … (pass --allow-internal to override)` | Clear + actionable; **location is `:1:0`** (line 0), not the use site |
+| `internal_extern_use` | `arrayGetUnsafe` outside stdlib | `` `arrayGetUnsafe` is an internal-only primitive … ; add a `medaka.toml` with `allow-internal = true` next to the file`` | Clear + actionable; **location is `:1:0`** (line 0), not the use site |
 | `type_error_at_build` | `"x" + 1` | `error: emitter failed compiling … / No such file or directory` | ⚠️ **build does not surface the type error** `check` gives ("No impl of Num for String"); confusing emitter/file error instead |
 | `main_takes_unit` | `main () = …` | `error: …:1:10: 'main' must be a value, not a function. …` | `build` now refuses this shape before the emitter runs, with one located error (rc 1), the same text `run` gives |
 

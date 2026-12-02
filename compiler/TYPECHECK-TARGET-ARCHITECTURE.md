@@ -1306,7 +1306,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    HISTORICAL: `setLocalPinDisabled` and the local pin it toggled are deleted under
    #1082 (2026-09-26); a re-derivation of this census now finds two publishers, not
    three. `setCoherenceUserDecls` (since replaced: deleted by arch-p2-6a S-inputs) reaches
-   the flat arm only and no Module-arm driver calls it; `projectTrustedMods` and
+   the flat arm only and no Module-arm driver calls it; `projectTrust` and
    `--allow-internal` feed resolve, which stays with the parent by design.
    **What is still NOT converged**, and was not in this unit's scope: `build --json` still
    runs `checkJsonFileParts` in the parent plus the child (`runBuildJsonCmd`), because the

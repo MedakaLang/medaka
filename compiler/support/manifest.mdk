@@ -308,14 +308,25 @@ export
 readManifestAt : String -> <IO> Option (List ManifestLine)
 readManifestAt dir = resultOr None (tryReadManifestAt dir)
 
-{- | The lines of `<dir>/medaka.toml`, `Ok None` when there is no manifest,
-   and `Err` with the host's reason when one exists and cannot be read. -}
+{- | Whether the directory [dir] holds a manifest: its listing names
+   `medaka.toml`, whatever the entry is.  A dangling link or a link loop is
+   there, though `fileExists` answers `False` for it. -}
+export
+manifestThere : String -> <IO> Bool
+manifestThere dir =
+  fileExists "\{dir}/medaka.toml"
+    || (match listDir dir
+      Ok names => any (== "medaka.toml") names
+      Err _ => False)
+
+{- | The lines of `<dir>/medaka.toml`, `Ok None` when [dir] holds no manifest
+   (`manifestThere`), and `Err` with the host's reason when it does and the
+   manifest cannot be read. -}
 export
 tryReadManifestAt : String -> <IO> Result String (Option (List ManifestLine))
 tryReadManifestAt dir =
-  let path = "\{dir}/medaka.toml"
-  if fileExists path then
-    map (src => Some (readManifestText src)) (readFile path)
+  if manifestThere dir then
+    map (src => Some (readManifestText src)) (readFile "\{dir}/medaka.toml")
   else
     Ok None
 

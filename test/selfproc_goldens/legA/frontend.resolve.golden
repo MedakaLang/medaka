@@ -35,8 +35,8 @@ bestOfPool : SugQuery -> List SugCand -> Option String
 bindOneOrigin : Map String String -> String -> String -> List (String, String)
 bindTypeOrigin : Map String String -> (String, String) -> List (String, String)
 bitsAtMost : Int -> Int -> Bool
-buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> List String -> Env
-buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> List String -> (Env, List ResError)
+buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> InternalGuard -> Env
+buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> InternalGuard -> (Env, List ResError)
 buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
 buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> Env -> ModuleExports
 buildFieldOwnerIndex : List (String, String) -> Map String (List String)
@@ -146,7 +146,7 @@ externWithBodyErrors : List String -> List Decl -> List ResError
 fieldCheck : Option Loc -> Env -> String -> String -> List ResError
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldVerdict : Option Loc -> Env -> String -> String -> List String -> List ResError
-fileModule : List String -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
+fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)
 fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
 fillIfaceOccOrigin : Map String TyConOrigin -> String -> String -> TyConOrigin -> TyConOrigin
@@ -209,7 +209,8 @@ insertParams : List Pat -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
 interfaceNamesOf : List Decl -> List String
 internalExterns : List String
-internalGuardFor : Bool -> List String
+internalGuardFor : Bool -> TrustClass -> InternalGuard
+internalRemedy : TrustClass -> String
 isAliasPath : UsePath -> Bool
 isBareVarPat : Pat -> Bool
 isCtorOwnerKey : String -> Bool
@@ -250,16 +251,19 @@ mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String 
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
+moduleClass : TrustClasses -> String -> TrustClass
 moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
+noClasses : TrustClasses
 noteOriginTrace : String -> List Decl -> Unit
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
 oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
 oneImportedModuleValues : Map String ModuleExports -> UsePath -> List (String, List String)
+openGuard : InternalGuard
 openWalk : List Decl -> List Decl -> ResolveWalk
 optStrEq : Option String -> String -> Bool
 orBinderErrors : Option Loc -> List Pat -> List ResError
@@ -270,6 +274,7 @@ originTraceLog : Ref (List (String, List Decl))
 originsUnder : ExportView -> Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
+ownClasses : TrustClass -> TrustClasses
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownEffOrigin : String -> String -> (String, TyConOrigin)
 ownIfaceOrigin : String -> String -> (String, TyConOrigin)
@@ -326,15 +331,15 @@ resolveGraphModule : Bool -> ResolveWalk -> Option (String, List Decl) -> Map St
 resolveGraphWithCheckedLibraries : List String -> ResolveWalk -> List (String, List Decl) -> ResolvedProgram
 resolveLastAgain : ResolveWalk -> ResolvedProgram -> List Decl -> ResolvedProgram
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
-resolveModuleG : List String -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
+resolveModuleG : InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
-resolveModuleUnder : Bool -> List String -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
+resolveModuleUnder : Bool -> InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModulesErrors : List Decl -> List Decl -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsPairsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List (String, List ResError)
 resolveModulesToLines : List Decl -> List Decl -> List (String, List Decl) -> String
 resolveProgram : List Decl -> List Decl -> List Decl -> List ResError
-resolveProgramG2 : List String -> List Decl -> List Decl -> List Decl -> List ResError
+resolveProgramG2 : InternalGuard -> List Decl -> List Decl -> List Decl -> List ResError
 resolveToLines : List Decl -> List Decl -> List Decl -> String
 resolvedCore : ResolvedProgram -> List Decl
 resolvedCoreScope : ResolvedProgram -> NameScope

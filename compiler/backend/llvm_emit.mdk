@@ -12539,12 +12539,7 @@ rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
   if row.brSigned then
     let arity = lengthS pats
     let ret = optionOr RTValue row.brReturns
-    let declaredRk = rawKindOfStamp ret
-    let rk =
-      if refine && not (rawRetOk e name arity declaredRk body) then
-        RawWord
-      else
-        declaredRk
+    let rk = rawKindOfStamp ret
     let paramStamps = map (patStamp e) pats
     let declared = map rawKindOfStamp paramStamps
     let ks =
@@ -12559,7 +12554,8 @@ rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
       && not (any (== RTFloat) paramStamps)
       && ret /= RTFloat
       && isNone (dispGroupOf !e.gDispGroups name)
-      && not (isTrmcFn e.trmc name) then
+      && not (isTrmcFn e.trmc name)
+      && (not refine || isRawWord rk || rawRetOk e name pats rk body) then
       Some (RawWorker arity ks rk)
     else
       None
@@ -12615,48 +12611,71 @@ rawKindKey RawI32 = "s"
 -- of the same kind.  Any other tail call would box its result before
 -- returning, which is no longer a tail call, so a deep recursion through it
 -- (a `match` arm, a mutual recursion through an ordinary function) would grow
--- the stack where the uniform define loops.  Such a function returns a word.
-rawRetOk : Emit -> String -> Int -> RawKind -> CExpr -> Bool
-rawRetOk e self n k ex0 = go ex0
+-- the stack where the uniform define loops. Such a function keeps its boxed entry.
+rawRetOk : Emit -> String -> List Pat -> RawKind -> CExpr -> Bool
+rawRetOk e self pats k ex0 = go (omFromNames (flatMap patBinders pats) omEmpty) ex0
   where
-    go (CIf _ t f) = go t && go f
-    go (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go cif
-      None => not (tailCalls e (CDecision scrut arms tree))
-    go (CBlock stmts) = match reverseL stmts
-      (CSExpr ex) :: _ => go ex
-      _ => True
-    go (CLet False (PVar x a bid) e1 e2) = match e1
-      CLam _ _ => not (tailCalls e (CLet False (PVar x a bid) e1 e2))
-      _ => go e2
-    go ex = match flattenApp ex []
-      (CVar f _, args) =>
-        let name = canonFnName e f
-        if name == self then
-          lengthS args == n
-        else if isKnownFn e name then
-          isSome (rawWorkerReturning e f (lengthS args) k)
-        else
-          True
-      _ => not (tailCalls e ex)
+    arity = lengthS pats
+    go scope (CIf _ t f) = go scope t && go scope f
+    go scope (CDecision scrut arms tree) = match decisionToIf scrut arms
+      Some cif => go scope cif
+      None => not (tailCalls (CDecision scrut arms tree))
+    go scope (CBlock stmts) = goStmts scope stmts
+    go scope (CLet False (PVar x _ _) e1 e2) = match e1
+      CLam _ _ => not (tailCalls e2)
+      _ => go (omInsert x () scope) e2
+    go scope (CApp (CVar f _) args _) =
+      let name = canonFnName e f
+      let n = lengthS args
+      if omHasKey f scope then
+        False
+      else if name == self then
+        n == arity
+      else if isKnownFn e name then
+        isSome (rawWorkerReturning e f n k)
+      else
+        let key = runtimeName e f
+        isW64RawKernel key n || n == 1 && isTruncate32 key
+    go _ ex = not (tailCalls ex)
+    goStmts scope [CSExpr ex] = go scope ex
+    goStmts scope ((CSLet _ pat _) :: rest) =
+      goStmts (omFromNames (patBinders pat) scope) rest
+    goStmts scope (_ :: rest) = goStmts scope rest
+    goStmts _ [] = True
 
--- does a call of a top-level function sit in a tail position of `ex`?
-tailCalls : Emit -> CExpr -> Bool
-tailCalls e (CIf _ t f) = tailCalls e t || tailCalls e f
-tailCalls e (CDecision _ arms _) = armsTailCall e arms
-tailCalls e (CBlock stmts) = match reverseL stmts
-  (CSExpr ex) :: _ => tailCalls e ex
+-- In a body emitted by the general value path, a final call returns a word.
+tailCalls : CExpr -> Bool
+tailCalls (CApp _ _ _) = True
+tailCalls (CIf _ t f) = tailCalls t || tailCalls f
+tailCalls (CDecision _ arms _) = armsTailCall arms
+tailCalls (CMatch _ arms) = armsTailCall arms
+tailCalls (CBlock stmts) = match reverseL stmts
+  (CSExpr ex) :: _ => tailCalls ex
   _ => False
-tailCalls e (CLet _ _ _ e2) = tailCalls e e2
-tailCalls e ex = match flattenApp ex []
-  (CVar f _, _ :: _) => isKnownFn e (canonFnName e f)
-  _ => False
+tailCalls (CLet _ _ _ body) = tailCalls body
+tailCalls (CLetGroup _ body) = tailCalls body
+tailCalls (CStatic body) = tailCalls body
+tailCalls (CLit _) = False
+tailCalls (CVar _ _) = False
+tailCalls (CLam _ _) = False
+tailCalls (CBinPrim _ _ _ _ _) = False
+tailCalls (CUnOp _ _ _) = False
+tailCalls (CTuple _) = False
+tailCalls (CList _) = False
+tailCalls (CRecord _ _) = False
+tailCalls (CFieldAccess _ _ _ _) = False
+tailCalls (CRecordUpdate _ _ _) = False
+tailCalls (CVariantUpdate _ _ _) = False
+tailCalls (CArray _) = False
+tailCalls (CRangeList _ _ _) = False
+tailCalls (CRangeArray _ _ _) = False
+tailCalls (CMethod _ _) = False
+tailCalls (CDict _ _) = False
 
-armsTailCall : Emit -> List CArm -> Bool
-armsTailCall _ [] = False
-armsTailCall e ((CArm _ _ body) :: rest) =
-  tailCalls e body || armsTailCall e rest
-armsTailCall e ((CArmAlt _ _ _) :: rest) = armsTailCall e rest
+armsTailCall : List CArm -> Bool
+armsTailCall [] = False
+armsTailCall ((CArm _ _ body) :: rest) = tailCalls body || armsTailCall rest
+armsTailCall ((CArmAlt _ _ _) :: rest) = armsTailCall rest
 
 collectRawWorkersPass : Emit -> Bool -> List CBind -> OrdMap RawWorker
 collectRawWorkersPass e refine xs0 = go xs0
