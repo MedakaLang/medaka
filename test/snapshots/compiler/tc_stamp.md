@@ -1,5 +1,5 @@
 # META
-source_lines=808
+source_lines=817
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -736,9 +736,9 @@ runInitStep stamp ctx = match ctx.scInit
 -- The routes the stamp steps wrote for the dispatch site [ev] of the module whose goals
 -- are [goals]: a method occurrence's dispatch, `requires` and method dictionaries (its
 -- `evCells` cell), an operator's or literal's route (its `siteCells` cell; a literal
--- defaulted to `Float` takes no dictionary), and a constrained call's dictionaries (its
--- `GKDictApp` goal).  `None` for a site no cell or goal of this graph answers under
--- [ev]'s module and ordinal.
+-- defaulted to `Float` and an operator left `RNone` take no dictionary), and a
+-- constrained call's dictionaries (its `GKDictApp` goal).  `None` for a site no cell or
+-- goal of this graph answers under [ev]'s module and ordinal.
 export
 solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 solvedRoutesOf gctx goals =
@@ -773,12 +773,21 @@ siteRoutes sites i (EvId mod n)
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
     Some (EvId mod2 n2, cell) if n2 == n && mod2 == mod => match cell
-      OpSite r => Some [r.value]
+      OpSite r => Some (siteDictionaries r.value)
       LitSite f r => match f.value
         Some _ => Some []
         None => Some [r.value]
       HeadSite _ => None
     _ => None
+
+-- The dictionaries an operator site passes.  An operator site keeps its `RNone` seed
+-- when it is a primitive operation, or when its operand has no instance, which is a
+-- type error; either way it passes no dictionary (`evidence_complete` takes `RNone` as
+-- an operator site's final answer).  A literal site's `RNone` is read as unsolved:
+-- with no prelude the drain solves no literal, so there it is also the unsolved seed.
+siteDictionaries : Route -> List Route
+siteDictionaries RNone = []
+siteDictionaries route = [route]
 
 callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
 callRoutes calls (EvId mod n) = match IdMap.get n calls
@@ -977,7 +986,10 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "cellRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvCell"))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
 (DFunDef false "cellRoutes" ((PVar "cells") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cells"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cells"))) (ELam ((PVar "c")) (EMatch (EFieldAccess (EVar "c") "ecId") (arm (PCon "EvId" (PVar "mod2") (PVar "n2")) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EApp (EVar "Some") (EBinOp "::" (EFieldAccess (EFieldAccess (EVar "c") "ecTag") "value") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "c") "ecImpl") "value") (EFieldAccess (EFieldAccess (EVar "c") "ecMeth") "value"))))) (arm PWild () (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "siteRoutes" ((PVar "sites") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PCon "EvId" (PVar "mod2") (PVar "n2")) (PVar "cell"))) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "siteRoutes" ((PVar "sites") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PCon "EvId" (PVar "mod2") (PVar "n2")) (PVar "cell"))) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EApp (EVar "siteDictionaries") (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "siteDictionaries" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
+(DFunDef false "siteDictionaries" ((PCon "RNone")) (EListLit))
+(DFunDef false "siteDictionaries" ((PVar "route")) (EListLit (EVar "route")))
 (DTypeSig false "callRoutes" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route"))))))
 (DFunDef false "callRoutes" ((PVar "calls") (PCon "EvId" (PVar "mod") (PVar "n"))) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "n")) (EVar "calls")) (arm (PCon "Some" (PTuple (PVar "mod2") (PVar "routes"))) ((GBool (EBinOp "==" (EVar "mod2") (EVar "mod")))) (EApp (EVar "Some") (EVar "routes"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "dictAppRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))))
@@ -1156,7 +1168,10 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "cellRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvCell"))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
 (DFunDef false "cellRoutes" ((PVar "cells") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cells"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cells"))) (ELam ((PVar "c")) (EMatch (EFieldAccess (EVar "c") "ecId") (arm (PCon "EvId" (PVar "mod2") (PVar "n2")) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EApp (EVar "Some") (EBinOp "::" (EFieldAccess (EFieldAccess (EVar "c") "ecTag") "value") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "c") "ecImpl") "value") (EFieldAccess (EFieldAccess (EVar "c") "ecMeth") "value"))))) (arm PWild () (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "siteRoutes" ((PVar "sites") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PCon "EvId" (PVar "mod2") (PVar "n2")) (PVar "cell"))) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "siteRoutes" ((PVar "sites") (PVar "i") (PCon "EvId" (PVar "mod") (PVar "n"))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PCon "EvId" (PVar "mod2") (PVar "n2")) (PVar "cell"))) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "n2") (EVar "n")) (EBinOp "==" (EVar "mod2") (EVar "mod"))))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EApp (EVar "siteDictionaries") (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "siteDictionaries" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
+(DFunDef false "siteDictionaries" ((PCon "RNone")) (EListLit))
+(DFunDef false "siteDictionaries" ((PVar "route")) (EListLit (EVar "route")))
 (DTypeSig false "callRoutes" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route"))))))
 (DFunDef false "callRoutes" ((PVar "calls") (PCon "EvId" (PVar "mod") (PVar "n"))) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "n")) (EVar "calls")) (arm (PCon "Some" (PTuple (PVar "mod2") (PVar "routes"))) ((GBool (EBinOp "==" (EVar "mod2") (EVar "mod")))) (EApp (EVar "Some") (EVar "routes"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "dictAppRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))))
