@@ -94,11 +94,8 @@ data WideStep s r = WideMore s | WideDone r
 charChunk : Int
 charChunk = 256
 
--- A function, not a constant: `impl Eq Json` reaches it through `arrEqJson`,
--- and a top-level `Int` there is rejected as a value that evaluates itself
--- while it is initialised.
-itemChunk : Unit -> Int
-itemChunk () = 32
+itemChunk : Int
+itemChunk = 32
 
 -- One chunk's result for the width loops below, by the state each resumes from.
 type PieceStep = WideStep (Int, List String) (List String)
@@ -241,14 +238,14 @@ stringifyInto (JString s) acc = escapeString s :: acc
 stringifyInto (JArray arr) acc
   | arrayLength arr == 0 = "[]" :: acc
   | otherwise =
-    wideFinish writeStep (writeElems arr 0 ("[" :: acc) [] (itemChunk ()))
+    wideFinish writeStep (writeElems arr 0 ("[" :: acc) [] itemChunk)
 stringifyInto (JObject pairs) acc
   | arrayLength pairs == 0 = "{}" :: acc
   | otherwise =
-    wideFinish writeStep (writeMembers pairs 0 ("{" :: acc) [] (itemChunk ()))
+    wideFinish writeStep (writeMembers pairs 0 ("{" :: acc) [] itemChunk)
 
 writeStep : (List String, List Walk) -> WriteStep
-writeStep (acc, open) = writeResume acc open (itemChunk ())
+writeStep (acc, open) = writeResume acc open itemChunk
 
 -- The innermost open container goes on from its next element, or the value
 -- is written when none is open.
@@ -628,11 +625,11 @@ type ReadStep = WideStep (ReadAt, Int, List Open) (Result String (Json, Int))
 
 -- The value starting at `j` and the index after it.
 readValue : Array Char -> Int -> Result String (Json, Int)
-readValue arr j = wideFinish (readStep arr) (valueAt arr j 0 [] (itemChunk ()))
+readValue arr j = wideFinish (readStep arr) (valueAt arr j 0 [] itemChunk)
 
 readStep : Array Char -> (ReadAt, Int, List Open) -> ReadStep
-readStep arr (ValueStarts j, d, open) = valueAt arr j d open (itemChunk ())
-readStep arr (ValueEnds v m, d, open) = valueEnds arr v m d open (itemChunk ())
+readStep arr (ValueStarts j, d, open) = valueAt arr j d open itemChunk
+readStep arr (ValueEnds v m, d, open) = valueEnds arr v m d open itemChunk
 
 -- A value starts at `j`, inside the `d` brackets of `open`. The nesting
 -- check runs before a bracket is opened.
@@ -1052,8 +1049,7 @@ newlineAt n level = stringConcat ["\n", repeat (n * level) " "]
 -- The text of a value spread over lines, walked as `stringifyInto` walks it.
 prettyInto : Int -> Json -> List String -> List String
 prettyInto n j acc
-  | isNested j =
-    wideFinish (prettyStep n) (prettyOpen n j 1 acc [] (itemChunk ()))
+  | isNested j = wideFinish (prettyStep n) (prettyOpen n j 1 acc [] itemChunk)
   | otherwise = stringifyInto j acc
 
 -- The state is the pieces so far, the indentation level of the innermost
@@ -1061,7 +1057,7 @@ prettyInto n j acc
 type PrettyStep = WideStep (List String, Int, List Walk) (List String)
 
 prettyStep : Int -> (List String, Int, List Walk) -> PrettyStep
-prettyStep n (acc, level, open) = prettyResume n level acc open (itemChunk ())
+prettyStep n (acc, level, open) = prettyResume n level acc open itemChunk
 
 -- As `writeResume`; the elements of the innermost open container sit at
 -- `level`.
@@ -1220,7 +1216,7 @@ parseLinesGo arr start lineNo acc k
 
 parseLinesStep : Array Char -> (Int, Int, List (Result String Json)) -> LineStep
 parseLinesStep arr (start, lineNo, acc) =
-  parseLinesGo arr start lineNo acc (itemChunk ())
+  parseLinesGo arr start lineNo acc itemChunk
 
 sliceChars : Array Char -> Int -> Int -> Array Char
 sliceChars arr start end =
@@ -1245,7 +1241,7 @@ parseLines : String -> List (Result String Json)
 parseLines s =
   let arr = stringToChars s
   reverseWide
-    (wideFinish (parseLinesStep arr) (parseLinesGo arr 0 1 [] (itemChunk ())))
+    (wideFinish (parseLinesStep arr) (parseLinesGo arr 0 1 [] itemChunk))
 
 {- | The values as compact JSON, each followed by a newline. The empty list
    gives `""`. `parseLines` reads the text back.
@@ -1255,14 +1251,14 @@ parseLines s =
 export
 stringifyLines : List Json -> String
 stringifyLines js =
-  stringifyLinesGo js [] (itemChunk ())
+  stringifyLinesGo js [] itemChunk
     |> wideFinish stringifyLinesStep
     |> reverseWide
     |> stringConcat
 
 stringifyLinesStep : (List Json, List String) ->
   WideStep (List Json, List String) (List String)
-stringifyLinesStep (js, acc) = stringifyLinesGo js acc (itemChunk ())
+stringifyLinesStep (js, acc) = stringifyLinesGo js acc itemChunk
 
 -- The lines' pieces ahead of `acc`, last first.
 stringifyLinesGo : List Json ->
@@ -1287,13 +1283,13 @@ data EqWalk =
 type EqStep = WideStep (List EqWalk) Bool
 
 arrEqJson : Array Json -> Array Json -> Bool
-arrEqJson a b = wideFinish eqStep (eqElems a b 0 [] (itemChunk ()))
+arrEqJson a b = wideFinish eqStep (eqElems a b 0 [] itemChunk)
 
 objEqJson : Array (String, Json) -> Array (String, Json) -> Bool
-objEqJson a b = wideFinish eqStep (eqMembers a b 0 [] (itemChunk ()))
+objEqJson a b = wideFinish eqStep (eqMembers a b 0 [] itemChunk)
 
 eqStep : List EqWalk -> EqStep
-eqStep open = eqResume open (itemChunk ())
+eqStep open = eqResume open itemChunk
 
 eqResume : List EqWalk -> Int -> EqStep
 eqResume [] _ = WideDone True

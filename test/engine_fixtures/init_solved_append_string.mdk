@@ -1,0 +1,14 @@
+-- Shows: c = s ++ s at String is the primitive append, which passes no dictionary, so there is no cycle.
+-- Expected: accepted, prints abab on run, vm, native and Wasm.
+data T = T Int deriving (Debug)
+
+impl Semigroup T where
+  append (T a) (T b) = T (if c == "" then a else b)
+
+s : String
+s = "ab"
+
+c : String
+c = s ++ s
+
+main = println c

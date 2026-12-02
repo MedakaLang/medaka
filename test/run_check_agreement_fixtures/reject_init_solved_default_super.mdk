@@ -1,0 +1,15 @@
+-- Shows: c = cmp2 (A 1) (A 2) reaches the local impl Eq T through the imported Ord2 default method cmp2, whose body is x == y.
+-- Expected: rejected with the init-cycle message through c -> impl Eq T -> c.
+import lib.init_solved_default_super.{Ord2, cmp2}
+
+data T = A Int
+
+impl Eq T where
+  eq _ _ = c
+
+impl Ord2 T
+
+c : Bool
+c = cmp2 (A 1) (A 2)
+
+main = println (debug c)
