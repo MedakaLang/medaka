@@ -3084,6 +3084,102 @@ test "an override note on a dependency's manifest survives a load failure of the
           ),
         ])
 
+-- `g1` and `g2` are both named `g`; `a` requires `g1` and `b` `g2`. `p1`
+-- depends on `a` and `b`, so its graph requires `g` at two directories; `p2`
+-- depends on `a` alone.
+twoRootsProjects : String -> <FileWrite, IO> Result String Unit
+twoRootsProjects dir = do
+  _ <- layOut "\{dir}/g1" [("medaka.toml", ledgerPackage "g" "")]
+  _ <- layOut "\{dir}/g2" [("medaka.toml", ledgerPackage "g" "")]
+  _ <- layOut "\{dir}/a" [
+    ("medaka.toml", ledgerPackage "a" "\n[dependencies]\ng = \"../g1\"\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/b" [
+    ("medaka.toml", ledgerPackage "b" "\n[dependencies]\ng = \"../g2\"\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/p1" [
+    (
+      "medaka.toml",
+      ledgerPackage "p1" "\n[dependencies]\na = \"../a\"\nb = \"../b\"\n",
+    ),
+    ("main.mdk", useA),
+  ]
+  layOut "\{dir}/p2" [
+    ("medaka.toml", ledgerPackage "p2" "\n[dependencies]\na = \"../a\"\n"),
+    ("main.mdk", useA),
+  ]
+
+useA : String
+useA = "import a.m.{f}\n\nmain : <IO> Unit\nmain = println (intToString f)\n"
+
+test "a fault one project's root puts on a shared manifest stays while another reads it clean" = withScratchDir
+  (dir => match twoRootsProjects dir
+    Err e => fail e
+    Ok _ =>
+      let uri1 = "file://\{dir}/p1/main.mdk"
+      let manifestUri = "file://\{realDir dir}/a/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg uri1 useA,
+        didOpenMsg "file://\{dir}/p2/main.mdk" useA,
+        didChangeMsg uri1 (useA ++ "\n"),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "p1's fault at its open and its change, never cleared by p2",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "it is the two-directories fault",
+            expectEqual
+              [True, True]
+              (map
+                (d => contains "names two directories" (strField "message" d))
+                (onUri objs manifestUri)),
+          ),
+        ])
+
+test "an override note one project's root puts on a manifest stays while another reads it" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ => match layOut "\{dir}/app2" [
+      (
+        "medaka.toml",
+        "[package]\nname = \"app2\"\n\n[dependencies]\nalpha = \"../alpha\"\n",
+      ),
+      ("main.mdk", aliasedMain),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/app/main.mdk"
+        let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
+        let (errors, out) = drive [
+          didOpenMsg uri aliasedMain,
+          didOpenMsg "file://\{dir}/app2/main.mdk" aliasedMain,
+          didChangeMsg uri (aliasedMain ++ "\n"),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "app's note at its open and its change, never cleared by app2",
+              expectEqual
+                [
+                  Some (JString "W-PACKAGE-OVERRIDE"),
+                  Some (JString "W-PACKAGE-OVERRIDE"),
+                ]
+                (map (get "code") (onUri objs manifestUri)),
+            ),
+            ("published twice", expectEqual [1, 1] (countsOn objs manifestUri)),
+          ])
+
 -- A project `d` with an unknown target and a file in `d/src`.
 deletedManifestProject : String -> <FileWrite, IO> Result String Unit
 deletedManifestProject dir = do

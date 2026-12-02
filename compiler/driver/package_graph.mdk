@@ -1013,6 +1013,34 @@ faultManifests : PackageError -> List String
 faultManifests (ManifestUnread manifest _ _) = [manifest]
 faultManifests err = map fst (faultSites err)
 
+-- Whether what [err] says of its manifest depends on the root whose graph
+-- judged it, so that a graph from another root reading the same manifest can
+-- say otherwise.  A fault that does not is the manifest's alone.
+export
+rootDependent : PackageError -> Bool
+-- the root's graph decides which packages require one name, and where
+rootDependent (TwoRoots _ _) = True
+rootDependent (ShadowingName _ what) = match what.shOwner
+  DeclaringPackage => False
+  -- the root package's top-level entries are searched
+  RootPackage => True
+  -- found only when the root package has no entry of that name
+  StdlibPackage => True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (MissingDirectory _) = True
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotADirectory _) = True
+-- a named line is replaced when the root names it too; one that guesses no name never is
+rootDependent (BadForm l _) = not (guessesName l)
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotFetched _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NoCacheDirectory _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (LeavesEntry _ _) = True
+rootDependent (UnreadLine _) = False
+rootDependent (ManifestUnread _ _ _) = False
+
 siteOf : DepLine -> (String, Int)
 siteOf l = (l.dlManifest, l.dlLine)
 
