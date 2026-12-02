@@ -1,9 +1,11 @@
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), MethodEvidence(..),
-  isGivenRooted
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CArm(..), CallSite(..),
+  MethodEvidence(..), isGivenRooted
 }
 import frontend.ast.{Lit(..), Pat, Loc, BinderId, patBinders}
 import types.runtime_types.{BinderRow, binderOrdinal}
+import backend.trmc_analysis.{lastStmtExpr}
+import backend.emit_support.{isExactCall}
 import map as M
 import list.{reverse}
 
@@ -181,3 +183,19 @@ clauseReturnsCallback (parameters, body) =
   let names =
     fold (m (name, _) => M.set name () m) empty (flatMap patBinders parameters)
   optionOr False (callbackBody (_ _ => True) names body)
+
+-- An exact tail call to a package export can return through its raw VM entry.
+export
+tailsToExport : M.Map String Int -> CExpr -> Bool
+tailsToExport targets = go
+  where
+    go (CApp (CVar target _) args (CallSite mode tail _)) =
+      tail && isExactCall mode && M.get target targets == Some (length args)
+    go (CIf _ t f) = go t || go f
+    go (CDecision _ arms _) = any armTail arms
+    go (CLet _ _ _ body | CLetGroup _ body) = go body
+    go (CBlock stmts) = optionOr False (map go (lastStmtExpr stmts))
+    go (CStatic _ | CLit _ | CVar _ _ | CTuple _ | CApp _ _ _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+      False
+    armTail (CArm _ _ body) = go body
+    armTail (CArmAlt _ _ _) = False

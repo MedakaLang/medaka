@@ -126,7 +126,11 @@ VM. By default, the native-frame dispatcher calls such a closure through
 `mdk_vm_native_closure_call`, which passes the borrowed frame arguments to its
 vector and returns the result as a value. For compiled package functions with a
 registered tail-callback entry, the dispatcher invokes that entry using the same
-closure word. A PAP over a native closure flattens like
+closure word. For a lifted package function the dispatcher can also look up
+its code address in the calling program's image and check the ordinary vector
+and arity. It passes the actual closure word so each invocation reads its own
+captures. An adapter registered for one specific closure takes precedence.
+A PAP over a native closure flattens like
 one over a VM closure: saved arguments precede new ones and the inner closure's
 arity decides exact, partial or surplus application. A PAP whose inner word is
 itself a PAP is refused; neither runtime builds one. `mdk_vm_apply` refuses an

@@ -476,7 +476,12 @@ callback and preserves its application site for diagnostics. A compiled method
 can publish a raw entry alongside its ordinary slot closure. Forwarders such
 as `flatMap` transfer to the slot selected by the supplied dictionary, so a
 bytecode implementation and an inherited native method both see the receiver
-and witnesses chosen by dispatch. Remaining
+and witnesses chosen by dispatch. A lifted lambda with variable parameters
+can receive a raw companion when a tail path calls one of these package
+functions at its full arity. The image registers the two code addresses.
+The ordinary and VM entries share one body that reads the actual closure's
+captures. A nested lambda is emitted once even when both entry points reach
+it. Remaining
 cross-engine tail-call obligations are tracked by MedakaLang/medaka#4789.
 
 Native objects built for VM interoperation register compiler-described static

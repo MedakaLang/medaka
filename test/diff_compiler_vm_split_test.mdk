@@ -1596,3 +1596,31 @@ main =
         run.implFrames,
       )
     expectEqual (Ok (0, "42\n23\n17\n11\n37\n7\n19\n", "", True, 0)) outcome)
+
+test "a captured parser alternative tail-calls its bytecode fallback" = withScratchDir
+  (dir =>
+    let source =
+      """
+import byteparser as B
+import bytes.{fromU8Array}
+import array as A
+
+scanner : Unit -> B.ByteParser Int
+scanner () = B.orElse (deferMap (_ => 73) (B.byte 255)) advance
+advance : B.ByteParser Int
+advance = B.ByteParserE (input pos end =>
+  if pos == end then B.BOk pos pos else B.runBP (scanner ()) input (pos + 1) end)
+choose : Int -> Int -> B.ByteParser Int
+choose x y = B.orElse (deferMap (_ => x) (B.byte 255)) (deferPure y)
+main =
+  println (resultOr (-1) (B.runByteParser (scanner ()) (fromU8Array (A.make 1000001 0))))
+  println (resultOr (-1) (B.runByteParser (scanner ()) (fromU8Array [|0, 0, 255|])))
+  println (resultOr (-1) (B.runByteParser (choose 23 13) (fromU8Array [|255|])))
+  println (resultOr (-1) (B.runByteParser (choose 7 11) (fromU8Array [|0|])))
+"""
+    let entry = dir ++ "/entry.mdk"
+    let outcome = do
+      _ <- writeFile entry source
+      run <- linkedRun (dir ++ "/parser") entry []
+      Ok (run.programStatus, run.programOutput, run.programErrors)
+    expectEqual (Ok (0, "1000001\n73\n23\n11\n", "")) outcome)
