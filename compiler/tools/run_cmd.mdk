@@ -316,8 +316,7 @@ runInvocation invocation sourcesMatch argv =
         dfInterfaces = not (interfacesDisabled ()),
         dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
       }
-      let seededTrees =
-        seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
+      let seeded = seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
       let perfTLoad = now ()
       emitPhase perfOn "load" (perfTLoad - perfT0) target
       let program = match modsWithPath
@@ -328,7 +327,7 @@ runInvocation invocation sourcesMatch argv =
       let frontOf drove =
         frontEnd
           (cliStdlibExports stdlibDir)
-          (d => elaborateRun runAbort drove seededTrees d executionDriver)
+          (d => elaborateRun runAbort drove seeded d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,
@@ -336,7 +335,11 @@ runInvocation invocation sourcesMatch argv =
             fiClasses = classes,
             fiRuntimeSrc = rsrc,
             fiCoreSrc = csrc,
-            fiPolicy = NeverDriveRejected,
+            fiPolicy =
+              if drove == ServeStdlib then
+                CheckedLibraryBodies seeded
+              else
+                NeverDriveRejected,
             fiProgram = program,
           }
       let front = frontOf drive

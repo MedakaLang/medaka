@@ -5,7 +5,8 @@ import list.{take, zip, reverse}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostText}
 import support.ordmap.{
-  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs
+  OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames, omFromPairs,
+  omKeys
 }
 import support.util.{lookupAssoc, envOr, dedup, joinNl, joinWith, initList}
 import driver.loader.{
@@ -777,6 +778,19 @@ seedStdlibFiles : (String -> <IO> Unit) ->
 seedStdlibFiles stop inputs owned loaded =
   reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
 
+-- A fully decoded facts section was written after the module and its imports
+-- passed resolution. Missing sections and stale dependencies need source checks.
+export
+seedCheckedLibraries : (String -> <IO> Unit) ->
+  PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> List String
+seedCheckedLibraries stop inputs owned loaded =
+  let done = seedModuleFiles inputs owned loaded
+  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
+  omKeys done.sdSeeded
+
 -- A server returns this notice to the request whose source graph it seeded.
 export
 seedStdlibNotice : PreludeInputs ->
@@ -784,18 +798,19 @@ seedStdlibNotice : PreludeInputs ->
   List LoadedDecls ->
   <IO> Option String
 seedStdlibNotice inputs owned loaded =
-  moduleStaleLine (seedModuleFiles inputs owned loaded)
+  let done = seedModuleFiles inputs owned loaded
+  moduleStaleLine (reverse done.sdVerdicts)
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
 -- each against the key it has now for the prelude texts of [inputs].  Returns
--- each module's id and verdict, in load order; `MEDAKA_NO_INTERFACE` disables
+-- the seeded identities and file verdicts; `MEDAKA_NO_INTERFACE` disables
 -- every file.  The largest existential or pattern-authority id the files hold is
 -- raised to on this process (`tc_state.mdk:raiseHighWaterTo`).
 seedModuleFiles : PreludeInputs ->
   List String ->
   List LoadedDecls ->
-  <IO> List (String, FileVerdict)
+  <IO> SeedState
 seedModuleFiles inputs owned loaded =
   let done = seedFilesFrom (FactFiles None) inputs owned loaded
   -- Even a fresh header is insufficient when an import could not be seeded.
@@ -803,7 +818,7 @@ seedModuleFiles inputs owned loaded =
     (filterMap
       ((mid, _) => if omHasKey mid done.sdSeeded then None else Some mid)
       done.sdVerdicts)
-  reverse done.sdVerdicts
+  done
 
 -- Reusing a verified fact keeps its serial stable across edits, so a project
 -- module importing it can serve its own recording. A receipt belongs to one

@@ -1,5 +1,5 @@
 # META
-source_lines=5751
+source_lines=5768
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1075,7 +1075,12 @@ noCandidateMatched vs
 
 isClauseGroup : List (Value e) -> Bool
 isClauseGroup [] = False
-isClauseGroup vs = allList hasFunSite vs
+isClauseGroup vs = allList isClosureClause vs
+
+isClosureClause : Value e -> Bool
+isClosureClause (VClosure _ _ _ _) = True
+isClosureClause (VClosureF _ _ _) = True
+isClosureClause _ = False
 
 hasFunSite : Value e -> Bool
 hasFunSite (VClosure _ _ _ site) = not (isNoLoc site)
@@ -1085,9 +1090,8 @@ hasFunSite _ = False
 -- refused an argument, in the file the function was defined in (a cross-module
 -- callee's body has already restored the caller's file).
 markFunSite : Value e -> <e> Unit
-markFunSite (VClosure env _ _ site)
-  | isNoLoc site = ()
-  | otherwise =
+markFunSite (v@(VClosure env _ _ site))
+  | hasFunSite v =
     stampDefiningFile env
     currentEvalLoc := site
 markFunSite (VMulti (v :: _)) = markFunSite v
@@ -1271,7 +1275,20 @@ narrowMethod _ _ v _ = v
 pickByKey : List (Value e) -> String -> <e> Value e
 pickByKey vs key = match filterList (hasKey key) vs
   [] => VMulti vs
+  (VTypedImpl tag word positions seen body) :: rest@(_ :: _) =>
+    VTypedImpl
+      tag
+      word
+      positions
+      seen
+      (VMulti (body :: map selectedImplBody rest))
   matched => oneOrMultiV matched vs
+
+-- A selected instance owns the dispatch key across partial applications. Its
+-- clauses need only match their parameters after that choice.
+selectedImplBody : Value e -> Value e
+selectedImplBody (VTypedImpl _ _ _ _ body) = body
+selectedImplBody other = other
 
 -- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
 -- is a terminal value (a nullary return-position method like `empty`/`minBound`
@@ -6132,12 +6149,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "noCandidateMatched" ((PVar "vs")) (EIf (EApp (EVar "isClauseGroup") (EVar "vs")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "panic") (ELit (LString "no matching impl for dispatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isClauseGroup" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Bool")))
 (DFunDef false "isClauseGroup" ((PList)) (EVar "False"))
-(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "hasFunSite")) (EVar "vs")))
+(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "isClosureClause")) (EVar "vs")))
+(DTypeSig false "isClosureClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isClosureClause" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" (PWild) (EVar "False"))
 (DTypeSig false "hasFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "hasFunSite" ((PCon "VClosure" PWild PWild PWild (PVar "site"))) (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "site"))))
 (DFunDef false "hasFunSite" (PWild) (EVar "False"))
 (DTypeSig false "markFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "markFunSite" ((PCon "VClosure" (PVar "env") PWild PWild (PVar "site"))) (EIf (EApp (EVar "isNoLoc") (EVar "site")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "markFunSite" ((PAs "v" (PCon "VClosure" (PVar "env") PWild PWild (PVar "site")))) (EIf (EApp (EVar "hasFunSite") (EVar "v")) (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "markFunSite" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "markFunSite") (EVar "v")))
 (DFunDef false "markFunSite" (PWild) (ELit LUnit))
 (DTypeSig false "stampDefiningFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))
@@ -6188,7 +6209,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowMethod" (PWild PWild (PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner")) PWild) (EApp (EVar "stripResolved") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))))
 (DFunDef false "narrowMethod" (PWild PWild (PVar "v") PWild) (EVar "v"))
 (DTypeSig false "pickByKey" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PCons (PCon "VTypedImpl" (PVar "tag") (PVar "word") (PVar "positions") (PVar "seen") (PVar "body")) (PAs "rest" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "word")) (EVar "positions")) (EVar "seen")) (EApp (EVar "VMulti") (EBinOp "::" (EVar "body") (EApp (EApp (EVar "map") (EVar "selectedImplBody")) (EVar "rest")))))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DTypeSig false "selectedImplBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))
+(DFunDef false "selectedImplBody" ((PCon "VTypedImpl" PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
+(DFunDef false "selectedImplBody" ((PVar "other")) (EVar "other"))
 (DTypeSig false "stripResolved" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))
@@ -7991,12 +8015,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "noCandidateMatched" ((PVar "vs")) (EIf (EApp (EVar "isClauseGroup") (EVar "vs")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "panic") (ELit (LString "no matching impl for dispatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isClauseGroup" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "Bool")))
 (DFunDef false "isClauseGroup" ((PList)) (EVar "False"))
-(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "hasFunSite")) (EVar "vs")))
+(DFunDef false "isClauseGroup" ((PVar "vs")) (EApp (EApp (EVar "allList") (EVar "isClosureClause")) (EVar "vs")))
+(DTypeSig false "isClosureClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isClosureClause" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isClosureClause" (PWild) (EVar "False"))
 (DTypeSig false "hasFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "hasFunSite" ((PCon "VClosure" PWild PWild PWild (PVar "site"))) (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "site"))))
 (DFunDef false "hasFunSite" (PWild) (EVar "False"))
 (DTypeSig false "markFunSite" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Unit"))))
-(DFunDef false "markFunSite" ((PCon "VClosure" (PVar "env") PWild PWild (PVar "site"))) (EIf (EApp (EVar "isNoLoc") (EVar "site")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "markFunSite" ((PAs "v" (PCon "VClosure" (PVar "env") PWild PWild (PVar "site")))) (EIf (EApp (EVar "hasFunSite") (EVar "v")) (EBlock (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "site")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "markFunSite" ((PCon "VMulti" (PCons (PVar "v") PWild))) (EApp (EVar "markFunSite") (EVar "v")))
 (DFunDef false "markFunSite" (PWild) (ELit LUnit))
 (DTypeSig false "stampDefiningFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyCon "Unit"))))
@@ -8047,7 +8075,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowMethod" (PWild PWild (PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner")) PWild) (EApp (EVar "stripResolved") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))))
 (DFunDef false "narrowMethod" (PWild PWild (PVar "v") PWild) (EVar "v"))
 (DTypeSig false "pickByKey" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DFunDef false "pickByKey" ((PVar "vs") (PVar "key")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "hasKey") (EVar "key"))) (EVar "vs")) (arm (PList) () (EApp (EVar "VMulti") (EVar "vs"))) (arm (PCons (PCon "VTypedImpl" (PVar "tag") (PVar "word") (PVar "positions") (PVar "seen") (PVar "body")) (PAs "rest" (PCons PWild PWild))) () (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "word")) (EVar "positions")) (EVar "seen")) (EApp (EVar "VMulti") (EBinOp "::" (EVar "body") (EApp (EApp (EMethodRef "map") (EVar "selectedImplBody")) (EVar "rest")))))) (arm (PVar "matched") () (EApp (EApp (EVar "oneOrMultiV") (EVar "matched")) (EVar "vs")))))
+(DTypeSig false "selectedImplBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))
+(DFunDef false "selectedImplBody" ((PCon "VTypedImpl" PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
+(DFunDef false "selectedImplBody" ((PVar "other")) (EVar "other"))
 (DTypeSig false "stripResolved" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))

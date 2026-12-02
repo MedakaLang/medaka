@@ -1,0 +1,42 @@
+import entries.entry_support.{loadModulesLocated}
+import frontend.ast.{Decl}
+import frontend.desugar.{desugarIn}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{resolveGraph, keyedWalk, graphExportRows, importedCtorDeclsStep, importedCtorRows}
+import frontend.visibility.{ModuleExports(..), coreExports}
+import ir.sexp.{programToSexp}
+import support.ordmap.{omFromPairs, omEmpty, omInsert}
+import support.timer.{now, allocSnap}
+
+textOf p = match readFile p
+  Ok s => s
+  Err msg => panic msg
+
+measure mode prelude pool = go omEmpty
+  where
+    go _ [] [] = []
+    go known ((mid, prog) :: rest) (row :: rows) =
+      let (decls, exp) = match (mode, row)
+        ("reuse", Some e) => (importedCtorRows prelude pool None known prog, e)
+        _ => importedCtorDeclsStep prelude pool None known (mid, prog)
+      (mid, decls) :: go (omInsert mid exp known) rest rows
+    go _ _ _ = panic "resolution and source graph differ"
+
+main = match args ()
+  [mode, root, entry, lib] => match loadModulesLocated entry [root, lib]
+    Err msg => panic msg
+    Ok raw =>
+      let rt = desugaredPrelude (textOf (lib ++ "/runtime.mdk"))
+      let core = desugaredPrelude (textOf (lib ++ "/core.mdk"))
+      let ds = map ((mid, decls) => (mid, desugarIn mid decls)) raw
+      let exports = graphExportRows (resolveGraph (keyedWalk rt core (0, 0)) ds)
+      let pool = omFromPairs raw omEmpty
+      let prelude = coreExports core
+      let start = now ()
+      let before = allocSnap ()
+      let result = measure mode prelude pool ds exports
+      let after = allocSnap ()
+      let end = now ()
+      println (floatToString (after - before) ++ "\t" ++ floatToString (end - start))
+      each ((mid, decls) => println (mid ++ "\n" ++ programToSexp decls)) result
+  _ => panic "expected mode, root, entry and stdlib"

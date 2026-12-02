@@ -1,0 +1,18 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable_pure.mdk:18:20: the row <> is written at a type-argument position that is not row-kinded; write an ordinary type here
+  |
+18 | impl Foldable (ESeq <>) where
+  |                     ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable_pure.mdk:19:30: type mismatch: a vs Unit
+  |
+19 |   fold f acc s = foldGo f acc s
+  |                               ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable_pure.mdk:21:52: type mismatch: a vs Unit
+  |
+21 |   toList s = reverse (foldGo (acc x => x :: acc) [] s)
+  |                                                     ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable_pure.mdk:20:39: no impl of Foldable for ESeq Unit; write `impl Foldable ESeq`
+  |
+20 |   foldRight f acc s = foldRight f acc (toList s)
+  |                                        ^
+  help: write `impl Foldable ESeq`
+exit 1

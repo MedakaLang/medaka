@@ -1,0 +1,25 @@
+-- Can an effect-indexed sequence be a `Foldable`, so `sum`, `any`, `find`,
+import list.{reverse}
+-- `length` and `elem` work on it unchanged?  Spelling 1: the instance over
+-- `ESeq e` for every row.
+
+data ESeq (e : Effect) a = ESeq (Unit -> <e> Option (a, ESeq e a))
+
+next : ESeq e a -> <e> Option (a, ESeq e a)
+next (ESeq step) = step ()
+
+fromList : List a -> ESeq e a
+fromList [] = ESeq (_ => None)
+fromList (x :: rest) = ESeq (_ => Some (x, fromList rest))
+
+foldGo : (b -> a -> <e> b) -> b -> ESeq e a -> <e> b
+foldGo f acc s = match next s
+  None => acc
+  Some (x, rest) => foldGo f (f acc x) rest
+
+impl Foldable (ESeq e) where
+  fold f acc s = foldGo f acc s
+  foldRight f acc s = foldRight f acc (toList s)
+  toList s = reverse (foldGo (acc x => x :: acc) [] s)
+
+main = println (debug (sum (fromList [1, 2, 3])))

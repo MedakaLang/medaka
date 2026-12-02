@@ -1,0 +1,44 @@
+-- Option B, Rust shape: a multi-parameter `Iterator i a` interface with one
+-- concrete type per adaptor, so the pipeline's type spells its adaptor chain.
+
+n : Int
+n = @N@
+
+interface Iterator i a where
+  next : i -> Option (a, i)
+
+data RangeIt = RangeIt Int Int
+
+impl Iterator RangeIt Int where
+  next (RangeIt i hi) = if i > hi then None else Some (i, RangeIt (i + 1) hi)
+
+data MapIt i a b = MapIt (a -> b) i
+
+impl Iterator (MapIt i a b) b requires Iterator i a where
+  next (MapIt f inner) = match next inner
+    None => None
+    Some (x, rest) => Some (f x, MapIt f rest)
+
+data FilterIt i a = FilterIt (a -> Bool) i
+
+impl Iterator (FilterIt i a) a requires Iterator i a where
+  next (FilterIt p inner) = match next inner
+    None => None
+    Some (x, rest) =>
+      if p x then Some (x, FilterIt p rest) else next (FilterIt p rest)
+
+sumIt : Iterator i Int => i -> Int
+sumIt it = loop it 0
+  where
+    loop cur acc = match next cur
+      None => acc
+      Some (x, rest) => loop rest (acc + x)
+
+main =
+  let before = allocBytes ()
+  let pipeline =
+    FilterIt (x => x % 2 == 0) (MapIt (x => x * 3) (RangeIt 1 n))
+  let r = sumIt pipeline
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

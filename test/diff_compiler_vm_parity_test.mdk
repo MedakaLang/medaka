@@ -1,5 +1,5 @@
 -- Runs every program of the eval corpora twice and compares the engines:
--- `medaka run --allow-internal <entry>` (eval) and
+-- `medaka run --engine eval --allow-internal <entry>` and
 -- `MEDAKA_VM_LINK=require medaka run --engine vm --allow-internal <entry>`,
 -- each from the entry's own directory with an empty stdin. Stdout, stderr and
 -- the exit code must be equal and the VM's link report (`MEDAKA_VM_LINK_REPORT`)
@@ -17,7 +17,7 @@
 -- eval_typed_modules_fixtures (one program per subdirectory, entered at its
 -- first `main*.mdk`). test/vm_parity_fixtures holds the programs written for
 -- this gate: the extern probes, `main` read as a value, the clause and guard
--- fall-through sites, and the ledgered J1 and J3 programs. The extern probes
+-- fall-through sites, and the ledgered location differences. The extern probes
 -- write under the directory in `VMP_SCRATCH`, which the gate sets to a fresh
 -- one for each engine and program, so neither engine sees the other's files
 -- and two runs of the gate share none.
@@ -38,6 +38,7 @@ import string.{
   lines, words, trim, startsWith, endsWith, join, contains, take, drop, indexOf,
   stripPrefix
 }
+import json as J
 import list.{sort, nub, lookup, last, init, head, indexed, oks, errs}
 
 -- The policy the VM side runs under: the linked path or nothing.
@@ -106,7 +107,7 @@ data Capture = Capture {
 }
 
 -- How a ledgered program differs; test/eval_vm_divergence.txt names each.
-data LedgerClass = D1 | D1Unrun | J1 | J3
+data LedgerClass = D1 | D1Unrun | J1
 
 -- A ledger row: its class, the reason it carries and, for a D1 row, the stdout
 -- the VM must print.
@@ -126,20 +127,18 @@ data Graded =
   | RowBroken String
 
 ledgerClasses : List LedgerClass
-ledgerClasses = [D1, D1Unrun, J1, J3]
+ledgerClasses = [D1, D1Unrun, J1]
 
 className : LedgerClass -> String
 className D1 = "D1"
 className D1Unrun = "D1-unrun"
 className J1 = "J1"
-className J3 = "J3"
 
 -- Whether the VM may be killed at its bound on a row of [class].
 vmMayHang : LedgerClass -> Bool
 vmMayHang D1Unrun = True
 vmMayHang D1 = False
 vmMayHang J1 = False
-vmMayHang J3 = False
 
 -- The text of [report] as the run wrote it, naming its path and, off the
 -- linked path, its reason.
@@ -223,13 +222,6 @@ namesLocation : String -> String -> Bool
 namesLocation evalLast vmLast =
   evalLast /= vmLast && endsWith ": \{vmLast}" evalLast
 
--- J3: eval's `E-PANIC` dispatch failure where the VM names the clause fall-through.
-panicsOnDispatch : String -> String -> Bool
-panicsOnDispatch evalLast vmLast =
-  contains "E-PANIC" evalLast
-    && contains "no matching impl for dispatch" evalLast
-    && vmLast == "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match"
-
 -- The problem of a D1 or D1-unrun row's eval run: it must stop at its
 -- call-depth limit, not complete and not be killed.
 depthLimitProblem : Capture -> Option String
@@ -262,7 +254,6 @@ classProblem row eval vm = match row.class
     else
       Some "D1-unrun row: the VM exits \{exitText vm}, it must run until killed"
   J1 => sameBut namesLocation "J1: eval names a location" eval vm
-  J3 => sameBut panicsOnDispatch "J3: eval panics on dispatch" eval vm
 
 -- A problem of a ledgered row, with the reason its row carries.
 ledgerBroken : LedgerRow -> String -> Graded
@@ -357,7 +348,7 @@ runBoth : Int ->
   <Exec, IO, FileRead> Result String (Capture, Capture, Option LinkReport)
 runBoth evalSeconds vmSeconds report program entry = do
   eval <- spawnRun evalSeconds program.dir "\{report}.eval" [] [
-    "--allow-internal", entry
+    "--engine", "eval", "--allow-internal", entry
   ]
   vm <- spawnRun
     vmSeconds
@@ -375,7 +366,6 @@ boundsOf (Some row) = match row.class
   D1 => (depthLimitedEvalSeconds, runSeconds)
   D1Unrun => (depthLimitedEvalSeconds, unrunVmSeconds)
   J1 => (runSeconds, runSeconds)
-  J3 => (runSeconds, runSeconds)
 
 -- The grade of [program], run with its report in [scratch]/[index].report.
 gradeProgram : String ->
@@ -627,6 +617,52 @@ paritySweep scratch = match (
 test "every corpus program runs alike under eval and the linked VM, is rejected alike, or is ledgered" =
   withScratchDir paritySweep
 
+test "bare run uses the evaluator and reaches its call-depth limit" = withScratchDir
+  (scratch =>
+    let report = "\{scratch}/link.report"
+    let result =
+      spawnRun
+        depthLimitedEvalSeconds
+        (underRoot "test/visitor_battery")
+        scratch
+        ["MEDAKA_VM_LINK_REPORT=\{report}"]
+        ["14_deep_recursion.mdk"]
+    match result
+      Ok run => expectAll [
+        expectEqual None (depthLimitProblem run),
+        expectEqual "" run.stdout,
+        expectEqual (Ok None) (readReport report),
+      ]
+      Err reason => fail reason)
+
+test "eval reports a selected method's unmatched clauses at the call in JSON" = withScratchDir
+  (scratch =>
+    let dir = underRoot ownFixtures
+    let path = dir ++ "/vmp_impl_fallthrough.mdk"
+    match spawnRun runSeconds dir scratch [] ["--engine=eval", "--json", path]
+      Err why => fail why
+      Ok run => match J.parse run.stderr
+        Err why => fail (debug why)
+        Ok envelope =>
+          let field keys =
+            J.atPath (["files", "1", "diagnostics", "0"] ++ keys) envelope
+          expectAll [
+            expectEqual 1 run.exitCode,
+            expectEqual "" run.stdout,
+            expectEqual
+              (Ok (J.JString path))
+              (J.atPath ["files", "1", "file"] envelope),
+            expectEqual
+              (Ok (J.JString "E-NONEXHAUSTIVE-MATCH"))
+              (field ["code"]),
+            expectEqual (Ok (J.JInt 9)) (field ["range", "start", "line"]),
+            expectEqual
+              (Ok (J.JInt 16))
+              (field ["range", "start", "character"]),
+            expectEqual (Ok (J.JInt 9)) (field ["range", "end", "line"]),
+            expectEqual (Ok (J.JInt 20)) (field ["range", "end", "character"]),
+          ])
+
 -- # The comparison is live
 
 capture : Int -> String -> String -> Capture
@@ -756,13 +792,6 @@ test "a run off the linked path, with no report, or killed never grades as linke
 test "a ledgered row that agrees, or diverges in another way, is a problem" =
   let located = capture 1 "" "w\nf.mdk:3:1: runtime error [E]: m\n"
   let bare = capture 1 "" "w\nruntime error [E]: m\n"
-  let panics =
-    capture
-      1
-      ""
-      "x.mdk:1:1: runtime error [E-PANIC]: no matching impl for dispatch\n"
-  let fallthrough =
-    capture 1 "" "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n"
   let overflow =
     capture 1 "" "x.mdk:1:1: runtime error [E-STACK-OVERFLOW]: deep\n"
   let row = class => LedgerRow class "a reason" None
@@ -797,17 +826,6 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
       expectBroken
         "the VM was killed"
         (gradeLedgered (row J1) located (killed "") (Some linkedReport)),
-    ),
-    (
-      "J3 as stated",
-      expectLedgered
-        (gradeLedgered (row J3) panics fallthrough (Some linkedReport)),
-    ),
-    (
-      "J3 now agrees",
-      expectBroken
-        "J3"
-        (gradeLedgered (row J3) fallthrough fallthrough (Some linkedReport)),
     ),
     (
       "D1 as stated",
@@ -896,14 +914,14 @@ test "the ledger rejects a bad class, a missing reason or stdout, a duplicate an
     a/one D1 a reason vm-stdout: 7
     a/one J1 again
     a/two Z9 a reason
-    a/three J3
+    a/three J1
     a/four D1 no stdout
     a/five J1 stray vm-stdout: 2
     a/gone J1 no such program
     """
   expectEqual
     [
-      "a/two: the class `Z9` is not one of D1, D1-unrun, J1, J3",
+      "a/two: the class `Z9` is not one of D1, D1-unrun, J1",
       "a/three: a row needs a reason",
       "a/four: a D1 row ends its reason with ` vm-stdout: <text>`",
       "a/five: only a D1 row carries ` vm-stdout: <text>`",

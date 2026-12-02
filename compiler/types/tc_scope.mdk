@@ -130,6 +130,7 @@ import types.solver_contract.{Wanted(..)}
 import frontend.visibility.{
   AliasSite(..),
   aliasImportSites,
+  aliasMethodLoc,
   explicitOverWild,
   isSubjectIn,
   subjectOf,
@@ -552,7 +553,7 @@ deAliasMethodImports mm (d@(DUse pub (path@(UseAlias quals _)) loc)) =
     None => [d]
     Some methods => match methodMembersOf methods loc
       [] => [d]
-      mems => [d, DUse pub (UseGroup quals mems) loc]
+      mems => [d, DUse pub (UseGroup quals mems) (aliasMethodLoc loc)]
 deAliasMethodImports _ d = [d]
 
 methodMembersOf : List String -> Loc -> List UseMember

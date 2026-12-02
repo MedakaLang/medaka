@@ -1,0 +1,81 @@
+diff --git a/runtime/vm/stack.c b/runtime/vm/stack.c
+index b0448e50f4..4c72e45944 100644
+--- a/runtime/vm/stack.c
++++ b/runtime/vm/stack.c
+@@ -24,7 +24,14 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
+     stack->limit_hit = 1;
+     return 0;
+   }
+-  size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
++  size_t local = sizeof(stack->local_words) / sizeof(*stack->local_words);
++  if (!stack->words && need <= local) {
++    stack->words = stack->local_words;
++    stack->word_capacity = stack->word_limit < local ? stack->word_limit : local;
++    return 1;
++  }
++  int was_local = stack->words == stack->local_words;
++  size_t capacity = capacity_for(was_local ? 0 : stack->word_capacity, need, stack->word_limit);
+   mdk_vm_word *words = GC_malloc_uncollectable(capacity * sizeof(*words));
+   if (!words) return 0;
+   /* Uncollectable blocks are cleared and scanned even without an ordinary
+@@ -32,7 +39,8 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
+      Explicit root ranges can merge, so remove_roots cannot safely free one. */
+   if (stack->words) {
+     memcpy(words, stack->words, stack->word_count * sizeof(*words));
+-    GC_free(stack->words);
++    if (was_local) memset(stack->local_words, 0, sizeof(stack->local_words));
++    else GC_free(stack->words);
+   }
+   stack->words = words;
+   stack->word_capacity = capacity;
+@@ -51,21 +59,26 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
+       stack->limit_hit = 1;
+       return 0;
+     }
+-    size_t capacity = capacity_for(stack->frame_capacity,
+-                                  stack->frame_count + 1, stack->frame_limit);
+-    mdk_vm_frame *frames = realloc(stack->frames, capacity * sizeof(*frames));
+-    if (!frames) return 0;
+-    stack->frames = frames;
+-    stack->frame_capacity = capacity;
++    if (!stack->frames) {
++      stack->frames = &stack->local_frame;
++      stack->frame_capacity = 1;
++    } else {
++      int was_local = stack->frames == &stack->local_frame;
++      size_t capacity = capacity_for(was_local ? 0 : stack->frame_capacity,
++                                    stack->frame_count + 1, stack->frame_limit);
++      mdk_vm_frame *frames = realloc(was_local ? NULL : stack->frames, capacity * sizeof(*frames));
++      if (!frames) return 0;
++      if (was_local) frames[0] = stack->local_frame;
++      stack->frames = frames;
++      stack->frame_capacity = capacity;
++    }
+   }
+   mdk_vm_stack_frame_reserved(stack, frame);
+   return 1;
+ }
+ 
+ void mdk_vm_stack_destroy(mdk_vm_stack *stack) {
+-  if (stack->words) {
+-    GC_free(stack->words);
+-  }
+-  free(stack->frames);
++  if (stack->words && stack->words != stack->local_words) GC_free(stack->words);
++  if (stack->frames != &stack->local_frame) free(stack->frames);
+   memset(stack, 0, sizeof(*stack));
+ }
+diff --git a/runtime/vm/stack.h b/runtime/vm/stack.h
+index 6bd5f02a90..24c90fe38b 100644
+--- a/runtime/vm/stack.h
++++ b/runtime/vm/stack.h
+@@ -32,6 +32,9 @@ typedef struct {
+   size_t peak_words;
+   size_t peak_frames;
+   int limit_hit;
++  /* The active interpreter owns this structure on its GC-scanned C stack. */
++  mdk_vm_word local_words[8];
++  mdk_vm_frame local_frame;
+ } mdk_vm_stack;
+ 
+ int mdk_vm_stack_init(mdk_vm_stack *, size_t word_limit, size_t frame_limit);

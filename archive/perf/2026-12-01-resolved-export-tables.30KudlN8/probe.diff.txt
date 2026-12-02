@@ -1,0 +1,37 @@
+--- a/compiler/frontend/resolve.mdk
++++ b/compiler/frontend/resolve.mdk
+@@ -3744,12 +3744,15 @@
+   (String, List Decl) ->
+   (List Decl, ModuleExports)
+ importedCtorDeclsStep coreExp pool subject known (mid, prog) =
++  (importedCtorRows coreExp pool subject known prog, importedCtorExports coreExp known mid prog)
++
++export
++importedCtorRows coreExp pool subject known prog =
+   let paths = usePathsOf prog
+   let seen = withSubjectView coreExp known subject
+-  let decls =
+-    ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
++  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+       ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
+-  (decls, importedCtorExports coreExp known mid prog)
++
+
+ -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
+ -- without interface methods, which are read through `env`, and nothing a
+@@ -4682,7 +4685,7 @@
+     subjectOf = importerSubject walk.rwSibling mods
+     go _ [] = []
+     go known ((mid, prog) :: rest) =
+-      let verified = omHasKey mid checked && isNonEmptyL rest
++      let verified = omHasKey mid checked && not (isEmptyL rest)
+       let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
+       m :: go (knownAfter m known) rest
+
+@@ -6683,3 +6686,6 @@
+     go acc [] = acc
+     go acc (m :: rest) =
+       go (addDeclProvenance acc m [(n, declKey (m, base))]) rest
++
++export
++graphExportRows (ResolvedProgram _ _ _ mods) = map resolvedExports mods

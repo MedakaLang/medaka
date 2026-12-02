@@ -1,0 +1,37 @@
+#!/bin/sh
+# run_one.sh <template.mdk> <N> <B-expression or -> <tag>
+# Substitutes @N@ (and @B@), builds native, and measures instructions:u on
+# native, `medaka run` and `medaka run --engine vm`.  One line per engine
+# goes to raw/out/results.tsv:
+#   tag  N  engine  exit  instructions  stdout-first-line  alloc-line
+set -u
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+M=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136/medaka
+T=$1; N=$2; B=$3; TAG=$4
+G=$D/out/gen; mkdir -p "$G"
+SRC=$G/${TAG}_$N.mdk
+if [ "$B" = "-" ]; then
+  sed "s|@N@|$N|g" "$T" > "$SRC"
+else
+  sed -e "s|@N@|$N|g" -e "s|@B@|$B|g" "$T" > "$SRC"
+fi
+BIN=$G/${TAG}_$N.bin
+MEDAKA_STRICT=1 "$M" build "$SRC" -o "$BIN" > "$G/${TAG}_$N.build.txt" 2>&1
+echo "build exit $?" >> "$G/${TAG}_$N.build.txt"
+
+measure() {
+  eng=$1; shift
+  OUT=$G/${TAG}_${N}_$eng.out
+  PERF=$G/${TAG}_${N}_$eng.perf
+  timeout 600 perf stat -x, -e instructions:u -o "$PERF" "$@" > "$OUT" 2>"$OUT.err"
+  rc=$?
+  ins=$(grep instructions "$PERF" | cut -d, -f1)
+  l1=$(sed -n 1p "$OUT")
+  l2=$(sed -n 2p "$OUT")
+  err=$(grep -o 'E-[A-Z-]*' "$OUT.err" | head -1)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$TAG" "$N" "$eng" "$rc" "$ins" "$l1" "$l2" "$err" >> "$D/out/results.tsv"
+}
+
+if [ -x "$BIN" ]; then measure native "$BIN"; else printf '%s\t%s\tnative\tBUILD-FAIL\n' "$TAG" "$N" >> "$D/out/results.tsv"; fi
+measure vm env MEDAKA_STRICT=1 "$M" run --engine vm "$SRC"
+if [ "${SKIP_RUN:-0}" = 0 ]; then measure run env MEDAKA_STRICT=1 "$M" run "$SRC"; fi

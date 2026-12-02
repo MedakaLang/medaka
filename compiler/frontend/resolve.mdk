@@ -95,6 +95,7 @@ import support.ordmap.{
   omSize,
   omMapValues,
 }
+import list.{findMap}
 import support.opcount.{opBump}
 import support.util.{
   contains,
@@ -1889,6 +1890,8 @@ splitFunctionGroupErrors cur binds = go omEmpty binds
     firstClauseLoc [] = None
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
+checkLetBind cur env scope (LetBind _ [clause] _ _) =
+  checkFunClause cur env scope clause
 checkLetBind cur env scope (LetBind n clauses _ _) =
   letBindDupErrors cur n clauses
     ++ clauseArityErrors n (map (funClauseArity cur) clauses)
@@ -2596,20 +2599,20 @@ dupValGo _ _ [] = []
 dupValGo run sawNullary (d :: rest)
   | isTransparentDecl d = dupValGo run sawNullary rest
   | otherwise = match dupValClause d
-    Some (n, isNull, loc) =>
+    Some (n, isNull, body) =>
       let continuing = run == Some n
       let dup = continuing && (sawNullary || isNull)
-      let errs = whenL dup [DuplicateValueBinding n loc]
+      let errs =
+        if dup then [DuplicateValueBinding n (firstExprLoc body)] else []
       let sawNullary2 = continuing && sawNullary || isNull
       errs ++ dupValGo (Some n) sawNullary2 rest
     None => dupValGo None False rest
 
--- (name, isNullary, loc) for a single-clause top-level value/function def;
+-- (name, isNullary, body) for a single-clause top-level value/function def;
 -- None for any decl that is not a DFunDef (starts a fresh run).
-dupValClause : Decl -> Option (String, Bool, Option Loc)
+dupValClause : Decl -> Option (String, Bool, Expr)
 dupValClause (DAttrib _ d) = dupValClause d
-dupValClause (DFunDef _ n ps body _ _) =
-  Some (n, isEmptyL ps, firstExprLoc body)
+dupValClause (DFunDef _ n ps body _ _) = Some (n, isEmptyL ps, body)
 dupValClause _ = None
 
 -- a transparent decl (DTypeSig) is skipped entirely by the contiguity walk
@@ -2755,61 +2758,56 @@ declLoc _ = None
 export
 firstExprLoc : Expr -> Option Loc
 firstExprLoc (ELoc l _) = Some l
-firstExprLoc (EApp f x) = orElseLoc (firstExprLoc f) (firstExprLoc x)
+firstExprLoc (EApp f x) = firstLocOrExpr (firstExprLoc f) x
 firstExprLoc (ELam _ body) = firstExprLoc body
-firstExprLoc (ELet _ _ _ e1 e2) = orElseLoc (firstExprLoc e1) (firstExprLoc e2)
-firstExprLoc (ELetGroup binds body) =
-  orElseLoc (firstBindLoc binds) (firstExprLoc body)
+firstExprLoc (ELet _ _ _ e1 e2) = firstLocOrExpr (firstExprLoc e1) e2
+firstExprLoc (ELetGroup binds body) = firstLocOrExpr (firstBindLoc binds) body
 firstExprLoc (EMatch e0 _) = firstExprLoc e0
-firstExprLoc (EIf c t el) =
-  orElseLoc (firstExprLoc c) (orElseLoc (firstExprLoc t) (firstExprLoc el))
-firstExprLoc (EBinOp _ a b _) = orElseLoc (firstExprLoc a) (firstExprLoc b)
+firstExprLoc (EIf c t el) = firstLocList [c, t, el]
+firstExprLoc (EBinOp _ a b _) = firstLocOrExpr (firstExprLoc a) b
 firstExprLoc (EUnOp _ a _) = firstExprLoc a
-firstExprLoc (EInfix _ a b) = orElseLoc (firstExprLoc a) (firstExprLoc b)
+firstExprLoc (EInfix _ a b) = firstLocOrExpr (firstExprLoc a) b
 firstExprLoc (EFieldAccess e0 _ _) = firstExprLoc e0
 firstExprLoc (ETuple es) = firstLocList es
 firstExprLoc (EListLit es) = firstLocList es
 firstExprLoc (EArrayLit es) = firstLocList es
 firstExprLoc (EAnnot e0 _) = firstExprLoc e0
 firstExprLoc (EHeadAnnot e0 _) = firstExprLoc e0
-firstExprLoc (ERangeList lo hi _) =
-  orElseLoc (firstExprLoc lo) (firstExprLoc hi)
-firstExprLoc (ERangeArray lo hi _) =
-  orElseLoc (firstExprLoc lo) (firstExprLoc hi)
-firstExprLoc (EIndex e0 i) = orElseLoc (firstExprLoc e0) (firstExprLoc i)
-firstExprLoc (ESlice e0 lo hi _) =
-  orElseLoc (firstExprLoc e0) (orElseLoc (firstExprLoc lo) (firstExprLoc hi))
+firstExprLoc (ERangeList lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (ERangeArray lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (EIndex e0 i) = firstLocOrExpr (firstExprLoc e0) i
+firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
 firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
+firstLocOrExpr : Option Loc -> Expr -> Option Loc
+firstLocOrExpr None expr = firstExprLoc expr
+firstLocOrExpr found _ = found
+
 firstLocList : List Expr -> Option Loc
-firstLocList [] = None
-firstLocList (e :: rest) = orElseLoc (firstExprLoc e) (firstLocList rest)
+firstLocList exprs = findMap firstExprLoc exprs
 
 -- A let-group's BOUND expressions, left to right.  Pre-order means the binds
 -- come before the body: `let c = f x` on the line after a `prop`'s `=` is the
 -- only located sub-expression that decl has, and skipping it left the whole
 -- group unlocated.
 firstBindLoc : List LetBind -> Option Loc
-firstBindLoc [] = None
-firstBindLoc ((LetBind _ clauses _ _) :: rest) =
-  orElseLoc (firstClauseLoc clauses) (firstBindLoc rest)
+firstBindLoc binds =
+  findMap ((LetBind _ clauses _ _) => firstClauseLoc clauses) binds
 
 firstClauseLoc : List FunClause -> Option Loc
-firstClauseLoc [] = None
-firstClauseLoc ((FunClause _ body) :: rest) =
-  orElseLoc (firstExprLoc body) (firstClauseLoc rest)
+firstClauseLoc clauses =
+  findMap ((FunClause _ body) => firstExprLoc body) clauses
 
 -- A statement block's own expressions, in order.  A layout block headed by a
 -- `let` statement parses as `EBlock`, which carries no `ELoc` of its own — so
 -- without this arm a `test`/`prop`/function body written that way had no
 -- recoverable line at all.
 firstStmtLoc : List DoStmt -> Option Loc
-firstStmtLoc [] = None
-firstStmtLoc (s :: rest) = orElseLoc (stmtLoc s) (firstStmtLoc rest)
+firstStmtLoc stmts = findMap stmtLoc stmts
 
 stmtLoc : DoStmt -> Option Loc
 stmtLoc (DoExpr e) = firstExprLoc e
@@ -2819,11 +2817,13 @@ stmtLoc (DoAssign _ e) = firstExprLoc e
 stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 
 externWithBodyErrors : List String -> List Decl -> List ResError
-externWithBodyErrors _ [] = []
-externWithBodyErrors externs ((DFunDef _ n _ _ _ _) :: rest) =
-  (if contains n externs then [ExternWithBody n None] else [])
-    ++ externWithBodyErrors externs rest
-externWithBodyErrors externs (_ :: rest) = externWithBodyErrors externs rest
+externWithBodyErrors [] _ = []
+externWithBodyErrors externs prog = filterMap bodyError prog
+  where
+    names = omFromNames externs omEmpty
+    bodyError (DFunDef _ n _ _ _ _) =
+      if omHasKey n names then Some (ExternWithBody n None) else None
+    bodyError _ = None
 
 -- A program's own type may shadow a prelude type (#3465): the resolver and
 -- the typechecker give a module's declaration precedence over the prelude's
@@ -3779,8 +3779,7 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
     subjectOf = importerSubject sibling mods
     go _ [] = []
     go known [(mid, prog)] =
-      fst
-        (importedCtorDeclsStep coreExp poolM (subjectOf mid) known (mid, prog))
+      importedCtorDecls coreExp poolM (subjectOf mid) known prog
     go known ((mid, prog) :: rest) =
       go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
 
@@ -3788,19 +3787,32 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
 -- bind, and its exports, which the modules after it read through [known].  A test
 -- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
 export
-importedCtorDeclsStep : ModuleExports ->
+importedCtorDeclsStep : Option ModuleExports ->
+  ModuleExports ->
   OrdMap (List Decl) ->
   Option (String, List Decl) ->
   OrdMap ModuleExports ->
   (String, List Decl) ->
   (List Decl, ModuleExports)
-importedCtorDeclsStep coreExp pool subject known (mid, prog) =
+importedCtorDeclsStep surface coreExp pool subject known (mid, prog) =
+  let exp = match surface
+    Some resolved => resolved
+    None => importedCtorExports coreExp known mid prog
+  (importedCtorDecls coreExp pool subject known prog, exp)
+
+-- A guard oracle reads the constructors bound here against the exports of
+-- earlier modules. A sibling sees its subject's private constructors too.
+importedCtorDecls : ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  List Decl ->
+  List Decl
+importedCtorDecls coreExp pool subject known prog =
   let paths = usePathsOf prog
   let seen = withSubjectView coreExp known subject
-  let decls =
-    ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
-      ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
-  (decls, importedCtorExports coreExp known mid prog)
+  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+    ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
 -- without interface methods, which are read through `env`, and nothing a
@@ -4471,7 +4483,19 @@ resolveModuleG : InternalGuard ->
   String ->
   List Decl ->
   (ModuleExports, List ResError, NameScope)
-resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
+resolveModuleG = resolveModuleUnder False
+
+resolveModuleUnder : Bool ->
+  InternalGuard ->
+  Option (String, List Decl) ->
+  Option (Int, Int) ->
+  List Decl ->
+  List Decl ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  (ModuleExports, List ResError, NameScope)
+resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
   let seen = withSubjectView ps.psCoreExports known subject
@@ -4489,7 +4513,7 @@ resolveModuleG internalGuard subject preludeKey runtimeDecls preludeDecls known 
         (buildErrors scope preludeDecls ps.psCoreExports prog
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
-          ++ flatMap (checkDecl env) prog))
+          ++ (if checked then [] else flatMap (checkDecl env) prog)))
   let exp = buildExports ps.psCoreExports known modId prog env
   (exp, errs, scope)
 
@@ -4603,7 +4627,7 @@ resolveModulesErrorsPairsG : ResolveWalk ->
   List (String, List Decl) ->
   List (String, List ResError)
 resolveModulesErrorsPairsG walk known mods =
-  map moduleErrorPair (resolveGraphFrom walk known mods)
+  map moduleErrorPair (resolveGraphFrom omEmpty walk known mods)
 
 -- Flat union of every module's raw errors, in dependency-first order — the shape
 -- `resolveModulesErrors` wants.
@@ -4710,19 +4734,31 @@ resolveFile walk name prog =
 -- the modules before it.
 export
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraph walk mods =
-  assembleResolved walk (resolveGraphFrom walk omEmpty mods)
+resolveGraph = resolveGraphWithCheckedLibraries []
 
-resolveGraphFrom : ResolveWalk ->
+-- A verified interface records a successful check of the module and its
+-- import closure. Resolve still builds its live scope and checks its imports.
+export
+resolveGraphWithCheckedLibraries : List String ->
+  ResolveWalk ->
+  List (String, List Decl) ->
+  ResolvedProgram
+resolveGraphWithCheckedLibraries libraries walk mods =
+  let checked = omFromNames libraries omEmpty
+  assembleResolved walk (resolveGraphFrom checked walk omEmpty mods)
+
+resolveGraphFrom : OrdMap Unit ->
+  ResolveWalk ->
   OrdMap ModuleExports ->
   List (String, List Decl) ->
   List ResolvedModule
-resolveGraphFrom walk known0 mods = go known0 mods
+resolveGraphFrom checked walk known0 mods = go known0 mods
   where
     subjectOf = importerSubject walk.rwSibling mods
     go _ [] = []
     go known ((mid, prog) :: rest) =
-      let m = resolveModuleIn walk (subjectOf mid) known mid prog
+      let verified = omHasKey mid checked && isNonEmptyL rest
+      let m = resolveGraphModule verified walk (subjectOf mid) known mid prog
       m :: go (knownAfter m known) rest
 
 -- One module of a graph: [known] holds the exports of the modules before it and
@@ -4735,10 +4771,20 @@ resolveModuleIn : ResolveWalk ->
   String ->
   List Decl ->
   ResolvedModule
-resolveModuleIn walk subject known mid prog =
+resolveModuleIn = resolveGraphModule False
+
+resolveGraphModule : Bool ->
+  ResolveWalk ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ResolvedModule
+resolveGraphModule checked walk subject known mid prog =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   let (exp, errs, scope) =
-    resolveModuleG
+    resolveModuleUnder
+      (checked && trusted && isNone subject)
       (internalGuardFor trusted (moduleClass walk.rwClasses mid))
       subject
       walk.rwPreludeKey
@@ -4802,6 +4848,11 @@ knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
 knownAfter m known = match resolvedExports m
   Some exp => omInsert exp.modId exp known
   None => known
+
+export
+resolvedExportTable : ResolvedProgram -> OrdMap ModuleExports
+resolvedExportTable (ResolvedProgram _ _ _ mods) =
+  fold (flip knownAfter) omEmpty mods
 
 export
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)

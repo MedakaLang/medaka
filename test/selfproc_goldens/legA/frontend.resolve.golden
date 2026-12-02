@@ -127,7 +127,7 @@ dupSigGo : List Decl -> Map String (Option Loc) -> List ResError
 dupSigName : ResError -> String
 dupSigOf : Decl -> Option (String, Option Loc)
 dupSignatureErrors : List Decl -> List ResError
-dupValClause : Decl -> Option (String, Bool, Option Loc)
+dupValClause : Decl -> Option (String, Bool, Expr)
 dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
@@ -159,6 +159,7 @@ firstClauseLoc : List FunClause -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstExprLoc : Expr -> Option Loc
 firstLocList : List Expr -> Option Loc
+firstLocOrExpr : Option Loc -> Expr -> Option Loc
 firstStmtLoc : List DoStmt -> Option Loc
 flatTyOriginScope : List Decl -> Map String TyConOrigin
 foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
@@ -188,8 +189,9 @@ importNameErrors : UsePath -> ModuleExports -> List ResError
 importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : (ModuleExports -> Map String Unit) -> Map String ModuleExports -> UsePath -> List String
 importOwnNameErrors : NameScope -> List ResError
+importedCtorDecls : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> List Decl -> List Decl
 importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
-importedCtorDeclsStep : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
+importedCtorDeclsStep : Option ModuleExports -> ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
 importedCtorExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 importedEffectOrigins : Map String (List (String, String)) -> UsePath -> List (String, String)
 importedEffects : Map String ModuleExports -> List Decl -> List String
@@ -324,11 +326,14 @@ reservedClashes : String -> List String -> List (String, Option Loc) -> List Res
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
-resolveGraphFrom : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
+resolveGraphFrom : Map String Unit -> ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResolvedModule
+resolveGraphModule : Bool -> ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
+resolveGraphWithCheckedLibraries : List String -> ResolveWalk -> List (String, List Decl) -> ResolvedProgram
 resolveLastAgain : ResolveWalk -> ResolvedProgram -> List Decl -> ResolvedProgram
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
 resolveModuleG : InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
+resolveModuleUnder : Bool -> InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
 resolveModulesErrors : List Decl -> List Decl -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsPairsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List (String, List ResError)
@@ -342,6 +347,7 @@ resolvedDecls : ResolvedModule -> List Decl
 resolvedErrors : ResolvedProgram -> List ResError
 resolvedErrorsByFile : List (String, String) -> ResolvedProgram -> List (String, List ResError)
 resolvedErrorsByModule : ResolvedProgram -> List (String, List ResError)
+resolvedExportTable : ResolvedProgram -> Map String ModuleExports
 resolvedExports : ResolvedModule -> Option ModuleExports
 resolvedModuleErrors : ResolvedModule -> List ResError
 resolvedModuleId : ResolvedModule -> String

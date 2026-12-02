@@ -1,5 +1,5 @@
 # META
-source_lines=122
+source_lines=121
 stages=DESUGAR,MARK
 # SOURCE
 -- The run engine determines which parts of the checked program must come
@@ -11,7 +11,7 @@ import tools.vm_run.{
   vmLinkVerdict
 }
 import driver.interface_files.{
-  PreludeInputs, seedStdlibFiles, seedStdlibTreeFiles
+  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
 import driver.loader.{LoadedDecls}
@@ -84,7 +84,7 @@ servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
   fullDrive = fullDrive,
 }
 
--- Only tree files loaded for this drive have binders in its desugared graph.
+-- The library ids whose trees or facts this drive loaded from disk.
 export
 seedRun : (String -> <IO> Unit) ->
   RunDrive ->
@@ -96,8 +96,7 @@ seedRun : (String -> <IO> Unit) ->
 seedRun stop ServeTrees prelude owned raw decls =
   omKeys (seedStdlibTreeFiles stop prelude owned raw decls)
 seedRun stop ServeStdlib prelude owned raw _ =
-  seedStdlibFiles stop prelude owned raw
-  []
+  seedCheckedLibraries stop prelude owned raw
 seedRun _ CheckAll _ _ _ _ = []
 
 export
@@ -128,7 +127,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedStdlibFiles" false) (mem "seedStdlibTreeFiles" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
@@ -153,7 +152,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "stampedModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))
 (DTypeSig true "seedRun" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "RunDrive") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "seedRun" ((PVar "stop") (PCon "ServeTrees") (PVar "prelude") (PVar "owned") (PVar "raw") (PVar "decls")) (EApp (EVar "omKeys") (EApp (EApp (EApp (EApp (EApp (EVar "seedStdlibTreeFiles") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw")) (EVar "decls"))))
-(DFunDef false "seedRun" ((PVar "stop") (PCon "ServeStdlib") (PVar "prelude") (PVar "owned") (PVar "raw") PWild) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "seedStdlibFiles") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw"))) (DoExpr (EListLit))))
+(DFunDef false "seedRun" ((PVar "stop") (PCon "ServeStdlib") (PVar "prelude") (PVar "owned") (PVar "raw") PWild) (EApp (EApp (EApp (EApp (EVar "seedCheckedLibraries") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw")))
 (DFunDef false "seedRun" (PWild (PCon "CheckAll") PWild PWild PWild PWild) (EListLit))
 (DTypeSig true "elaborateRun" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyFun (TyCon "EntryKey") (TyEffect ("IO") None (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
 (DFunDef false "elaborateRun" ((PVar "stop") (PVar "drive") (PVar "seeded") (PVar "d") (PVar "executionDriver")) (EBlock (DoLet false false (PVar "resolved") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PVar "analysis") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EMatch (EVar "drive") (arm (PCon "ServeStdlib") () (EApp (EVar "servingKeys") (EVar "d"))) (arm (PCon "ServeTrees") () (EApp (EApp (EVar "servingTreeKeys") (EVar "seeded")) (EVar "d"))) (arm (PCon "CheckAll") () (EVar "None")))) (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "d") "fdInputs")) (EVar "executionDriver")) (EVar "modsD"))) (EApp (EApp (EVar "valueMainCandidate") (EApp (EVar "resolvedCore") (EVar "resolved"))) (EVar "modsD"))) (EApp (EVar "Some") (EFieldAccess (EVar "executionDriver") "binding"))) (EVar "resolved"))) (DoLet false false PWild (EMatch (EApp (EApp (EVar "asyncMainShapeError") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "modsD")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "stop") (EVar "msg"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (ETuple (EVar "analysis") (EVar "report") (EVar "outputs")))))
@@ -161,7 +160,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedStdlibFiles" false) (mem "seedStdlibTreeFiles" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
@@ -186,7 +185,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DFunDef false "servedFor" ((PCon "ServeStdlib") (PVar "modules") (PVar "fullDrive")) (EApp (EVar "Some") (ERecordCreate "ServedStdlib" ((fa "stampedModules" (EVar "modules")) (fa "fullDrive" (EVar "fullDrive"))))))
 (DTypeSig true "seedRun" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "RunDrive") (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))))
 (DFunDef false "seedRun" ((PVar "stop") (PCon "ServeTrees") (PVar "prelude") (PVar "owned") (PVar "raw") (PVar "decls")) (EApp (EVar "omKeys") (EApp (EApp (EApp (EApp (EApp (EVar "seedStdlibTreeFiles") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw")) (EVar "decls"))))
-(DFunDef false "seedRun" ((PVar "stop") (PCon "ServeStdlib") (PVar "prelude") (PVar "owned") (PVar "raw") PWild) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "seedStdlibFiles") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw"))) (DoExpr (EListLit))))
+(DFunDef false "seedRun" ((PVar "stop") (PCon "ServeStdlib") (PVar "prelude") (PVar "owned") (PVar "raw") PWild) (EApp (EApp (EApp (EApp (EVar "seedCheckedLibraries") (EVar "stop")) (EVar "prelude")) (EVar "owned")) (EVar "raw")))
 (DFunDef false "seedRun" (PWild (PCon "CheckAll") PWild PWild PWild PWild) (EListLit))
 (DTypeSig true "elaborateRun" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "RunDrive") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FrontDriveIn") (TyFun (TyCon "EntryKey") (TyEffect ("IO") None (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))))
 (DFunDef false "elaborateRun" ((PVar "stop") (PVar "drive") (PVar "seeded") (PVar "d") (PVar "executionDriver")) (EBlock (DoLet false false (PVar "resolved") (EFieldAccess (EVar "d") "fdResolved")) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PVar "analysis") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EMatch (EVar "drive") (arm (PCon "ServeStdlib") () (EApp (EVar "servingKeys") (EVar "d"))) (arm (PCon "ServeTrees") () (EApp (EApp (EVar "servingTreeKeys") (EVar "seeded")) (EVar "d"))) (arm (PCon "CheckAll") () (EVar "None")))) (EApp (EApp (EApp (EVar "executedMainInputs") (EFieldAccess (EVar "d") "fdInputs")) (EVar "executionDriver")) (EVar "modsD"))) (EApp (EApp (EVar "valueMainCandidate") (EApp (EVar "resolvedCore") (EVar "resolved"))) (EVar "modsD"))) (EApp (EVar "Some") (EFieldAccess (EVar "executionDriver") "binding"))) (EVar "resolved"))) (DoLet false false PWild (EMatch (EApp (EApp (EVar "asyncMainShapeError") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "modsD")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "stop") (EVar "msg"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (ETuple (EVar "analysis") (EVar "report") (EVar "outputs")))))

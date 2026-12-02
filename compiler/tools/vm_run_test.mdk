@@ -842,16 +842,14 @@ test "VM CLI compares fixed-width words without changing arithmetic wrapping" = 
   """
   ["(True, True, True, True, 0)\n"]
 
--- `medaka run --engine [engine] [rest]` with the VM on its closed object. A
--- packed site carries a start position and no end, so a JSON diagnostic's range
--- needs the object's own site table.
-runClosed : String ->
+runWithLinkPolicy : String ->
+  String ->
   List String ->
   <IO, Exec> Result String (Int, String, String)
-runClosed engine rest =
+runWithLinkPolicy policy engine rest =
   boundedVerb
     "env"
-    (["MEDAKA_VM_LINK=closed", underRoot "medaka", "run", "--engine", engine]
+    (["MEDAKA_VM_LINK=\{policy}", underRoot "medaka", "run", "--engine", engine]
       ++ rest)
 
 -- The same under the default link policy: the program's trap sites reach the
@@ -990,7 +988,7 @@ test "unary location metadata preserves successful numeric operations" = expectA
 
 jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
 jsonPathCase path status output messages =
-  let execute engine = runClosed engine ["--json", path]
+  let execute engine = runWithLinkPolicy "auto" engine ["--json", path]
   match (execute "eval", execute "vm")
     (Ok reference, Ok (code, out, err)) => expectAll [
       expectEqual status code,
@@ -1019,7 +1017,7 @@ test "non-tail VM stack exhaustion preserves stdout and reports a runtime diagno
     (map
       ((label, flags) => (
         label,
-        match runClosed "vm" (flags ++ [path])
+        match runWithLinkPolicy "closed" "vm" (flags ++ [path])
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "SENTINEL\n" out,
@@ -1049,6 +1047,20 @@ test "VM JSON runtime diagnostics preserve ranges and escaping" = expectAll [
   jsonCase "main = panic \"fish🐟\\n\\\"\\\\\"\n" 1 "" ["E-PANIC", "fish🐟"],
   jsonCase "main = panic \"\\u{01}raw\"\n" 1 "" ["E-PANIC", "\\u0001raw"],
 ]
+
+test "VM JSON reports user and standard library traps at their own source ranges" =
+  let entry =
+    which => underRoot ("test/vm_split_fixtures/" ++ which ++ "/entry.mdk")
+  let user = entry "pkg_trap_user_site"
+  expectAll [
+    jsonPathCase user 1 "" [
+      user, "E-INDEX-OOB", "\"range\":{", "\"character\":11", "\"character\":13"
+    ],
+    jsonPathCase (entry "pkg_trap_location") 1 "before\n" [
+      "stdlib/array.mdk", "E-PANIC", "Array.blit: destination out of bounds",
+      "\"range\":{"
+    ],
+  ]
 
 test "VM JSON warnings accompany success traps and exits once" = expectAll [
   jsonCase "f True = 1\nmain = 42\n" 0 "42\n" ["W-NONEXHAUSTIVE-CLAUSES"],
