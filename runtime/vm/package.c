@@ -1,5 +1,6 @@
 #include "package.h"
 #include <gc.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,33 @@ typedef struct package_state {
 } package_state;
 
 static package_state *states;
+
+/* Each native image registers its immutable rows once, before main. The address
+   of its export table identifies it even when a host loads several packages. */
+struct range_image {
+  const struct range_image *next;
+  const void *exports;
+  struct mdk_package_sites sites;
+};
+static _Atomic(const struct range_image *) range_images;
+
+void mdk_register_package_sites(const void *exports, const struct mdk_package_site *rows, long long count) {
+  if (!exports || !rows || count <= 0 || (uint64_t)count > SIZE_MAX / sizeof(*rows)) abort();
+  struct range_image *image = malloc(sizeof(*image));
+  if (!image) abort();
+  image->exports = exports;
+  image->sites = (struct mdk_package_sites){(size_t)count, rows};
+  image->next = atomic_load_explicit(&range_images, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&range_images, &image->next, image,
+                                                memory_order_release, memory_order_relaxed)) {}
+}
+
+const struct mdk_package_sites *mdk_vm_package_sites(const mdk_vm_package *pkg) {
+  const struct range_image *image = atomic_load_explicit(&range_images, memory_order_acquire);
+  for (; image; image = image->next)
+    if (image->exports == pkg->exports) return &image->sites;
+  return NULL;
+}
 
 /* The package a binary was built with. The object `make medaka` links defines it
    strongly; every other link of this file (a stage-A emitter, a seed bootstrap,

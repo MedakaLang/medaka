@@ -99,6 +99,7 @@ fixture =
     fixturePlan
     [("runtime", "abc"), ("core", "def")]
     fixtureUnfoldings
+    True
 
 withPlan : PackagePlan -> PackageInterface
 withPlan plan =
@@ -108,6 +109,7 @@ withPlan plan =
     plan
     fixture.sourceDigests
     fixtureUnfoldings
+    True
 
 withUnfoldings : List LinkedUnfolding -> PackageInterface
 withUnfoldings rows = { fixture | unfoldings = rows }
@@ -156,25 +158,30 @@ withVersion version p = match parseSExp (encodeInterface p)
     Ok (renderSExp (SList [tag, SAtom (hash (renderSExp edited)), edited]))
   _ => Err "the encoded interface has an unexpected shape"
 
-test "older interface formats are refused" = expectAll [
-  refused "incompatible format" (withVersion "1" fixture),
-  refused "incompatible format" (withVersion "2" fixture),
-  refused "incompatible format" (withVersion "3" fixture),
-  refused "incompatible format" (withVersion "4" fixture),
-  expectOkThen
-    (back => expectAll [
-      expectEqual fixture.plan back.plan,
-      expectEqual
-        (renderedRows fixture.unfoldings)
-        (renderedRows back.unfoldings),
-    ])
-    (flatMap decodeInterface (withVersion "5" fixture)),
-]
+test "a version five package keeps its digest and start-only sites" = expectAll
+  [
+    refused "incompatible format" (withVersion "1" fixture),
+    refused "incompatible format" (withVersion "2" fixture),
+    refused "incompatible format" (withVersion "3" fixture),
+    refused "incompatible format" (withVersion "4" fixture),
+    expectOkThen
+      (back => expectAll [
+        expectEqual fixture.plan back.plan,
+        expectFalse back.nativeRanges,
+        expectEqual
+          (interfaceDigest { fixture | nativeRanges = False })
+          (interfaceDigest back),
+        expectEqual
+          (renderedRows fixture.unfoldings)
+          (renderedRows back.unfoldings),
+      ])
+      (flatMap decodeInterface (withVersion "5" fixture)),
+  ]
 
 test "the decoder returns the verified canonical digest for canonical and noncanonical text" =
   let text = encodeInterface fixture
   let spaced =
-    replaceOnce "(package-interface 5 " "(package-interface   5 " text
+    replaceOnce "(package-interface 6 " "(package-interface   6 " text
   expectEach [
     (
       "canonical",

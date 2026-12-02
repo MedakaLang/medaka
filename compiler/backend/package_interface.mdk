@@ -32,10 +32,11 @@ public export data PackageInterface = PackageInterface {
   plan : PackagePlan,
   sourceDigests : List (String, String),
   unfoldings : List LinkedUnfolding,
+  nativeRanges : Bool,
 }
 
 formatVersion : String
-formatVersion = "5"
+formatVersion = "6"
 
 atoms : List String -> SExp
 atoms xs = SList (map SAtom xs)
@@ -72,7 +73,7 @@ instanceRow i = SList [
 body : PackageInterface -> SExp
 body p = SList [
   SAtom "package-interface",
-  SAtom formatVersion,
+  SAtom (if p.nativeRanges then formatVersion else "5"),
   SAtom (encodePackageIdentity p.identity),
   atoms p.modules,
   SList (map bindingRow p.plan.bindings),
@@ -306,14 +307,14 @@ readList _ _ = shapeErr "expected a list of rows"
 
 readBody : SExp -> Result String PackageInterface
 readBody (SList ((SAtom "package-interface") :: (SAtom version) :: fields)) =
-  if version /= formatVersion then
+  if version /= formatVersion && version /= "5" then
     shapeErr "incompatible format"
   else
-    readFields fields
+    readFields (version == formatVersion) fields
 readBody _ = shapeErr "malformed body"
 
-readFields : List SExp -> Result String PackageInterface
-readFields [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
+readFields : Bool -> List SExp -> Result String PackageInterface
+readFields nativeRanges [SAtom identityText, mods, bindings, methods, inits, instances, sources, unfolds] =
   do
     identity <- mapErr
       renderPackageIdentityError
@@ -331,8 +332,9 @@ readFields [SAtom identityText, mods, bindings, methods, inits, instances, sourc
         modules
         (PackagePlan bs ms is insts)
         digests
-        us)
-readFields _ = shapeErr "malformed body"
+        us
+        nativeRanges)
+readFields _ _ = shapeErr "malformed body"
 
 readSourceDigest : SExp -> Result String (String, String)
 readSourceDigest (SList [SAtom mid, SAtom digest]) = Ok (mid, digest)

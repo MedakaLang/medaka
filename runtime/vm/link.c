@@ -834,6 +834,7 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   if (!r->failed && mdk_vm_package_repeat(library, p->needed, n)) reject(r, "duplicate required module");
   p->needed_count = n;
   if (!digest || r->failed) return;
+  p->site_files.ranges = mdk_vm_package_sites(library);
   uint32_t files = count(r, 8);
   if (!files) return;
   size_t binary_files = mdk_binary_site_file_count();
@@ -849,7 +850,8 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   qsort(rows, files, sizeof(*rows), site_file_order);
   for (uint32_t i = 1; i < files; ++i)
     if (rows[i - 1].id == rows[i].id) { reject(r, "site file id repeated"); return; }
-  p->site_files = (struct mdk_site_file_table){files, rows};
+  p->site_files.count = files;
+  p->site_files.rows = rows;
 }
 
 mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
@@ -907,6 +909,8 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
           reject(&r, "source site needs an ordered positive range");
       } else if (kind != 0) reject(&r, "unknown source site tag");
     }
+    p->site_files.object_count = p->site_count;
+    p->site_files.object_sites = p->sites;
     unsigned has_initializer = byte(&r);
     if (has_initializer == 1) {
       p->initializer = word(&r);

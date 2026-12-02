@@ -17,6 +17,9 @@ typedef struct {
   const char *interface; size_t interface_length;
 } mdk_vm_package;
 
+void mdk_register_package_sites(const void *exports, const struct mdk_package_site *, long long count);
+const struct mdk_package_sites *mdk_vm_package_sites(const mdk_vm_package *);
+
 /* Loads like mdk_vm_load_with_exports over `package->exports`, after checking
    that the object names this package's digest and that every module it needs is
    one of `package->modules`. Executes no code: mdk_vm_initialize runs the

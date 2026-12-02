@@ -1025,8 +1025,8 @@ test "unary location metadata preserves successful numeric operations" = expectA
 
 jsonPathCase : String -> Int -> String -> List String -> <IO, Exec> Expectation
 jsonPathCase path status output messages =
-  let execute engine = runWithLinkPolicy "auto" engine ["--json", path]
-  match (execute "eval", execute "vm")
+  let execute policy engine = runWithLinkPolicy policy engine ["--json", path]
+  match (execute "auto" "eval", execute "require" "vm")
     (Ok reference, Ok (code, out, err)) => expectAll [
       expectEqual status code,
       expectEqual output out,
@@ -1083,6 +1083,17 @@ test "VM JSON runtime diagnostics preserve ranges and escaping" = expectAll [
   jsonCase "main = [|1|][3]\n" 1 "" ["E-INDEX-OOB", "index 3 out of bounds"],
   jsonCase "main = panic \"fish🐟\\n\\\"\\\\\"\n" 1 "" ["E-PANIC", "fish🐟"],
   jsonCase "main = panic \"\\u{01}raw\"\n" 1 "" ["E-PANIC", "\\u0001raw"],
+]
+
+test "linked JSON identifies nested index and callback ranges" = expectAll [
+  jsonCase "main = [|[|1|]|][0][2]\n" 1 "" [
+    "E-INDEX-OOB", "\"character\":7", "\"character\":16"
+  ],
+  jsonCase
+    "import list as L\nmain = println (L.findIndex (n => [|False|][n]) [2])\n"
+    1
+    ""
+    ["E-INDEX-OOB", "\"character\":34", "\"character\":43"],
 ]
 
 test "VM JSON reports user and standard library traps at their own source ranges" =
@@ -1810,37 +1821,47 @@ test "the link policy reads auto, require and closed and names an unknown value"
     expectErrContains "MEDAKA_VM_LINK=sometimes" (parseVmLinkPolicy "sometimes"),
   ]
 
+pathFor : VmLinkPolicy -> Bool -> Result String Unit -> VmPath
+pathFor policy reporting applicable =
+  vmPathFor reporting (LinkVerdict policy None applicable)
+
 test "each policy takes the path the package's applicability allows" = expectAll
   [
-    expectEqual ViaPackage (vmPathFor LinkAuto False (Ok ())),
-    expectEqual ViaPackage (vmPathFor LinkRequire False (Ok ())),
-    expectEqual (ViaClosed "stale") (vmPathFor LinkAuto False (Err "stale")),
+    expectEqual ViaPackage (pathFor LinkAuto False (Ok ())),
+    expectEqual ViaPackage (pathFor LinkRequire False (Ok ())),
+    expectEqual (ViaClosed "stale") (pathFor LinkAuto False (Err "stale")),
     expectEqual
       (Refused "MEDAKA_VM_LINK=require: the package does not apply: stale")
-      (vmPathFor LinkRequire False (Err "stale")),
+      (pathFor LinkRequire False (Err "stale")),
     expectEqual
       (ViaClosed "MEDAKA_VM_LINK=closed")
-      (vmPathFor LinkClosed False (Ok ())),
+      (pathFor LinkClosed False (Ok ())),
     expectEqual
       (ViaClosed "MEDAKA_VM_LINK=closed")
-      (vmPathFor LinkClosed False (Err "stale")),
+      (pathFor LinkClosed False (Err "stale")),
   ]
 
-test "a --json report takes the closed object under auto and is refused under require" = expectAll
-  [
-    expectTextContainsAll
-      ["--json"]
-      (closedReason (vmPathFor LinkAuto True (Ok ()))),
-    expectTextContainsAll
-      ["--json"]
-      (closedReason (vmPathFor LinkAuto True (Err "stale"))),
-    expectTextContainsAll
-      ["MEDAKA_VM_LINK=require", "--json"]
-      (refusedReason (vmPathFor LinkRequire True (Ok ()))),
-    expectEqual
-      (ViaClosed "MEDAKA_VM_LINK=closed")
-      (vmPathFor LinkClosed True (Ok ())),
-  ]
+test "JSON links a range-bearing package and falls back or refuses a start-only package" =
+  expectOkThen
+    (pkg =>
+      let path policy ranges =
+        vmPathFor
+          True
+          (LinkVerdict
+            policy
+            (Some ("test", { pkg | nativeRanges = ranges }))
+            (Ok ()))
+      expectAll [
+        expectEqual ViaPackage (path LinkAuto True),
+        expectEqual ViaPackage (path LinkRequire True),
+        expectTextContainsAll ["--json"] (closedReason (path LinkAuto False)),
+        expectTextContainsAll
+          ["MEDAKA_VM_LINK=require", "--json"]
+          (refusedReason (path LinkRequire False)),
+        expectEqual (ViaClosed "MEDAKA_VM_LINK=closed") (path LinkClosed True),
+        expectEqual (ViaClosed "stale") (pathFor LinkAuto True (Err "stale")),
+      ])
+    (libraryInterface ())
 
 closedReason : VmPath -> String
 closedReason (ViaClosed reason) = reason

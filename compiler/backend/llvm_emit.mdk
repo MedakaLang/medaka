@@ -2,7 +2,8 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), nativeCall
 }
 import backend.package_identity.{
-  IdentityPlan(..), IdentityDefect, packSite, packageFileBase
+  PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
+  IdentityDefect, packSite, packageFileBase
 }
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -857,6 +858,7 @@ data Emit = Emit {
   rawWorkers : Ref (OrdMap RawWorker),
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
+  packageSites : Option (Ref PackageSiteMap),
   siteTraps : Ref (List String),
   -- A bytecode host reserves the package's file-id range and keeps the
   -- writable site-table symbol expected by earlier ABI-compatible runtimes.
@@ -5347,7 +5349,13 @@ siteImm e l = intToString (sitePacked e l)
 
 sitePacked : Emit -> Loc -> Int
 sitePacked e loc =
-  if e.input.emitHalf == emitHalfPrelude then 0 else packSite (identityOf e) loc
+  if e.input.emitHalf == emitHalfPrelude then
+    0
+  else
+    let start = packSite (identityOf e) loc
+    match e.packageSites
+      None => start
+      Some sites => packageRangeToken sites start loc
 
 -- Native packed sites retain the start of the literal's full source range.
 emitSiteLiteral : Emit -> List CExpr -> (String, LTy)
@@ -14147,10 +14155,13 @@ emitImageRegistration e =
     Some rows => reverseL !rows
     None => []
   let vectors = map (tailVectorRow e) (reverseL !e.vectorArities)
+  let ranges = match e.packageSites
+    Some sites => map packageRangeRow (packageRangeRows !sites)
+    None => []
   withProgramScope e (_ =>
     if isSome e.staticCells || libraryHalf e.input then
-      if not (isEmptyL cells && isEmptyL vectors) then
-        emitRegistrationThunk e cells vectors
+      if not (isEmptyL cells && isEmptyL vectors && isEmptyL ranges) then
+        emitRegistrationThunk e cells vectors ranges
     else match vectors
       [] => ()
       _ =>
@@ -14160,6 +14171,10 @@ emitImageRegistration e =
         emitGlobal
           e
           "@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @\{rows}, i64 \{count} }")
+
+packageRangeRow : (Int, Int, Int) -> String
+packageRangeRow (start, el, ec) =
+  "{ i64, i32, i32 } { i64 \{display start}, i32 \{display el}, i32 \{display ec} }"
 
 tailVectorRow : Emit -> Int -> String
 tailVectorRow e n =
@@ -14186,8 +14201,22 @@ emitRegistrationRows e register rowTy entries =
       ("i64", intToString (lengthS entries)),
     ])
 
-emitRegistrationThunk : Emit -> List (String, Int) -> List String -> Unit
-emitRegistrationThunk e cells vectors =
+emitRegistrationThunk : Emit ->
+  List (String, Int) ->
+  List String ->
+  List String ->
+  Unit
+emitRegistrationThunk e cells vectors ranges =
+  if isNonEmptyL ranges then
+    let decl =
+      RuntimeDecl
+        ""
+        "void"
+        "mdk_register_package_sites"
+        ["ptr", "ptr", "i64"]
+        ""
+    registerL e (declareRuntime moduleOrigin [decl])
+    emit e (declareLine decl)
   let thunk = generatedName e LN.GenDictCell ""
   let entries =
     map
@@ -14204,6 +14233,15 @@ emitRegistrationThunk e cells vectors =
   emit e "entry:"
   emitRegistrationRows e "mdk_register_static_cells" "{ ptr, i64 }" entries
   emitRegistrationRows e "mdk_register_tail_vectors" "{ ptr, ptr, i64 }" vectors
+  if isNonEmptyL ranges then
+    let table = emitImageRows e "{ i64, i32, i32 }" ranges
+    emit
+      e
+      (rtLine e "" "void" "mdk_register_package_sites" [
+        ("ptr", "@mdk_vm_export_table"),
+        ("ptr", "@" ++ table),
+        ("i64", intToString (lengthS ranges)),
+      ])
   emit e "  ret void"
   closeDefine e
   endDefine e scope
@@ -14759,6 +14797,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
+    packageSites = if packageMode input then Some (Ref BM.Tip) else None,
     siteTraps = Ref [],
     loadsObjects = Ref False,
     symbols =

@@ -801,12 +801,29 @@ static void mdk_abort_put_source(const struct mdk_source_location *source) {
 
 static int packed_site_in(const struct mdk_site_file_table *object, unsigned long long site,
                           struct mdk_source_location *result) {
+  struct mdk_source_location source = {0};
+  /* A linked call can carry a range from its bytecode object or its native package. */
+  const unsigned shift = MDK_SITE_FILE_SHIFT + MDK_SITE_FILE_BITS;
+  const unsigned long long kind = site >> shift;
+  const uint64_t index = site & ((UINT64_C(1) << shift) - 1);
+  if (kind == 2) {
+    if (!object || index >= object->object_count || !object->object_sites[index].file) return 0;
+    *result = object->object_sites[index];
+    return 1;
+  }
+  if (kind > 2) return 0;
+  if (kind == 1) {
+    if (!object || !object->ranges || index >= object->ranges->count) return 0;
+    const struct mdk_package_site *row = &object->ranges->rows[index];
+    site = row->start;
+    source.end_line = row->end_line;
+    source.end_column = row->end_column;
+  }
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
   if (!file) return 0;
-  struct mdk_source_location source = {
-    .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
-    .column = site & MDK_SITE_COLUMN_MASK
-  };
+  source.line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK;
+  source.column = site & MDK_SITE_COLUMN_MASK;
+
   if (object) {
     size_t lo = 0, hi = object->count;
     while (lo < hi) {

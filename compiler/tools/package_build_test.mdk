@@ -274,6 +274,10 @@ test "a package names its files by their path below the root under the package p
             ["\{packageFileMark}a.mdk", "\{packageFileMark}b.mdk"]
             (omKeys files),
           expectTrue (all (> packageFileBase) (values files)),
+          expectTrue artifact.packageInterface.nativeRanges,
+          expectTextContainsAll
+            ["call void @mdk_register_package_sites(ptr @mdk_vm_export_table,"]
+            artifact.nativeText,
           expectEqual
             (packageFileBase + 2)
             artifact.packageInterface.identity.fileHigh,

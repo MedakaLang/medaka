@@ -1,5 +1,6 @@
 import backend.bc_emit.{
-  emitObject, emitProgramObjectWithNatives, emitProgramObjectLinked
+  NativeSiteEncoding(..), emitObject, emitProgramObjectWithNatives,
+  emitProgramObjectLinked
 }
 import backend.bc_native_exports.{linkedNativeSelections}
 import backend.llvm_emit_test_support_test.{llOf}
@@ -103,7 +104,7 @@ compileInputObject owner nativeNames source = do
     if isEmpty nativeNames then
       emitObject
     else
-      emitProgramObjectWithNatives nativeNames []
+      emitProgramObjectWithNatives PackedStarts nativeNames []
   match (emit
     RawUnchecked
     owner
@@ -141,6 +142,7 @@ test "a saved VM closure is callable from another checked input" =
     later <- mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         [saved]
         []
         RawUnchecked
@@ -200,6 +202,7 @@ test "session declarations expose initialized cells and unapplied functions" =
     later <- mapErr
       display
       (emitProgramObjectLinked
+        PackedStarts
         (linkedNativeSelections rows body)
         RawUnchecked
         "consumer"
@@ -1805,6 +1808,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
       object <- mapErr
         display
         (emitProgramObjectWithNatives
+          PackedStarts
           names
           []
           RawUnchecked
@@ -2032,6 +2036,7 @@ exportTableAt opt dir =
     object <- mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         names
         []
         RawUnchecked
@@ -2061,6 +2066,7 @@ test "a bytecode half imports a library global value and defines no copy of it" 
     mapErr
       display
       (emitProgramObjectWithNatives
+        PackedStarts
         names
         []
         RawUnchecked
@@ -2147,6 +2153,7 @@ importObject chooseKeys = do
   object <- mapErr
     display
     (emitProgramObjectWithNatives
+      PackedStarts
       [mangledName "lib" "usePt"]
       (chooseKeys keys)
       RawUnchecked
