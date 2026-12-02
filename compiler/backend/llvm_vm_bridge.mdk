@@ -1,32 +1,31 @@
 import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..)}
-import frontend.ast.{Pat(..), Lit(..), Loc}
+import frontend.ast.{Lit(..), Loc, BinderId, patBinders}
 import types.runtime_types.{BinderRow, binderOrdinal}
 import map as M
 import list.{reverse}
 
 public export data VmBridge = VmBridge {
   name : String,
-  parameters : List Pat,
-  body : CExpr,
+  arity : Int,
+  clauses : List CClause,
   site : Loc,
 }
 
 parameterNames : M.Map String Unit ->
   M.Map Int Unit ->
-  List Pat ->
+  List (String, BinderId) ->
   M.Map String Unit ->
   Result String (M.Map String Unit)
 parameterNames globals ambiguousBinders = go
   where
     go [] names = Ok names
-    go ((PVar name _ bid) :: rest) names =
+    go ((name, bid) :: rest) names =
       if M.has name globals || M.has (binderOrdinal bid) ambiguousBinders then
         Err "native VM bridge parameter collides with a global"
       else if M.has name names then
         Err "duplicate bridge parameter"
       else
         go rest (M.set name () names)
-    go _ _ = Err "native VM bridge parameters must be plain variables"
 
 valueSupported : M.Map String Unit -> CExpr -> Bool
 valueSupported _ (CLit (LInt _)) = True
@@ -55,32 +54,54 @@ valueSupported names (CIf condition yes no) =
 valueSupported _ (CStatic _ | CLit _ | CTuple _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CUnOp _ _ _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) =
   False
 
-bodySupported : M.Map String Unit -> CExpr -> Bool
-bodySupported names (CIf condition yes no) =
-  valueSupported names condition
-    && bodySupported names yes
-    && bodySupported names no
-bodySupported names (CApp (CVar target _) arguments _) =
-  M.has target names
-    && not (isEmpty arguments)
-    && all (valueSupported names) arguments
-bodySupported names expression = valueSupported names expression
+-- A supported body returns whether any of its paths ends by calling a parameter.
+callbackBody : (M.Map String Unit -> CExpr -> Bool) ->
+  M.Map String Unit ->
+  CExpr ->
+  Option Bool
+callbackBody operand names = go
+  where
+    go (CIf condition yes no) =
+      if operand names condition then do
+        left <- go yes
+        right <- go no
+        Some (left || right)
+      else
+        None
+    go (CApp (CVar target _) arguments _) =
+      if M.has target names
+        && not (isEmpty arguments)
+        && all (operand names) arguments then
+        Some True
+      else
+        None
+    go expression = if valueSupported names expression then Some False else None
 
-bridgeOf : M.Map String Unit ->
+bridgeOf : (M.Map String Unit -> CExpr -> Bool) ->
+  M.Map String Unit ->
   M.Map Int Unit ->
   CBind ->
-  Result String VmBridge
-bridgeOf globals ambiguousBinders (CBind name [CClause parameters body] site _) =
-  do
-    names <- parameterNames globals ambiguousBinders parameters empty
-    if isEmpty parameters then
-      Err "native VM bridge needs at least one parameter"
-    else if bodySupported names body then
-      Ok (VmBridge name parameters body site)
-    else
-      Err
-        "native VM bridge body is outside the supported value and tail-callback subset"
-bridgeOf _ _ _ = Err "native VM bridge needs a single clause"
+  Result String (VmBridge, Bool)
+bridgeOf operand globals ambiguousBinders (CBind name clauses site _) =
+  match clauses
+    (CClause parameters _) :: _ if not (isEmpty parameters) =>
+      let arity = length parameters
+      let checkClause (CClause pats body) = do
+        names <- parameterNames
+          globals
+          ambiguousBinders
+          (flatMap patBinders pats)
+          empty
+        if length pats /= arity then
+          Err "native VM bridge clauses have different arities"
+        else
+          toResult
+            "native VM bridge body is outside the supported value and tail-callback subset"
+            (callbackBody operand names body)
+      do
+        callbacks <- traverse checkClause clauses
+        Ok (VmBridge name arity clauses site, any (x => x) callbacks)
+    _ => Err "native VM bridge needs at least one parameter"
 
 selectVmBridges : M.Map String CBind ->
   M.Map String Unit ->
@@ -96,15 +117,35 @@ selectVmBridges table globals ambiguousBinders = go empty []
       else match M.get name table
         None => Err "unknown native VM bridge binding: \{name}"
         Some binding => do
-          plan <- mapErr
+          (plan, _) <- mapErr
             (message => "\{name}: \{message}")
-            (bridgeOf globals ambiguousBinders binding)
+            (bridgeOf valueSupported globals ambiguousBinders binding)
           go (M.set name () seen) (plan :: plans) rest
 
 export
 planVmBridges : List String -> CProgram -> Result String (List VmBridge)
 planVmBridges [] _ = Ok []
-planVmBridges selected (CProgram bindings constructors _ _ _ facts) =
+planVmBridges selected cp =
+  let (table, globals, ambiguous) = bridgeInputs cp
+  selectVmBridges table globals ambiguous selected
+
+-- Package arguments use ordinary native evaluation. Any nested callback must
+-- finish before the final call can transfer its frame to the VM.
+export
+packageVmBridges : List String -> CProgram -> List VmBridge
+packageVmBridges [] _ = []
+packageVmBridges selected cp =
+  let (table, globals, ambiguous) = bridgeInputs cp
+  let eligible name = match M.get name table
+    Some binding => match bridgeOf (_ _ => True) globals ambiguous binding
+      Ok (bridge, True) => [bridge]
+      _ => []
+    _ => []
+  flatMap eligible selected
+
+bridgeInputs : CProgram ->
+  (M.Map String CBind, M.Map String Unit, M.Map Int Unit)
+bridgeInputs (CProgram bindings constructors _ _ _ facts) =
   let table =
     fold
       (table (binding@(CBind name _ _ _)) => M.set name binding table)
@@ -126,4 +167,4 @@ planVmBridges selected (CProgram bindings constructors _ _ _ facts) =
           ids)
       empty
       facts.factBinders
-  selectVmBridges table globals ambiguousBinders selected
+  (table, globals, ambiguousBinders)

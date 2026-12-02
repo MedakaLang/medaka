@@ -13,9 +13,10 @@ typedef struct {
   uint32_t supers, requirements, slot_count;
 } mdk_vm_native_export;
 
-/* Each row sets exactly one of a trusted, captureless raw entry, an ordinary
-   native closure of the row's arity, the cell of a global value (arity 0), or
-   the slot closure words of a dictionary instance (arity 0; the row's name is
+/* A function exports a raw entry, an ordinary native closure, or both. With
+   both, the closure remains the language value and the VM uses the raw entry
+   to execute it. A global exports its cell (arity 0). An instance exports
+   its slot closure words (arity 0; the row's name is
    the instance key and its module the owner of the impl). An instance row
    carries the instance's super, `requires` and slot counts; `slots` points at
    `slot_count` closure words (possibly none).
@@ -29,11 +30,13 @@ mdk_vm_program *mdk_vm_load_with_exports(const void *, size_t,
 typedef struct {
   mdk_vm_native_export *entries;
   size_t count;
+  const struct mdk_vm_adapters *adapters;
 } mdk_vm_export_index;
 
 const char *mdk_vm_exports_init(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
 /* A collector-owned index needs no destructor. */
 const char *mdk_vm_exports_managed(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
+mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *, mdk_vm_word);
 void mdk_vm_exports_destroy(mdk_vm_export_index *);
 /* The instance row whose key is `key`, whatever module owns it. */
 const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *,

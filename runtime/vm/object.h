@@ -132,6 +132,7 @@ struct mdk_vm_program {
   struct mdk_source_location *sites;
   uint32_t initializer;
   uint32_t global_count;
+  const struct mdk_vm_adapters *adapters;
   const void *library; /* The mdk_vm_package it was loaded against; NULL when none. */
   uint32_t *needed;    /* Indices into that package's modules, in the object's order. */
   uint32_t needed_count;

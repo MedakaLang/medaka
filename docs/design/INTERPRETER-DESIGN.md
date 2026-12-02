@@ -465,14 +465,15 @@ loop handles that transfer without recursive C entry, preserving PAPs and surplu
 arguments. The private bridge currently requires the same program owner.
 
 Nested synchronous VM entries share the outer instruction deadline and account
-for suspended ancestor stacks when enforcing word/frame limits. Genuine non-tail
-C callbacks still consume C stack. Explicit host export tables now link native
-function references by module, name and physical arity. The compiler emits raw
-bridge entries for a restricted captureless value/conditional/tail-callback
-subset, alongside unchanged ordinary native entries. Other bodies are refused.
-Native stdlib package assembly remains outstanding, and ordinary native user
-closures are still refused by VM dynamic calls. This is not the complete
-proper-tail-call guarantee (#4789).
+for suspended ancestor stacks when enforcing word/frame limits. A synchronous callback with work remaining in its native caller retains a C
+frame. The package export table links functions by module, name and physical
+arity. A function can supply its ordinary closure and a raw entry for VM calls.
+The compiler emits both for functions whose clauses return a supported value or
+tail-call a pattern-bound function, including after evaluating another
+callback as an argument. Calls through the ordinary closure use the same
+language value from either engine. The VM reuses its frame for the final
+callback and preserves its application site for diagnostics. Remaining
+cross-engine tail-call obligations are tracked by MedakaLang/medaka#4789.
 
 Native objects built for VM interoperation register compiler-described static
 cells at process startup. VM immutable reads accept their exact bases and checked

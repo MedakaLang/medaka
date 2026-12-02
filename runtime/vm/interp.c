@@ -4,6 +4,7 @@
 #include "closure.h"
 #include "apply.h"
 #include "budget.h"
+#include "exports.h"
 #include "number.h"
 #include "dictionary.h"
 #include "constructor.h"
@@ -270,6 +271,10 @@ next_frame:
       reason = "invalid native VM frame"; goto failed;
     }
     mdk_vm_native_result transfer = {0};
+    if (program->adapters && info.native == mdk_vm_native_closure_call) {
+      mdk_vm_native_fn adapter = mdk_vm_export_adapter(program->adapters, info.closure);
+      if (adapter) info.native = adapter;
+    }
     info.native(info.closure, stack.words + base, &transfer);
     /* A synchronous callback may allocate, but owns a separate VM stack. */
     frame = stack.frames + stack.frame_count - 1;
@@ -277,11 +282,19 @@ next_frame:
       if (!mdk_vm_stack_push(&stack, transfer.value)) goto failed;
       goto return_value;
     }
-    if (transfer.kind != MDK_VM_NATIVE_TRANSFER ||
+    int located = transfer.kind == MDK_VM_NATIVE_TRANSFER_AT;
+    uint64_t vector_words = (uint64_t)transfer.count + located;
+    if ((!located && transfer.kind != MDK_VM_NATIVE_TRANSFER) ||
+        vector_words > SIZE_MAX / sizeof(mdk_vm_word) ||
         (transfer.arguments && mdk_vm_budget_borrows(transfer.arguments)) ||
-        (transfer.count ? !mdk_vm_heap_cell((mdk_vm_word)(uintptr_t)transfer.arguments, transfer.count)
-                        : transfer.arguments != NULL)) {
+        (vector_words ? !mdk_vm_heap_cell((mdk_vm_word)(uintptr_t)transfer.arguments, (size_t)vector_words)
+                      : transfer.arguments != NULL)) {
       reason = "invalid native VM transfer"; goto failed;
+    }
+    if (located) {
+      uint64_t packed;
+      memcpy(&packed, transfer.arguments + transfer.count, sizeof(packed));
+      if (!mdk_vm_budget_locate_package(&budget, stack.frame_count, packed)) goto failed;
     }
     size_t words = (size_t)transfer.count + 1;
     if (words > stack.word_limit - base) goto stack_limited;

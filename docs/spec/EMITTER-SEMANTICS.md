@@ -395,7 +395,10 @@ laws bind **all four engines** and every reflective helper (V6).
   the accepted population itself is coverage-gated (EXPECT-TMC pins), because
   a parity gate alone cannot see a shared veto (R2 note).
 - **S3 — Engine boundaries.** A call with pending result conversion retains its
-  continuation. C-only callbacks and older native images use their ordinary
+  continuation. In the linked VM, a compiled package function with a registered
+  tail-callback entry transfers control to its final callback in constant stack.
+  A callback evaluated as an argument finishes before this transfer. C-only
+  callbacks and older native images use their ordinary
   vector entry. The tree-walker has a bounded worker stack. The cross-engine
   guarantee for these paths is tracked in MedakaLang/medaka#4789.
 
