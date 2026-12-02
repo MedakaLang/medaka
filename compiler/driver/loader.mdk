@@ -56,6 +56,7 @@ import driver.package_graph.{
   ShadowOwner(..),
   Shadowed(..),
   Unread(..),
+  GraphReading,
   contextOf,
   declaredContext,
   declaredNamesOf,
@@ -64,8 +65,8 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
+  judgePackageGraphBy,
   packageCacheRoot,
-  packageGraphOf,
   readDepLines,
   readPackageName,
   resolveImport,
@@ -245,8 +246,47 @@ findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
 export
 entrySearchRoots : String -> <IO> List String
 entrySearchRoots entryDir =
-  let projRoot = findProjectRootOrSelf entryDir
+  searchRootsAt entryDir (findProjectRootOrSelf entryDir)
+
+-- The entry search roots of [entryDir] whose project root is [projRoot].
+searchRootsAt : String -> String -> List String
+searchRootsAt entryDir projRoot =
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
+
+-- The project one single-document analysis derives once: [dpHome], the
+-- directory the entry's package is found from (`entryDirOf`), and [dpRoot],
+-- the project root found from it (`findProjectRoot`).
+public export data DerivedProject = DerivedProject {
+  dpHome : String,
+  dpRoot : Option String,
+}
+
+-- The project of the entry file [entry] over [stdlibDir]: two walks, which
+-- every question the analysis asks of the home directory then reuses.
+export
+deriveProject : String -> String -> <IO> DerivedProject
+deriveProject stdlibDir entry =
+  let home = entryDirOf stdlibDir entry
+  DerivedProject { dpHome = home, dpRoot = findProjectRoot home }
+
+-- `findProjectRoot` over [project]: the derived root for its home directory,
+-- a walk for any other directory.
+export
+projectRootFrom : DerivedProject -> String -> <IO> Option String
+projectRootFrom project dir =
+  if dir == project.dpHome then project.dpRoot else findProjectRoot dir
+
+-- The directory of [project]: its root, or its home when no manifest holds it
+-- (`findProjectRootOrSelf` of the home).
+export
+projectDirOf : DerivedProject -> String
+projectDirOf project = optionOr project.dpHome project.dpRoot
+
+-- `targetSearchRoots` of the entry [project] derives, over [stdlibDir].
+export
+targetSearchRootsOf : DerivedProject -> String -> List String
+targetSearchRootsOf project stdlibDir =
+  searchRootsAt project.dpHome (projectDirOf project) ++ [stdlibDir]
 
 -- The roots a target file's imports resolve against short of the stdlib: the
 -- entry search roots of the directory its package is found from (see
@@ -457,7 +497,12 @@ entryUnder r entry =
 export
 entryFileOf : List String -> String -> <IO> String
 entryFileOf roots entry =
-  let home = entryDirOfRoots roots entry
+  entryFileFrom (entryDirOfRoots roots entry) roots entry
+
+-- `entryFileOf` for the directory [home] its package is found from.
+export
+entryFileFrom : String -> List String -> String -> <IO> String
+entryFileFrom home roots entry =
   if home == dirOf entry then
     entry
   else
@@ -1784,9 +1829,18 @@ public export data EntryTrust = EntryTrust {
 -- for the entry of a one-module graph, from one walk to the project root.
 export
 entryTrust : String -> String -> <IO> EntryTrust
-entryTrust file stdlibRoot =
+entryTrust file stdlibRoot = entryTrustFrom findProjectRoot file stdlibRoot
+
+-- `entryTrust` finding the project root of the file's directory with
+-- [findRoot].
+export
+entryTrustFrom : (String -> <IO> Option String) ->
+  String ->
+  String ->
+  <IO> EntryTrust
+entryTrustFrom findRoot file stdlibRoot =
   let dir = parentDir file
-  let (cls, granted) = match findProjectRoot dir
+  let (cls, granted) = match findRoot dir
     Some projectRoot => (TrustOwnProject, manifestAllowsInternal projectRoot)
     None => (TrustNoProject, False)
   EntryTrust {
@@ -2455,8 +2509,32 @@ walkFromEntry : ModuleParser ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
-walkFromEntry parseFn read typed roots = do
-  (entry, graph) <- packageGraphOfTyped roots typed
+walkFromEntry parseFn read typed roots =
+  (walkJudged parseFn read typed roots).jwWalked
+
+-- `walkFromEntry` beside the judgement of the load's package graph: the walk's
+-- result has no graph when the walk fails after a valid one.
+walkJudged : ModuleParser ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> JudgedWalk
+walkJudged parseFn read typed roots =
+  let judged = judgeGraphOfTyped roots typed
+  match judged.gjResult
+    Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
+    Ok (entry, graph) => JudgedWalk {
+      jwJudged = judged,
+      jwWalked = walkGraph parseFn read roots entry graph,
+    }
+
+walkGraph : ModuleParser ->
+  (String -> Option String) ->
+  List String ->
+  String ->
+  PackageGraph ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+walkGraph parseFn read roots entry graph =
   let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   let scope = mintScopeOf deps roots
   let spelled = moduleIdOfPath roots entry
@@ -2494,11 +2572,53 @@ export
 packageGraphOfTyped : List String ->
   String ->
   <IO> Result LoadError (String, PackageGraph)
-packageGraphOfTyped roots typed =
-  let entry = entryFileOf roots typed
-  match packageGraphOf entry roots
-    Err errs => Err (LoadPackages errs (packageNotes entry errs))
-    Ok graph => Ok (entry, graph)
+packageGraphOfTyped roots typed = (judgeGraphOfTyped roots typed).gjResult
+
+-- What the judgement of a load's package graph made: what it read, and its
+-- verdict as the load reports it.
+public export data GraphJudged = GraphJudged {
+  gjReading : GraphReading,
+  gjResult : Result LoadError (String, PackageGraph),
+}
+
+-- A walk from the entry beside the judgement of the package graph it ran over.
+data JudgedWalk = JudgedWalk {
+  jwJudged : GraphJudged,
+  jwWalked : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote),
+}
+
+-- What one load made: its result, the text of every file it read by the path it
+-- named the file at, and the judgement of its package graph, whatever the walk
+-- then did.
+public export data JudgedLoad = JudgedLoad {
+  jlResult : Result LoadError (List (String, String, List Decl), List OverrideNote),
+  jlSources : OrdMap String,
+  jlJudged : GraphJudged,
+}
+
+-- `packageGraphOfTyped` beside what the judgement read, on either outcome.
+export
+judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
+judgeGraphOfTyped roots typed =
+  judgeGraphFrom (entryDirOfRoots roots typed) findProjectRoot roots typed
+
+-- `judgeGraphOfTyped` for the directory [home] the package of [typed] is found
+-- from, finding a project root with [findRoot].
+export
+judgeGraphFrom : String ->
+  (String -> <IO> Option String) ->
+  List String ->
+  String ->
+  <IO> GraphJudged
+judgeGraphFrom home findRoot roots typed =
+  let entry = entryFileFrom home roots typed
+  let (reading, verdict) = judgePackageGraphBy findRoot entry roots
+  GraphJudged {
+    gjReading = reading,
+    gjResult = match verdict
+      Err errs => Err (LoadPackages errs (packageNotes entry errs))
+      Ok graph => Ok (entry, graph),
+  }
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.
@@ -2701,12 +2821,35 @@ loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
 loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      parser
+      parseCacheRef
+      read
+      entry
+      roots
+  (load.jlResult, load.jlSources)
+
+-- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
+-- of the load's package graph, whatever the module walk then did.
+export
+loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> JudgedLoad
+loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
       parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
-  let result =
-    finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)
-  (result, !sources)
+  let walk = walkJudged parse read entry roots
+  let result = finishCachedLoad parseCacheRef walk.jwWalked
+  JudgedLoad {
+    jlResult = result,
+    jlSources = !sources,
+    jlJudged = walk.jwJudged,
+  }

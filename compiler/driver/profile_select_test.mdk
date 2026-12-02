@@ -12,15 +12,16 @@ import driver.build_cmd.{makeTempDir, cleanupTempDir}
 import driver.diagnostics.{
   analyzeProject, stdlibExportsReader, Diag(..), freshLoad, openQuery
 }
-import driver.loader.{loadErrorMessage}
+import driver.loader.{LoadError, loadErrorMessage, deriveProject}
 import driver.profile_select.{
-  carryProjectProfile, manifestProfileOf, selectProjectProfile
+  carryManifestProfileIn, carryProjectProfile, manifestProfileOf,
+  selectProjectProfile
 }
 import fs.{mkdirAll}
 import string.{contains, endsWith, replaceAll}
 import support.path.{canonicalOrSelf}
 import test.{Expectation, expectAll, expectEqual, fail}
-import types.target_profile.{lookupProfile, profileName}
+import types.target_profile.{lookupProfile, profileName, selectedProfile}
 
 -- Reads a file the program never reads under the profile `wasmgc/edge`.
 program : String
@@ -182,16 +183,26 @@ test "a [target] that cannot be read is the manifest's fault at its line" = expe
       (selectionUnreadable ()),
   ]
 
+-- The result of [step] over the scratch directory holding a project whose
+-- manifest is [manifestText].
+inScratchProject : String ->
+  (String -> <IO> Result String a) ->
+  <IO> Result String a
+inScratchProject manifestText step = do
+  dir <- makeTempDir ()
+  let written = writeFile (dir ++ "/medaka.toml") manifestText
+  let result = andThen written (_ => step dir)
+  let _ = cleanupTempDir dir
+  result
+
 -- What a verb selects for a project whose manifest is [manifestText], by
 -- name, `none` when it selects nothing.
 verbSelectionIn : String -> <IO> Result String String
-verbSelectionIn manifestText = do
-  dir <- makeTempDir ()
-  let written = writeFile (dir ++ "/medaka.toml") manifestText
-  let selected = andThen written (_ =>
-    selectProjectProfile None "stdlib" (dir ++ "/main.mdk"))
-  let _ = cleanupTempDir dir
-  map (p => optionOr "none" (map profileName p)) selected
+verbSelectionIn manifestText =
+  map
+    (p => optionOr "none" (map profileName p))
+    (inScratchProject manifestText (dir =>
+      selectProjectProfile None "stdlib" (dir ++ "/main.mdk")))
 
 -- A verb does not stop at a `[target]` that cannot be read: it selects no
 -- profile, and its load reports the manifest with every other fault.
@@ -202,4 +213,35 @@ test "a verb selects no profile for a [target] that cannot be read" = expectAll
       (verbSelectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
     expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = \"nope\"\n"),
     expectEqual (Ok "none") (verbSelectionIn "[target]\nprofile = 5\n"),
+  ]
+
+-- What a carry left published: a fault of the manifest, no profile, or the
+-- profile by name.
+data Published = Faulted | Unselected | Selected String deriving (Eq, Debug)
+
+-- What `carryManifestProfileIn` publishes for the project derived over a
+-- manifest of [manifestText].
+derivedSelectionIn : String -> <IO> Result String Published
+derivedSelectionIn manifestText = inScratchProject manifestText (dir =>
+  Ok
+    (publishedAfter
+      (carryManifestProfileIn (deriveProject "stdlib" (dir ++ "/main.mdk")))))
+
+-- What is published after a carry that [carried] reports.
+publishedAfter : Result LoadError Unit -> Published
+publishedAfter (Err _) = Faulted
+publishedAfter (Ok _) = match !selectedProfile
+  None => Unselected
+  Some p => Selected (profileName p)
+
+-- The profile published over a derived project is the one a verb selects.
+test "a derived project publishes the profile its manifest selects" = expectAll
+  [
+    expectEqual
+      (Ok (Selected "wasmgc/edge"))
+      (derivedSelectionIn "[target]\nprofile = \"wasmgc/edge\"\n"),
+    expectEqual
+      (Ok Unselected)
+      (derivedSelectionIn "[package]\nname = \"p\"\n"),
+    expectEqual (Ok Faulted) (derivedSelectionIn "[target]\nprofile = 5\n"),
   ]

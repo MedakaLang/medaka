@@ -1641,24 +1641,38 @@ What the language server shows, whether or not the open file imports anything:
 - A document shows its own analysis. A file that is not open shows, for each question
   asked of it, the most recent judgement that stated it: its diagnostics as a module,
   the package graph's judgement of it as a manifest (its faults, or the notes of the
-  requirements the root manifest replaced), and its `[target]`. So a manifest fault
-  fixed on disk is cleared (published as `[]`) when any analysis that judges the graph
-  holding that manifest runs again, whichever project or open file it is for, and a
-  manifest two projects depend on shows one copy of a fault, the latest. A
-  document's own copy is cleared when that document is analysed again. A closed
-  document's analysis is no longer shown for any file. A module an open document
-  stops importing, or that a closed document read, shows what the other open
-  documents that read it last stated, and is cleared only when none does; at the
+  requirements the root manifest replaced), and the faults of the keys only the root's
+  own manifest is judged for (`site-root`, `[target]`, `allow-internal`, `[lint] internal`).
+  Every analysis, on every path, states each manifest its graph judgement read, `[]` when
+  clean; that holds for a document that does not parse and for a file with no import. The
+  faults of the root-only keys are a question of their own, stated only by the project whose
+  root manifest it is, so a dependency's graph never clears them. So a manifest fault fixed
+  on disk is cleared (published as `[]`) when any analysis that judges the graph holding
+  that manifest runs again, whichever project or open file it is for, with two
+  qualifiers: the faults of the root-only keys clear at their own project's next analysis,
+  and a fault the root's graph decides (a dependency named twice, an override note) clears
+  once every project that stated it has re-analysed or stopped reading the manifest. A
+  manifest two projects depend on shows one copy of a fault that does not depend on the
+  root, the latest, and, for one that does, the union of each project's latest statement.
+  A manifest restated clean is
+  published only when what its URI shows changed. A document's own copy is cleared when that
+  document is analysed again. A closed document's analysis is no longer shown for any file.
+  A module an open document stops importing, or that a closed document read, shows what the
+  other open documents that read it last stated, and is cleared only when none does; at the
   close, each URI but the closed document's own whose diagnostics that changes is
-  published. A project that stops reading a dependency's manifest clears that
-  manifest's fault although another project's graph may still state it; the fault
-  is shown again when that project is next analysed.
+  published. A project that stops reading a manifest, or that an open document has left once
+  its directory holds no manifest, takes its statement back, and the file shows what the owners that still read it state
+  (the latest of each owner, and for a fault the root's graph decides every owner's). The notes of replaced requirements stay on their
+  manifest when the module walk then fails.
 - A file the client has open is named by the URI the client opened it under (decoded,
   so `%20` is a space); every other file is named by its real path, links resolved, so
   no published URI holds a `..` and a dependency reached through a directory link is
   named at the link's target. When a file's URI changes because it was opened under
   another spelling, the URI it was published under is cleared in that step; when it is
-  closed, the URI it was open under is cleared the next time the file is published.
+  closed, the URI it was open under is cleared the next time the file is published. A
+  file whose real path cannot be found (a dependency's `medaka.toml` that is a dangling
+  link) is named by its directory's real path and its own name, so no published URI holds
+  a `..` for it either.
 - The editor places every manifest fault at its line on the manifest's URI, 0-based and
   at column 0: a fault on line 5 is at `4:0`. That holds for a refused line, a key fault,
   a `[target]` fault, a missing dependency and a fault in a dependency's manifest, which
@@ -1681,8 +1695,10 @@ What the language server shows, whether or not the open file imports anything:
   unguarded: they answer for the name whether or not it may be used.
 
 Not covered: re-analysing the other open documents of a project when one analysis sees
-the manifest change (a document keeps the copy it was last analysed with), and
-clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published).
+the manifest change (a document keeps the copy it was last analysed with),
+clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published),
+clearing a fault the root's graph decides for a project whose documents are all closed (the project cannot restate, so its statement stays until one of its documents is analysed again),
+and clearing a manifest deleted while the server was down (the first analysis of a document the server has not analysed before remembers no previous project, so it takes none back; a document closed and reopened keeps its project).
 
 ### Not enforced
 
