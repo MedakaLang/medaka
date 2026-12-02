@@ -1,4 +1,4 @@
-# Programs on which `medaka run` (eval) and `medaka run --engine vm` under MEDAKA_VM_LINK=require
+# Programs on which `medaka run --engine eval` and `medaka run --engine vm` under MEDAKA_VM_LINK=require
 # differ, read by test/diff_compiler_vm_parity_test.mdk.
 # key  class  reason
 #
