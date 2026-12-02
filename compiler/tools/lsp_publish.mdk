@@ -63,7 +63,8 @@ questionOf (OwnerRootKeys _) = OfRootKeys
 -- Every owner's latest judgement by real path, stamped with the turn that
 -- stated it; each file's standing statements by the owner that made each, with
 -- its turn; each file's URIs that hold a non-empty publication of it, with
--- what each holds; and the project directory each open document last stated.
+-- what each holds; and the project directory each document, open or closed,
+-- last stated.
 export data Ledger = Ledger {
   lgTurn : Int,
   lgOwners : M.Map Owner (Int, List (String, List Diag)),
@@ -119,7 +120,8 @@ withOwned owner files ledger =
 -- [ledger] with the document open under [uri] closed, and the URIs to publish
 -- with [opens] the documents still open: each file it stated shows what the
 -- remaining statements say. Nothing is published under [uri], which keeps
--- what it holds.
+-- what it holds. The project the document was in stays its home: it is asked
+-- about again when the document is reopened.
 export
 closing : String ->
   List (String, String) ->
@@ -130,7 +132,6 @@ closing uri opens ledger =
   let files = map fst (ownedFiles owner ledger)
   let after = { ledger |
     lgOwners = M.delete owner ledger.lgOwners,
-    lgHomes = M.delete uri ledger.lgHomes,
     lgStated =
       fold (acc path => retracting owner path acc) ledger.lgStated files,
   }

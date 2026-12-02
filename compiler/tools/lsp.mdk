@@ -77,6 +77,7 @@ import driver.diagnostics.{
   fileFront,
   FrontOutput(..),
   analyzeProjectKeyedSources,
+  SourcesAnalysis(..),
   loadErrorDiag,
   withOverrideNotes,
   projectEntryAnalysisOr,
@@ -1853,7 +1854,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
   -- stdlib's modules, and the entry project's own when its manifest grants
   -- `allow-internal`, are trusted; a dependency's never.  The single-document
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
-  let (keyed, results, sources, judged) =
+  let analysed =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
@@ -1863,17 +1864,20 @@ projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
       projectDir
       (map
         (b => if fst b == load.plEntry then (rootFile, snd b) else b)
-        results)
-  let project = graphStatements (canonicalOrSelf projectDir) judged
+        analysed.saDiags)
+  let project = graphStatements (canonicalOrSelf projectDir) analysed.saJudged
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
-    ((report, _), graph) <- keyed
+    ((report, _), graph) <- analysed.saKeyed
     if report.trPartial.paModule == graph.giEntry then
       Some (KeptGraph text graph report.trPartial)
     else
       None
-  Analysis (project ++ [(OwnerDoc uri, notStatedBy project files)]) sources kept
+  Analysis
+    (project ++ [(OwnerDoc uri, notStatedBy project files)])
+    analysed.saSources
+    kept
 
 -- [files] less those the statements [project] name: the load reports the
 -- graph's faults and notes on the manifests the graph's judgement states.
@@ -1923,24 +1927,11 @@ outsideProject projectDir file =
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
 -- the file's dir when there's no medaka.toml.
 
--- The directory of the project an open file is loaded in: the one its package is
--- found from (`entryDirOf`), which for a file that is a link into another
--- package is that package's.
-lspProjectDir : String -> String -> <IO> String
-lspProjectDir stdlibDir rootFile =
-  projectDirOf (deriveProject stdlibDir rootFile)
-
 -- The path the project load reads the open file [rootFile] at, and the reader
 -- that answers a path the load names from the open documents of a `Docs`.  An
 -- index or a diagnostic names the file at that path, and its text is the open
--- buffer of [rootFile].
-lspEntryRead : String ->
-  String ->
-  <IO> (String, Docs -> String -> Option String)
-lspEntryRead stdlibDir rootFile =
-  lspEntryReadIn stdlibDir (deriveProject stdlibDir rootFile) rootFile
-
--- `lspEntryRead` for the project of [rootFile] derived already.
+-- buffer of [rootFile].  [derived] is the project of [rootFile], derived once
+-- for the request.
 lspEntryReadIn : String ->
   DerivedProject ->
   String ->
@@ -2101,6 +2092,11 @@ graphJudgement stdlibDir derived uri text =
       atEntry rootFile False d
   (graphStatements dir judged, atDoc)
 
+-- The project directory a judgement is the project owner's of.
+projectDirOfJudgement : (Owner, List (String, List Diag)) -> Option String
+projectDirOfJudgement (OwnerProject dir, _) = Some dir
+projectDirOfJudgement _ = None
+
 -- The project the open document [uri] is in now is the one [judged] states.
 -- When it is not the one the document was in, the project it left states
 -- nothing more once its directory holds no manifest: each of its owners is
@@ -2110,11 +2106,7 @@ leftProject : String ->
   Ledger ->
   List (Owner, List (String, List Diag)) ->
   <IO> (List (Owner, List (String, List Diag)), Ledger)
-leftProject uri ledger judged = match (flatMap
-  (b => match fst b
-    OwnerProject dir => [dir]
-    _ => [])
-  judged)
+leftProject uri ledger judged = match filterMap projectDirOfJudgement judged
   [] => ([], ledger)
   dir :: _ =>
     let (left, homed) = homing uri dir ledger
@@ -2364,12 +2356,13 @@ cursorIdentifier src params = do
 projectRefIndexPrepared : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
-  let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
+  let projectDir = projectDirOf derived
+  let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
   let rootUri = docsKeyOf rootFile docs
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
@@ -2449,9 +2442,16 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
     None => (JNull, docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
+      let derived = deriveProject stdlibDir rootFile
       let (idx, updated, root) =
-        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
-      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+        projectRefIndexPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          derived
+          rootFile
+          docs
+      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => definitionResultParsed uri src params (match root
           None => parseWithPositionsOpt src
@@ -2620,9 +2620,16 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
     None => (jArray [], docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
+      let derived = deriveProject stdlibDir rootFile
       let (idx, updated, _) =
-        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
-      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+        projectRefIndexPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          derived
+          rootFile
+          docs
+      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => jArray []
         Some key =>

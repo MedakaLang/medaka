@@ -1,5 +1,5 @@
 # META
-source_lines=2008
+source_lines=2015
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -210,6 +210,8 @@ parentSpelling dir =
   else
     dirOf dir
 
+-- The manifest of the package whose directory is [dir].
+export
 manifestPath : String -> String
 manifestPath dir = stringConcat [dir, "/medaka.toml"]
 
@@ -1075,10 +1077,10 @@ data LineFact = LineFact {
 -- `fRootCanon`; `fUnread` the lines of each of their manifests that the reader
 -- refuses outside `[dependencies]`, keyed alike; `fKeyFaults` the faults of
 -- the keys each manifest states (`ManifestUnread`), in line order, or the one
--- fault of a manifest that cannot be read; `fDirs` the directory each was read
--- from, spelled as its manifest's faults spell it; `fHeld` the packages whose directory
--- holds a manifest (read, whether or not it could be); `fRootOnly` the faults
--- of the keys the entry's manifest alone is judged for.
+-- fault of a manifest that cannot be read; `fDirs` the directory each was
+-- read from, spelled as its manifest's faults spell it; `fHeld` the packages
+-- whose directory holds a manifest (read, whether or not it could be);
+-- `fRootOnly` the faults of the keys the entry's manifest alone is judged for.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1442,13 +1444,18 @@ decide facts =
   (readingOf facts order, verdict)
 
 -- The manifests of the packages of [order] whose directory holds one, and the
--- root-only faults.
+-- root-only faults.  A held package has its directory in `fDirs`, both written
+-- under one key; a package without one would list no manifest.
 readingOf : Facts -> List String -> GraphReading
 readingOf facts order = GraphReading {
   grManifests =
-    order
-      |> filter (c => omHasKey c facts.fHeld)
-      |> map (c => manifestPath (optionOr c (omLookup c facts.fDirs))),
+    filterMap
+      (c =>
+        if omHasKey c facts.fHeld then
+          map manifestPath (omLookup c facts.fDirs)
+        else
+          None)
+      order,
   grRootFaults = facts.fRootOnly,
 }
 
@@ -2042,7 +2049,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "spelledAs" ((PVar "entry") (PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")) (EVar "dir") (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (EVar "dir"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "rel")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "rel")))))))
 (DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "parentSpelling" ((PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (ELit (LString "..")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ".."))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.."))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "/"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString "."))))) (EApp (EVar "parentSpelling") (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "dirOf") (EVar "dir")))))))
-(DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "manifestPath" ((PVar "dir")) (EApp (EVar "stringConcat") (EListLit (EVar "dir") (ELit (LString "/medaka.toml")))))
 (DData Public "Unread" () ((variant "Unread" (ConNamed (field "urManifest" (TyCon "String")) (field "urLine" (TyCon "Int")) (field "urText" (TyCon "String")) (field "urReason" (TyCon "String")) (field "urOpens" (TyApp (TyCon "Option") (TyCon "Opener")))))) ())
 (DImpl true "Eq" ((TyCon "Unread")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Unread" ((rf "urManifest" (PVar "$der$a0")) (rf "urLine" (PVar "$der$a1")) (rf "urText" (PVar "$der$a2")) (rf "urReason" (PVar "$der$a3")) (rf "urOpens" (PVar "$der$a4"))) false) (PRec "Unread" ((rf "urManifest" (PVar "$der$b0")) (rf "urLine" (PVar "$der$b1")) (rf "urText" (PVar "$der$b2")) (rf "urReason" (PVar "$der$b3")) (rf "urOpens" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
@@ -2303,7 +2310,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "decide" (TyFun (TyCon "Facts") (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))
 (DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoLet false false (PVar "verdict") (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs"))))) (DoExpr (ETuple (EApp (EApp (EVar "readingOf") (EVar "facts")) (EVar "order")) (EVar "verdict")))))
 (DTypeSig false "readingOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "GraphReading"))))
-(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EBinOp "|>" (EBinOp "|>" (EVar "order") (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld"))))) (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "manifestPath") (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs")))))))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
+(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EApp (EApp (EVar "filterMap") (ELam ((PVar "c")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld")) (EApp (EApp (EVar "map") (EVar "manifestPath")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs"))) (EVar "None")))) (EVar "order"))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -2446,7 +2453,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DFunDef false "spelledAs" ((PVar "entry") (PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry")) (EVar "dir") (EBlock (DoLet false false (PVar "rel") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (EVar "dir"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "rel")) (EApp (EApp (EVar "Str.stripPrefix") (ELit (LString "./"))) (EVar "rel")))))))
 (DTypeSig false "parentSpelling" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "parentSpelling" ((PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (ELit (LString "..")) (EIf (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ".."))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.."))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "dir") (ELit (LString "/"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString ""))) (EBinOp "==" (EApp (EVar "baseOf") (EVar "dir")) (ELit (LString "."))))) (EApp (EVar "parentSpelling") (EApp (EVar "dirOf") (EVar "dir"))) (EApp (EVar "dirOf") (EVar "dir")))))))
-(DTypeSig false "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig true "manifestPath" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "manifestPath" ((PVar "dir")) (EApp (EVar "stringConcat") (EListLit (EVar "dir") (ELit (LString "/medaka.toml")))))
 (DData Public "Unread" () ((variant "Unread" (ConNamed (field "urManifest" (TyCon "String")) (field "urLine" (TyCon "Int")) (field "urText" (TyCon "String")) (field "urReason" (TyCon "String")) (field "urOpens" (TyApp (TyCon "Option") (TyCon "Opener")))))) ())
 (DImpl true "Eq" ((TyCon "Unread")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Unread" ((rf "urManifest" (PVar "$der$a0")) (rf "urLine" (PVar "$der$a1")) (rf "urText" (PVar "$der$a2")) (rf "urReason" (PVar "$der$a3")) (rf "urOpens" (PVar "$der$a4"))) false) (PRec "Unread" ((rf "urManifest" (PVar "$der$b0")) (rf "urLine" (PVar "$der$b1")) (rf "urText" (PVar "$der$b2")) (rf "urReason" (PVar "$der$b3")) (rf "urOpens" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
@@ -2707,7 +2714,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "decide" (TyFun (TyCon "Facts") (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))
 (DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoLet false false (PVar "verdict") (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs"))))) (DoExpr (ETuple (EApp (EApp (EVar "readingOf") (EVar "facts")) (EVar "order")) (EVar "verdict")))))
 (DTypeSig false "readingOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "GraphReading"))))
-(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EBinOp "|>" (EBinOp "|>" (EVar "order") (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld"))))) (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "manifestPath") (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs")))))))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
+(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "c")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld")) (EApp (EApp (EMethodRef "map") (EVar "manifestPath")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs"))) (EVar "None")))) (EVar "order"))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))

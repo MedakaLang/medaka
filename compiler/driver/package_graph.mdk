@@ -206,6 +206,8 @@ parentSpelling dir =
   else
     dirOf dir
 
+-- The manifest of the package whose directory is [dir].
+export
 manifestPath : String -> String
 manifestPath dir = stringConcat [dir, "/medaka.toml"]
 
@@ -1071,10 +1073,10 @@ data LineFact = LineFact {
 -- `fRootCanon`; `fUnread` the lines of each of their manifests that the reader
 -- refuses outside `[dependencies]`, keyed alike; `fKeyFaults` the faults of
 -- the keys each manifest states (`ManifestUnread`), in line order, or the one
--- fault of a manifest that cannot be read; `fDirs` the directory each was read
--- from, spelled as its manifest's faults spell it; `fHeld` the packages whose directory
--- holds a manifest (read, whether or not it could be); `fRootOnly` the faults
--- of the keys the entry's manifest alone is judged for.
+-- fault of a manifest that cannot be read; `fDirs` the directory each was
+-- read from, spelled as its manifest's faults spell it; `fHeld` the packages
+-- whose directory holds a manifest (read, whether or not it could be);
+-- `fRootOnly` the faults of the keys the entry's manifest alone is judged for.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1438,13 +1440,18 @@ decide facts =
   (readingOf facts order, verdict)
 
 -- The manifests of the packages of [order] whose directory holds one, and the
--- root-only faults.
+-- root-only faults.  A held package has its directory in `fDirs`, both written
+-- under one key; a package without one would list no manifest.
 readingOf : Facts -> List String -> GraphReading
 readingOf facts order = GraphReading {
   grManifests =
-    order
-      |> filter (c => omHasKey c facts.fHeld)
-      |> map (c => manifestPath (optionOr c (omLookup c facts.fDirs))),
+    filterMap
+      (c =>
+        if omHasKey c facts.fHeld then
+          map manifestPath (omLookup c facts.fDirs)
+        else
+          None)
+      order,
   grRootFaults = facts.fRootOnly,
 }
 

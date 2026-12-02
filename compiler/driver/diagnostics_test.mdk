@@ -18,13 +18,13 @@ import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
   analyzeProjectKeyedSources, analyzeProjectResolved, ProjectAnalysis(..),
-  graphIdSame, noStdlibExports, graphCheckDrive, CheckDrive(..), CheckDump(..),
-  analyzeFrom, frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..),
-  FrontProgram(..), FrontOutput(..), Diag(..), diagIdText, passCacheRef,
-  PassCaches(..), PassEntry(..), checkJsonFileParts, sourceCheckFiles,
-  ppCheckJson, stdlibExportsReader, desugaredModPairs, checkedGuardLines,
-  ChainSteps(..), ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry,
-  cjDiagnostic, internalFrontWalk, guardedFrontWalk
+  SourcesAnalysis(..), graphIdSame, noStdlibExports, graphCheckDrive,
+  CheckDrive(..), CheckDump(..), analyzeFrom, frontEnd, checkFrontDrive,
+  FrontInput(..), FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..),
+  diagIdText, passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts,
+  sourceCheckFiles, ppCheckJson, stdlibExportsReader, desugaredModPairs,
+  checkedGuardLines, ChainSteps(..), ppDiagCliSrc, DiagId(..), Severity(..),
+  Fix(..), cjFileEntry, cjDiagnostic, internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
   ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
@@ -946,7 +946,7 @@ main = 1
         analyzeProjectKeyed
           noStdlibExports
           (openQuery (freshLoad (_ => None) entry [dir, "stdlib"] rsrc csrc))
-      let (keyed, newBuckets, sources, _) =
+      let loaded =
         analyzeProjectKeyedSources
           noStdlibExports
           (openQuery ProjectLoad {
@@ -961,7 +961,7 @@ main = 1
             plCoreSrc = csrc,
           })
       let removed = removeFile dep
-      let (failed, buckets, failedSources, _) =
+      let failedLoad =
         analyzeProjectKeyedSources
           noStdlibExports
           (openQuery ProjectLoad {
@@ -977,26 +977,29 @@ main = 1
           })
       expectEach [
         ("dependency removed", expectOk removed),
-        ("success", expectTrue (isSome keyed)),
+        ("success", expectTrue (isSome loaded.saKeyed)),
         (
           "unchanged diagnostics",
           expectEqual
             (map (b => (fst b, map diagText (snd b))) oldBuckets)
-            (map (b => (fst b, map diagText (snd b))) newBuckets),
+            (map (b => (fst b, map diagText (snd b))) loaded.saDiags),
         ),
         (
           "captured dependency",
-          expectEqual (Some depSrc) (omLookup dep sources),
+          expectEqual (Some depSrc) (omLookup dep loaded.saSources),
         ),
-        ("failure", expectTrue (isNone failed)),
-        ("failure keeps diagnostics", expectTrue (not (isEmpty buckets))),
+        ("failure", expectTrue (isNone failedLoad.saKeyed)),
+        (
+          "failure keeps diagnostics",
+          expectTrue (not (isEmpty failedLoad.saDiags)),
+        ),
         (
           "entry on failure",
-          expectEqual (Some entrySrc) (omLookup entry failedSources),
+          expectEqual (Some entrySrc) (omLookup entry failedLoad.saSources),
         ),
         (
           "no previous dependency",
-          expectEqual None (omLookup dep failedSources),
+          expectEqual None (omLookup dep failedLoad.saSources),
         ),
       ]
     _ => fail "could not write analysis snapshot fixture"

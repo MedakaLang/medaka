@@ -136,6 +136,7 @@ import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   GraphJudged,
+  JudgedLoad(..),
   LoadError(..),
   LoadedDecls,
   ModuleParser,
@@ -1737,23 +1738,37 @@ analyzeProjectResolved exportsFor query =
       load.plEntry
       load.plRoots)
 
+-- `analyzeProjectKeyed` beside the text of every file the load read, by the
+-- path it named the file at, and the judgement of the load's package graph.
+public export data SourcesAnalysis = SourcesAnalysis {
+  saKeyed : Option ((TcReport, DriveOutputs), GraphId),
+  saDiags : List (String, List Diag),
+  saSources : OrdMap String,
+  saJudged : GraphJudged,
+}
+
 export
 analyzeProjectKeyedSources : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
-  <IO | e> (Option ((TcReport, DriveOutputs), GraphId), List (String, List Diag), OrdMap String, GraphJudged)
+  <IO | e> SourcesAnalysis
 analyzeProjectKeyedSources exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
-  let (loaded, sources, judged) =
+  let loaded =
     loadProgramFilesLocatedCachedSourcesJudgedE
       load.plParse
       load.plParseCache
       wread
       load.plEntry
       load.plRoots
-  let analysis = projectKeyedFromLoad exportsFor query staleRef loaded
-  (analysis.paKeyed, analysis.paDiags, sources, judged)
+  let analysis = projectKeyedFromLoad exportsFor query staleRef loaded.jlResult
+  SourcesAnalysis {
+    saKeyed = analysis.paKeyed,
+    saDiags = analysis.paDiags,
+    saSources = loaded.jlSources,
+    saJudged = loaded.jlJudged,
+  }
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
