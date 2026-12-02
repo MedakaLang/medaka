@@ -22,9 +22,10 @@ import driver.diagnostics.{
   CheckDrive(..), CheckDump(..), analyzeFrom, frontEnd, checkFrontDrive,
   FrontInput(..), FrontPolicy(..), FrontProgram(..), FrontOutput(..), Diag(..),
   diagIdText, passCacheRef, PassCaches(..), PassEntry(..), checkJsonFileParts,
-  sourceCheckFiles, ppCheckJson, stdlibExportsReader, desugaredModPairs,
-  checkedGuardLines, ChainSteps(..), ppDiagCliSrc, DiagId(..), Severity(..),
-  Fix(..), cjFileEntry, cjDiagnostic, internalFrontWalk, guardedFrontWalk
+  sourceCheckFiles, ppCheckJson, checkJsonText, stdlibExportsReader,
+  desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
+  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
+  internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
   ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
@@ -53,7 +54,7 @@ import string.{contains, endsWith, indexOf, lines, split, trim, unlines}
 import test.{
   Expectation, expectOk, expectAll, expectEach, expectEqual, expectFalse,
   expectNotEqual, expectNoFindings, expectNone, expectSome, expectTrue,
-  expectAtLeast, fail
+  expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
   PubScheme(..), LiveCell(..), TcReport(..), graphCells, pubSchemes
@@ -1927,3 +1928,135 @@ rejectedHandedBackCheck rsrc csrc dir = match writeResolvedPair dir "nowhere"
 
 test "the project analysis hands back no graph a resolve rejected" =
   withPreludeInScratch rejectedHandedBackCheck
+
+-- The answer `checkJsonText` gives for [src], over the stdlib at `stdlib`.
+textAnswer : String -> String -> String -> <IO> (String, Bool)
+textAnswer rsrc csrc src =
+  let (cj, hasErr) = checkJsonText "stdlib" rsrc csrc src
+  (ppCheckJson cj, hasErr)
+
+textRows : String -> String -> <IO> Expectation
+textRows rsrc csrc =
+  let (unknown, unknownErr) =
+    textAnswer rsrc csrc "import nosuch\n\nmain : <IO> Unit\nmain = println 1\n"
+  let (home, homeErr) =
+    textAnswer
+      rsrc
+      csrc
+      "import util.{f}\n\nmain : <IO> Unit\nmain = println (f \"a\")\n"
+  let (private, privateErr) =
+    textAnswer
+      rsrc
+      csrc
+      "import list.{nosuchname}\n\nmain : <IO> Unit\nmain = println 1\n"
+  let (listed, listedErr) =
+    textAnswer
+      rsrc
+      csrc
+      "import list.{last}\n\nmain : <IO> Unit\nmain = println (last [1, 2] + \"a\")\n"
+  let (internal, internalErr) =
+    textAnswer
+      rsrc
+      csrc
+      "main : <IO> Unit\nmain = println (arrayGetUnsafe 0 (arrayFromList [1]))\n"
+  let (typed, typedErr) =
+    textAnswer rsrc csrc "main : <IO> Unit\nmain = println (1 + \"a\")\n"
+  let (clean, cleanErr) =
+    textAnswer
+      rsrc
+      csrc
+      "import list.{last}\nimport map\n\nmain = println (last [1])\n"
+  expectEach [
+    (
+      "an unknown module is check's R-MODULE-LOAD with its help, on the import line",
+      expectAll [
+        expectTextContainsAll
+          [
+            "\"file\":\"<source>\"", "\"code\":\"R-MODULE-LOAD\"",
+            "\"help\":\"available modules: ",
+            "\"message\":\"unknown module: nosuch; available modules: ",
+            "\"end\":{\"character\":13,\"line\":0}",
+            "\"start\":{\"character\":0,\"line\":0}"
+          ]
+          unknown,
+        expectTrue unknownErr,
+      ],
+    ),
+    (
+      "a module that is no stdlib module is unknown, whatever the working directory holds",
+      expectAll [
+        expectTextContainsAll
+          [
+            "\"code\":\"R-MODULE-LOAD\"",
+            "unknown module: util; available modules: "
+          ]
+          home,
+        expectFalse (contains "T-INTERNAL-STAMP" home),
+        expectTrue homeErr,
+      ],
+    ),
+    (
+      "a name the stdlib module does not export is check's R-PRIVATE-NAME at the name",
+      expectAll [
+        expectTextContainsAll
+          [
+            "\"code\":\"R-PRIVATE-NAME\"",
+            "module `list` has no export `nosuchname`",
+            "\"end\":{\"character\":23,\"line\":0}",
+            "\"start\":{\"character\":13,\"line\":0}"
+          ]
+          private,
+        expectTrue privateErr,
+      ],
+    ),
+    (
+      "a stdlib import that resolves leaves the type errors as they were",
+      expectAll [
+        expectTextContainsAll
+          [
+            "\"code\":\"T-TYPE-MISMATCH\"", "\"code\":\"T-NO-IMPL\"",
+            "\"file\":\"<source>\""
+          ]
+          listed,
+        expectTrue listedErr,
+      ],
+    ),
+    (
+      "an internal primitive is refused with the remedy of no project",
+      expectAll [
+        expectTextContainsAll
+          [
+            "\"code\":\"R-INTERNAL-EXTERN\"",
+            "add a `medaka.toml` with `allow-internal = true` next to the file"
+          ]
+          internal,
+        expectTrue internalErr,
+      ],
+    ),
+    (
+      "a text with no import and a type error keeps its type error",
+      expectAll [
+        expectTextContainsAll
+          ["\"code\":\"T-NO-IMPL\"", "no impl of Num for String"]
+          typed,
+        expectTrue typedErr,
+      ],
+    ),
+    (
+      "stdlib imports that resolve and a clean text answer no diagnostic",
+      expectAll [
+        expectEqual
+          "{\"files\":[{\"file\":\"stdlib/list.mdk\",\"diagnostics\":[]},{\"file\":\"stdlib/map.mdk\",\"diagnostics\":[]},{\"file\":\"<source>\",\"diagnostics\":[]}]}"
+          clean,
+        expectFalse cleanErr,
+      ],
+    ),
+  ]
+
+test "a text with no file is checked over the stdlib alone, as check checks a file" =
+  match (
+    readFile "stdlib/runtime.mdk",
+    readFile "stdlib/core.mdk",
+  )
+    (Ok rsrc, Ok csrc) => textRows rsrc csrc
+    _ => fail "could not read the prelude sources"

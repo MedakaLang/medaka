@@ -147,6 +147,7 @@ import driver.loader.{
   loadProgramFilesLocatedCachedSourcesJudgedE,
   loadedSourceOf,
   stdinEntry,
+  textEntry,
   parseCachedLocated,
   loadProgramFilesUsing,
   dropPathTriple,
@@ -1756,6 +1757,19 @@ analyzeProjectKeyedSources : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   <IO | e> SourcesAnalysis
 analyzeProjectKeyedSources exportsFor query =
+  let (loaded, analysis) = keyedLoad exportsFor query
+  SourcesAnalysis {
+    saKeyed = analysis.paKeyed,
+    saDiags = analysis.paDiags,
+    saSources = loaded.jlSources,
+    saJudged = loaded.jlJudged,
+  }
+
+-- The load of [query] beside the analysis of what it read.
+keyedLoad : (List String -> <e> List (String, List String)) ->
+  ProjectQuery ->
+  <IO | e> (JudgedLoad, ProjectAnalysis)
+keyedLoad exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
@@ -1766,13 +1780,7 @@ analyzeProjectKeyedSources exportsFor query =
       wread
       load.plEntry
       load.plRoots
-  let analysis = projectKeyedFromLoad exportsFor query staleRef loaded.jlResult
-  SourcesAnalysis {
-    saKeyed = analysis.paKeyed,
-    saDiags = analysis.paDiags,
-    saSources = loaded.jlSources,
-    saJudged = loaded.jlJudged,
-  }
+  (loaded, projectKeyedFromLoad exportsFor query staleRef loaded.jlResult)
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
@@ -3483,13 +3491,6 @@ cjParseErrJson : String -> String -> ParseError -> String
 cjParseErrJson target src e =
   cjAllToJson [(target, src, [parseErrDiag target e])]
 
--- Single-module check → JSON.  Parse errors are detected FIRST; otherwise the
--- single-file located pipeline runs and its diags serialize via cjAllToJson.
--- Pure — NO import resolution — so it is exactly right for inline `source` (no
--- file on disk to resolve imports against) and for a no-import file.  `target` is
--- the value that lands in each diagnostic's `file` field (cjRangeOfLoc ignores the
--- filename inside each Loc), so an inline check can pass a stable synthetic name.
---
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
 -- `CjParts` also carries the ENTRY's path key — the value a caller needs to
@@ -3506,63 +3507,9 @@ ppCheckJson : CheckJson -> String
 ppCheckJson (CjRendered json) = json
 ppCheckJson (CjParts _ triples) = cjAllToJson triples
 
-export
-checkJsonSingle : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (String, Bool)
-checkJsonSingle exportsFor modName allowInternal rsrc csrc target src =
-  let (cj, hasErr) =
-    checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src
-  (ppCheckJson cj, hasErr)
-
-export
-checkJsonSingleParts : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (CheckJson, Bool)
-checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src =
-  match parseResult src
-    Err e => (CjRendered (cjParseErrJson target src e), True)
-    Ok _ =>
-      let front =
-        fileFront
-          exportsFor
-          modName
-          allowInternal
-          TrustNoProject
-          rsrc
-          csrc
-          (parseLocated src)
-      let diags = flatMap snd front.foDiags
-      let hasErr = anyList diagIsError diags
-      -- #1236: fold the main-shape warning (`main () = …` / `main = 1 + 2`) into
-      -- the SAME envelope `check --json` already builds, instead of leaving it
-      -- entirely absent from this channel. Only on a clean program (no type
-      -- error already reported) — mirrors `checkRoute`'s human-CLI gating, and keeps
-      -- the warning from contradicting the errors already reported for an ill-typed
-      -- program.  (`mainShapeWarnings` itself is now free: it reads the `mainSchemeRef`
-      -- the drive above already populated, rather than re-elaborating.)
-      let mainWarns =
-        if hasErr then
-          []
-        else
-          let entryRaw = parseLocated src
-          mainShapeWarnings [] [] [] entryRaw
-      (CjParts target [(target, src, diags ++ mainWarns)], hasErr)
-
 -- The single-module envelope over a module's whole diagnostic list: the
--- main-shape warning joins it only on a clean program, as in
--- `checkJsonSingleParts`.  `decls` are the entry's located decls, read after
--- the drive that judged `main`.
+-- main-shape warning joins it only on a clean program.  `decls` are the
+-- entry's located decls, read after the drive that judged `main`.
 export
 cjSingleParts : String -> String -> List Decl -> List Diag -> (CheckJson, Bool)
 cjSingleParts target src decls diags =
@@ -3655,6 +3602,35 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ => cjGraphParts target stdlibDir mods front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
+
+-- A text with no file checked as `check` checks a file whose imports resolve
+-- over the stdlib alone: the load has no directory (`textEntry`), so a module of
+-- the working directory is unknown and no manifest is read.  The answer keeps
+-- `textEntry` as its `file`.
+export
+checkJsonText : String -> String -> String -> String -> <IO> (CheckJson, Bool)
+checkJsonText stdlibDir rsrc csrc src =
+  let load =
+    freshLoad
+      (path => if path == textEntry then Some src else None)
+      textEntry
+      -- Never `[]`: a load with no root would read `./medaka.toml`.
+      [stdlibDir]
+      rsrc
+      csrc
+  let (loaded, analysis) =
+    keyedLoad (stdlibExportsReader stdlibDir) (checkQuery load stdlibDir)
+  match loaded.jlResult
+    Err le => (cjLoadFailure textEntry src stdlibDir le, True)
+    Ok (modsWithPath, _) => match modsWithPath
+      [(_, _, decls)] =>
+        cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
+      _ =>
+        cjGraphParts
+          textEntry
+          stdlibDir
+          (map dropPathTriple modsWithPath)
+          analysis.paDiags
 
 -- The graph's test sibling pairs: every module, wherever it
 -- sits in the graph, whose file is the test sibling of a module the graph loaded

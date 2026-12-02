@@ -1599,3 +1599,99 @@ stdlibTypeAtReply dir request =
 
 test "mcp medaka_type_at names a stdlib function for a server started in a project" =
   withScratchDir stdlibTypeAtRun
+
+inlineHomeCalls : List (Int, String)
+inlineHomeCalls = [
+  (2, "import util.{f}\n\nmain : <IO> Unit\nmain = println (f \"a\")\n"),
+  (3, "import nosuch\n\nmain : <IO> Unit\nmain = println 1\n"),
+  (4, "import list.{nosuchname}\n\nmain : <IO> Unit\nmain = println 1\n"),
+  (
+    5,
+    "main : <IO> Unit\nmain = println (arrayGetUnsafe 0 (arrayFromList [1]))\n",
+  ),
+]
+
+inlineHomeRequest : String
+inlineHomeRequest =
+  stringConcat
+    (map
+      (c => stringConcat [
+        coordinateCall
+          (fst c)
+          "medaka_check"
+          (jObject [("source", JString (snd c))]),
+        "\n",
+      ])
+      inlineHomeCalls)
+
+inlineHomeCase : String -> <Exec, IO, FileRead> Expectation
+inlineHomeCase dir =
+  let home = "\{dir}/home"
+  let request = "\{dir}/inline.jsonl"
+  let staged = do
+    _ <- mkdirAll home
+    _ <- writeFile "\{home}/util.mdk" "export f : String -> String\nf x = x\n"
+    _ <- writeFile
+      "\{home}/medaka.toml"
+      "[package]\nname = \"pj\"\nversion = \"0.1.0\"\nx = junk\n"
+    writeFile request inlineHomeRequest
+  match staged
+    Err e => fail e
+    Ok _ => match boundedVerbSeconds 60 "sh" [
+      "-c",
+      "cd \"$1\" || exit 1; MEDAKA_ROOT=\"$2\" exec \"$3\" mcp < \"$4\"",
+      "sh",
+      home,
+      medakaRoot (),
+      medakaBin (),
+      request,
+    ]
+      Err e => fail e
+      Ok (code, out, err) => match map coordinateResponse (split "\n" out)
+        (Some util) :: (Some nosuch) :: (Some private) :: (Some internal) :: _ => expectEach
+          [
+            (
+              "exit",
+              if code == 0 then pass else fail "medaka mcp exited \{code}",
+            ),
+            (
+              "a module of the working directory is unknown",
+              expectTextContainsAll
+                ["R-MODULE-LOAD", "unknown module: util; available modules: "]
+                util,
+            ),
+            (
+              "a manifest of the working directory is not read",
+              expectAll [
+                expectTextContainsAll
+                  [
+                    "R-MODULE-LOAD",
+                    "unknown module: nosuch; available modules: "
+                  ]
+                  nosuch,
+                expectFalse
+                  (contains
+                    "junk"
+                    (stringConcat [nosuch, private, internal, err])),
+              ],
+            ),
+            (
+              "an import the stdlib does not export is refused",
+              expectTextContainsAll
+                ["R-PRIVATE-NAME", "module `list` has no export `nosuchname`"]
+                private,
+            ),
+            (
+              "no project grants an internal primitive",
+              expectTextContainsAll
+                [
+                  "R-INTERNAL-EXTERN",
+                  "add a `medaka.toml` with `allow-internal = true` next to the file"
+                ]
+                internal,
+            ),
+          ]
+        other => fail (debug other)
+
+test "mcp inline source: imports resolve over the stdlib alone, whatever the working directory holds" =
+  withScratchDir inlineHomeCase
