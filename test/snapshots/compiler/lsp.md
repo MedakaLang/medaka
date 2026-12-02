@@ -1,5 +1,5 @@
 # META
-source_lines=2969
+source_lines=2970
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -96,7 +96,7 @@ import driver.loader.{
   LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
-  targetSearchRoots, loadErrorMessage, entryTrusted
+  targetSearchRoots, loadErrorMessage, EntryTrust(..), entryTrust
 }
 import driver.package_graph.{entryDirOf, faultSites, faultManifests}
 import support.ordmap.{
@@ -1712,7 +1712,7 @@ initializeResultFor serverVersion = jObject [
 -- Single-document diagnostics over the buffer's located decls of [file],
 -- through `frontEnd`, with the typecheck drive's report: `None` when resolve
 -- rejected the buffer and nothing was driven.  The internal-extern guard is
--- lifted only for a file `entryTrusted` names: one under the stdlib, or in a
+-- lifted only for a file `entryTrust` trusts: one under the stdlib, or in a
 -- project that grants `allow-internal`.
 singleDocumentDiagnostics : String ->
   String ->
@@ -1721,12 +1721,13 @@ singleDocumentDiagnostics : String ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
 singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir file decls =
-  let trusted = entryTrusted file stdlibDir
+  let trust = entryTrust file stdlibDir
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
       ""
-      trusted
+      trust.etTrusted
+      trust.etClass
       runtimeSrc
       coreSrc
       decls
@@ -2987,7 +2988,7 @@ unit = ()
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "FactReceipt" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false) (mem "seedSessionFacts" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "mkDiag" false) (mem "fileFront" false) (mem "FrontOutput" true) (mem "analyzeProjectKeyedSources" false) (mem "loadErrorDiag" false) (mem "withOverrideNotes" false) (mem "projectEntryAnalysisOr" false) (mem "ProjectLoad" true) (mem "checkQuery" false) (mem "GraphId" false) (mem "graphIdSame" false) (mem "stdlibExportsReader" false) (mem "clearProjectPassEntries" false) (mem "internalFrontWalk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageGraphOfTyped" false) (mem "overrideNotesOf" false) (mem "targetSearchRoots" false) (mem "loadErrorMessage" false) (mem "entryTrusted" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageGraphOfTyped" false) (mem "overrideNotesOf" false) (mem "targetSearchRoots" false) (mem "loadErrorMessage" false) (mem "EntryTrust" true) (mem "entryTrust" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "faultSites" false) (mem "faultManifests" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
@@ -3342,7 +3343,7 @@ unit = ()
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyCon "Json")))
 (DFunDef false "initializeResultFor" ((PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocumentSync")) (EApp (EVar "JInt") (ELit (LInt 1)))) (ETuple (ELit (LString "codeActionProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentFormattingProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentSymbolProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "definitionProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentHighlightProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "referencesProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "hoverProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "completionProvider")) (EApp (EVar "jObject") (EListLit))) (ETuple (ELit (LString "inlayHintProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "semanticTokensProvider")) (EVar "semanticTokensOptions"))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka-lsp")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))))))
 (DTypeSig false "singleDocumentDiagnostics" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "Option") (TyCon "TcReport"))))))))))
-(DFunDef false "singleDocumentDiagnostics" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file") (PVar "decls")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EVar "entryTrusted") (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileFront") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "trusted")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")) (EApp (EApp (EVar "map") (ELam (PWild) (EFieldAccess (EVar "front") "foReport"))) (EFieldAccess (EVar "front") "foDriven"))))))
+(DFunDef false "singleDocumentDiagnostics" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file") (PVar "decls")) (EBlock (DoLet false false (PVar "trust") (EApp (EApp (EVar "entryTrust") (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileFront") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELit (LString ""))) (EFieldAccess (EVar "trust") "etTrusted")) (EFieldAccess (EVar "trust") "etClass")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")) (EApp (EApp (EVar "map") (ELam (PWild) (EFieldAccess (EVar "front") "foReport"))) (EFieldAccess (EVar "front") "foDriven"))))))
 (DTypeSig false "projectCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "projectCache" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "projectParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -3527,7 +3528,7 @@ unit = ()
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "stringify" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "FactReceipt" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false) (mem "seedSessionFacts" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "DiagId" true) (mem "diagIdIsSyntax" false) (mem "Severity" true) (mem "mkDiag" false) (mem "fileFront" false) (mem "FrontOutput" true) (mem "analyzeProjectKeyedSources" false) (mem "loadErrorDiag" false) (mem "withOverrideNotes" false) (mem "projectEntryAnalysisOr" false) (mem "ProjectLoad" true) (mem "checkQuery" false) (mem "GraphId" false) (mem "graphIdSame" false) (mem "stdlibExportsReader" false) (mem "clearProjectPassEntries" false) (mem "internalFrontWalk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageGraphOfTyped" false) (mem "overrideNotesOf" false) (mem "targetSearchRoots" false) (mem "loadErrorMessage" false) (mem "entryTrusted" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "stdlibOwnership" false) (mem "dropPathTriple" false) (mem "entryFileOf" false) (mem "findProjectRootOrSelf" false) (mem "parseCachedLocated" false) (mem "retainParsed" false) (mem "clearLoadedSourceRecords" false) (mem "packageGraphOfTyped" false) (mem "overrideNotesOf" false) (mem "targetSearchRoots" false) (mem "loadErrorMessage" false) (mem "EntryTrust" true) (mem "entryTrust" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false) (mem "faultSites" false) (mem "faultManifests" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
@@ -3882,7 +3883,7 @@ unit = ()
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyCon "Json")))
 (DFunDef false "initializeResultFor" ((PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocumentSync")) (EApp (EVar "JInt") (ELit (LInt 1)))) (ETuple (ELit (LString "codeActionProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentFormattingProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentSymbolProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "definitionProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "documentHighlightProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "referencesProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "hoverProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "completionProvider")) (EApp (EVar "jObject") (EListLit))) (ETuple (ELit (LString "inlayHintProvider")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "semanticTokensProvider")) (EVar "semanticTokensOptions"))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka-lsp")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))))))
 (DTypeSig false "singleDocumentDiagnostics" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "Option") (TyCon "TcReport"))))))))))
-(DFunDef false "singleDocumentDiagnostics" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file") (PVar "decls")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EVar "entryTrusted") (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileFront") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "trusted")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EFieldAccess (EVar "front") "foReport"))) (EFieldAccess (EVar "front") "foDriven"))))))
+(DFunDef false "singleDocumentDiagnostics" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "file") (PVar "decls")) (EBlock (DoLet false false (PVar "trust") (EApp (EApp (EVar "entryTrust") (EVar "file")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileFront") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELit (LString ""))) (EFieldAccess (EVar "trust") "etTrusted")) (EFieldAccess (EVar "trust") "etClass")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EFieldAccess (EVar "front") "foReport"))) (EFieldAccess (EVar "front") "foDriven"))))))
 (DTypeSig false "projectCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "projectCache" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "projectParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))

@@ -1,0 +1,12 @@
+count : Int -> Int -> Int
+count n a = if n == 0 then a else count (n-1) (a+1)
+
+main = match args ()
+  [arg] =>
+    let n = optionOr 0 (stringToInt arg)
+    let start = wallTimeSec ()
+    let value = count n 0
+    let end = wallTimeSec ()
+    println value
+    println (floatToString (end - start))
+  _ => panic "expected length"

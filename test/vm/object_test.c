@@ -285,6 +285,16 @@ int vm_object_tests(void) {
   if (rejected(make_object(join, sizeof(join), 0), "inconsistent stack height at join")) return 1;
   const unsigned char loop[] = {MDK_BC_JUMP, 0, 0, 0, 0};
   if (run_fault(make_object(loop, sizeof(loop), 0), limits, "VM instruction limit reached")) return 1;
+  /* A nullary tail call must clear the local from the previous activation.
+     If 42 survives, the second iteration returns instead of looping. */
+  const unsigned char fresh_local[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_TEST_LITERAL, 0, 0, 0, 0,
+    MDK_BC_BRANCH_FALSE, 21, 0, 0, 0, MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_STORE_SLOT, 0, 0, 0, 0,
+    MDK_BC_TAIL_EXACT, 0, 0, 0, 0, 0, 0, 0, 0
+  };
+  if (run_fault(make_object(fresh_local, sizeof(fresh_local), 1),
+                (mdk_vm_limits){3, 1, 13}, "VM instruction limit reached")) return 1;
   const unsigned char recurse[] = {MDK_BC_CALL_EXACT, 0, 0, 0, 0, 0, 0, 0, 0, MDK_BC_RETURN};
   changed = make_object(recurse, sizeof(recurse), 1);
   patch(&changed, changed.arguments, 1);

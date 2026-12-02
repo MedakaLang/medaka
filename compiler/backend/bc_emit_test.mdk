@@ -26,7 +26,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar, mapProg}
 import support.util.{fallthroughName}
 import frontend.ast.{
-  Decl(..), Ty(..), Expr(..), Lit(..), Loc(..), Route(..), Addr(..)
+  noDeclLoc, Decl(..), Ty(..), Expr(..), Lit(..), Loc(..), Route(..), Addr(..)
 }
 import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
 import ir.core_ir.{
@@ -647,7 +647,7 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 23, 20, 1, 16, 2, 1, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
     expectEqual
       [Instruction 16 [0]]
@@ -1305,8 +1305,8 @@ test "a method occurrence with no interface word and no route is the emitter's o
   let standalone = rewriteProgram (expr => match expr
     CMethod name evidence =>
       CMethod name { evidence | meDispatch = RNone, meIface = "" }
-    CApp (head@(CMethod _ _)) args (CallSite _ flag) =>
-      CApp head args (CallSite CallDynamic flag)
+    CApp (head@(CMethod _ _)) args (CallSite _ flag loc) =>
+      CApp head args (CallSite CallDynamic flag loc)
     _ => expr)
   expectErrContains
     "method receiver dispatch is not supported yet: core_validate rejects"
@@ -1473,7 +1473,7 @@ test "site literals become object-local IDs without runtime calls" =
           CLit (LInt 14),
           CLit (LInt 5),
         ]
-        (CallSite CallDynamic False)
+        (CallSite CallDynamic False noDeclLoc)
     _ => expr
   match compileWith (rewriteProgram replace) "main = 42\n"
     Err fault => fail (display fault)
@@ -1494,7 +1494,7 @@ siteArgument =
       CLit (LInt 14),
       CLit (LInt 5),
     ]
-    (CallSite CallDynamic False)
+    (CallSite CallDynamic False noDeclLoc)
 
 pickingSource : String
 pickingSource = """

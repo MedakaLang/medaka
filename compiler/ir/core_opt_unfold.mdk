@@ -1,4 +1,4 @@
-import frontend.ast.{Lit(..), Pat(..), Route(..)}
+import frontend.ast.{Lit(..), Pat(..), Route(..), Loc(..)}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
@@ -10,7 +10,7 @@ import ir.core_ir.{
   CImplBody(..),
   CImplEntry(..),
   CProgram(..),
-  CallSite,
+  CallSite(..),
   DeclFacts(..),
   LinkedRows(..),
   LinkedTables(..),
@@ -79,7 +79,7 @@ renameCapturingLocals prog =
     prog
 
 tableHeadNames : Option Unfolding -> List String
-tableHeadNames (Some (Forward _ head)) = [headName head]
+tableHeadNames (Some (Forward _ head _)) = [headName head]
 tableHeadNames _ = []
 
 -- Replace every call of a trivial definition by its unfolding.  [noInline] names
@@ -134,14 +134,20 @@ siteTarget _ _ = None
 -- [u] at a call with [args], when the call is saturated.
 unfoldAt : Unfolding -> List CExpr -> CallSite -> Option CExpr
 unfoldAt Identity [arg] _ = Some arg
-unfoldAt (Forward n head) args site
-  | n == length args = Some (CApp (headExpr head) args site)
+unfoldAt (Forward n head loc) args (CallSite mode tail caller)
+  | n == length args =
+    Some (CApp (headExpr head) args (CallSite mode tail (bodyLoc loc caller)))
 unfoldAt _ _ _ = None
+
+-- An unlocated forwarding body inherits the application that entered it.
+bodyLoc : Loc -> Loc -> Loc
+bodyLoc (Loc "" _ _ _ _) outer = outer
+bodyLoc inner _ = inner
 
 unfoldingArity : Unfolding -> Int
 unfoldingArity (Literal _) = 0
 unfoldingArity Identity = 1
-unfoldingArity (Forward n _) = n
+unfoldingArity (Forward n _ _) = n
 
 -- ── the table ──────────────────────────────────────────────────────────────
 
@@ -273,9 +279,9 @@ functionUnfolding pats body =
     _ => None
 
 forwarding : List String -> CExpr -> Option Unfolding
-forwarding params (CApp head args _) = match plainHead head
+forwarding params (CApp head args (CallSite _ _ loc)) = match plainHead head
   Some h if not (elem (headName h) params) && sameVars params args =>
-    Some (Forward (length params) h)
+    Some (Forward (length params) h loc)
   _ => None
 forwarding _ _ = None
 
@@ -356,10 +362,12 @@ followLink : OrdMap Unfolding ->
   Unfolding ->
   OrdMap Unfolding ->
   (Unfolding, OrdMap Unfolding)
-followLink raw path (u@(Forward n head)) memo = match headTarget head
+followLink raw path (u@(Forward n head loc)) memo = match headTarget head
   Some next =>
     let (found, memo2) = resolveKey raw path (targetKey next) memo
     match found
+      Some (Forward m h inner) if m == n =>
+        (Forward m h (bodyLoc inner loc), memo2)
       Some v if unfoldingArity v == n => (v, memo2)
       _ => (u, memo2)
   None => (u, memo)
@@ -374,7 +382,7 @@ keepResolved : (String -> Bool) ->
   OrdMap Unfolding ->
   OrdMap Unfolding
 keepResolved isValue key resolved acc = match omLookup key resolved
-  Some (Forward _ (HeadVar name _)) if isValue name => acc
-  Some (Forward _ head) if map targetKey (headTarget head) == Some key => acc
+  Some (Forward _ (HeadVar name _) _) if isValue name => acc
+  Some (Forward _ head _) if map targetKey (headTarget head) == Some key => acc
   Some u => omInsert key u acc
   None => acc

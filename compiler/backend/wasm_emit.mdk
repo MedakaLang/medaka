@@ -4292,7 +4292,7 @@ etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
 stampedAppW : Prog -> CExpr -> List CExpr -> CExpr
 stampedAppW prog hd args =
   let mode = callModeFor (definedArityW prog hd) (listLen args)
-  CApp hd args (CallSite mode (not (isPartialMode mode)))
+  CApp hd args (CallSite mode (not (isPartialMode mode)) noDeclLoc)
 
 -- The function symbol of one exact entry, composed from its stamp
 -- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
@@ -6227,6 +6227,15 @@ emitLeafExternRef prog env d name0 args0 = go name0 args0
         ++ [rtCallW prog "mdk_file_exists_io" 2]
     go "fileExists" _ =
       gapLP prog "wasm W12: fileExists takes exactly one argument and its grant"
+    go "pathEntryExists" [p, g] =
+      emitRefExpr prog env d p
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_path_entry_exists_io" 2]
+    go "pathEntryExists" _ =
+      gapLP
+        prog
+        "wasm W12: pathEntryExists takes exactly one argument and its grant"
     go "getEnv" [n] =
       emitRefExpr prog env d n
         ++ ["ref.cast (ref $str)", rtCallW prog "mdk_get_env_io" 1]

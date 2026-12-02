@@ -1,0 +1,56 @@
+from pathlib import Path
+import csv
+import math
+import os
+import random
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1]).resolve()
+scratch = Path(sys.argv[2]).resolve()
+cpu = sys.argv[3] if len(sys.argv) > 3 else "11"
+d = Path(tempfile.mkdtemp(dir=scratch,prefix="vm-import-subsets-"))
+print(d,flush=True)
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT="1",MEDAKA_VM_LINK="require",GC_INITIAL_HEAP_SIZE="2147483648")
+modules = ["fs","regex","json","map"]
+programs = {}
+for mask in range(16):
+    p = d/f"m{mask:02}"/"entry.mdk"
+    p.parent.mkdir()
+    p.write_text("".join(f"import {m}\n" for i,m in enumerate(modules) if mask & 1<<i)+'\nmain = println "hi"\n')
+    cmd = ["taskset","-c",cpu,root/"medaka","run","--engine=vm",p]
+    programs[mask]=cmd
+    r=subprocess.run(["strace","-qq","-f","-e","trace=openat","-o",p.parent/"files",*cmd],env={**env,"MEDAKA_VM_LINK_REPORT":str(p.parent/"link"),"MEDAKA_STAGE_COUNTS":"1"},capture_output=True,check=True)
+    assert r.stdout==b"hi\n" and (p.parent/"link").read_text().startswith("path=linked ")
+    (p.parent/"stages").write_bytes(r.stderr)
+    opened=sorted({Path(x).stem for x in re.findall(r'openat\([^\n]*?"([^"]+\.mdki)"[^\n]*?= [0-9]+', (p.parent/"files").read_text())})
+    print(mask,"interfaces",",".join(opened),flush=True)
+counts = {k:[] for k in programs}
+with (d/"instructions.tsv").open("w") as stream:
+    out=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    out.writerow(["round","mask","user_instructions"])
+    for lap in range(5):
+        order=list(programs)
+        random.Random(5268+lap).shuffle(order)
+        for mask in order:
+            ctr=d/"counter"
+            r=subprocess.run(["perf","stat","-x",";","-o",ctr,"-e","instructions:u",*programs[mask]],env=env,capture_output=True,check=True)
+            assert r.stdout==b"hi\n" and not r.stderr,r
+            n=int(next(l.split(";")[0] for l in ctr.read_text().splitlines() if ";instructions:u;" in l))
+            counts[mask].append(n)
+            out.writerow([lap,mask,n])
+        stream.flush()
+med={k:statistics.median(v) for k,v in counts.items()}
+print("plain and all four",med[0],med[15])
+for i,m in enumerate(modules):
+    marginal=0
+    for mask in med:
+        if mask & 1<<i:continue
+        n=mask.bit_count()
+        weight=math.factorial(n)*math.factorial(3-n)/24
+        marginal+=weight*(med[mask|1<<i]-med[mask])
+    print(m,"alone",med[1<<i]-med[0],"last",med[15]-med[15^(1<<i)],"mean across 24 orders",round(marginal))

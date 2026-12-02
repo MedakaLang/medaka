@@ -592,7 +592,7 @@ rngBound _ = 0
 -- head applied to nothing.
 export
 appParts : CExpr -> (CExpr, List CExpr, CallMode)
-appParts (CApp hd args (CallSite mode _)) = (hd, args, mode)
+appParts (CApp hd args (CallSite mode _ _)) = (hd, args, mode)
 appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
 
@@ -605,7 +605,7 @@ isExactCall _ = False
 -- lowering flagged from its position (`core_ir_lower.markTailSites`).
 export
 isTailCall : CExpr -> Bool
-isTailCall (CApp _ _ (CallSite _ flag)) = flag
+isTailCall (CApp _ _ (CallSite _ flag _)) = flag
 isTailCall (CStatic e) = isTailCall e
 isTailCall _ = False
 
@@ -813,14 +813,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" ((PCon "LChar" (PVar "c"))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
-(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag") PWild))) (EVar "flag"))
 (DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))
@@ -1021,14 +1021,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "rngBound" ((PCon "LChar" (PVar "c"))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "c")))))
 (DFunDef false "rngBound" (PWild) (ELit (LInt 0)))
 (DTypeSig true "appParts" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CallMode"))))
-(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
+(DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
 (DTypeSig true "isTailCall" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag")))) (EVar "flag"))
+(DFunDef false "isTailCall" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild (PVar "flag") PWild))) (EVar "flag"))
 (DFunDef false "isTailCall" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isTailCall") (EVar "e")))
 (DFunDef false "isTailCall" (PWild) (EVar "False"))
 (DTypeSig true "implEntryDeclaredArity" (TyFun (TyCon "CImplEntry") (TyCon "Int")))

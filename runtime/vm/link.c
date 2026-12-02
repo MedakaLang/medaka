@@ -509,7 +509,7 @@ static int instance_table(reader *r, mdk_vm_program *p, const mdk_vm_export_inde
 
 static int functions(reader *r, mdk_vm_program *p) {
   p->function_count = count(r, 21);
-  if (p->function_count > MDK_VM_RESUME_FRAME) return reject(r, "too many bytecode functions");
+  if (p->function_count > MDK_VM_CALL_SITE_FRAME) return reject(r, "too many bytecode functions");
   p->functions = heap_table(r, p->function_count, sizeof(*p->functions), 0);
   if (r->failed) return 0;
   size_t name_capacity = 1;
@@ -600,7 +600,10 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
     case MDK_BC_CLOSURE:
     case MDK_BC_CALL_PARTIAL: case MDK_BC_CALL_OVER:
     case MDK_BC_CALL_EXACT: case MDK_BC_TAIL_EXACT:
+    case MDK_BC_CALL_EXACT_AT: case MDK_BC_TAIL_EXACT_AT: case MDK_BC_CALL_OVER_AT:
       if (args[0] >= p->reference_count) reason = "function reference out of bounds";
+      else if ((op == MDK_BC_CALL_EXACT_AT || op == MDK_BC_TAIL_EXACT_AT || op == MDK_BC_CALL_OVER_AT) &&
+               args[2] >= p->site_count) reason = "source site out of bounds";
       else if (p->references[args[0]].kind > 1) reason = "reference is not a callable function";
       else {
         const mdk_vm_reference *ref = p->references + args[0];
@@ -615,11 +618,14 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
         if (op == MDK_BC_CLOSURE) {
           if (args[1] != captures) reason = "closure capture count disagrees with target";
         } else if (captures) reason = "direct call targets capturing function";
-        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER) {
+        else if (op == MDK_BC_CALL_PARTIAL || op == MDK_BC_CALL_OVER || op == MDK_BC_CALL_OVER_AT) {
           if (op == MDK_BC_CALL_PARTIAL ? args[1] >= arity : args[1] <= arity)
             reason = "call mode disagrees with target arity";
         } else if (args[1] != arity) reason = "call arity disagrees with target";
       }
+      break;
+    case MDK_BC_CALL_DYNAMIC_AT: case MDK_BC_TAIL_DYNAMIC_AT:
+      if (args[1] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED: case MDK_BC_VARIANT_MISS:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
@@ -681,7 +687,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
         uint32_t next = at + 11 + 4 * ((f->layout[at + 10] - 1u) & 3u);
         if (*binary >= MDK_BC_EQ && next < f->code_size && code[next] == MDK_BC_BRANCH_FALSE)
           code[at] = MDK_VM_SLOT_INT_BRANCH;
-        else if (f->code_size - next >= 9 && code[next] == MDK_BC_CALL_EXACT &&
+        else if (f->code_size - next >= 9 &&
+                 (code[next] == MDK_BC_CALL_EXACT || code[next] == MDK_BC_CALL_EXACT_AT) &&
                  mdk_vm_u32(code + next + 5) == 1) {
           const mdk_vm_reference *ref = p->references + mdk_vm_u32(code + next + 1);
           if (ref->kind == 0 && p->functions[ref->function].slots == 1)

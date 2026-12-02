@@ -94,14 +94,32 @@ void mdk_vm_result_destroy(mdk_vm_result *result) {
   memset(result, 0, sizeof(*result));
 }
 
-/* A caller suspended across an input boundary. Same-program calls use only
-   the ordinary frame stack. Tail transfers at the same depth reuse the
-   boundary, even when they alternate between inputs indefinitely. */
-typedef struct program_return {
-  struct program_return *outer;
-  const mdk_vm_program *caller;
-  uint32_t function;
-} program_return;
+/* Keep entry preparation out of the bytecode dispatch loop's register allocation. */
+static __attribute__((noinline)) const char *start_frame(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
+                               const mdk_vm_word *arguments, uint32_t count, mdk_vm_stack *stack,
+                               mdk_vm_budget *budget, uint32_t *owner) {
+  size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
+  if (!mdk_vm_stack_resize(stack, entry_words) ||
+      !mdk_vm_stack_frame(stack, closure
+        ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
+        : (mdk_vm_frame){entry, 0, 0, entry_words}))
+    return "VM allocation failure";
+  if (count) memcpy(stack->words, arguments, (size_t)count * sizeof(*arguments));
+  /* A validated bytecode closure with all its arguments already has the
+     callee's slot order. Charge the application before growing its locals,
+     as the general apply continuation does. */
+  if (closure && entry != MDK_VM_NATIVE_FRAME &&
+      count == program->functions[entry].arguments &&
+      ((const mdk_vm_word *)(uintptr_t)closure)[0] != MDK_PAP_HEADER) {
+    *owner = MDK_VM_APPLY_FRAME;
+    if (!mdk_vm_budget_tick(budget)) return "VM instruction limit reached";
+    entry_words = (size_t)program->functions[entry].slots + 1;
+    if (!mdk_vm_stack_grow(stack, entry_words)) return "VM allocation failure";
+    stack->frames[0] = (mdk_vm_frame){entry, 0, 0, entry_words};
+  }
+  stack->words[entry_words - 1] = closure;
+  return NULL;
+}
 
 static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
                    const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
@@ -150,6 +168,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
     [MDK_BC_CLOSURE] = &&make_closure, [MDK_BC_LOAD_CAPTURE] = &&load_capture,
     [MDK_BC_CALL_DYNAMIC] = &&bytecode_dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&bytecode_dynamic_call,
+    [MDK_BC_CALL_DYNAMIC_AT] = &&bytecode_dynamic_call, [MDK_BC_TAIL_DYNAMIC_AT] = &&bytecode_dynamic_call,
     [MDK_BC_CALL_PARTIAL] = &&apply_known, [MDK_BC_CALL_OVER] = &&apply_known,
     [MDK_BC_U8_TRUNCATE] = &&integer,
     [MDK_BC_U8_TO_INT] = &&integer,
@@ -177,6 +196,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_MATCH_FAIL] = &&match_fail, [MDK_BC_LET_REFUTED] = &&let_refuted,
     [MDK_BC_VARIANT_MISS] = &&variant_miss,
     [MDK_BC_CALL_EXACT] = &&call, [MDK_BC_TAIL_EXACT] = &&tail_call,
+    [MDK_BC_CALL_EXACT_AT] = &&call, [MDK_BC_TAIL_EXACT_AT] = &&tail_call_at,
+    [MDK_BC_CALL_OVER_AT] = &&apply_known,
     [MDK_BC_RETURN] = &&return_value,
     [MDK_BC_ADD] = &&binary, [MDK_BC_ADD_CHECKED] = &&binary,
     [MDK_BC_SUB] = &&binary, [MDK_BC_SUB_CHECKED] = &&binary,
@@ -209,16 +230,9 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   mdk_vm_word value = 1;
   mdk_vm_word *result_root = NULL;
   mdk_vm_frame *frame;
-  program_return *boundary = NULL;
   const mdk_vm_function *function;
-  size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
-  if (!mdk_vm_stack_resize(&stack, entry_words) ||
-      !mdk_vm_stack_frame(&stack, closure
-        ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
-        : (mdk_vm_frame){entry, 0, 0, entry_words}))
-    goto failed;
-  if (count) memcpy(stack.words, arguments, (size_t)count * sizeof(*arguments));
-  stack.words[entry_words - 1] = closure;
+  const char *entry_error = start_frame(program, entry, closure, arguments, count, &stack, &budget, &owner);
+  if (entry_error) { reason = entry_error; goto failed; }
 
   /* A call or continuation can replace the frame or grow the frame array.
      Ordinary instructions keep their cursor locally. A caller saves its next
@@ -227,15 +241,21 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 next_frame:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  if (owner < MDK_VM_RESUME_FRAME) {
+  if (owner < MDK_VM_CALL_SITE_FRAME) {
     function = program->functions + owner;
     pc = (uint32_t)frame->pc;
     goto next_instruction;
   }
+  if (owner == MDK_VM_CALL_SITE_FRAME) {
+    if (!mdk_vm_budget_resume(&budget, frame)) { reason = "invalid call site continuation"; goto failed; }
+    goto next_frame;
+  }
   if (owner == MDK_VM_RESUME_FRAME) {
-    frame->function = boundary->function;
-    program = boundary->caller;
-    boundary = boundary->outer;
+    frame->function = budget.boundary->function;
+    program = budget.boundary->caller;
+    budget.boundary = budget.boundary->outer;
+    budget.current_program = program;
+    budget.last_tail = NULL;
     mdk_swap_site_files(&program->site_files);
     goto next_frame;
   }
@@ -465,7 +485,7 @@ slot_int_call:
     uint32_t call = binary + 1 + 4 * words;
     uint32_t target = program->references[mdk_vm_u32(function->code + call + 1)].function;
     size_t base = stack.word_count;
-    frame->pc = call + 9;
+    frame->pc = call + (function->code[call] == MDK_BC_CALL_EXACT_AT ? 13 : 9);
     /* The argument and the cleared closure slot occupy the same two words
        the unfused arithmetic needed for its operands. */
     mdk_vm_stack_grow_reserved(&stack, base + 2);
@@ -796,6 +816,13 @@ call:
       goto failed;
   }
   goto next_frame;
+tail_call_at:
+  if (budget.last_tail != operands || budget.tail_depth != stack.frame_count) {
+    if (!mdk_vm_budget_locate(&budget, stack.frame_count, program->sites, OPERAND(2))) goto failed;
+    budget.last_tail = operands;
+    budget.tail_depth = stack.frame_count;
+  }
+  opcode = MDK_BC_TAIL_EXACT;
 tail_call:
   {
     const mdk_vm_reference *ref = program->references + OPERAND(0);
@@ -805,6 +832,17 @@ tail_call:
     uint32_t arity = OPERAND(1);
     size_t source = stack.word_count - arity, base = frame->base;
     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
+    if (callee->slots == function->slots) {
+      /* The next activation has the same layout. Its outgoing arguments
+         start above all frame slots and can be copied without overlap. */
+      memcpy(stack.words + base, stack.words + source, arity * sizeof(*stack.words));
+      memset(stack.words + base + arity, 0, (source - base) * sizeof(*stack.words));
+      stack.word_count = source;
+      frame->function = owner = target;
+      function = callee;
+      frame->pc = pc = 0;
+      goto next_instruction;
+    }
     size_t words = (size_t)callee->slots + 1;
     if (words > stack.word_limit - base) goto stack_limited;
     size_t end = base + words;
@@ -855,7 +893,7 @@ dynamic_call:
     }
     uint32_t target = info.target, saved = info.saved;
     mdk_vm_word callee_closure = info.closure;
-    int tail = opcode == MDK_BC_TAIL_DYNAMIC;
+    int tail = opcode == MDK_BC_TAIL_DYNAMIC || opcode == MDK_BC_TAIL_DYNAMIC_AT;
     if (tail && source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
     if (saved) {
       if (saved > UINT32_MAX - apply_count) { reason = "VM argument count overflow"; goto failed; }
@@ -880,6 +918,8 @@ dynamic_call:
       }
       goto push_to_frame;
     }
+    if ((opcode == MDK_BC_CALL_DYNAMIC_AT || opcode == MDK_BC_TAIL_DYNAMIC_AT) &&
+        !mdk_vm_budget_locate(&budget, stack.frame_count + !tail, program->sites, OPERAND(1))) goto failed;
     size_t base = tail ? frame->base : source;
     if (apply_count > info.arity) {
       size_t count = (size_t)apply_count + 1;
@@ -917,12 +957,14 @@ dynamic_call:
         if (caller->function != MDK_VM_RESUME_FRAME) {
           program_return *next = GC_malloc(sizeof(*next));
           if (!next) goto failed;
-          *next = (program_return){boundary, program, caller->function};
-          boundary = next;
+          *next = (program_return){budget.boundary, program, caller->function};
+          budget.boundary = next;
           caller->function = MDK_VM_RESUME_FRAME;
         }
       }
       program = callee;
+      budget.current_program = callee;
+      budget.last_tail = NULL;
       mdk_swap_site_files(&program->site_files);
     }
   }
@@ -1051,10 +1093,16 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
     if (result) memset(result, 0, sizeof(*result));
     return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
   }
-  if (info.native) {
+  return mdk_vm_apply_resolved(info.owner, info.target, closure, arguments, count, limits, result, fault);
+}
+
+int mdk_vm_apply_resolved(const mdk_vm_program *program, uint32_t target, mdk_vm_word closure,
+                          const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
+                          mdk_vm_result *result, mdk_vm_fault *fault) {
+  if (target == MDK_VM_NATIVE_FRAME) {
     if (result) memset(result, 0, sizeof(*result));
-    if (info.owner->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(info.owner))
-      return mdk_vm_error(fault, info.target, 0, "VM program is not initialized");
-  } else if (!public_entry(info.owner, info.target, result, fault)) return 0;
-  return execute_entry(info.owner, info.target, closure, arguments, count, limits, result, fault);
+    if (program->init_state != MDK_VM_READY && !mdk_vm_budget_initializing(program))
+      return mdk_vm_error(fault, target, 0, "VM program is not initialized");
+  } else if (!public_entry(program, target, result, fault)) return 0;
+  return execute_entry(program, target, closure, arguments, count, limits, result, fault);
 }

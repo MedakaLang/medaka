@@ -1,5 +1,5 @@
 #include "enter.h"
-#include "closure.h"
+#include "apply.h"
 #include "object.h"
 #include "value.h"
 #include "number.h"
@@ -79,8 +79,8 @@ mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *argumen
   mdk_vm_fault fault;
   struct mdk_args_scope scope;
   if (program->arguments) mdk_args_scope_enter(&scope, program->arguments);
-  int ok = mdk_vm_apply(closure, arguments, program->functions[target].arguments,
-                        limits, &result, &fault);
+  int ok = mdk_vm_apply_resolved(program, target, closure, arguments, program->functions[target].arguments,
+                                 limits, &result, &fault);
   if (program->arguments) mdk_args_scope_leave(&scope);
   if (!ok) {
     if (fault.stack_limit) mdk_vm_stack_overflow();

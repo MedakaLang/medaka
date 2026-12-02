@@ -105,6 +105,7 @@ nativeCallSpecs =
         ReturnWord,
       nativeSpec "writeFileBytes" [PassWord, IntArray, StringList] ReturnWord,
       nativeSpec "fileExists" [PassWord, StringList] TagInt,
+      nativeSpec "pathEntryExists" [PassWord, StringList] TagInt,
       nativeSpec "statFile" [PassWord, StringList] ReturnWord,
       nativeSpec "writeFile" [PassWord, PassWord, StringList] ReturnWord,
       nativeSpec "appendFile" [PassWord, PassWord, StringList] ReturnWord,

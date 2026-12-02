@@ -22,7 +22,7 @@ entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : List String -> String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
-entryTrusted : String -> String -> <IO> Bool
+entryTrust : String -> String -> <IO> EntryTrust
 entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 faultManifest : List PackageError -> Option String
@@ -55,6 +55,7 @@ isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
+judgedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List ModuleJudgement
 keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
 lastOr : a -> List a -> a
 lineRef : DepLine -> String
@@ -129,7 +130,7 @@ parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError
 parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
 parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
-projectTrustedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
+projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 readDeps : String -> <IO> List (String, String)
 readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
 readSource : String -> <FileRead> Result String String
@@ -166,6 +167,7 @@ splitOnChar : String -> String -> List String
 stdinEntry : String
 stdinReadOverride : String -> String -> Option String
 stdlibHas : Option String -> String -> <IO> Bool
+stdlibJudged : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List ModuleJudgement
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
 stdlibTrustedMods : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List String
@@ -173,7 +175,8 @@ takeTo : String -> List String -> List String
 targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError
-trustedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List String
+trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
+trustedNames : List ModuleJudgement -> List String
 twoWhat : DepLine -> DepLine -> String
 underDir : String -> String -> Bool
 uniqueNames : List String -> List String

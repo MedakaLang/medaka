@@ -350,6 +350,10 @@ wasmHelperKeyRows = [
     "fileExists",
     grantChannelKeys ++ refusalPanicKeys ++ ["mdk_file_exists"],
   ),
+  (
+    "pathEntryExists",
+    grantChannelKeys ++ refusalPanicKeys ++ ["mdk_path_entry_exists"],
+  ),
   ("canonicalizePath", fileOpKeys "mdk_canonicalize_path"),
   (
     "getEnv",
@@ -458,6 +462,7 @@ wasmUseRows = [
   ("listDir", [UseStr, UseList]),
   ("statFile", [UseStr, UseList, UseFloat]),
   ("fileExists", [UseStr, UseList]),
+  ("pathEntryExists", [UseStr, UseList]),
   ("canonicalizePath", [UseStr, UseList]),
   ("args", [UseStr, UseList, UseArgs]),
   ("getEnv", [UseStr]),
@@ -750,6 +755,11 @@ catalogRows = [
   ExternRow
     "fileExists"
     (CSymbol LlvmFile "mdk_file_exists")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "pathEntryExists"
+    (CSymbol LlvmFile "mdk_path_entry_exists")
     (Inline WasmLeaf)
     Interpreted,
   ExternRow

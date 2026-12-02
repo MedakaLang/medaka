@@ -56,7 +56,7 @@ public export data DecodeFault =
 
 export
 isaVersion : Int
-isaVersion = 7
+isaVersion = 9
 
 -- Value-kind ordinals select representations, not source-level type IDs.
 export
@@ -200,6 +200,11 @@ opcodeRows = [
   row 106 "LIST_BUILDER_APPEND" [] (Fixed 2) 0 Next None,
   row 107 "LIST_BUILDER_FINISH" [] (Fixed 2) 1 Next None,
   row 108 "VARIANT_MISS" [Site] (Fixed 1) 0 Trap None,
+  row 109 "CALL_DYNAMIC_AT" [Count, Site] (Counted 0 1) 1 Next None,
+  row 110 "TAIL_DYNAMIC_AT" [Count, Site] (Counted 0 1) 0 Tail None,
+  row 111 "CALL_EXACT_AT" [Function, Count, Site] (Counted 1 0) 1 Next None,
+  row 112 "TAIL_EXACT_AT" [Function, Count, Site] (Counted 1 0) 0 Tail None,
+  row 113 "CALL_OVER_AT" [Function, Count, Site] (Counted 1 0) 1 Next None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
@@ -268,6 +273,11 @@ runtimeOpcodeNames = S.fromList [
   "CALL_PARTIAL",
   "CALL_OVER",
   "CALL_DYNAMIC",
+  "CALL_DYNAMIC_AT",
+  "TAIL_DYNAMIC_AT",
+  "CALL_EXACT_AT",
+  "TAIL_EXACT_AT",
+  "CALL_OVER_AT",
   "TAIL_EXACT",
   "TAIL_DYNAMIC",
   "RETURN",

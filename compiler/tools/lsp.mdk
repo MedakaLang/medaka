@@ -92,7 +92,7 @@ import driver.loader.{
   LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
-  targetSearchRoots, loadErrorMessage, entryTrusted
+  targetSearchRoots, loadErrorMessage, EntryTrust(..), entryTrust
 }
 import driver.package_graph.{entryDirOf, faultSites, faultManifests}
 import support.ordmap.{
@@ -1708,7 +1708,7 @@ initializeResultFor serverVersion = jObject [
 -- Single-document diagnostics over the buffer's located decls of [file],
 -- through `frontEnd`, with the typecheck drive's report: `None` when resolve
 -- rejected the buffer and nothing was driven.  The internal-extern guard is
--- lifted only for a file `entryTrusted` names: one under the stdlib, or in a
+-- lifted only for a file `entryTrust` trusts: one under the stdlib, or in a
 -- project that grants `allow-internal`.
 singleDocumentDiagnostics : String ->
   String ->
@@ -1717,12 +1717,13 @@ singleDocumentDiagnostics : String ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
 singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir file decls =
-  let trusted = entryTrusted file stdlibDir
+  let trust = entryTrust file stdlibDir
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
       ""
-      trusted
+      trust.etTrusted
+      trust.etClass
       runtimeSrc
       coreSrc
       decls

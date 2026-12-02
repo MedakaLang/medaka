@@ -13,6 +13,13 @@ struct mdk_source_location {
   uint32_t end_line, end_column;
 };
 
+struct mdk_call_scope {
+  struct mdk_call_scope *previous;
+  const struct mdk_source_location *(*lookup)(const struct mdk_call_scope *, struct mdk_source_location *);
+};
+void mdk_enter_call_scope(struct mdk_call_scope *);
+void mdk_leave_call_scope(const struct mdk_call_scope *);
+
 /* Linked bytecode owns its extra native file ids and the counted paths in its
    image. Its rows are sorted by id and never overlap the host's file table. */
 struct mdk_site_file { uint32_t id; const unsigned char *path; uint32_t size; };
@@ -95,6 +102,8 @@ struct mdk_apply_transfer {
   long long closure;
   const long long *arguments;
 };
+long long mdk_apply_at(long long closure, long long argc, const long long *argv,
+                       struct mdk_apply_transfer *transfer, unsigned long long packed);
 long long mdk_apply_tail(long long closure, long long argc, const long long *argv,
                          struct mdk_apply_transfer *transfer);
 

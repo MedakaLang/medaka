@@ -568,6 +568,43 @@ test "VM CLI retains type errors and target policy refusals" = withScratchDir
         "does not grant FileRead",
     ])
 
+test "a rejected VM project retains its derive error and its JSON guard warning" = withScratchDir
+  (dir =>
+    let path = dir ++ "/main.mdk"
+    match (writeFile
+      path
+      """
+      import fs
+      data T = T deriving (Unknown)
+      f : Int -> Int
+      f x
+        | x > 0 = 1
+      main = println (f 1)
+      """)
+      Err reason => fail reason
+      Ok () =>
+        let check policy args messages =
+          let cmd =
+            [
+                "MEDAKA_VM_LINK=" ++ policy,
+                underRoot "medaka",
+                "run",
+                "--engine=vm",
+              ]
+              ++ args
+              ++ [path]
+          expectOkThen
+            ((code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectEqual "" out,
+              expectTextContainsAll messages err,
+            ])
+            (boundedVerb "env" cmd)
+        expectAll [
+          check "require" [] ["cannot derive", "Unknown"],
+          check "auto" ["--json"] ["R-CANNOT-DERIVE", "W-GUARD-INEXHAUSTIVE"],
+        ])
+
 test "VM CLI owns only trailing program arguments" = withScratchDir (dir =>
   let path = dir ++ "/main.mdk"
   match writeFile path """
@@ -1452,7 +1489,7 @@ userObjects () = do
       let pins = driverPins libs units
       let program =
         lowerUserVm
-          (linkedRowsOfPackage pkg)
+          (linkedRowsOfPackage "/stdlib" pkg)
           libs
           linkedConfig
           owner

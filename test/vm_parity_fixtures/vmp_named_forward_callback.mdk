@@ -1,0 +1,9 @@
+wrap : (a -> b) -> a -> b
+wrap f x = apply f x
+
+outer : (a -> b) -> a -> b
+outer f x = wrap f x
+
+main =
+  let positive = (Some value) => value > 0
+  println (outer positive (None : Option Int))

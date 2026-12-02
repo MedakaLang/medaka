@@ -122,7 +122,7 @@ export
 cexprSexp : SexpMode -> CExpr -> String
 cexprSexp _m (CLit l) = node "CLit" [litSexp l]
 cexprSexp _m (CVar x addr) = node "CVar" [escStr x, addrSexp addr]
-cexprSexp m (CApp f args (CallSite mode tailPos)) = node "CApp" [
+cexprSexp m (CApp f args (CallSite mode tailPos _)) = node "CApp" [
   cexprSexp m f,
   slist (map (cexprSexp m) args),
   callModeSexp mode,
