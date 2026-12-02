@@ -122,7 +122,6 @@ import ir.core_ir.{
   obviousRuntimeType,
   withBinderRows,
   LinkedRows(..),
-  LinkedBinding(..),
   LinkedInstance(..),
   LinkedMethod(..),
   LinkedTables(..),
@@ -2379,10 +2378,7 @@ tailField (CField k o e) = CField k o (tailExpr False e)
 -- a linked library defines (a row of [linked]) counts as defined.
 siteTrapCalls : ProgramFacts -> LinkedRows -> List Decl -> List Decl
 siteTrapCalls facts linked prog =
-  let linkedNames =
-    omFromNames
-      (map ((row : LinkedBinding) => row.lbName) linked.linkedBindings)
-      omEmpty
+  let linkedNames = linked.linkedTables.ltArities
   let twins =
     indexTwins
       (omFromNames
