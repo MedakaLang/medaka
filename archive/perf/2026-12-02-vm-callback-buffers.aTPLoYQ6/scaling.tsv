@@ -1,0 +1,7 @@
+arm	shape	result	steps	peak_frames	peak_words	Ir	Ir_per_step
+before	tailrec	8000	88010	2	7	3840095	43.632
+after	tailrec	8000	88010	2	7	3840112	43.633
+before	depth	8000	88009	8002	24005	4791554	54.444
+after	depth	8000	88009	8002	24005	4791571	54.444
+before	listwalk	8000	392030	2	15	26925669	68.683
+after	listwalk	8000	392030	2	15	26925686	68.683
