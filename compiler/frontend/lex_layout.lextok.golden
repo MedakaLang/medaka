@@ -669,6 +669,29 @@ IDENT "layoutWith"
 IDENT "project"
 LPAREN
 LPAREN
+UPPER "REnd"
+IDENT "end"
+RPAREN
+CONS
+UNDERSCORE
+RPAREN
+IDENT "stack"
+IDENT "_frames"
+IDENT "_prev"
+IDENT "_opener"
+EQUAL
+INDENT
+IDENT "closeAllPairs"
+IDENT "project"
+IDENT "stack"
+IDENT "end"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "layoutWith"
+IDENT "project"
+LPAREN
+LPAREN
 UPPER "RTok"
 IDENT "t"
 IDENT "s"

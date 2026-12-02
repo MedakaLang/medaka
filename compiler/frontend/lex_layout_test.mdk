@@ -3,6 +3,7 @@ import frontend.lex_layout.{
 }
 import frontend.lex_scan.{scanRaw}
 import frontend.lex_token.{Token(..), tokenToString}
+import list.{reverse, take}
 import test.{Expectation, expectEqual, expectEach, expectAll}
 
 projectionRow : (String, String) -> (String, Expectation)
@@ -58,12 +59,25 @@ main =
         _ => False)
       ranges
   expectEqual
-    [("INDENT", 6, 6), ("INDENT", 15, 15), ("EOF", 0, 0)]
+    [("INDENT", 6, 6), ("INDENT", 15, 15), ("EOF", 18, 18)]
     (map ((t, s, e) => (tokenToString t, s, e)) relevant)
 
 projectionDump : String -> List (String, Int, Int)
 projectionDump src =
   map ((t, s, e) => (tokenToString t, s, e)) (applyLayoutRanges (scanRaw src))
+
+test "layout closes a final block at EOF after trailing trivia" =
+  let source = "main = do\n  x <- Some 3\n  Some x  -- 魚"
+  let end = stringLength source
+  let tail = take 4 (reverse (projectionDump source))
+  expectEqual
+    [
+      ("EOF", end, end),
+      ("NEWLINE", end, end),
+      ("DEDENT", end, end),
+      ("NEWLINE", end, end),
+    ]
+    tail
 
 test "bracket herald exact ranges" =
   expectEqual
@@ -83,8 +97,8 @@ test "bracket herald exact ranges" =
       ("INT 2", 26, 27),
       ("RPAREN", 27, 28),
       ("NEWLINE", 28, 28),
-      ("NEWLINE", 0, 0),
-      ("EOF", 0, 0),
+      ("NEWLINE", 29, 29),
+      ("EOF", 29, 29),
     ]
     (projectionDump """
 main = (match x
@@ -107,8 +121,8 @@ test "extern bind exact ranges" =
       ("NEWLINE", 40, 40),
       ("DEDENT", 40, 40),
       ("NEWLINE", 40, 40),
-      ("NEWLINE", 0, 0),
-      ("EOF", 0, 0),
+      ("NEWLINE", 41, 41),
+      ("EOF", 41, 41),
     ]
     (projectionDump """
 extern f : String -> String

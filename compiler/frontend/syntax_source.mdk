@@ -34,6 +34,7 @@ rawRange (RComment s e) = (s, e, CommentCoverage)
 rawRange (RNewline _ s) = (s, s, SourceGap)
 rawRange (RClauseNl _ s) = (s, s, SourceGap)
 rawRange (RClauseOpen _ s _) = (s, s, SourceGap)
+rawRange (REnd s) = (s, s, SourceGap)
 
 pieces : Int -> Int -> List RawTok -> List SourcePiece
 pieces size pos [] =

@@ -1,5 +1,5 @@
 # META
-source_lines=44
+source_lines=36
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), peekTok, isEofTok}
@@ -8,20 +8,12 @@ import frontend.parse_diagnostic.{
 }
 import support.source_index.{SourceIndex}
 
--- Char offset of token index `i` from the parallel offset array.  Two synthetic
--- tail tokens (a trailing NEWLINE and the EOF) carry offset 0 rather than a real
--- source position, so an end-of-input failure must NOT resolve through them or
--- it mislocates to 1:0.  `locateOffset` therefore pins any failure AT-OR-AFTER
--- the last real token (TEof, or an index past the array) to the source length —
--- i.e. end-of-file — and otherwise returns the token's own offset.
 offsetAt : Array Int -> Int -> Int -> Int
 offsetAt offs srcLen i
   | i < arrayLength offs = arrayGetUnsafe i offs
   | otherwise = srcLen
 
--- Resolve a failing token index to a char offset, treating the EOF / past-end
--- positions as end-of-file (srcLen) so a dangling-operator / unexpected-EOF
--- error lands at the file's end rather than the synthetic token's bogus 0.
+-- A caller may supply a token stream without an offset for EOF.
 export
 locateOffset : Array Token -> Array Int -> Int -> Int -> Int
 locateOffset toks offs srcLen pos
