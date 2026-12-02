@@ -26,7 +26,7 @@
    [ENGINES](ENGINES.md) for every engine. -}
 
 import core.{Result(..)}
-import io.{ownerOnlyMode}
+import file_mode.{writeFilePrivate}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
@@ -250,7 +250,7 @@ namePath0 path e = if startsWith "\{path}: " e then e else "\{path}: \{e}"
 export
 replaceDurably : String -> String -> String -> <FileWrite> Result String Unit
 replaceDurably staged target content = do
-  () <- writeFileMode staged ownerOnlyMode content
+  () <- writeFilePrivate staged content
   () <- fsync staged
   () <- rename staged target
   fsync (dirname target)
