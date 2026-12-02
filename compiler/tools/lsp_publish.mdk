@@ -44,13 +44,14 @@ questionOf (OwnerRootKeys _) = OfRootKeys
 
 -- Every owner's latest judgement by real path, stamped with the turn that
 -- stated it; each file's standing statements by the owner that made each, with
--- its turn; and each file's URIs that hold a non-empty publication of it, with
--- what each holds.
+-- its turn; each file's URIs that hold a non-empty publication of it, with
+-- what each holds; and the project directory each open document last stated.
 export data Ledger = Ledger {
   lgTurn : Int,
   lgOwners : M.Map Owner (Int, List (String, List Diag)),
   lgStated : M.Map String (M.Map Owner (Int, List Diag)),
   lgShown : M.Map String (List (String, List Diag)),
+  lgHomes : M.Map String String,
 }
 
 export
@@ -60,7 +61,19 @@ emptyLedger = Ledger {
   lgOwners = M.fromList [],
   lgStated = M.fromList [],
   lgShown = M.fromList [],
+  lgHomes = M.fromList [],
 }
+
+-- [ledger] with the document open under [uri] now in the project whose real
+-- directory is [dir], and the directory of the project it was in when that
+-- differs. The caller decides whether the project it left still exists.
+export
+homing : String -> String -> Ledger -> (Option String, Ledger)
+homing uri dir ledger =
+  let left = do
+    home <- M.get uri ledger.lgHomes
+    if home == dir then None else Some home
+  (left, { ledger | lgHomes = M.set uri dir ledger.lgHomes })
 
 -- [owner]'s new diagnostics by real path, replacing everything it stated
 -- before. A file it stated before and leaves is taken back.
@@ -99,6 +112,7 @@ closing uri opens ledger =
   let files = map fst (ownedFiles owner ledger)
   let after = { ledger |
     lgOwners = M.delete owner ledger.lgOwners,
+    lgHomes = M.delete uri ledger.lgHomes,
     lgStated =
       fold (acc path => retracting owner path acc) ledger.lgStated files,
   }

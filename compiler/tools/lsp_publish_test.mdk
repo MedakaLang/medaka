@@ -1,6 +1,6 @@
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
-  uriPath, uriSpellings
+  Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
+  fileUri, uriPath, uriSpellings
 }
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
@@ -171,6 +171,45 @@ test "a project that stops reading a shared manifest takes its statement back" =
           [(OwnerProject "/w/p2", [("/w/p2/medaka.toml", [])])]
           []),
     ),
+  ]
+
+test "a document that moves to another project takes the previous home back" =
+  let p1Manifest = "/w/p1/medaka.toml"
+  let projects = [
+    (
+      OwnerProject "/w/p1",
+      [
+        (p1Manifest, [graphFault "p1's own"]),
+        (depManifest, [graphFault "p1's copy"]),
+      ],
+    ),
+    (OwnerRootKeys "/w/p1", [(p1Manifest, [])]),
+    (
+      OwnerProject "/w/p2",
+      [("/w/p2/medaka.toml", []), (depManifest, [graphFault "p2's copy"])],
+    ),
+  ]
+  let (_, homed) = homing mainUri "/w/p1" emptyLedger
+  let (left, _) = homing mainUri "/w/p2" homed
+  let both = published emptyLedger projects []
+  let takenBack = [(OwnerProject "/w/p1", []), (OwnerRootKeys "/w/p1", [])]
+  expectEach [
+    ("the home it left is named", expectEqual (Some "/w/p1") left),
+    (
+      "what only the project it left stated is cleared; a manifest another project states stays",
+      expectEqual [("file:///w/p1/medaka.toml", [])] (step both takenBack []),
+    ),
+  ]
+
+test "a document analysed twice in one project has not moved" =
+  let (first, homed) = homing mainUri "/w/app" emptyLedger
+  let (second, _) = homing mainUri "/w/app" homed
+  let (afterClose, _) =
+    homing mainUri "/w/other" (snd (closing mainUri [] homed))
+  expectEach [
+    ("the first analysis has no previous home", expectEqual None first),
+    ("the same project twice reports no move", expectEqual None second),
+    ("a closed document's home is forgotten", expectEqual None afterClose),
   ]
 
 test "a dependency's graph states nothing about the root-only keys of its manifest" =
