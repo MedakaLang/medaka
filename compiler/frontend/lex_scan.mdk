@@ -194,7 +194,7 @@ keywordOrIdent s = TIdent s
 -- HoleFrame tracks brace depth separately from ordinary delimiter depth.
 scanOne : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 scanOne ctx src len pos depth id
-  | pos >= len = endOne ctx
+  | pos >= len = REnd len
   | otherwise = scanAt ctx src len pos depth id (at src pos)
 
 scanAt : ScanCursor ->
@@ -836,7 +836,6 @@ scanRawUndedentedChars src =
     cursorPos = Ref 0,
     cursorDepth = Ref 0,
     cursorFrame = Ref CodeFrame,
-    cursorReady = Ref True,
     cursorLength = len,
   }
   scan src len cursor
@@ -1142,7 +1141,6 @@ data ScanCursor = ScanCursor {
   cursorPos : Ref Int,
   cursorDepth : Ref Int,
   cursorFrame : Ref LexFrame,
-  cursorReady : Ref Bool,
   cursorLength : Int,
 }
 
@@ -1157,7 +1155,8 @@ scan src len cursor =
     !cursor.cursorPos
     !cursor.cursorDepth
     !cursor.cursorFrame)
-    token => if !cursor.cursorReady then token :: scan src len cursor else []
+    end@(REnd _) => [end]
+    token => token :: scan src len cursor
 
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
 emitOne cursor token next depth frame =
@@ -1165,8 +1164,3 @@ emitOne cursor token next depth frame =
   cursor.cursorDepth := depth
   cursor.cursorFrame := frame
   token
-
-endOne : ScanCursor -> RawTok
-endOne cursor =
-  cursor.cursorReady := False
-  RTok TEof 0 0

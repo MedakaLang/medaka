@@ -1,5 +1,5 @@
 # META
-source_lines=509
+source_lines=510
 stages=SOURCE,DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), renderParseProblem}
@@ -352,6 +352,7 @@ public export data RawTok =
   | RComment Int Int
   | RClauseNl Int Int
   | RClauseOpen Int Int Int
+  | REnd Int
 
 export
 isNoiseTok : Token -> Bool
@@ -713,7 +714,7 @@ isElseTok _ = False
 (DFunDef false "describeToken" ((PCon "TDedent")) (ELit (LString "a dedent")))
 (DFunDef false "describeToken" ((PCon "TEof")) (ELit (LString "end of input")))
 (DFunDef false "describeToken" ((PCon "TLexError" (PVar "s"))) (EApp (EVar "renderParseProblem") (EVar "s")))
-(DData Public "RawTok" () ((variant "RTok" (ConPos (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (variant "RTripleInterpOpen" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int"))) (variant "RNewline" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RComment" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseNl" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseOpen" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
+(DData Public "RawTok" () ((variant "RTok" (ConPos (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (variant "RTripleInterpOpen" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int"))) (variant "RNewline" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RComment" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseNl" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseOpen" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (variant "REnd" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "isNoiseTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isNoiseTok" ((PCon "TNewline")) (EVar "True"))
 (DFunDef false "isNoiseTok" ((PCon "TIndent")) (EVar "True"))
@@ -1013,7 +1014,7 @@ isElseTok _ = False
 (DFunDef false "describeToken" ((PCon "TDedent")) (ELit (LString "a dedent")))
 (DFunDef false "describeToken" ((PCon "TEof")) (ELit (LString "end of input")))
 (DFunDef false "describeToken" ((PCon "TLexError" (PVar "s"))) (EApp (EVar "renderParseProblem") (EVar "s")))
-(DData Public "RawTok" () ((variant "RTok" (ConPos (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (variant "RTripleInterpOpen" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int"))) (variant "RNewline" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RComment" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseNl" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseOpen" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
+(DData Public "RawTok" () ((variant "RTok" (ConPos (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (variant "RTripleInterpOpen" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int"))) (variant "RNewline" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RComment" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseNl" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "RClauseOpen" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (variant "REnd" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "isNoiseTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isNoiseTok" ((PCon "TNewline")) (EVar "True"))
 (DFunDef false "isNoiseTok" ((PCon "TIndent")) (EVar "True"))

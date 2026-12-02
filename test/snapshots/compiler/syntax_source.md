@@ -1,5 +1,5 @@
 # META
-source_lines=161
+source_lines=162
 stages=DESUGAR,MARK
 # SOURCE
 import support.stage_count.{stageBump}
@@ -38,6 +38,7 @@ rawRange (RComment s e) = (s, e, CommentCoverage)
 rawRange (RNewline _ s) = (s, s, SourceGap)
 rawRange (RClauseNl _ s) = (s, s, SourceGap)
 rawRange (RClauseOpen _ s _) = (s, s, SourceGap)
+rawRange (REnd s) = (s, s, SourceGap)
 
 pieces : Int -> Int -> List RawTok -> List SourcePiece
 pieces size pos [] =
@@ -192,6 +193,7 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DFunDef false "rawRange" ((PCon "RNewline" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseNl" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseOpen" PWild (PVar "s") PWild)) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
+(DFunDef false "rawRange" ((PCon "REnd" (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DTypeSig false "pieces" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "SourcePiece"))))))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PList)) (EIf (EBinOp "<" (EVar "pos") (EVar "size")) (EListLit (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "size")))) (EListLit)))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PCons (PVar "r") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s") (PVar "end") (PVar "kind")) (EApp (EVar "rawRange") (EVar "r"))) (DoLet false false (PVar "e") (EApp (EApp (EVar "min") (EVar "size")) (EVar "end"))) (DoExpr (EIf (EBinOp "<=" (EVar "e") (EVar "pos")) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "pos")) (EVar "rest")) (EIf (EBinOp ">" (EVar "s") (EVar "pos")) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EApp (EApp (EVar "min") (EVar "size")) (EVar "s")))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "s")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "kind")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "e")) (EVar "rest"))))))))
@@ -248,6 +250,7 @@ syntaxStructural (SyntaxSource _ _ _ _ _ _ _ structural _) = structural
 (DFunDef false "rawRange" ((PCon "RNewline" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseNl" PWild (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DFunDef false "rawRange" ((PCon "RClauseOpen" PWild (PVar "s") PWild)) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
+(DFunDef false "rawRange" ((PCon "REnd" (PVar "s"))) (ETuple (EVar "s") (EVar "s") (EVar "SourceGap")))
 (DTypeSig false "pieces" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "SourcePiece"))))))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PList)) (EIf (EBinOp "<" (EVar "pos") (EVar "size")) (EListLit (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "size")))) (EListLit)))
 (DFunDef false "pieces" ((PVar "size") (PVar "pos") (PCons (PVar "r") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "s") (PVar "end") (PVar "kind")) (EApp (EVar "rawRange") (EVar "r"))) (DoLet false false (PVar "e") (EApp (EApp (EMethodRef "min") (EVar "size")) (EVar "end"))) (DoExpr (EIf (EBinOp "<=" (EVar "e") (EVar "pos")) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "pos")) (EVar "rest")) (EIf (EBinOp ">" (EVar "s") (EVar "pos")) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "SourceGap")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EApp (EApp (EMethodRef "min") (EVar "size")) (EVar "s")))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "s")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EBinOp "::" (EApp (EApp (EVar "SourcePiece") (EVar "kind")) (EApp (EApp (EVar "SourceSpan") (EVar "pos")) (EVar "e"))) (EApp (EApp (EApp (EVar "pieces") (EVar "size")) (EVar "e")) (EVar "rest"))))))))
