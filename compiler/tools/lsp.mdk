@@ -102,9 +102,10 @@ import support.ordmap.{
 }
 import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf}
+import support.manifest.{manifestThere}
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
-  uriPath, uriSpellings
+  Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
+  fileUri, uriPath, uriSpellings
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -1960,7 +1961,7 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
     (carryManifestProfile stdlibDir (pathOfUri uri))
   let (Analysis judged sources kept) =
     analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
-  publishJudged (docsKeep uri kept docs) sources judged
+  publishJudged (docsKeep uri kept docs) uri sources judged
 
 -- The statements of the package graph judgement [judged] of the project whose
 -- real root directory is [dir].  The project's owner states every manifest the
@@ -2077,19 +2078,46 @@ graphJudgement stdlibDir uri text =
       atEntry rootFile False d
   (graphStatements dir judged, atDoc)
 
+-- The project the open document [uri] is in now is the one [judged] states.
+-- When it is not the one the document was in, the project it left states
+-- nothing more once its directory holds no manifest: both of its owners are
+-- taken back, ahead of the new judgements.  Asked once per move, of the
+-- directory left.
+leftProject : String ->
+  Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  <IO> (List (Owner, List (String, List Diag)), Ledger)
+leftProject uri ledger judged = match (flatMap
+  (b => match fst b
+    OwnerProject dir => [dir]
+    _ => [])
+  judged)
+  [] => ([], ledger)
+  dir :: _ =>
+    let (left, homed) = homing uri dir ledger
+    match left
+      Some prev =>
+        if manifestThere prev then
+          ([], homed)
+        else
+          ([(OwnerProject prev, []), (OwnerRootKeys prev, [])], homed)
+      None => ([], homed)
+
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
--- path it named each file at.
+-- path it named each file at; [uri] is the document analysed.
 publishJudged : Docs ->
+  String ->
   OrdMap String ->
   List (Owner, List (String, List Diag)) ->
   <IO> Docs
-publishJudged docs sources judged =
+publishJudged docs uri sources judged =
+  let (gone, before) = leftProject uri (docsLedger docs) judged
   let located =
     map
       ((owner, files) =>
         (owner, map ((path, ds) => (path, canonicalOrSelf path, ds)) files))
-      judged
+      (gone ++ judged)
   let texts =
     fold
       (acc (_, files) =>
@@ -2101,7 +2129,6 @@ publishJudged docs sources judged =
           files)
       omEmpty
       located
-  let before = docsLedger docs
   let after =
     fold
       (ledger (owner, files) =>
