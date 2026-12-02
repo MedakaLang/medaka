@@ -7,7 +7,8 @@
    listed code points. Its "sigma" section lists every scalar value `x` whose
    Final_Sigma contexts differ from the default: the last character of
    `toLower ("Α" ++ x ++ "Σ")` and the second of `toLower ("ΑΣ" ++ x)` must be
-   the listed code points, and the default `σ` and `ς` for every other `x`. -}
+   the listed code points, and the default `σ` and `ς` for every other `x`.
+   Every scalar value with no mappings line is the identity under all three. -}
 
 import array as A
 import file as F
@@ -17,6 +18,46 @@ import test.{Expectation(..), expectEach, expectEqual, fail, labelFail, pass}
 
 corpusPath : String
 corpusPath = "test/case_fixtures/CaseMappings.txt"
+
+-- The scalar values are 0..maxScalar without the surrogate block.
+maxScalar : Int
+maxScalar = 1114111
+
+firstSurrogate : Int
+firstSurrogate = 55296
+
+lastSurrogate : Int
+lastSurrogate = 57343
+
+scalarCount : Int
+scalarCount = maxScalar + 1 - (lastSurrogate + 1 - firstSurrogate)
+
+isSurrogate : Int -> Bool
+isSurrogate x = x >= firstSurrogate && x <= lastSurrogate
+
+-- Which of the three code point lists of a mapping line is being read: the
+-- `U` upper, `L` lower and `T` title markers switch it.
+data Kind = UpperKind | LowerKind | TitleKind
+
+-- The corpus is a preamble, then the "mappings" section, then "sigma".
+data Section = Preamble | Mappings | Sigma
+
+-- A sigma line: the scalar value `x`, the last code point of
+-- `toLower ("Α" ++ x ++ "Σ")` and the second of `toLower ("ΑΣ" ++ x)`.
+data SigmaRow = SigmaRow { scalar : Int, endCode : Int, startCode : Int }
+
+-- Reading state: the section, the mapping lines graded, the first failure,
+-- the sigma lines, and the code points of the mapping lines.
+data Grade = Grade {
+  section : Section,
+  mapped : Int,
+  firstFailure : Expectation,
+  sigma : List SigmaRow,
+  listed : List Int,
+}
+
+-- The identity sweep: the scalar values checked, and the first that is not one.
+data Sweep = Sweep { checked : Int, bad : Option Int }
 
 hexValue : String -> Int
 hexValue text =
@@ -36,32 +77,31 @@ stringOf cp =
 codesOf : String -> List Int
 codesOf text = map charCode (toList (toChars text))
 
--- The three code point lists of a mapping line after its code point:
--- `U` upper `L` lower `T` title.
+-- The three code point lists of a mapping line after its code point.
 kindLists : List String ->
-  Int ->
+  Kind ->
   List Int ->
   List Int ->
   List Int ->
   (List Int, List Int, List Int)
 kindLists [] _ upper lower title = (reverse upper, reverse lower, reverse title)
-kindLists ("U" :: rest) _ upper lower title = kindLists rest 0 upper lower title
-kindLists ("L" :: rest) _ upper lower title = kindLists rest 1 upper lower title
-kindLists ("T" :: rest) _ upper lower title = kindLists rest 2 upper lower title
+kindLists ("U" :: rest) _ upper lower title =
+  kindLists rest UpperKind upper lower title
+kindLists ("L" :: rest) _ upper lower title =
+  kindLists rest LowerKind upper lower title
+kindLists ("T" :: rest) _ upper lower title =
+  kindLists rest TitleKind upper lower title
 kindLists (code :: rest) kind upper lower title =
   let value = hexValue code
-  if kind == 0 then
-    kindLists rest kind (value :: upper) lower title
-  else if kind == 1 then
-    kindLists rest kind upper (value :: lower) title
-  else
-    kindLists rest kind upper lower (value :: title)
+  match kind
+    UpperKind => kindLists rest kind (value :: upper) lower title
+    LowerKind => kindLists rest kind upper (value :: lower) title
+    TitleKind => kindLists rest kind upper lower (value :: title)
 
-mappingRow : List String -> (String, Expectation)
-mappingRow [] = ("empty line", fail "a mapping line has no code point")
-mappingRow (code :: rest) =
+mappingRow : String -> List String -> (String, Expectation)
+mappingRow code rest =
   let text = stringOf (hexValue code)
-  let (upper, lower, title) = kindLists rest 0 [] [] []
+  let (upper, lower, title) = kindLists rest UpperKind [] [] []
   (
     "U+\{code}",
     expectEach [
@@ -71,98 +111,155 @@ mappingRow (code :: rest) =
     ],
   )
 
--- The state is (section, mapping lines graded, first failure, sigma lines as
--- (x, last, second)); section 1 is "mappings" and 2 is "sigma".
-gradeLine : (Int, Int, Expectation, List (Int, Int, Int)) ->
-  String ->
-  Result F.FileError (Int, Int, Expectation, List (Int, Int, Int))
-gradeLine (section, count, firstFailure, sigma) line = match words line
-  [] => Ok (section, count, firstFailure, sigma)
+gradeLine : Grade -> String -> Result F.FileError Grade
+gradeLine grade line = match words line
+  [] => Ok grade
   "#" :: "section:" :: name :: _ =>
-    Ok (if name == "mappings" then 1 else 2, count, firstFailure, sigma)
-  "#" :: _ => Ok (section, count, firstFailure, sigma)
-  tokens =>
-    if section == 1 then
-      let (label, outcome) = mappingRow tokens
-      let nextFailure = match firstFailure
+    let next = if name == "mappings" then Mappings else Sigma
+    let moved = { grade | section = next }
+    Ok moved
+  "#" :: _ => Ok grade
+  code :: rest => match grade.section
+    Mappings =>
+      let (label, outcome) = mappingRow code rest
+      let nextFailure = match grade.firstFailure
         Pass _ _ => labelFail label outcome
-        Fail _ _ _ => firstFailure
-      Ok (section, count + 1, nextFailure, sigma)
-    else match tokens
-      x :: before :: after :: _ => Ok (
-        section,
-        count,
-        firstFailure,
-        (decimalValue x, decimalValue before, decimalValue after) :: sigma,
-      )
-      _ => Ok (
-        section,
-        count,
-        fail "a sigma line has fewer than three fields",
-        sigma,
-      )
+        Fail _ _ _ => grade.firstFailure
+      let graded = { grade |
+        mapped = grade.mapped + 1,
+        firstFailure = nextFailure,
+        listed = hexValue code :: grade.listed,
+      }
+      Ok graded
+    Sigma => match rest
+      before :: after :: _ =>
+        let row = SigmaRow {
+          scalar = decimalValue code,
+          endCode = decimalValue before,
+          startCode = decimalValue after,
+        }
+        let more = { grade | sigma = row :: grade.sigma }
+        Ok more
+      _ =>
+        let broken = fail "a sigma line has fewer than three fields"
+        let failed = { grade | firstFailure = broken }
+        Ok failed
+    Preamble =>
+      let broken = fail "a data line comes before the first section"
+      let failed = { grade | firstFailure = broken }
+      Ok failed
 
 -- The default Final_Sigma results: no listed line means `σ` last and `ς` second.
-sigmaArrays : List (Int, Int, Int) -> (Array Int, Array Int)
+sigmaArrays : List SigmaRow -> (Array Int, Array Int)
 sigmaArrays rows =
-  let before = A.make 1114112 963
-  let after = A.make 1114112 962
+  let before = A.make (maxScalar + 1) 963
+  let after = A.make (maxScalar + 1) 962
   fillSigma rows before after
   (before, after)
 
-fillSigma : List (Int, Int, Int) -> Array Int -> Array Int -> Unit
-fillSigma [] _ _ = ()
-fillSigma ((x, b, a) :: rest) before after =
-  A.setInPlace x b before
-  A.setInPlace x a after
-  fillSigma rest before after
+fillSigma : List SigmaRow -> Array Int -> Array Int -> Unit
+fillSigma rows before after = go rows
+  where
+    go [] = ()
+    go (row :: rest) =
+      A.setInPlace row.scalar row.endCode before
+      A.setInPlace row.scalar row.startCode after
+      go rest
 
 lastCode : String -> Int
 lastCode text =
-  charCode
-    (optionOrPanic
-      "a lowered text has a last character"
-      (A.last (toChars text)))
+  toChars text
+    |> A.last
+    |> optionOrPanic "a lowered text has a last character"
+    |> charCode
 
 secondCode : String -> Int
 secondCode text =
-  charCode
-    (optionOrPanic
-      "a lowered sigma context has two characters"
-      (A.get 1 (toChars text)))
+  toChars text
+    |> A.get 1
+    |> optionOrPanic "a lowered sigma context has two characters"
+    |> charCode
 
-tableAt : Int -> Array Int -> Int
+tableAt : Int -> Array a -> a
 tableAt x table =
   optionOrPanic "a scalar value is below 0x110000" (A.get x table)
 
--- The first scalar value from `x` up whose contexts disagree with the file, or -1.
-firstBadSigma : Array Int -> Array Int -> Int -> Int
-firstBadSigma before after x =
-  if x > 1114111 then
-    0 - 1
-  else if x >= 55296 && x <= 57343 then
-    firstBadSigma before after 57344
-  else
-    let text = stringOf x
-    let atEnd = toLower ("Α" ++ text ++ "Σ")
-    let atStart = toLower ("ΑΣ" ++ text)
-    let agrees =
-      lastCode atEnd == tableAt x before
-        && secondCode atStart == tableAt x after
-    if agrees then firstBadSigma before after (x + 1) else x
+-- The first scalar value from 0 up whose contexts disagree with the file.
+firstBadSigma : Array Int -> Array Int -> Option Int
+firstBadSigma before after = go 0
+  where
+    go x =
+      if x > maxScalar then
+        None
+      else if isSurrogate x then
+        go (lastSurrogate + 1)
+      else
+        let text = stringOf x
+        let atEnd = toLower ("Α" ++ text ++ "Σ")
+        let atStart = toLower ("ΑΣ" ++ text)
+        let agrees =
+          lastCode atEnd == tableAt x before
+            && secondCode atStart == tableAt x after
+        if agrees then go (x + 1) else Some x
+
+-- A flag per scalar value: does the mappings section list it?
+listedFlags : List Int -> Array Bool
+listedFlags codes =
+  let flags = A.make (maxScalar + 1) False
+  fillFlags codes flags
+  flags
+
+fillFlags : List Int -> Array Bool -> Unit
+fillFlags [] _ = ()
+fillFlags (code :: rest) flags =
+  A.setInPlace code True flags
+  fillFlags rest flags
+
+isIdentity : String -> Bool
+isIdentity text =
+  toUpper text == text && toLower text == text && capitalize text == text
+
+-- Every scalar value the mappings section does not list maps to itself.
+identitySweep : Array Bool -> Sweep
+identitySweep flags = go 0 0
+  where
+    go x checked =
+      if x > maxScalar then
+        Sweep { checked = checked, bad = None }
+      else if isSurrogate x then
+        go (lastSurrogate + 1) checked
+      else if tableAt x flags then
+        go (x + 1) checked
+      else if isIdentity (stringOf x) then
+        go (x + 1) (checked + 1)
+      else
+        Sweep { checked = checked, bad = Some x }
 
 test "all Unicode case mappings" =
-  let grade = reader => F.foldLines reader gradeLine (0, 0, pass, [])
+  let start = Grade {
+    section = Preamble,
+    mapped = 0,
+    firstFailure = pass,
+    sigma = [],
+    listed = [],
+  }
+  let grade = reader => F.foldLines reader gradeLine start
   match F.withReader corpusPath grade
     Err error => fail "cannot read Unicode case corpus: \{error.message}"
-    Ok (_, count, firstFailure, sigma) =>
-      let (before, after) = sigmaArrays sigma
+    Ok done =>
+      let (before, after) = sigmaArrays done.sigma
+      let sweep = identitySweep (listedFlags done.listed)
       expectEach [
-        ("mapping line count", expectEqual 3037 count),
-        ("sigma line count", expectEqual 7158 (length sigma)),
-        ("mappings", firstFailure),
+        ("mapping line count", expectEqual 3037 done.mapped),
+        ("sigma line count", expectEqual 7158 (length done.sigma)),
+        ("mappings", done.firstFailure),
         (
           "Final_Sigma at every scalar value",
-          expectEqual (0 - 1) (firstBadSigma before after 0),
+          expectEqual None (firstBadSigma before after),
+        ),
+        ("identity at every unlisted scalar value", expectEqual None sweep.bad),
+        (
+          "identity count",
+          expectEqual (scalarCount - done.mapped) sweep.checked,
         ),
       ]

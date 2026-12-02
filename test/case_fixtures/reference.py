@@ -7,7 +7,9 @@ The directory holds UnicodeData.txt, SpecialCasing.txt and DerivedCoreProperties
 https://www.unicode.org/Public/17.0.0/ucd/ (sha256-checked). This is a second implementation of the
 mapping, independent of generate.py: full mappings are the unconditional SpecialCasing rows (no
 language tag, no context) over the UnicodeData simple mappings; `lower` applies Final_Sigma (Unicode
-17.0 core spec, section 3.13, Table 3-17) with Cased and Case_Ignorable from DerivedCoreProperties;
+17.0 core spec, section 3.13, Table 3-17) with Cased and Case_Ignorable from DerivedCoreProperties.
+A code point that is both Cased and Case_Ignorable is skipped as case-ignorable (the reading of CPython
+`str.lower` and Rust), not counted as the cased letter of the table's regex read literally;
 `title1` (capitalize) maps the first code point through its full titlecase mapping.
 
 Output: a header, then two sections. "mappings": one line per code point any of whose three mappings
@@ -16,14 +18,15 @@ Output: a header, then two sections. "mappings": one line per code point any of 
 one line `<x> <last code point> <second code point>` (decimal) where the pair is not the default
 (U+03C3 at the end of the first, U+03C2 second in the other).
 """
+import os
+import sys
 from hashlib import sha256
 from pathlib import Path
 
-HASHES = {
-    'UnicodeData.txt': '2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c',
-    'SpecialCasing.txt': 'efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588',
-    'DerivedCoreProperties.txt': '24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08',
-}
+# The sha256 pins live once, in generate.py next to this file; `python3 -I` puts no script directory on sys.path.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from generate import HASHES
 
 
 def _check(d):
@@ -135,7 +138,6 @@ def codes(s):
 
 
 def main():
-    import sys
     C = load(sys.argv[1])
     out = ['# Unicode 17.0.0 case mappings, written by test/case_fixtures/reference.py.']
     for name, want in HASHES.items():
@@ -162,4 +164,5 @@ def main():
     sys.stdout.write('\n'.join(out) + '\n')
 
 
-main()
+if __name__ == '__main__':
+    main()
