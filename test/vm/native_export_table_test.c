@@ -28,7 +28,7 @@ int mdk_program_main(int argc, char **argv) {
   for (size_t i = 0; i < mdk_vm_export_count; ++i) {
     const mdk_vm_native_export *row = mdk_vm_export_table + i;
     CHECK(!!row->closure + !!row->global + !!row->slots == 1, "one language value per row");
-    if (row->entry) {
+    if (!row->slots && row->entry) {
       CHECK(row->closure && row->arity == 2, "tail adapter accompanies the function");
       ++adapters;
     }

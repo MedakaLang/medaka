@@ -2272,3 +2272,80 @@ test "a bytecode half builds library instances from the export table and refuses
   withScratchDir (instanceImportAt "-O0")
 test "a bytecode half builds library instances from the export table and refuses unknown or miscounted ones at O2" =
   withScratchDir (instanceImportAt "-O2")
+
+test "a compiled forwarder tail-calls a dictionary slot" = withScratchDir
+  (dir =>
+    let prepared = do
+      cp <- compileCheckedModules [
+        (
+          "lib",
+          """
+export interface Offset b where
+  offset : b -> Int
+impl Offset Bool where
+  offset True = 1
+  offset False = 7
+export interface Hop a where
+  numberOf : a -> Int
+  hop : Offset b => (Int -> Int) -> b -> a -> Int
+  hop f bias x = f (numberOf x - offset bias)
+export via : Hop a => (Int -> Int) -> a -> Int
+via f x = hop f True x
+public export data Box a = Box a
+impl Hop Int where
+  numberOf x = x
+impl Hop (Box a) requires Hop a where
+  numberOf (Box x) = numberOf x
+  hop f bias (Box x) = f (numberOf x - offset bias)
+""",
+        ),
+        (
+          "sample",
+          """
+import lib.{Hop(..), Box(..), hop, via}
+data User = User Int
+impl Hop User where
+  numberOf (User x) = x
+  hop f _ (User x) = f (x - 1)
+userWalk : Int -> Int
+userWalk n = if n == 0 then 8 else via userWalk (User n)
+walk : Int -> Int
+walk n = if n == 0 then 42 else via back (Box n)
+back : Int -> Int
+back n = if n == 0 then 23 else hop walk True n
+main = walk 1000000 + walk 1000001 + userWalk 1000000
+""",
+        ),
+      ]
+      let plan = buildEmitPlan LlvmBackend PreludeFreeRuntime cp
+      pkg <- mapErr (join "; ") (planPackage plan cp)
+      keys <- importedInstanceKeys ["lib"] pkg cp
+      object <- mapErr
+        display
+        (emitProgramObjectWithNatives
+          PackedStarts
+          [mangledName "lib" "via"]
+          keys
+          RawUnchecked
+          "sample"
+          cp
+          (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+      entry <- writeProbeObject dir object
+      Ok (cp, keys, entry)
+    match prepared
+      Err message => fail message
+      Ok (cp, keys, entry) => expectAll [
+        expectEqual 3 (length keys),
+        expectAll
+          (map
+            (opt =>
+              let run = do
+                _ <- buildNativeHalf opt dir "split_run.c" cp
+                boundedVerb (dir ++ "/probe") [
+                  dir ++ "/sample.bco",
+                  display entry,
+                  "0",
+                ]
+              expectEqual (Ok (0, "73\n", "")) run)
+            ["-O0", "-O2"]),
+      ])

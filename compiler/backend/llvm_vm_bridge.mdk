@@ -1,5 +1,8 @@
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..)}
-import frontend.ast.{Lit(..), Loc, BinderId, patBinders}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), MethodEvidence(..),
+  isGivenRooted
+}
+import frontend.ast.{Lit(..), Pat, Loc, BinderId, patBinders}
 import types.runtime_types.{BinderRow, binderOrdinal}
 import map as M
 import list.{reverse}
@@ -68,14 +71,17 @@ callbackBody operand names = go
         Some (left || right)
       else
         None
-    go (CApp (CVar target _) arguments _) =
+    go (app@(CApp (CVar target _) arguments _)) =
       if M.has target names
         && not (isEmpty arguments)
         && all (operand names) arguments then
         Some True
       else
-        None
-    go expression = if valueSupported names expression then Some False else None
+        value app
+    go (app@(CApp (CMethod _ (MethodEvidence _ _ route _ _)) _ _)) =
+      map (_ => isGivenRooted route) (value app)
+    go expression = value expression
+    value expression = if operand names expression then Some False else None
 
 bridgeOf : (M.Map String Unit -> CExpr -> Bool) ->
   M.Map String Unit ->
@@ -168,3 +174,10 @@ bridgeInputs (CProgram bindings constructors _ _ _ facts) =
       empty
       facts.factBinders
   (table, globals, ambiguousBinders)
+
+export
+clauseReturnsCallback : (List Pat, CExpr) -> Bool
+clauseReturnsCallback (parameters, body) =
+  let names =
+    fold (m (name, _) => M.set name () m) empty (flatMap patBinders parameters)
+  optionOr False (callbackBody (_ _ => True) names body)
