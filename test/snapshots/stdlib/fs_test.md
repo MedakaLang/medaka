@@ -1,5 +1,5 @@
 # META
-source_lines=1109
+source_lines=1123
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -17,10 +17,10 @@ import string.{contains, drop, endsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
-  expectFalse, expectOkThen, fail, pass
+  expectFalse, expectOkThen, expectTrue, fail, pass
 }
 import io.{ownerOnlyMode, runVerb}
-import test_process.{scratchDir, withScratchDir}
+import test_process.{makeSymlink, scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
 -- and its error names the path and the raw route.
@@ -35,6 +35,20 @@ test "readFile of a file that is not UTF-8 is an Err naming readFileBytes" =
           expectErrContains
             "EILSEQ: \{path}: not valid UTF-8 (use readFileBytes for raw bytes)"
             (readFile path)
+
+test "a dangling link names an entry and a trailing slash requires a directory" = withScratchDir
+  (dir =>
+    let link = joinPath dir "link"
+    match makeSymlink "missing" link
+      Err e => fail e
+      Ok _ => expectAll [
+        expectTrue (pathEntryExists link),
+        expectFalse (fileExists link),
+        expectFalse (pathEntryExists (link ++ "/")),
+        expectFalse (pathEntryExists (link ++ "/.")),
+        expectTrue (pathEntryExists (dir ++ "/")),
+        expectFalse (pathEntryExists (link ++ "\0")),
+      ])
 
 -- The token a host `Err` opens with, `"Ok"` for a success.
 codeOf : Result String a -> String
@@ -1120,10 +1134,11 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
-(DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
+(DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
+(DTest false "a dangling link names an entry and a trailing slash requires a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "missing"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/."))))) (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "dir") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "\0"))))))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
 (DFunDef false "codeOf" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))
@@ -1323,10 +1338,11 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
-(DUse false (UseGroup ("test_process") ((mem "scratchDir" false) (mem "withScratchDir" false))))
+(DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
+(DTest false "a dangling link names an entry and a trailing slash requires a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "missing"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/."))))) (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "dir") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "\0"))))))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
 (DFunDef false "codeOf" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))

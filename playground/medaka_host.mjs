@@ -55,14 +55,14 @@ export const SLICES = {
   fs: {
     needs: ['FileRead', 'FileWrite'],
     keys: [
-      'mdk_read_file', 'mdk_file_exists', 'mdk_canonicalize_path',
+      'mdk_read_file', 'mdk_file_exists', 'mdk_path_entry_exists', 'mdk_canonicalize_path',
       'mdk_write_file_reset', 'mdk_write_file_push', 'mdk_write_file_commit',
       'mdk_write_file', 'mdk_append_file', 'mdk_rename', 'mdk_list_dir', 'mdk_stat_file', 'mdk_stat_field',
       'mdk_create_private_entry', 'mdk_make_dir', 'mdk_remove_file', 'mdk_remove_dir', 'mdk_fsync', 'mdk_file_mode', 'mdk_write_file_mode',
       ...PATH_KEYS, ...RESULT_KEYS, ...GRANT_KEYS,
     ],
     externs: [
-      'readFile', 'readFileBytes', 'fileExists', 'canonicalizePath', 'writeFile', 'writeFileBytes',
+      'readFile', 'readFileBytes', 'fileExists', 'pathEntryExists', 'canonicalizePath', 'writeFile', 'writeFileBytes',
       'appendFile', 'writeFileMode', 'rename', 'listDir', 'statFile', 'fileMode', 'makeDir', 'createPrivateEntryRaw', 'removeFile', 'removeDir',
       'fsync',
     ],
@@ -158,7 +158,7 @@ export const WASM_GAP_EXTERNS = [];
 // every key of a withholdable slice has a row naming one of that slice's `externs`.
 export const KEY_EXTERN = {
   mdk_write_byte: 'putStr', mdk_write_err_byte: 'ePutStr',
-  mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_canonicalize_path: 'canonicalizePath',
+  mdk_read_file: 'readFile', mdk_file_exists: 'fileExists', mdk_path_entry_exists: 'pathEntryExists', mdk_canonicalize_path: 'canonicalizePath',
   mdk_write_file_reset: 'writeFileBytes', mdk_write_file_push: 'writeFileBytes',
   mdk_write_file_commit: 'writeFileBytes', mdk_write_file: 'writeFile', mdk_append_file: 'appendFile',
   mdk_rename: 'rename',
@@ -848,6 +848,14 @@ export function createHost(profile, opts = {}) {
     if (!host.argBytes) host.argBytes = host.args.map(enc);
     return host.argBytes[i];
   };
+  const pathPresent = (entry) => {
+    const p = takePath();
+    if (nulRefused(p)) return 0;
+    const inspectEntry = entry && p !== "." && !p.endsWith("/") && !p.endsWith("/.");
+    const refused = refusal(p, inspectEntry, 0);
+    if (refused !== null) { refuse(refused); return 2; }
+    return Number(entry ? host.vfs.lexists(byteString(enc(p))) : host.vfs.exists(p));
+  };
   const real = {
     mdk_write_byte: (b) => {
       host.stdoutBuf.push(b & 0xff);
@@ -912,15 +920,8 @@ export function createHost(profile, opts = {}) {
       if (refused !== null) return refuseErr(refused);
       try { host.resultBuf = host.vfs.readFile(p); return 1; } catch (e) { return fail(e); }
     },
-    // fileExists returns no Result: a refusal is 2 with its text on the result channel,
-    // and the guest panics with it.
-    mdk_file_exists: () => {
-      const p = takePath();
-      if (nulRefused(p)) return 0;
-      const refused = refusal(p, false, 0);
-      if (refused !== null) { refuse(refused); return 2; }
-      return host.vfs.exists(p) ? 1 : 0;
-    },
+    mdk_file_exists: () => pathPresent(false),
+    mdk_path_entry_exists: () => pathPresent(true),
     // realpath(3) (mdk_canonicalize_path): 1 with the resolved path, or 0 with the
     // error or the refusal.  A resolved name that is not UTF-8 reaches the guest with
     // each ill-formed subpart as U+FFFD, as native's mdk_str_lossy gives it.

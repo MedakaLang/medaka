@@ -1,5 +1,5 @@
 # META
-source_lines=46
+source_lines=47
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -27,6 +27,7 @@ runtimePathCount "writeFileMode" = 1
 runtimePathCount "appendFile" = 1
 runtimePathCount "appendFileExceptStdout" = 1
 runtimePathCount "fileExists" = 1
+runtimePathCount "pathEntryExists" = 1
 runtimePathCount "fileMode" = 1
 runtimePathCount "canonicalizePath" = 1
 runtimePathCount "listDir" = 1
@@ -72,6 +73,7 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "appendFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "appendFileExceptStdout"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileExists"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "pathEntryExists"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileMode"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "canonicalizePath"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "listDir"))) (ELit (LInt 1)))
@@ -108,6 +110,7 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "appendFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "appendFileExceptStdout"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileExists"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "pathEntryExists"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileMode"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "canonicalizePath"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "listDir"))) (ELit (LInt 1)))

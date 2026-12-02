@@ -300,6 +300,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "pathEntryExists",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Bool",
+      canonicalSignature = "v1:(path : String) -> <FileRead path> Bool",
+    },
+  ),
+  (
     "fileMode",
     CallableShape {
       writtenValueArity = 1,
