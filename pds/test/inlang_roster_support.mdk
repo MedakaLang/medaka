@@ -13,8 +13,8 @@ export
 interpreterSuites : List (String, Int)
 interpreterSuites = [
   ("skeleton_test", 2),
-  ("httpclient_test", 12),
-  ("http_test", 85),
+  ("httpclient_test", 16),
+  ("http_test", 86),
   ("xrpc_test", 29),
   ("server_core_test", 14),
   ("encodings_test", 29),
