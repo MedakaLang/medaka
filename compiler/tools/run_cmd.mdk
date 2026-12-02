@@ -337,7 +337,7 @@ runInvocation invocation sourcesMatch argv =
             fiCoreSrc = csrc,
             fiPolicy =
               if drove == ServeStdlib then
-                CheckedLibraryBodies seeded
+                PlainRunLibraries seeded
               else
                 NeverDriveRejected,
             fiProgram = program,

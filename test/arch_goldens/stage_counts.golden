@@ -66,8 +66,7 @@ run_startup4.typecheck.drive	1
 run_startup4.typecheck.module	1
 runvm_startup4.exit	0
 runvm_startup4.desugar	12
-runvm_startup4.exhaust.guards	12
-runvm_startup4.exhaust.oracle	14
+runvm_startup4.exhaust.oracle	2
 runvm_startup4.lex.pairs	1
 runvm_startup4.load.located	1
 runvm_startup4.parse.prescan	1
