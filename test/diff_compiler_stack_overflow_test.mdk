@@ -11,10 +11,9 @@
    nonzero too. Test blocks and doctests emit it on stderr; a supervised
    property reports its typed runtime row on stdout.
 
-   `E-STACK-OVERFLOW` is the interpreter's depth guard under `run` and the
-   native signal backstop under `build`, and the two word it differently on
-   purpose — the guard names the evaluator's call-depth limit, the backstop
-   names a real stack — so the code is what is pinned, not the sentence. A
+   The VM's frame and word limits, the tree evaluator's call-depth limit,
+   and the native stack backstop all report `E-STACK-OVERFLOW`. This gate
+   checks the shared code while allowing each engine to describe its limit. A
    self-referential value has no row here: `check` rejects it with
    `T-CYCLIC-VALUE` (language-design I3) before either engine runs.
 
