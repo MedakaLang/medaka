@@ -380,7 +380,12 @@ instruction; the step limit does not preempt work inside an admitted C leaf.
 and `vmPackageInterface`, the interface text of the package the binary links (`mdk_pkg`,
 `None` for the weak default). `vmLoadObject` and `vmExecuteReported` load an object that
 names a package through `mdk_vm_load_with_package` against `mdk_pkg`, and any other object
-closed. `medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
+closed. For structured errors the CLI supplies a single template for the file and
+range, plus a fallback entry for an unknown site. The runtime fills the template
+from the failing operation, including a callback into another loaded object.
+Embeddings can also supply one preformatted entry for each site in the root object.
+
+`medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
 it applies, falls back to the closed object when it does not (no package in the binary, other
 stdlib sources) and refuses when it applies but
 disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and

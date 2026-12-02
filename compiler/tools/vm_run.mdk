@@ -938,7 +938,7 @@ runPreparedReporting : Option VmReportSpec ->
   <IO> Result String Unit
 runPreparedReporting None arguments prepared = runPreparedVm arguments prepared
 runPreparedReporting (Some spec) arguments prepared =
-  let report = prepareVmReport spec prepared.object.sites
+  let report = prepareVmReport spec
   vmExecuteReported
     (B.lendByteBlockUnsafe prepared.bytes)
     arguments
