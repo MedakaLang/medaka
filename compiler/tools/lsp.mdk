@@ -101,7 +101,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{canonicalOrSelf}
+import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
@@ -2103,6 +2103,14 @@ leftProject uri ledger judged = match (flatMap
           ([(OwnerProject prev, []), (OwnerRootKeys prev, [])], homed)
       None => ([], homed)
 
+-- The ledger's key for the file at [path]: its real path, or, when it has none
+-- (a dangling link), its directory's real path joined with its own name, so a
+-- later live file at that path is the same entry.
+ledgerKey : (path : String) -> <FileRead> String
+ledgerKey path = match canonicalizePath path
+  Ok real => real
+  Err _ => joinPath (canonicalOrSelf (dirOf path)) (baseName path)
+
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
 -- path it named each file at; [uri] is the document analysed.
@@ -2116,7 +2124,7 @@ publishJudged docs uri sources judged =
   let located =
     map
       ((owner, files) =>
-        (owner, map ((path, ds) => (path, canonicalOrSelf path, ds)) files))
+        (owner, map ((path, ds) => (path, ledgerKey path, ds)) files))
       (gone ++ judged)
   let texts =
     fold
@@ -2136,7 +2144,7 @@ publishJudged docs uri sources judged =
       before
       located
   let (Docs xs _ _ _ _ _ _) = docs
-  let opens = map ((uri, _) => (canonicalOrSelf (pathOfUri uri), uri)) xs
+  let opens = map ((uri, _) => (ledgerKey (pathOfUri uri), uri)) xs
   let (shown, published) = publications before after opens
   publishShown docs texts shown
   docsSetLedger published docs
@@ -2146,7 +2154,7 @@ publishJudged docs uri sources judged =
 handleDidClose : String -> Docs -> <IO> Docs
 handleDidClose uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
-  let opens = map ((u, _) => (canonicalOrSelf (pathOfUri u), u)) open
+  let opens = map ((u, _) => (ledgerKey (pathOfUri u), u)) open
   let (shown, closed) = closing uri opens ledger
   let docs = Docs open closed (docsRemove uri kept) (docsRemove
     uri
