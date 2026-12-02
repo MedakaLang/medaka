@@ -645,7 +645,7 @@ importNamesFromScratch ns path =
       filterNsInSetFor
         path
         (omFromNames (exportsIn ns exp) omEmpty)
-        (map fst bound)
+        (map (sp => sp.spName) bound)
 
 importPathsOf : String -> List UsePath
 importPathsOf src = usePathsOf (parse src)
@@ -676,8 +676,7 @@ test "importNamesIn answers what the per-call set did, for types and interfaces"
       importSources)
 
 -- docs/spec/SYNTAX.md's import table: a constructor is bound by `T(..)`, a
--- wildcard or an alias, never by a plain member naming its type
--- (MedakaLang/medaka#5478).
+-- wildcard or an alias, never by a plain member naming its type.
 test "importNamesIn binds a constructor by (..), a wildcard or an alias, and none by a plain member or through core" = expectEach
   [
     (

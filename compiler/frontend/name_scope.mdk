@@ -48,8 +48,10 @@ import frontend.ast.{
   useMemberOrigin,
 }
 import frontend.visibility.{
+  ExpandedMember(..),
   ExportView(..),
   ModuleExports,
+  Spelling,
   ValueDecl(..),
   boundIn,
   directUnder,
@@ -663,8 +665,8 @@ importRung _ _ = RungExplicit
 -- alias and a bare import included.
 labelRung : SpaceImport -> String -> NameRung
 labelRung imp label = match imp.siPath
-  UseGroup _ _ => namedRung (contains label (map fst imp.siSpellings))
-  UseName _ => namedRung (contains label (map fst imp.siSpellings))
+  UseGroup _ _ | UseName _ =>
+    namedRung (contains label (map (sp => sp.spName) imp.siSpellings))
   _ => RungWild
 
 namedRung : Bool -> NameRung
@@ -699,7 +701,7 @@ data SpaceImport = SpaceImport {
   siPath : UsePath,
   siLoc : Loc,
   siExports : ModuleExports,
-  siSpellings : List (String, Bool),
+  siSpellings : List Spelling,
 }
 
 -- Each namespace's table: the module's own declarations over what its imports
@@ -875,9 +877,8 @@ recordHeadContest scope n = match (
 -- ambiguous, as `recordHeadContest` reports it.
 export
 recordHeadBinding : NameScope -> String -> Option NameBinding
-recordHeadBinding scope n = match namespaceBinding scope NsCtor n
-  None => namespaceBinding scope NsType n
-  b => b
+recordHeadBinding scope n = orElseWith (namespaceBinding scope NsCtor n) (_ =>
+  namespaceBinding scope NsType n)
 
 -- An explicit import of a constructor, type, interface or label the module
 -- declares in that namespace, at the import member.  That the import names it
@@ -894,9 +895,10 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
       any
         ((ns, own) => elem ns namedIn && omHasKey n own && exportsIn ns exp n)
         owns
-    map
-      ((n, l, _, _) => ownClashAt n l)
-      (dedupBy ((n, _, _, _) => n) (filter clashes named))
+    named
+      |> filter clashes
+      |> dedupBy ((n, _, _, _) => n)
+      |> map ((n, l, _, _) => ownClashAt n l)
 
 -- Each spelling one import names, once per namespace class, with the span of
 -- the member that first names it in that class, the namespaces that class
@@ -913,22 +915,30 @@ namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
     []
   else
     let namedIn isCtor ns = ns == NsCtor == isCtor
-    map
-      ((n, l, isCtor) => (n, l, filter (namedIn isCtor) spaces, exp))
-      (dedupBy
-        ((n, _, isCtor) => (if isCtor then "c" else "o") ++ n)
-        (memberSpellings path useLoc exp))
+    memberSpellings path useLoc exp
+      |> dedupBy (em => (if em.emBindsCtor then "c" else "o") ++ em.emLocal)
+      |> map (em => (
+        em.emLocal,
+        em.emLoc,
+        filter (namedIn em.emBindsCtor) spaces,
+        exp,
+      ))
 namedSpellings _ = []
 
 -- Each spelling of [path] with its span and whether it is named as a
 -- constructor (`expandMemberNames`).
-memberSpellings : UsePath -> Loc -> ModuleExports -> List (String, Loc, Bool)
+memberSpellings : UsePath -> Loc -> ModuleExports -> List ExpandedMember
 memberSpellings (UseGroup _ members) _ exp =
-  map
-    ((_, local, l, isCtor) => (local, l, isCtor))
-    (flatMap (expandMemberNames exp) members)
+  flatMap (expandMemberNames exp) members
 memberSpellings (UseName ns) useLoc _ = match singleImportName ns
-  Some n => [(n, dottedNameLoc useLoc n, False)]
+  Some n => [
+    ExpandedMember {
+      emOrigin = n,
+      emLocal = n,
+      emLoc = dottedNameLoc useLoc n,
+      emBindsCtor = False,
+    },
+  ]
   None => []
 memberSpellings _ _ _ = []
 

@@ -923,8 +923,8 @@ ctorImportEntries : String ->
   List Decl ->
   List (String, String)
 ctorImportEntries _ ctorExportsPerUnit decls =
-  flatMap (declCtorImportEntries ctorExportsPerUnit False) decls
-    ++ flatMap (declCtorImportEntries ctorExportsPerUnit True) decls
+  flatMap (declCtorImportEntries ctorExportsPerUnit CtorPass) decls
+    ++ flatMap (declCtorImportEntries ctorExportsPerUnit HeadPass) decls
     ++ coreCtorImportEntries ctorExportsPerUnit
 
 coreCtorImportEntries : List (String, List (String, String, List String)) ->
@@ -934,7 +934,11 @@ coreCtorImportEntries ctorExportsPerUnit =
     Some entries => flatMap typeCtorEntries entries
     None => []
 
--- With [heads] False, the constructors one import binds; with [heads] True, the
+-- Which entries `declCtorImportEntries` yields for an import: `CtorPass`, the
+-- constructors it binds; `HeadPass`, the record-head entries.
+data EntryPass = CtorPass | HeadPass deriving (Eq)
+
+-- In `CtorPass`, the constructors one import binds; in `HeadPass`, the
 -- constructor each type it brings without one spells, `R` of `import m.{R}`,
 -- `import m.R`, or `import m.*` and `import m as A` over a module carrying `R`
 -- without `(..)`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
@@ -943,20 +947,20 @@ coreCtorImportEntries ctorExportsPerUnit =
 -- `ctorImportEntries` ranks those entries after every constructor an import
 -- binds, so they answer no occurrence another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
-  Bool ->
+  EntryPass ->
   Decl ->
   List (String, String)
-declCtorImportEntries ctorExportsPerUnit heads d0 = go d0
+declCtorImportEntries ctorExportsPerUnit pass d0 = go d0
   where
-    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit heads path
+    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit pass path
     go (DAttrib _ d) = go d
     go _ = []
 
 useCtorPathEntries : List (String, List (String, String, List String)) ->
-  Bool ->
+  EntryPass ->
   UsePath ->
   List (String, String)
-useCtorPathEntries ctorExportsPerUnit heads path =
+useCtorPathEntries ctorExportsPerUnit pass path =
   let mid = useModId path
   if mid == "core" then
     []
@@ -966,11 +970,12 @@ useCtorPathEntries ctorExportsPerUnit heads path =
       let headOf = recordHeadEntry ctorExportsPerUnit typeEntries
       match path
         UseGroup _ members =>
-          flatMap (ctorMemberEntry heads headOf typeEntries) members
-        UseName (_ :: rest@(_ :: _)) if heads =>
+          flatMap (ctorMemberEntry pass headOf typeEntries) members
+        UseName (_ :: rest@(_ :: _)) if pass == HeadPass =>
           optionOr [] (map headOf (last rest))
         UseName _ => []
-        _ if heads => flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
+        _ if pass == HeadPass =>
+          flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
         UseWild _ => flatMap typeCtorEntries typeEntries
         -- `import m as A` binds no bare spelling.  Resolve has shortened every
         -- `A.Ctor` to `Ctor` (#1287) and stamped it with the declaration it
@@ -1011,19 +1016,21 @@ useCtorPathEntries ctorExportsPerUnit heads path =
 -- entry carries its own definer module (a re-exported entry's differs from the DUse
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
-ctorMemberEntry : Bool ->
+ctorMemberEntry : EntryPass ->
   (String -> List (String, String)) ->
   List (String, String, List String) ->
   UseMember ->
   List (String, String)
-ctorMemberEntry heads headOf typeEntries (UseMember name wild _ _)
-  | heads = if wild then [] else headOf name
+ctorMemberEntry HeadPass headOf _ (UseMember name wild _ _) =
+  if wild then [] else headOf name
+ctorMemberEntry CtorPass _ typeEntries (UseMember name wild _ _)
   | not wild = []
-  | otherwise = match lookupCtorTypeEntry name typeEntries
-    Some (_, definer, ctors) =>
-      bareCtorMemberEntry typeEntries name
-        ++ flatMap (originCtorEntry definer) ctors
-    None => bareCtorMemberEntry typeEntries name
+  | otherwise =
+    let bare = bareCtorMemberEntry typeEntries name
+    match lookupCtorTypeEntry name typeEntries
+      Some (_, definer, ctors) =>
+        bare ++ flatMap (originCtorEntry definer) ctors
+      None => bare
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the

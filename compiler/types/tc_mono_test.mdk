@@ -21,7 +21,7 @@ import frontend.ast.{
   TyConOrigin(..), Ty(..), Pat(..), RecPatField(..), Lit(..), patBoundNames,
   patBindings, recFieldBindings, noBinderId
 }
-import types.tc_test_support.{at, pvar}
+import types.tc_test_support.{at, noCtorOrigin, pvar}
 import types.effect_rows.{EffRow(..), Effvar(..), pureRow}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
@@ -282,9 +282,6 @@ prop "anyMember is symmetric and is True exactly for a shared name" (xs : List I
     && anyMember a b == any (x => elem x b) a
     && not (anyMember [] a)
     && anyMember a a == not (isEmpty a)
-
-noCtorOrigin : TyConOrigin
-noCtorOrigin = OriginUnresolved
 
 test "two same-named types from different modules are different types" =
   let a = tconFrom (OriginModule "m1") "T"

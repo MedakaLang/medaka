@@ -35,7 +35,8 @@ import types.tc_pat.{
   takePatLits,
 }
 import types.tc_test_support.{
-  at, boolM, codesOf, fresh, fst3, intM, messagesOf, pvar, snd3, varM
+  at, boolM, codesOf, fresh, fst3, intM, messagesOf, noCtorOrigin, pvar, snd3,
+  varM
 }
 import types.tc_types.{
   ModuleCtx(..),
@@ -112,9 +113,6 @@ shown (t, binds) =
   (ppMono t, map (b => (fst b, ppMono (schemeMono (snd b)))) binds)
 
 -- ── what a pattern binds and has the type of ──────────────────────────────
-
-noCtorOrigin : TyConOrigin
-noCtorOrigin = OriginUnresolved
 
 test "a variable pattern binds its name at the pattern's own fresh type" =
   let (_, env) = setup ()

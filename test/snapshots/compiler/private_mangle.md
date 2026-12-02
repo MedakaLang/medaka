@@ -1,5 +1,5 @@
 # META
-source_lines=2013
+source_lines=2020
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
@@ -927,8 +927,8 @@ ctorImportEntries : String ->
   List Decl ->
   List (String, String)
 ctorImportEntries _ ctorExportsPerUnit decls =
-  flatMap (declCtorImportEntries ctorExportsPerUnit False) decls
-    ++ flatMap (declCtorImportEntries ctorExportsPerUnit True) decls
+  flatMap (declCtorImportEntries ctorExportsPerUnit CtorPass) decls
+    ++ flatMap (declCtorImportEntries ctorExportsPerUnit HeadPass) decls
     ++ coreCtorImportEntries ctorExportsPerUnit
 
 coreCtorImportEntries : List (String, List (String, String, List String)) ->
@@ -938,7 +938,11 @@ coreCtorImportEntries ctorExportsPerUnit =
     Some entries => flatMap typeCtorEntries entries
     None => []
 
--- With [heads] False, the constructors one import binds; with [heads] True, the
+-- Which entries `declCtorImportEntries` yields for an import: `CtorPass`, the
+-- constructors it binds; `HeadPass`, the record-head entries.
+data EntryPass = CtorPass | HeadPass deriving (Eq)
+
+-- In `CtorPass`, the constructors one import binds; in `HeadPass`, the
 -- constructor each type it brings without one spells, `R` of `import m.{R}`,
 -- `import m.R`, or `import m.*` and `import m as A` over a module carrying `R`
 -- without `(..)`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
@@ -947,20 +951,20 @@ coreCtorImportEntries ctorExportsPerUnit =
 -- `ctorImportEntries` ranks those entries after every constructor an import
 -- binds, so they answer no occurrence another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
-  Bool ->
+  EntryPass ->
   Decl ->
   List (String, String)
-declCtorImportEntries ctorExportsPerUnit heads d0 = go d0
+declCtorImportEntries ctorExportsPerUnit pass d0 = go d0
   where
-    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit heads path
+    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit pass path
     go (DAttrib _ d) = go d
     go _ = []
 
 useCtorPathEntries : List (String, List (String, String, List String)) ->
-  Bool ->
+  EntryPass ->
   UsePath ->
   List (String, String)
-useCtorPathEntries ctorExportsPerUnit heads path =
+useCtorPathEntries ctorExportsPerUnit pass path =
   let mid = useModId path
   if mid == "core" then
     []
@@ -970,11 +974,12 @@ useCtorPathEntries ctorExportsPerUnit heads path =
       let headOf = recordHeadEntry ctorExportsPerUnit typeEntries
       match path
         UseGroup _ members =>
-          flatMap (ctorMemberEntry heads headOf typeEntries) members
-        UseName (_ :: rest@(_ :: _)) if heads =>
+          flatMap (ctorMemberEntry pass headOf typeEntries) members
+        UseName (_ :: rest@(_ :: _)) if pass == HeadPass =>
           optionOr [] (map headOf (last rest))
         UseName _ => []
-        _ if heads => flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
+        _ if pass == HeadPass =>
+          flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
         UseWild _ => flatMap typeCtorEntries typeEntries
         -- `import m as A` binds no bare spelling.  Resolve has shortened every
         -- `A.Ctor` to `Ctor` (#1287) and stamped it with the declaration it
@@ -1015,19 +1020,21 @@ useCtorPathEntries ctorExportsPerUnit heads path =
 -- entry carries its own definer module (a re-exported entry's differs from the DUse
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
-ctorMemberEntry : Bool ->
+ctorMemberEntry : EntryPass ->
   (String -> List (String, String)) ->
   List (String, String, List String) ->
   UseMember ->
   List (String, String)
-ctorMemberEntry heads headOf typeEntries (UseMember name wild _ _)
-  | heads = if wild then [] else headOf name
+ctorMemberEntry HeadPass headOf _ (UseMember name wild _ _) =
+  if wild then [] else headOf name
+ctorMemberEntry CtorPass _ typeEntries (UseMember name wild _ _)
   | not wild = []
-  | otherwise = match lookupCtorTypeEntry name typeEntries
-    Some (_, definer, ctors) =>
-      bareCtorMemberEntry typeEntries name
-        ++ flatMap (originCtorEntry definer) ctors
-    None => bareCtorMemberEntry typeEntries name
+  | otherwise =
+    let bare = bareCtorMemberEntry typeEntries name
+    match lookupCtorTypeEntry name typeEntries
+      Some (_, definer, ctors) =>
+        bare ++ flatMap (originCtorEntry definer) ctors
+      None => bare
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the
@@ -2156,15 +2163,18 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "localCtorRenameEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "localCtorRenameEntry" ((PVar "mid") (PVar "n")) (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "mangledName") (EVar "mid")) (EVar "n")))))
 (DTypeSig false "ctorImportEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "ctorImportEntries" (PWild (PVar "ctorExportsPerUnit") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "False"))) (EVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "True"))) (EVar "decls"))) (EApp (EVar "coreCtorImportEntries") (EVar "ctorExportsPerUnit"))))
+(DFunDef false "ctorImportEntries" (PWild (PVar "ctorExportsPerUnit") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "CtorPass"))) (EVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "HeadPass"))) (EVar "decls"))) (EApp (EVar "coreCtorImportEntries") (EVar "ctorExportsPerUnit"))))
 (DTypeSig false "coreCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "coreCtorImportEntries" ((PVar "ctorExportsPerUnit")) (EMatch (EApp (EApp (EVar "lookupCtorExports") (ELit (LString "core"))) (EVar "ctorExportsPerUnit")) (arm (PCon "Some" (PVar "entries")) () (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EVar "entries"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "declCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "declCtorImportEntries" ((PVar "ctorExportsPerUnit") (PVar "heads") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DUse" PWild (PVar "path") PWild)) (EApp (EApp (EApp (EVar "useCtorPathEntries") (EVar "ctorExportsPerUnit")) (EVar "heads")) (EVar "path"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "d0"))))
-(DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "Bool") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "heads") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EBlock (DoLet false false (PVar "headOf") (EApp (EApp (EVar "recordHeadEntry") (EVar "ctorExportsPerUnit")) (EVar "typeEntries"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "ctorMemberEntry") (EVar "heads")) (EVar "headOf")) (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" (PCons PWild (PAs "rest" (PCons PWild PWild)))) ((GBool (EVar "heads"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (EVar "headOf")) (EApp (EVar "last") (EVar "rest"))))) (arm (PCon "UseName" PWild) () (EListLit)) (arm PWild ((GBool (EVar "heads"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "typeOnlyHeadEntry") (EVar "ctorExportsPerUnit"))) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))))))))))))
-(DTypeSig false "ctorMemberEntry" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "ctorMemberEntry" ((PVar "heads") (PVar "headOf") (PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EVar "heads") (EIf (EVar "wild") (EListLit) (EApp (EVar "headOf") (EVar "name"))) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "lookupCtorTypeEntry") (EVar "name")) (EVar "typeEntries")) (arm (PCon "Some" (PTuple PWild (PVar "definer") (PVar "ctors"))) () (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EApp (EApp (EVar "flatMap") (EApp (EVar "originCtorEntry") (EVar "definer"))) (EVar "ctors")))) (arm (PCon "None") () (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "EntryPass" () ((variant "CtorPass" (ConPos)) (variant "HeadPass" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "EntryPass")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CtorPass") (PCon "CtorPass")) () (EVar "True")) (arm (PTuple (PCon "HeadPass") (PCon "HeadPass")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "declCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "EntryPass") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "declCtorImportEntries" ((PVar "ctorExportsPerUnit") (PVar "pass") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DUse" PWild (PVar "path") PWild)) (EApp (EApp (EApp (EVar "useCtorPathEntries") (EVar "ctorExportsPerUnit")) (EVar "pass")) (EVar "path"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "d0"))))
+(DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "EntryPass") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "pass") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EBlock (DoLet false false (PVar "headOf") (EApp (EApp (EVar "recordHeadEntry") (EVar "ctorExportsPerUnit")) (EVar "typeEntries"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "ctorMemberEntry") (EVar "pass")) (EVar "headOf")) (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" (PCons PWild (PAs "rest" (PCons PWild PWild)))) ((GBool (EBinOp "==" (EVar "pass") (EVar "HeadPass")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (EVar "headOf")) (EApp (EVar "last") (EVar "rest"))))) (arm (PCon "UseName" PWild) () (EListLit)) (arm PWild ((GBool (EBinOp "==" (EVar "pass") (EVar "HeadPass")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "typeOnlyHeadEntry") (EVar "ctorExportsPerUnit"))) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EVar "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EVar "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))))))))))))
+(DTypeSig false "ctorMemberEntry" (TyFun (TyCon "EntryPass") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "ctorMemberEntry" ((PCon "HeadPass") (PVar "headOf") PWild (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EVar "wild") (EListLit) (EApp (EVar "headOf") (EVar "name"))))
+(DFunDef false "ctorMemberEntry" ((PCon "CtorPass") PWild (PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupCtorTypeEntry") (EVar "name")) (EVar "typeEntries")) (arm (PCon "Some" (PTuple PWild (PVar "definer") (PVar "ctors"))) () (EBinOp "++" (EVar "bare") (EApp (EApp (EVar "flatMap") (EApp (EVar "originCtorEntry") (EVar "definer"))) (EVar "ctors")))) (arm (PCon "None") () (EVar "bare"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareCtorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "bareCtorMemberEntry" ((PList) PWild) (EListLit))
 (DFunDef false "bareCtorMemberEntry" ((PCons (PTuple PWild (PVar "definer") (PVar "ctors")) (PVar "rest")) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")) (EApp (EApp (EVar "originCtorEntry") (EVar "definer")) (EVar "name")) (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "rest")) (EVar "name"))))
@@ -2581,15 +2591,18 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "localCtorRenameEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "localCtorRenameEntry" ((PVar "mid") (PVar "n")) (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "mangledName") (EVar "mid")) (EVar "n")))))
 (DTypeSig false "ctorImportEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "ctorImportEntries" (PWild (PVar "ctorExportsPerUnit") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "False"))) (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "True"))) (EVar "decls"))) (EApp (EVar "coreCtorImportEntries") (EVar "ctorExportsPerUnit"))))
+(DFunDef false "ctorImportEntries" (PWild (PVar "ctorExportsPerUnit") (PVar "decls")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "CtorPass"))) (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "declCtorImportEntries") (EVar "ctorExportsPerUnit")) (EVar "HeadPass"))) (EVar "decls"))) (EApp (EVar "coreCtorImportEntries") (EVar "ctorExportsPerUnit"))))
 (DTypeSig false "coreCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "coreCtorImportEntries" ((PVar "ctorExportsPerUnit")) (EMatch (EApp (EApp (EVar "lookupCtorExports") (ELit (LString "core"))) (EVar "ctorExportsPerUnit")) (arm (PCon "Some" (PVar "entries")) () (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EVar "entries"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "declCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "declCtorImportEntries" ((PVar "ctorExportsPerUnit") (PVar "heads") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DUse" PWild (PVar "path") PWild)) (EApp (EApp (EApp (EVar "useCtorPathEntries") (EVar "ctorExportsPerUnit")) (EVar "heads")) (EVar "path"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "d0"))))
-(DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "Bool") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "heads") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EBlock (DoLet false false (PVar "headOf") (EApp (EApp (EVar "recordHeadEntry") (EVar "ctorExportsPerUnit")) (EVar "typeEntries"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "ctorMemberEntry") (EVar "heads")) (EVar "headOf")) (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" (PCons PWild (PAs "rest" (PCons PWild PWild)))) ((GBool (EVar "heads"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EVar "headOf")) (EApp (EVar "last") (EVar "rest"))))) (arm (PCon "UseName" PWild) () (EListLit)) (arm PWild ((GBool (EVar "heads"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "typeOnlyHeadEntry") (EVar "ctorExportsPerUnit"))) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))))))))))))
-(DTypeSig false "ctorMemberEntry" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
-(DFunDef false "ctorMemberEntry" ((PVar "heads") (PVar "headOf") (PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EVar "heads") (EIf (EVar "wild") (EListLit) (EApp (EVar "headOf") (EVar "name"))) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "lookupCtorTypeEntry") (EVar "name")) (EVar "typeEntries")) (arm (PCon "Some" (PTuple PWild (PVar "definer") (PVar "ctors"))) () (EBinOp "++" (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "originCtorEntry") (EVar "definer"))) (EVar "ctors")))) (arm (PCon "None") () (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "EntryPass" () ((variant "CtorPass" (ConPos)) (variant "HeadPass" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "EntryPass")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CtorPass") (PCon "CtorPass")) () (EVar "True")) (arm (PTuple (PCon "HeadPass") (PCon "HeadPass")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "declCtorImportEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "EntryPass") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "declCtorImportEntries" ((PVar "ctorExportsPerUnit") (PVar "pass") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DUse" PWild (PVar "path") PWild)) (EApp (EApp (EApp (EVar "useCtorPathEntries") (EVar "ctorExportsPerUnit")) (EVar "pass")) (EVar "path"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "d0"))))
+(DTypeSig false "useCtorPathEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "EntryPass") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "useCtorPathEntries" ((PVar "ctorExportsPerUnit") (PVar "pass") (PVar "path")) (EBlock (DoLet false false (PVar "mid") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "lookupCtorExports") (EVar "mid")) (EVar "ctorExportsPerUnit")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "typeEntries")) () (EBlock (DoLet false false (PVar "headOf") (EApp (EApp (EVar "recordHeadEntry") (EVar "ctorExportsPerUnit")) (EVar "typeEntries"))) (DoExpr (EMatch (EVar "path") (arm (PCon "UseGroup" PWild (PVar "members")) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "ctorMemberEntry") (EVar "pass")) (EVar "headOf")) (EVar "typeEntries"))) (EVar "members"))) (arm (PCon "UseName" (PCons PWild (PAs "rest" (PCons PWild PWild)))) ((GBool (EBinOp "==" (EVar "pass") (EVar "HeadPass")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EVar "headOf")) (EApp (EVar "last") (EVar "rest"))))) (arm (PCon "UseName" PWild) () (EListLit)) (arm PWild ((GBool (EBinOp "==" (EVar "pass") (EVar "HeadPass")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "typeOnlyHeadEntry") (EVar "ctorExportsPerUnit"))) (EVar "typeEntries"))) (arm (PCon "UseWild" PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "typeCtorEntries")) (EVar "typeEntries"))) (arm (PCon "UseAlias" PWild PWild) () (EApp (EApp (EDictApp "flatMap") (EVar "ctorIdentEntries")) (EVar "typeEntries"))))))))))))
+(DTypeSig false "ctorMemberEntry" (TyFun (TyCon "EntryPass") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "ctorMemberEntry" ((PCon "HeadPass") (PVar "headOf") PWild (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EVar "wild") (EListLit) (EApp (EVar "headOf") (EVar "name"))))
+(DFunDef false "ctorMemberEntry" ((PCon "CtorPass") PWild (PVar "typeEntries") (PCon "UseMember" (PVar "name") (PVar "wild") PWild PWild)) (EIf (EApp (EVar "not") (EVar "wild")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "typeEntries")) (EVar "name"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupCtorTypeEntry") (EVar "name")) (EVar "typeEntries")) (arm (PCon "Some" (PTuple PWild (PVar "definer") (PVar "ctors"))) () (EBinOp "++" (EVar "bare") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "originCtorEntry") (EVar "definer"))) (EVar "ctors")))) (arm (PCon "None") () (EVar "bare"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bareCtorMemberEntry" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "bareCtorMemberEntry" ((PList) PWild) (EListLit))
 (DFunDef false "bareCtorMemberEntry" ((PCons (PTuple PWild (PVar "definer") (PVar "ctors")) (PVar "rest")) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")) (EApp (EApp (EVar "originCtorEntry") (EVar "definer")) (EVar "name")) (EApp (EApp (EVar "bareCtorMemberEntry") (EVar "rest")) (EVar "name"))))

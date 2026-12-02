@@ -1402,7 +1402,7 @@ main = 0
 
 -- docs/spec/SYNTAX.md's import table: a plain member or a dotted name binds a
 -- self-named type alone, and a re-export carries a `newtype`'s constructor
--- through neither hub form (MedakaLang/medaka#5478, MedakaLang/medaka#5443).
+-- through neither hub form.
 test "a member or a dotted name of a self-named type binds no constructor, and a hub carries no newtype constructor" =
   let fromB = Some (Bound RungImport (declId NsCtor "b" "N"))
   let selfNamed = [
@@ -1418,18 +1418,30 @@ test "a member or a dotted name of a self-named type binds no constructor, and a
   expectEach [
     (
       "a member",
-      expectEqual fromB (ctorN selfNamed "import a.{N}\nimport b.*\nmain = 0\n"),
+      expectEqual fromB (ctorN selfNamed """
+import a.{N}
+import b.*
+main = 0
+"""),
     ),
     (
       "a dotted name",
-      expectEqual fromB (ctorN selfNamed "import a.N\nimport b.*\nmain = 0\n"),
+      expectEqual fromB (ctorN selfNamed """
+import a.N
+import b.*
+main = 0
+"""),
     ),
     (
       "a (..) member brings it beside the wildcard's",
       expectEqual
         (Some
           (Ambiguous RungImport [declId NsCtor "a" "N", declId NsCtor "b" "N"]))
-        (ctorN selfNamed "import a.{N(..)}\nimport b.*\nmain = 0\n"),
+        (ctorN selfNamed """
+import a.{N(..)}
+import b.*
+main = 0
+"""),
     ),
     (
       "a wildcard hub",
@@ -1437,7 +1449,11 @@ test "a member or a dotted name of a self-named type binds no constructor, and a
         fromB
         (ctorN
           (hubOf "export import a.*\n")
-          "import h.*\nimport b.*\nmain = 0\n"),
+          """
+import h.*
+import b.*
+main = 0
+"""),
     ),
     (
       "a member hub",
@@ -1445,7 +1461,11 @@ test "a member or a dotted name of a self-named type binds no constructor, and a
         fromB
         (ctorN
           (hubOf "export import a.{N}\n")
-          "import h.*\nimport b.*\nmain = 0\n"),
+          """
+import h.*
+import b.*
+main = 0
+"""),
     ),
   ]
 
@@ -1453,12 +1473,19 @@ test "a member or a dotted name of a self-named type binds no constructor, and a
 -- member, and a plain member of the same spelling names the type.
 test "NS1: an own constructor a (..) member also brings collides at that member, not at a plain member of its spelling" =
   let mods =
-    [("c", "public export data T = TT Int\npublic export data W = T Int\n")]
+    [("c", """
+public export data T = TT Int
+public export data W = T Int
+""")]
   let starts =
     map
       (c => map locStart c.ncLoc)
       (scopeCollisions
-        (scopeOf mods "import c.{T, W(..)}\ndata X = T String\nmain = 0\n"))
+        (scopeOf mods """
+import c.{T, W(..)}
+data X = T String
+main = 0
+"""))
   expectEqual [Some (1, 13)] starts
 
 -- A record head names a type; a plain member brings the type `R` alone, so a
@@ -1474,12 +1501,23 @@ test "a record head naming a member's type beside another import's constructor o
       "a member beside a wildcard",
       expectEqual
         (Some ["a", "b"])
-        (contest "import a.{R}\nimport b.*\nmain = 0\n"),
+        (contest """
+import a.{R}
+import b.*
+main = 0
+"""),
     ),
-    ("the member alone", expectEqual None (contest "import a.{R}\nmain = 0\n")),
+    ("the member alone", expectEqual None (contest """
+import a.{R}
+main = 0
+""")),
     (
       "a (..) member, whose constructor is ambiguous instead",
-      expectEqual None (contest "import a.{R(..)}\nimport b.*\nmain = 0\n"),
+      expectEqual None (contest """
+import a.{R(..)}
+import b.*
+main = 0
+"""),
     ),
   ]
 
@@ -1496,25 +1534,38 @@ test "a record head answers its constructor first, then the type a member names"
       "the member alone answers the type",
       expectEqual
         (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head "import a.{R}\nmain = 0\n"),
+        (head """
+import a.{R}
+main = 0
+"""),
     ),
     (
       "the dotted name answers the type",
       expectEqual
         (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head "import a.R\nmain = 0\n"),
+        (head """
+import a.R
+main = 0
+"""),
     ),
     (
       "a (..) member answers the constructor",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "a" "R")))
-        (head "import a.{R(..)}\nmain = 0\n"),
+        (head """
+import a.{R(..)}
+main = 0
+"""),
     ),
     (
       "another import's constructor answers over the member's type",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "b" "R")))
-        (head "import a.{R}\nimport b.*\nmain = 0\n"),
+        (head """
+import a.{R}
+import b.*
+main = 0
+"""),
     ),
     (
       "a spelling neither namespace binds answers nothing",

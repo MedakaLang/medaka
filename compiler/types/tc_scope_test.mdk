@@ -203,7 +203,7 @@ test "importFormRows admits every row for a wildcard, the named rows for a membe
   ]
 
 -- docs/spec/SYNTAX.md's import table: only `T(..)` binds a constructor of `T`; a plain
--- member binds none, even one spelled as the member (MedakaLang/medaka#5478).
+-- member binds none, even one spelled as the member.
 test "a constructor name is bound only by its type's (..) member" = expectAll [
   expectTrue (memberBindsCtorName "Mk" "T" (UseMember "T" True dummyLoc None)),
   expectFalse
@@ -690,8 +690,7 @@ test "a constructor an import names replaces the environment's entry for that sp
     expectEqual "U" (ctorAfter "import mb.{U(..)}\n"),
   ]
 
--- docs/spec/SYNTAX.md's import table: a plain member binds no constructor
--- (MedakaLang/medaka#5478).
+-- docs/spec/SYNTAX.md's import table: a plain member binds no constructor.
 test "a plain member naming a constructor or its type leaves the environment's entry" = expectAll
   [
     expectEqual "Base" (ctorAfter "import mb.{Mk}\n"),
@@ -699,7 +698,10 @@ test "a plain member naming a constructor or its type leaves the environment's e
   ]
 
 test "a constructor the reader declares itself is left to the environment" =
-  expectEqual "Base" (ctorAfter "import mb.{U(..)}\ndata V = Mk\n")
+  expectEqual "Base" (ctorAfter """
+import mb.{U(..)}
+data V = Mk
+""")
 
 test "two imports that both witness a constructor leave the environment's entry" = expectAll
   [

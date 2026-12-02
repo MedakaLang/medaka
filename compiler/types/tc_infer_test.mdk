@@ -83,6 +83,7 @@ import types.tc_test_support.{
   genKinds,
   kindLit,
   kindName,
+  noCtorOrigin,
   nthInt,
   messagesOf,
   pvar,
@@ -193,9 +194,6 @@ armOf : String -> Arm
 armOf c = Arm (PCon c noCtorOrigin []) [] (ELit LUnit)
 
 -- ── variables and lambdas ─────────────────────────────────────────────────
-
-noCtorOrigin : TyConOrigin
-noCtorOrigin = OriginUnresolved
 
 test "a lambda is an arrow from its parameter's type to its body's" =
   checks "main = x => x" "a -> a" []

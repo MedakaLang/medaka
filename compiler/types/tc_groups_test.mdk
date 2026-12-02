@@ -22,7 +22,6 @@ import test.{
 }
 import types.effect_authority.{Authority(..)}
 import frontend.ast.{
-  TyConOrigin(..),
   Decl(..),
   Expr(..),
   FieldAssign(..),
@@ -69,6 +68,7 @@ import types.tc_test_support.{
   intM,
   inRootScope,
   intTy,
+  noCtorOrigin,
   oblOver,
   pvar,
   varM,
@@ -119,9 +119,6 @@ letBindName : LetBind -> String
 letBindName (LetBind n _ _ _) = n
 
 -- ── the free-variable walk ────────────────────────────────────────────────
-
-noCtorOrigin : TyConOrigin
-noCtorOrigin = OriginUnresolved
 
 test "allEVars lists every reference of an expression in source order, binders included" =
   expectEqual

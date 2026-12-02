@@ -34,13 +34,11 @@
 import frontend.ast.{
   Arm(..),
   BinderId(..),
-  ConPayload(..),
   Constraint,
   Decl(..),
   DoStmt(..),
   EffAtomTy,
   Expr(..),
-  Field(..),
   FunClause(..),
   Guard(..),
   GuardArm(..),
@@ -58,9 +56,9 @@ import frontend.ast.{
   Super,
   Ty(..),
   TyConOrigin(..),
-  Variant(..),
   identModule,
   patBinders,
+  variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import support.util.{reverseL}
@@ -419,8 +417,7 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
       (sharedFaults binders loc (patOrigins loc p acc)))
 
 -- ── clause 1, the origin half ───────────────────────────────────────────────
--- Faults are consed onto [acc]; nothing here rebuilds or allocates on a head
--- that carries its origin.
+-- Faults are consed onto [acc].
 
 -- The origin faults of a declaration outside its bodies: the types, kinds and
 -- interface occurrences it writes.  The heads inside its bodies are the body
@@ -451,8 +448,7 @@ nodeOrigins loc (EHeadAnnot _ t) acc = tyOrigins loc t acc
 nodeOrigins _ _ acc = acc
 
 patsOrigins : Option Loc -> List Pat -> List RefFault -> List RefFault
-patsOrigins _ [] acc = acc
-patsOrigins loc (p :: rest) acc = patsOrigins loc rest (patOrigins loc p acc)
+patsOrigins loc ps acc = fold (a p => patOrigins loc p a) acc ps
 
 patOrigins : Option Loc -> Pat -> List RefFault -> List RefFault
 patOrigins loc (PCon c o ps) acc =
@@ -469,19 +465,19 @@ recFieldsOrigins : Option Loc ->
   List RecPatField ->
   List RefFault ->
   List RefFault
-recFieldsOrigins _ [] acc = acc
-recFieldsOrigins loc ((RecPatField _ _ _ (Some p)) :: rest) acc =
-  recFieldsOrigins loc rest (patOrigins loc p acc)
-recFieldsOrigins loc ((RecPatField _ _ _ None) :: rest) acc =
-  recFieldsOrigins loc rest acc
+recFieldsOrigins loc fs acc =
+  fold
+    (a (RecPatField _ _ _ mp) => fold (b p => patOrigins loc p b) a mp)
+    acc
+    fs
 
 -- Every type head, interface occurrence and effect label of [t]; a head's own
 -- span is preferred to the enclosing one.
 tyOrigins : Option Loc -> Ty -> List RefFault -> List RefFault
 tyOrigins loc (TyCon { tyConName = n, tyConLoc = l, tyConOrigin = o }) acc =
-  originFault "type" n o (orLoc l loc) acc
-tyOrigins loc (TyApp a b) acc = tyOrigins loc b (tyOrigins loc a acc)
-tyOrigins loc (TyFun a b) acc = tyOrigins loc b (tyOrigins loc a acc)
+  originFault "type" n o (orElse l loc) acc
+tyOrigins loc (TyApp a b | TyFun a b) acc =
+  tyOrigins loc b (tyOrigins loc a acc)
 tyOrigins loc (TyTuple ts) acc = tysOrigins loc ts acc
 tyOrigins loc (TyEffect atoms _ t) acc =
   tyOrigins loc t (atomsOrigins loc atoms acc)
@@ -495,34 +491,34 @@ tyOrigins loc (TyConstrained cs t) acc =
 tyOrigins _ (TyVar _ | TyAuth _ _) acc = acc
 
 tysOrigins : Option Loc -> List Ty -> List RefFault -> List RefFault
-tysOrigins _ [] acc = acc
-tysOrigins loc (t :: rest) acc = tysOrigins loc rest (tyOrigins loc t acc)
+tysOrigins loc ts acc = fold (a t => tyOrigins loc t a) acc ts
 
 atomsOrigins : Option Loc -> List EffAtomTy -> List RefFault -> List RefFault
-atomsOrigins _ [] acc = acc
-atomsOrigins loc (a :: rest) acc =
-  atomsOrigins
-    loc
-    rest
-    (originFault "effect label" a.eatLabel a.eatOrigin (orLoc a.eatLoc loc) acc)
+atomsOrigins loc atoms acc =
+  fold
+    (acc2 a =>
+      originFault
+        "effect label"
+        a.eatLabel
+        a.eatOrigin
+        (orElse a.eatLoc loc)
+        acc2)
+    acc
+    atoms
 
 constraintsOrigins : Option Loc ->
   List Constraint ->
   List RefFault ->
   List RefFault
-constraintsOrigins _ [] acc = acc
-constraintsOrigins loc (c :: rest) acc =
-  constraintsOrigins
-    loc
-    rest
-    (tysOrigins
-      loc
-      c.constraintArgs
-      (originFault "interface" c.constraintHead c.constraintOrigin loc acc))
-
-orLoc : Option Loc -> Option Loc -> Option Loc
-orLoc (Some l) _ = Some l
-orLoc None loc = loc
+constraintsOrigins loc cs acc =
+  fold
+    (acc2 c =>
+      tysOrigins
+        loc
+        c.constraintArgs
+        (originFault "interface" c.constraintHead c.constraintOrigin loc acc2))
+    acc
+    cs
 
 declTyOrigins : Decl -> List RefFault -> List RefFault
 declTyOrigins (DTypeSig _ _ t _) acc = tyOrigins None t acc
@@ -532,7 +528,7 @@ declTyOrigins (DData { dataParamKinds, dataCtors, dataCtorBinders }) acc =
     dataParamKinds
     (kindsOrigins
       (flatMap (bs => map snd bs) dataCtorBinders)
-      (tysOrigins None (flatMap variantTys dataCtors) acc))
+      (tysOrigins None (flatMap variantFieldTys dataCtors) acc))
 declTyOrigins (DInterface { typaramKinds, supers, methods }) acc =
   optKindsOrigins
     typaramKinds
@@ -558,26 +554,23 @@ declTyOrigins (DNewtype { newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy 
 declTyOrigins (DAttrib _ d) acc = declTyOrigins d acc
 declTyOrigins _ acc = acc
 
-variantTys : Variant -> List Ty
-variantTys (Variant _ (ConPos tys)) = tys
-variantTys (Variant _ (ConNamed fields _)) = map ((Field _ t) => t) fields
-
 supersOrigins : List Super -> List RefFault -> List RefFault
-supersOrigins [] acc = acc
-supersOrigins (s :: rest) acc =
-  supersOrigins
-    rest
-    (originFault "interface" s.superHead s.superOrigin None acc)
+supersOrigins supers acc =
+  fold
+    (acc2 s => originFault "interface" s.superHead s.superOrigin None acc2)
+    acc
+    supers
 
 requiresOrigins : List Require -> List RefFault -> List RefFault
-requiresOrigins [] acc = acc
-requiresOrigins (r :: rest) acc =
-  requiresOrigins
-    rest
-    (tysOrigins
-      None
-      r.requireArgs
-      (originFault "interface" r.requireHead r.requireOrigin None acc))
+requiresOrigins reqs acc =
+  fold
+    (acc2 r =>
+      tysOrigins
+        None
+        r.requireArgs
+        (originFault "interface" r.requireHead r.requireOrigin None acc2))
+    acc
+    reqs
 
 kindsOrigins : List KindAnn -> List RefFault -> List RefFault
 kindsOrigins [] acc = acc
@@ -587,7 +580,4 @@ kindsOrigins ((KindArrow a b) :: rest) acc = kindsOrigins (a :: b :: rest) acc
 kindsOrigins (_ :: rest) acc = kindsOrigins rest acc
 
 optKindsOrigins : List (Option KindAnn) -> List RefFault -> List RefFault
-optKindsOrigins [] acc = acc
-optKindsOrigins ((Some k) :: rest) acc =
-  optKindsOrigins rest (kindsOrigins [k] acc)
-optKindsOrigins (None :: rest) acc = optKindsOrigins rest acc
+optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc

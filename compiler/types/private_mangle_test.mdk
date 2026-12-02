@@ -46,7 +46,10 @@ parseUnits units = map (u => (fst u, desugar (parse (snd u)))) units
 test "a library main stays module-scoped and the entry keeps its imported alias" =
   let graph = parseUnits [
     ("lib", "export main x = x\n"),
-    ("entry", "import lib as L\nmain = L.main\n"),
+    ("entry", """
+import lib as L
+main = L.main
+"""),
   ]
   let (_, units) = scopeUnitNames None [] graph
   expectEqual
@@ -193,7 +196,11 @@ test "an alias import binds no bare constructor spelling, only the stamped ident
     _ => d
   let graph = match parseUnits [
     ("amod", amod),
-    ("app", "import amod as A\nbare = Wid\nbyId = Wid\n"),
+    ("app", """
+import amod as A
+bare = Wid
+byId = Wid
+"""),
   ]
     [lib, (mid, ds)] => [lib, (mid, map stamp ds)]
     other => other
@@ -249,7 +256,7 @@ test "bare ctor member of a re-export resolves to the original definer" =
 test "a re-export that names one ctor offers only that type" = expectAll
   [
     -- `Tq` names a type of qmod and a ctor of its `Sq`; a plain member carries
-    -- the type alone (MedakaLang/medaka#5478), so `Tq` stays unrewritten
+    -- the type alone, so `Tq` stays unrewritten
     expectEqual
       (Some "Tq")
       (refName
@@ -273,7 +280,10 @@ test "a re-export that names one ctor offers only that type" = expectAll
             [
               ("qmod", qmod),
               ("bmod", "export import qmod.{Tq, Sq(..)}\n"),
-              ("app", "import bmod.{Tq, Sq(..)}\nmain = Tq\n"),
+              ("app", """
+import bmod.{Tq, Sq(..)}
+main = Tq
+"""),
             ]))),
     -- the other ctor of `Sq` is not carried, so `Other` stays unrewritten
     expectEqual
@@ -304,7 +314,7 @@ test "a re-export that names one ctor offers only that type" = expectAll
   ]
 
 -- docs/spec/SYNTAX.md's import table: `import na.{N}` binds na's type alone, so
--- `N` is nb's constructor (MedakaLang/medaka#5478); alone, the member's spelling
+-- `N` is nb's constructor; alone, the member's spelling
 -- still names its record head's symbol.
 test "a plain member's constructor ranks below every constructor an import binds" = expectAll
   [
@@ -317,7 +327,11 @@ test "a plain member's constructor ranks below every constructor an import binds
           (mangled [
             ("na", "public export data N = N Int\n"),
             ("nb", "public export data M = Z | N String\n"),
-            ("app", "import na.{N}\nimport nb.*\nmain = N\n"),
+            ("app", """
+import na.{N}
+import nb.*
+main = N
+"""),
           ]))),
     expectEqual
       (Some "m6e61__N")
@@ -327,7 +341,10 @@ test "a plain member's constructor ranks below every constructor an import binds
           "app"
           (mangled [
             ("na", "public export data N = N Int\n"),
-            ("app", "import na.{N}\nmain = N\n"),
+            ("app", """
+import na.{N}
+main = N
+"""),
           ]))),
   ]
 

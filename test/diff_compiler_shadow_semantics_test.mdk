@@ -911,31 +911,31 @@ table = [
     "4\n",
   rejects
     "i119_importer_member_binds_no_ctor/main.mdk"
-    "MedakaLang/medaka#5478: `import a.{T}` binds the type alone, so the constructor `T` is unbound on every verb, with the remedy `import a.{T(..)}`"
+    "`import a.{T}` binds the type alone, so the constructor `T` is unbound on every verb, with the remedy `import a.{T(..)}`"
     "binds none of its constructors; write `import a.{T(..)}`",
   rejects
     "i119_importer_member_binds_no_ctor/dotted.mdk"
-    "MedakaLang/medaka#5478: the dotted `import a.T` binds the type alone, the same error on every verb"
+    "the dotted `import a.T` binds the type alone, the same error on every verb"
     "binds none of its constructors; write `import a.{T(..)}`",
   rejects
     "i119_importer_member_binds_no_ctor/pattern.mdk"
-    "MedakaLang/medaka#5478: a member binds no constructor in a pattern, the same error on every verb"
+    "a member binds no constructor in a pattern, the same error on every verb"
     "binds none of its constructors; write `import a.{T(..)}`",
   accepts
     "i120_importer_member_data_name_binds_no_ctor/main.mdk"
-    "MedakaLang/medaka#5478: `import a.{N}` binds a's type alone, so `N` is b's constructor (tag 1) on every engine: b! N \"b\""
+    "`import a.{N}` binds a's type alone, so `N` is b's constructor (tag 1) on every engine: b! N \"b\""
     "b! N \"b\"\n",
   accepts
     "i120_importer_member_data_name_binds_no_ctor/dotted.mdk"
-    "MedakaLang/medaka#5478: the dotted `import a.N` binds a's type alone, so `N` is b's constructor on every engine: b! N \"b\""
+    "the dotted `import a.N` binds a's type alone, so `N` is b's constructor on every engine: b! N \"b\""
     "b! N \"b\"\n",
   accepts
     "i121_importer_hub_carries_no_newtype_ctor/main.mdk"
-    "MedakaLang/medaka#5443: a wildcard hub carries no newtype constructor, so `N` is b's on every engine: b! N \"b\""
+    "a wildcard hub carries no newtype constructor, so `N` is b's on every engine: b! N \"b\""
     "b! N \"b\"\n",
   accepts
     "i121_importer_hub_carries_no_newtype_ctor/member.mdk"
-    "MedakaLang/medaka#5443: a member hub `export import a.{N}` carries the type alone, so `N` is b's on every engine: b! N \"b\""
+    "a member hub `export import a.{N}` carries the type alone, so `N` is b's on every engine: b! N \"b\""
     "b! N \"b\"\n",
   rejects
     "i122_importer_ctor_clash_at_dotdot_member/main.mdk"

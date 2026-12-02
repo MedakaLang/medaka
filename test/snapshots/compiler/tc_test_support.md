@@ -1,5 +1,5 @@
 # META
-source_lines=471
+source_lines=478
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -8,7 +8,8 @@ stages=DESUGAR,MARK
 -- a source's declarations register, the interface reference and the monos of the probe module
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
--- triple projections (`fst3`, `snd3`), the mark sets that name nothing (`noPreludeFacts`,
+-- triple projections (`fst3`, `snd3`), the origin of an unstamped head (`noCtorOrigin`), the
+-- mark sets that name nothing (`noPreludeFacts`,
 -- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
@@ -377,6 +378,12 @@ genKinds n
   | n <= 0 = []
   | otherwise = randomInt 0 unitKind :: genKinds (n - 1)
 
+-- The origin of a hand-built constructor, record or type head no resolve stamp
+-- has written.
+export
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
 -- The generated kind whose literal is `()` and whose type is Unit.
 export
 unitKind : Int
@@ -585,6 +592,8 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DFunDef false "kindLit" (PWild) (ELit (LString "()")))
 (DTypeSig true "genKinds" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noCtorOrigin" (TyCon "TyConOrigin"))
+(DFunDef false "noCtorOrigin" () (EVar "OriginUnresolved"))
 (DTypeSig true "unitKind" (TyCon "Int"))
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))
@@ -721,6 +730,8 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DFunDef false "kindLit" (PWild) (ELit (LString "()")))
 (DTypeSig true "genKinds" (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "genKinds" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "randomInt") (ELit (LInt 0))) (EVar "unitKind")) (EApp (EVar "genKinds") (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "noCtorOrigin" (TyCon "TyConOrigin"))
+(DFunDef false "noCtorOrigin" () (EVar "OriginUnresolved"))
 (DTypeSig true "unitKind" (TyCon "Int"))
 (DFunDef false "unitKind" () (ELit (LInt 3)))
 (DTypeSig true "nthInt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int"))))

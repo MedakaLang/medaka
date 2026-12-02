@@ -1505,7 +1505,7 @@ anyMemberBindsCtor n owner xs0 = go xs0
 -- A member binds a constructor only with `(..)`: naming its type, or the constructor
 -- itself (`C(..)`).  A plain member binds none, not even one spelled as the member: it names a type,
 -- an interface or a label, and resolve refuses a member naming a constructor alone
--- (docs/spec/SYNTAX.md, "Modules — import / export"; MedakaLang/medaka#5478), as
+-- (docs/spec/SYNTAX.md, "Modules — import / export"), as
 -- `frontend/visibility.expandMemberNames` states.  The member's ORIGIN spelling is
 -- what is compared — `UseMember`'s first field, the name in the EXPORTING module
 -- (`useMemberOrigin`) — because the candidate table is keyed by the constructor's

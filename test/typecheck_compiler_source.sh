@@ -340,15 +340,12 @@ compiler/types/scopes_test.mdk
 compiler/types/tc_diag_text.mdk
 compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
-compiler/types/tc_groups_test.mdk
-compiler/types/tc_infer_test.mdk
 compiler/types/tc_mono.mdk
-compiler/types/tc_mono_test.mdk
-compiler/types/tc_pat_test.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_solve_givens.mdk
 compiler/types/tc_stamp.mdk
-compiler/types/tc_state.mdk"
+compiler/types/tc_state.mdk
+compiler/types/tc_test_support.mdk"
 tyconun_actual=$(ratchet_producer_files 'tyConUnresolved')
 if [ "$tyconun_actual" != "$tyconun_allowed" ]; then
   echo "FAIL: the #1110 \`tyConUnresolved\` producer set changed."
@@ -629,9 +626,9 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
-# The four `tc_*_test.mdk` files that build the constructor-origin nodes as inputs bind
-# `noCtorOrigin = OriginUnresolved` once each and use that name, so their pattern and
-# record fixtures add four identical lines here rather than one per fixture.
+# `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
+# files that build the constructor-origin nodes as inputs import that name, so their
+# pattern and record fixtures add one line here rather than one per fixture.
 tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
@@ -648,9 +645,6 @@ ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
 implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
-noCtorOrigin = OriginUnresolved
-noCtorOrigin = OriginUnresolved
-noCtorOrigin = OriginUnresolved
 noCtorOrigin = OriginUnresolved
 originPhrase OriginUnresolved = \"an unknown module\"
 tconUnresolved n = TCon n OriginUnresolved"

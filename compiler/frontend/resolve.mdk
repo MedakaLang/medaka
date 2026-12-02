@@ -172,6 +172,7 @@ import frontend.visibility.{
   originsByName,
   boundIn,
   typeOnlyCtorRows,
+  Spelling,
 }
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -1233,7 +1234,7 @@ checkVar cur env scope n
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
   | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
-  | isNonEmptyL (typeOnlyCtorErrs env n cur) = typeOnlyCtorErrs env n cur
+  | errs@(_ :: _) <- typeOnlyCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
@@ -3577,20 +3578,21 @@ usePathLocsOf (_ :: rest) = usePathLocsOf rest
 -- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
 -- name takes part in the use-time ambiguity checks under the spelling the
 -- author wrote.
-importedNamesMM : UsePath ->
-  ModuleExports ->
-  (List (String, Bool), List ResError)
+importedNamesMM : UsePath -> ModuleExports -> (List Spelling, List ResError)
 importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
 
 -- A wildcard or an alias names no member, so only a dotted name and a member
--- list can name a private or withheld export.
+-- list can name a private or withheld export.  Privacy is checked against each
+-- member's ORIGIN name, at the member's own Loc.
 importNameErrors : UsePath -> ModuleExports -> List ResError
 importNameErrors (UseName ns) exp = match singleImportName ns
   Some n => pubErr exp n
   None => []
 importNameErrors (UseGroup _ members) exp =
   flatMap (expandMemberErrs exp) members
-    ++ flatMap (pubErrExpanded exp) (flatMap (expandMemberNames exp) members)
+    ++ flatMap
+      (em => pubErrLoc exp (em.emOrigin, em.emLoc))
+      (flatMap (expandMemberNames exp) members)
 importNameErrors _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
@@ -3609,10 +3611,6 @@ pubErrLoc exp (n, loc) =
     []
   else
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
-
--- privacy is checked against the ORIGIN name, with the member's own Loc.
-pubErrExpanded : ModuleExports -> (String, String, Loc, Bool) -> List ResError
-pubErrExpanded exp (origin, _, loc, _) = pubErrLoc exp (origin, loc)
 
 expandMemberErrs : ModuleExports -> UseMember -> List ResError
 expandMemberErrs exp (UseMember name False loc _)
@@ -4128,7 +4126,7 @@ realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
 realImport exp path loc =
   let (bound, errs) = importedNamesMM path exp
   ImportAdds {
-    iaImported = map fst bound,
+    iaImported = map (sp => sp.spName) bound,
     -- Over a wildcard `export import m.*` chain, `names` and every export set
     -- grow with depth, so each set is indexed once and tested by `omHasKey`,
     -- never scanned per name.
@@ -4136,7 +4134,7 @@ realImport exp path loc =
       filterNsInSetFor
         path
         (omFromNames (exportsIn nsValues exp) omEmpty)
-        (map fst bound),
+        (map (sp => sp.spName) bound),
     iaTypes = boundIn NsType path exp bound,
     iaCtors = boundIn NsCtor path exp bound,
     iaIfaces = boundIn NsIface path exp bound,
