@@ -157,7 +157,7 @@ import types.dispatch_keys.{
   tyvarsInArgs,
   headTyconHead,
 }
-import types.expr_loc.{exprStartLoc}
+import types.expr_loc.{exprStartLoc, isNoLoc}
 import list.{replicate, take, drop, range, sortBy, isSortedBy}
 import support.ordmap.{
   OrdMap,
@@ -213,7 +213,7 @@ lower _ (EVar x) = CVar x AGlobal
 -- #837: strip the resolve-only binding-id tag; lower exactly as bare EVar.
 lower _ (ERef x _) = CVar x AGlobal
 lower _ (EVarAt x addr) = CVar x addr
-lower facts (EApp f x) = mkApp (lower facts f) [lower facts x]
+lower facts (app@(EApp f x)) = lowerApp facts (exprStartLoc app) f [x]
 lower facts (ELam pats body) =
   let (params, lowered) = orDefaultParams facts pats body
   CLam params lowered
@@ -291,14 +291,28 @@ lower facts (EDictAt name _ ev) = match evDictRoutesIn facts.pfEvidence ev
 -- A located `match` keeps its keyword's span as the trap site of the decision
 -- it lowers to, the span the interpreter reports (`eval`'s `ELoc l (EMatch …)`
 -- arm); a refutable `let` takes its own site field (the `ELet` arm above).
--- Every other ELoc is stripped: no location wrapper reaches the Core IR, and
--- only the trap fields carry one.
+-- Core expressions carry locations on traps and applications.
 lower facts (ELoc l (EMatch scrut arms)) =
   lowerMatch facts l (lower facts scrut) arms
 lower facts (ELoc loc (EUnOp "-" e _)) = CUnOp "-" (lower facts e) loc
 lower facts (ELoc _ e) = lower facts e
 lower facts (EDoOrigin _ e) = lower facts e
 lower _ other = panic ("core_ir lower: unsupported node " ++ nodeTag other)
+
+-- Collect a source application spine before lowering its head and arguments.
+lowerApp : ProgramFacts -> Loc -> Expr -> List Expr -> CExpr
+lowerApp facts loc = go
+  where
+    go (EApp f x) args = go f (x :: args)
+    go (ELoc _ (EApp f x)) args = go f (x :: args)
+    go head args =
+      let loweredHead = lower facts head
+      let lowered = map (lower facts) args
+      let site =
+        CallSite CallDynamic False (if isNoLoc loc then noDeclLoc else loc)
+      match loweredHead
+        CApp f inner _ => CApp f (inner ++ lowered) site
+        f => CApp f lowered site
 
 -- surface binops that are really sugar are lowered to primitive control flow /
 -- application here; only the genuinely-primitive ops survive as CBinPrim.
@@ -307,7 +321,7 @@ lowerBinop facts "&&" l r _ =
   CIf (lower facts l) (lower facts r) (CLit (LBool False))
 lowerBinop facts "||" l r _ =
   CIf (lower facts l) (CLit (LBool True)) (lower facts r)
-lowerBinop facts "|>" l r _ = mkApp (lower facts r) [lower facts l]
+lowerBinop facts "|>" l r _ = lower facts (EApp r l)
 lowerBinop facts ">>" l r _ = composeLam (lower facts l) (lower facts r)
 lowerBinop facts "<<" l r _ = composeLam (lower facts r) (lower facts l)
 lowerBinop facts op l r tag =
@@ -2159,11 +2173,11 @@ callsEntry env (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
 -- Every constructor is listed, with no catch-all arm, so a new expression form
 -- must decide where its binders scope.
 callsExpr : ArityEnv -> CallScope -> CExpr -> CExpr
-callsExpr env scope (CApp f args (CallSite _ tailPos)) =
+callsExpr env scope (CApp f args (CallSite _ tailPos loc)) =
   let args2 = map (callsExpr env scope) args
   match callsExpr env scope f
-    CApp hd inner _ => callsApp env scope hd (inner ++ args2) tailPos
-    hd => callsApp env scope hd args2 tailPos
+    CApp hd inner _ => callsApp env scope hd (inner ++ args2) tailPos loc
+    hd => callsApp env scope hd args2 tailPos loc
 callsExpr _ _ (CLit l) = CLit l
 callsExpr _ _ (CVar x addr) = CVar x addr
 callsExpr env scope (CLam pats body) =
@@ -2214,14 +2228,15 @@ callsExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
 callsExpr _ _ (CDict name rs) = CDict name rs
 callsExpr env scope (CStatic e) = CStatic (callsExpr env scope e)
 
-callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> CExpr
-callsApp env scope hd args tailPos =
+callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> Loc -> CExpr
+callsApp env scope hd args tailPos loc =
   CApp
     hd
     args
     (CallSite
       (callModeFor (definedArityOf env scope hd) (listLen args))
-      tailPos)
+      tailPos
+      loc)
 
 -- An arm's pattern scopes over its guards and body; a `Pat <- e` guard's
 -- pattern scopes over the guards after it and the body.
@@ -2298,11 +2313,11 @@ tailEntry (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
     (CImplDefault w tag key sym pos pats (tailExpr (isNonEmptyL pats) body))
 
 tailExpr : Bool -> CExpr -> CExpr
-tailExpr tl (CApp f args (CallSite mode _)) =
+tailExpr tl (CApp f args (CallSite mode _ loc)) =
   CApp
     (tailExpr False f)
     (map (tailExpr False) args)
-    (CallSite mode (tl && not (isPartialMode mode)))
+    (CallSite mode (tl && not (isPartialMode mode)) loc)
 tailExpr _ (CLit l) = CLit l
 tailExpr _ (CVar x addr) = CVar x addr
 tailExpr _ (CLam pats body) = CLam pats (tailExpr True body)

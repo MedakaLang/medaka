@@ -3,7 +3,7 @@ import backend.bc_emit_prim.{
   operandHead
 }
 import backend.bc_emit_state.{EmitFault(..), newState}
-import frontend.ast.{Lit(..), Addr(..), BinderId(..)}
+import frontend.ast.{noDeclLoc, Lit(..), Addr(..), BinderId(..)}
 import ir.core_ir.{CExpr(..), CallSite(..), CallMode(..)}
 import map as M
 import test.{expectAll, expectEqual, expectErrContains, expectEach}
@@ -176,7 +176,7 @@ test "runtime result evidence requires an exact resolved global call" =
         CApp
           head.source
           (map (_ => CLit LUnit) [0..count])
-          (CallSite CallDynamic False),
+          (CallSite CallDynamic False noDeclLoc),
       reads = [],
       children = [(AppHead, head)],
     }
@@ -299,7 +299,7 @@ test "word comparison compatibility preserves other representation boundaries" =
     reads = [FrameRead "fixed" (GlobalName "fixed") False None],
   }
   let call = { head |
-    source = CApp head.source [int] (CallSite CallDynamic False),
+    source = CApp head.source [int] (CallSite CallDynamic False noDeclLoc),
     reads = [],
     children = [(AppHead, head)],
   }

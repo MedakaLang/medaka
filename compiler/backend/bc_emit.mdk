@@ -202,7 +202,7 @@ emitCall : EmitState ->
   FramedNode ->
   CallSite ->
   Result EmitFault Unit
-emitCall state output node (CallSite mode requestedTail) = do
+emitCall state output node (CallSite mode requestedTail loc) = do
   let tail = requestedTail && output.allowTailCalls
   head <- child output node AppHead
   let args = filter ((role, _) => role /= AppHead) node.children
@@ -225,7 +225,7 @@ emitCall state output node (CallSite mode requestedTail) = do
         name
         evidence
         slots
-        tail
+        (emitDynamicCall state output loc tail)
     CDict _ routes => do
       slots <- saveCallArguments state output args
       emitConstrained
@@ -235,8 +235,17 @@ emitCall state output node (CallSite mode requestedTail) = do
         head
         routes
         slots
-        tail
-    _ => emitOrdinaryCall state output head args mode tail
+        (emitDynamicCall state output loc tail)
+    _ => emitOrdinaryCall state output head args mode tail loc
+
+-- Unsited calls in compiler-generated wrappers inherit their enclosing call.
+emitDynamicCall : EmitState -> FunctionEmit -> Loc -> Bool -> Int -> Unit
+emitDynamicCall state output loc tail count =
+  let site = sourceSite state loc
+  if site == 0 then
+    instruction output (if tail then 34 else 32) [count]
+  else
+    instruction output (if tail then 110 else 109) [count, site]
 
 saveCallArguments : EmitState ->
   FunctionEmit ->
@@ -257,8 +266,9 @@ emitOrdinaryCall : EmitState ->
   List (ChildRole, FramedNode) ->
   CallMode ->
   Bool ->
+  Loc ->
   Result EmitFault Unit
-emitOrdinaryCall state output head args mode tail =
+emitOrdinaryCall state output head args mode tail loc =
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
       GlobalName name => match M.get name !state.globals
@@ -291,7 +301,7 @@ emitOrdinaryCall state output head args mode tail =
     _ => do
       emitExpr state output head
       emitArgs { output | stackBase = output.stackBase + 1 } args
-      Ok (instruction output (if tail then 34 else 32) [length args])
+      Ok (emitDynamicCall state output loc tail (length args))
 
 emitPackedArgument : EmitState ->
   (Loc -> Int) ->
@@ -583,10 +593,14 @@ emitFramed state output node = match node.source
     emitChild state output node RangeEnd
     emitArrayRange state output inclusive
   CBlock statements => emitBlock state output node statements
-  CMethod name evidence =>
-    emitMethod (emitRead state output) state output node name evidence [] False
-  CDict _ routes =>
-    emitConstrained (emitRead state output) state output node routes [] False
+  CMethod name evidence => emitMethod (emitRead
+    state
+    output) state output node name evidence [] (count => instruction output 32 [
+    count,
+  ])
+  CDict _ routes => emitConstrained (emitRead
+    state
+    output) state output node routes [] (count => instruction output 32 [count])
   CStatic _ => failure output "static marker survived framing"
 
 parameters : EmitState ->

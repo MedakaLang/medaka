@@ -58,8 +58,16 @@ static object make_object(unsigned constant) {
     MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC, 0, 0, 0, 0,
     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN
   };
-  function(&o, 'b', 1, both, sizeof(both));
-  word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
+  const unsigned char located[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_CALL_DYNAMIC_AT, 0, 0, 0, 0, 1, 0, 0, 0,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 2, 0, 0, 0, MDK_BC_RETURN
+  };
+  if (constant & 1) function(&o, 'b', 1, located, sizeof(located));
+  else function(&o, 'b', 1, both, sizeof(both));
+  word(&o, 2); o.data[o.n++] = 0; o.data[o.n++] = 1;
+  word(&o, 1); o.data[o.n++] = 'm';
+  word(&o, 1); word(&o, 4); word(&o, 1); word(&o, 8);
+  o.data[o.n++] = 0;
   return o;
 }
 

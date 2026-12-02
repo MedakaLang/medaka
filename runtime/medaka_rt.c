@@ -673,6 +673,19 @@ __attribute__((weak)) const char *const *mdk_site_files = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
+static _Thread_local mdk_call_source_fn active_call_source;
+
+mdk_call_source_fn mdk_swap_call_source(mdk_call_source_fn next) {
+  mdk_call_source_fn previous = active_call_source;
+  active_call_source = next;
+  return previous;
+}
+
+static const struct mdk_source_location *call_source(unsigned long long site,
+                                           const struct mdk_source_location *source) {
+  return !site && (!source || !source->file) && active_call_source ? active_call_source() : source;
+}
+
 size_t mdk_binary_site_file_count(void) {
   const char *const *table = mdk_site_files;
   size_t count = 0;
@@ -1907,7 +1920,7 @@ noreturn void mdk_int_overflow_source(long long op, long long a, long long b, co
 }
 static noreturn void mdk_nonexhaustive_match_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
+  mdk_abort_coded_source(site, call_source(site, source), "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site) {
@@ -1947,7 +1960,7 @@ static noreturn void mdk_oob_at_located(long long idx, unsigned long long site, 
   mdk_abuf_int(&buf, idx);
   mdk_abuf_str(&buf, " out of bounds");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-INDEX-OOB", buf.b, 0, 0, 0);
+  mdk_abort_coded_source(site, call_source(site, source), "E-INDEX-OOB", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {

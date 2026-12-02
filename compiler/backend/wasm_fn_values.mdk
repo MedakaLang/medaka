@@ -125,7 +125,7 @@ walkExpr scope acc (CVar name _) =
     acc
   else
     noteName scope acc name
-walkExpr scope acc (CApp head args (CallSite mode _)) =
+walkExpr scope acc (CApp head args (CallSite mode _ _)) =
   let exact = match mode
     CallExact => True
     CallPartial _ => False

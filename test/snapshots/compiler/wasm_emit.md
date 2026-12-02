@@ -4296,7 +4296,7 @@ etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
 stampedAppW : Prog -> CExpr -> List CExpr -> CExpr
 stampedAppW prog hd args =
   let mode = callModeFor (definedArityW prog hd) (listLen args)
-  CApp hd args (CallSite mode (not (isPartialMode mode)))
+  CApp hd args (CallSite mode (not (isPartialMode mode)) noDeclLoc)
 
 -- The function symbol of one exact entry, composed from its stamp
 -- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
@@ -11801,7 +11801,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "etaValNames" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "etaValNames" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (ELit (LString "$hov")) (EApp (EVar "intToString") (EVar "i"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "n"))))
 (DTypeSig false "stampedAppW" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr")))))
-(DFunDef false "stampedAppW" ((PVar "prog") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PVar "mode") (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArityW") (EVar "prog")) (EVar "hd"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EVar "hd")) (EVar "args")) (EApp (EApp (EVar "CallSite") (EVar "mode")) (EApp (EVar "not") (EApp (EVar "isPartialMode") (EVar "mode"))))))))
+(DFunDef false "stampedAppW" ((PVar "prog") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PVar "mode") (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArityW") (EVar "prog")) (EVar "hd"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EVar "hd")) (EVar "args")) (EApp (EApp (EApp (EVar "CallSite") (EVar "mode")) (EApp (EVar "not") (EApp (EVar "isPartialMode") (EVar "mode")))) (EVar "noDeclLoc"))))))
 (DTypeSig false "implEntrySymW" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "String"))))
 (DFunDef false "implEntrySymW" ((PVar "method") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EApp (EApp (EVar "implFnSymOfTag") (EVar "tag")) (EVar "method")))
 (DFunDef false "implEntrySymW" ((PVar "method") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild (PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) PWild PWild PWild))) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))
@@ -13558,7 +13558,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "etaValNames" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "etaValNames" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (ELit (LString "$hov")) (EApp (EVar "intToString") (EVar "i"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "n"))))
 (DTypeSig false "stampedAppW" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr")))))
-(DFunDef false "stampedAppW" ((PVar "prog") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PVar "mode") (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArityW") (EVar "prog")) (EVar "hd"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EVar "hd")) (EVar "args")) (EApp (EApp (EVar "CallSite") (EVar "mode")) (EApp (EVar "not") (EApp (EVar "isPartialMode") (EVar "mode"))))))))
+(DFunDef false "stampedAppW" ((PVar "prog") (PVar "hd") (PVar "args")) (EBlock (DoLet false false (PVar "mode") (EApp (EApp (EVar "callModeFor") (EApp (EApp (EVar "definedArityW") (EVar "prog")) (EVar "hd"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EApp (EApp (EApp (EVar "CApp") (EVar "hd")) (EVar "args")) (EApp (EApp (EApp (EVar "CallSite") (EVar "mode")) (EApp (EVar "not") (EApp (EVar "isPartialMode") (EVar "mode")))) (EVar "noDeclLoc"))))))
 (DTypeSig false "implEntrySymW" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "String"))))
 (DFunDef false "implEntrySymW" ((PVar "method") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EApp (EApp (EVar "implFnSymOfTag") (EVar "tag")) (EVar "method")))
 (DFunDef false "implEntrySymW" ((PVar "method") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild (PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) PWild PWild PWild))) (EApp (EVar "WN.wasmName") (EApp (EApp (EApp (EVar "WN.WDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))

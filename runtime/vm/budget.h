@@ -3,6 +3,12 @@
 
 #include "object.h"
 
+typedef struct {
+  size_t depth;
+  uint32_t caller, index;
+  const struct mdk_source_location *table;
+} mdk_vm_call_site;
+
 typedef struct mdk_vm_budget {
   struct mdk_vm_budget *parent, *root;
   mdk_vm_stack *stack;
@@ -10,6 +16,9 @@ typedef struct mdk_vm_budget {
   uint64_t steps, start, deadline;
   size_t word_base, frame_base, word_ceiling, frame_ceiling;
   size_t peak_words, peak_frames;
+  mdk_vm_call_site *sites;
+  size_t site_count, site_capacity;
+  mdk_call_source_fn previous_source;
 } mdk_vm_budget;
 
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);
@@ -20,6 +29,8 @@ static inline int mdk_vm_budget_tick(mdk_vm_budget *scope) {
   ++scope->root->steps;
   return 1;
 }
+int mdk_vm_budget_locate(mdk_vm_budget *, size_t, const struct mdk_source_location *, uint32_t);
+int mdk_vm_budget_resume(mdk_vm_budget *, mdk_vm_frame *);
 void mdk_vm_budget_leave(mdk_vm_budget *, mdk_vm_result *);
 
 #endif

@@ -4292,7 +4292,7 @@ etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
 stampedAppW : Prog -> CExpr -> List CExpr -> CExpr
 stampedAppW prog hd args =
   let mode = callModeFor (definedArityW prog hd) (listLen args)
-  CApp hd args (CallSite mode (not (isPartialMode mode)))
+  CApp hd args (CallSite mode (not (isPartialMode mode)) noDeclLoc)
 
 -- The function symbol of one exact entry, composed from its stamp
 -- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
