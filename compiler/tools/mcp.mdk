@@ -1281,14 +1281,13 @@ runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
     Err e => cannotReadFile "medaka_references" path e
     Ok src =>
       let includeDecl = fieldBoolOr "includeDeclaration" True args
-      let uri = uriOfPath path
-      let docs = docsPut uri src emptyDocs
+      let docs = docsPut path src emptyDocs
       let result =
         referencesResult
           runtimeSrc
           coreSrc
           stdlibDir
-          uri
+          path
           src
           (referencesParams line col includeDecl)
           docs

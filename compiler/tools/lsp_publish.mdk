@@ -22,7 +22,10 @@ import map as M
 import set as S
 import list.{lookup, maximumBy, nub, sortOn}
 import percent.{decodeString, encodeString}
-import string.{join, split, stripPrefix}
+import string.{
+  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlpha,
+  isAlphaNum, toChars, startCursor, nextChar
+}
 import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; and, by a project's
@@ -293,21 +296,64 @@ export
 fileUri : String -> String
 fileUri path = "file://" ++ join "/" (map encodeString (split "/" path))
 
--- The path a `file:` URI names, its escapes decoded. A URI whose escapes are
--- malformed is a client's raw spelling and keeps its text; a string without the
--- scheme is already a path.
+-- The path on this machine [uri] names, its escapes decoded, or `None` when it
+-- names no local file. A URI whose escapes are malformed is a client's raw
+-- spelling and keeps its text.
 export
-uriPath : String -> String
-uriPath uri = match stripPrefix "file://" uri
-  None => uri
-  Some rest => resultOr rest (decodeString rest)
+uriLocalPath : String -> Option String
+uriLocalPath uri = map decodedOf (spelledPath uri)
 
--- The paths a client's `file:` URI can name: its decoded path, then the text
--- after the scheme when that differs. A raw `%` in a client's spelling is
--- ambiguous, so the caller that can read the file system picks the one that
--- exists.
+-- The paths a client's URI can name on this machine: its decoded path, then
+-- its text as spelled when that differs; none when it names no local file. A
+-- raw `%` in a client's spelling is ambiguous, so the caller that can read the
+-- file system picks the one that exists.
 export
 uriSpellings : String -> List String
-uriSpellings uri = match stripPrefix "file://" uri
-  None => [uri]
-  Some rest => dedupBy (s => s) [uriPath uri, rest]
+uriSpellings uri = match spelledPath uri
+  None => []
+  Some spelled => dedupBy (s => s) [decodedOf spelled, fst spelled]
+
+-- The text that spells the local path [uri] names, and whether it is
+-- percent-encoded. A `file:` URI names the path after an empty or `localhost`
+-- authority (RFC 8089 §2), or after the scheme when it has no authority; a URI
+-- of another scheme, or of another host, names none. A string with no scheme
+-- is already a path, as written.
+spelledPath : String -> Option (String, Bool)
+spelledPath uri = match schemeOf uri
+  None => Some (uri, False)
+  Some (scheme, rest) =>
+    if equalsIgnoreCaseAscii scheme "file" then
+      map (path => (path, True)) (localPart rest)
+    else
+      None
+
+decodedOf : (String, Bool) -> String
+decodedOf (text, encoded) =
+  if encoded then resultOr text (decodeString text) else text
+
+-- The path of a `file:` URI whose text after the scheme is [rest].
+localPart : String -> Option String
+localPart rest = match stripPrefix "//" rest
+  None => if startsWith "/" rest then Some rest else None
+  Some authorityAndPath => match split "/" authorityAndPath
+    host :: segment :: more if host == ""
+      || equalsIgnoreCaseAscii host "localhost" =>
+      Some ("/" ++ join "/" (segment :: more))
+    _ => None
+
+-- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
+-- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
+-- URI has none.
+schemeOf : String -> Option (String, String)
+schemeOf uri = match split ":" uri
+  scheme :: next :: more if isScheme scheme =>
+    Some (scheme, join ":" (next :: more))
+  _ => None
+
+isScheme : String -> Bool
+isScheme s = match nextChar (startCursor s)
+  Some (first, _) => isAlpha first && all isSchemeChar (toChars s)
+  None => False
+
+isSchemeChar : Char -> Bool
+isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
