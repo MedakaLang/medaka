@@ -2929,6 +2929,270 @@ test "a dependency reached through a directory link is published at its real pat
             ("the dependency's fault", expectEqual [1] (countsOn objs depUri)),
           ])
 
+-- The editor's ledger (`lsp_publish.mdk`): a file shows what the latest owner
+-- that still reads it states. An owner that stops reading a file, or a manifest
+-- that no longer exists, takes its statement back; a judgement that does not
+-- ask a question of a file states nothing about it; a file is named by its real
+-- path. The rows below pin each clause.
+
+ledgerPackage : String -> String -> String
+ledgerPackage name extra =
+  "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n" ++ extra
+
+ledgerRequiresDep : String
+ledgerRequiresDep = "\n[dependencies]\ndep = \"../dep\"\n"
+
+ledgerUse : String
+ledgerUse =
+  "import dep.m.{f}\n\nmain : <IO> Unit\nmain = println (intToString f)\n"
+
+ledgerPlain : String
+ledgerPlain = "main : <IO> Unit\nmain = println \"hi\"\n"
+
+ledgerDepModule : String
+ledgerDepModule = "export\nf : Int\nf = 1\n"
+
+ledgerBadTarget : String
+ledgerBadTarget = "\n[target]\nprofile = \"nope\"\n"
+
+-- `p1` and `p2` depend on `dep`, whose manifest holds a refused line.
+sharedFaultProject : String -> <FileWrite, IO> Result String Unit
+sharedFaultProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", ledgerPackage "dep" "x = junk\n"),
+    ("m.mdk", ledgerDepModule),
+  ]
+  _ <- layOut "\{dir}/p1" [
+    ("medaka.toml", ledgerPackage "p1" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+  layOut "\{dir}/p2" [
+    ("medaka.toml", ledgerPackage "p2" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+
+test "a manifest a project stops reading keeps the statement of the project that still reads it" = withScratchDir
+  (dir => match sharedFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri1 = "file://\{dir}/p1/main.mdk"
+      let uri2 = "file://\{dir}/p2/main.mdk"
+      let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri1 ledgerUse, didOpenMsg uri2 ledgerUse]
+          4
+          "printf '[package]\\nname = \"p1\"\\nversion = \"0.1.0\"\\n' > '\{dir}/p1/medaka.toml'"
+          [didChangeMsg uri1 ledgerPlain, bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault after each open, nothing after the drop",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "p1's buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri1),
+          ),
+          ("p2's buffer faulted", expectEqual [1] (countsOn objs uri2)),
+        ])
+
+-- `dep` is a project whose manifest has an unknown target; `app` depends on it.
+rootKeysProject : String -> <FileWrite, IO> Result String Unit
+rootKeysProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", ledgerPackage "dep" ledgerBadTarget),
+    ("m.mdk", ledgerDepModule),
+    ("main.mdk", ledgerPlain),
+  ]
+  layOut "\{dir}/app" [
+    ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+
+test "a dependency's manifest is not stated about its root-only keys by the graph that reads it" = withScratchDir
+  (dir => match rootKeysProject dir
+    Err e => fail e
+    Ok _ =>
+      let depUri = "file://\{dir}/dep/main.mdk"
+      let appUri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+      let (errors, out) = drive [
+        didOpenMsg depUri ledgerPlain,
+        didOpenMsg appUri ledgerUse,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the unknown target, stated once and never cleared",
+            expectEqual [1] (countsOn objs manifestUri),
+          ),
+          (
+            "its wording",
+            expectEqual
+              [True]
+              (map
+                (d => contains "unknown target `nope`" (strField "message" d))
+                (onUri objs manifestUri)),
+          ),
+          (
+            "the dependent's buffer is clean",
+            expectEqual [0] (countsOn objs appUri),
+          ),
+        ])
+
+test "an override note on a dependency's manifest survives a load failure of the buffer" = withScratchDir
+  (dir => match overrideProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/alpha/medaka.toml"
+      let broken = "import nosuch.thing\n" ++ aliasedMain
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        didChangeMsg uri broken,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the note after the open and after the change, never cleared",
+            expectEqual [1, 1] (countsOn objs manifestUri),
+          ),
+          (
+            "both are the override note",
+            expectEqual
+              [
+                Some (JString "W-PACKAGE-OVERRIDE"),
+                Some (JString "W-PACKAGE-OVERRIDE"),
+              ]
+              (map (get "code") (onUri objs manifestUri)),
+          ),
+          (
+            "the buffer's load failure",
+            expectEqual
+              [Some (JString "R-MODULE-LOAD")]
+              (map (get "code") (onUri objs uri)),
+          ),
+        ])
+
+-- A project `d` with an unknown target and a file in `d/src`.
+deletedManifestProject : String -> <FileWrite, IO> Result String Unit
+deletedManifestProject dir = do
+  _ <- layOut "\{dir}/d" [("medaka.toml", ledgerPackage "app" ledgerBadTarget)]
+  layOut "\{dir}/d/src" [("main.mdk", ledgerPlain)]
+
+test "a manifest deleted from under a file in a subdirectory is cleared once on its URI" = withScratchDir
+  (dir => match deletedManifestProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/d/src/main.mdk"
+      let manifestUri = "file://\{realDir dir}/d/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri ledgerPlain]
+          2
+          "rm '\{dir}/d/medaka.toml'"
+          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault, then cleared once",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "the buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+        ])
+
+-- A clean project `d` enclosing the project `d/app`, which has an unknown target.
+nestedFaultProject : String -> <FileWrite, IO> Result String Unit
+nestedFaultProject dir = do
+  _ <- layOut "\{dir}/d" [("medaka.toml", ledgerPackage "outer" "")]
+  layOut "\{dir}/d/app" [
+    ("medaka.toml", ledgerPackage "app" ledgerBadTarget),
+    ("main.mdk", ledgerPlain),
+  ]
+
+test "a manifest deleted from a project nested in a clean project is cleared once on its URI" = withScratchDir
+  (dir => match nestedFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/d/app/main.mdk"
+      let manifestUri = "file://\{realDir dir}/d/app/medaka.toml"
+      let (errors, out) =
+        driveEditing
+          "\{dir}/session.out"
+          [didOpenMsg uri ledgerPlain]
+          2
+          "rm '\{dir}/d/app/medaka.toml'"
+          [didChangeMsg uri (ledgerPlain ++ "\n"), bye]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the fault, then cleared once",
+            expectEqual [1, 0] (countsOn objs manifestUri),
+          ),
+          (
+            "the buffer faulted, then clean",
+            expectEqual [1, 0] (countsOn objs uri),
+          ),
+        ])
+
+-- `app` depends on `dep`, which has a module but no manifest yet.
+danglingManifestProject : String -> <FileWrite, IO> Result String Unit
+danglingManifestProject dir = do
+  _ <- layOut "\{dir}/dep" [("m.mdk", ledgerDepModule)]
+  layOut "\{dir}/app" [
+    ("medaka.toml", ledgerPackage "app" ledgerRequiresDep),
+    ("main.mdk", ledgerUse),
+  ]
+
+test "a dependency's dangling manifest link is published at its real path, not through .." = withScratchDir
+  (dir => match danglingManifestProject dir
+    Err e => fail e
+    Ok _ => match makeSymlink "nowhere.toml" "\{dir}/dep/medaka.toml"
+      Err e => fail e
+      Ok _ =>
+        let uri = "file://\{dir}/app/main.mdk"
+        let manifestUri = "file://\{realDir dir}/dep/medaka.toml"
+        let (errors, out) = drive [didOpenMsg uri ledgerUse, bye]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the fault under the link's real-path URI",
+              expectEqual
+                [Some (JString "R-PACKAGE-MANIFEST")]
+                (map (get "code") (onUri objs manifestUri)),
+            ),
+            (
+              "the manifest cannot be read",
+              expectEqual
+                [True]
+                (map
+                  (d =>
+                    contains "cannot read the manifest" (strField "message" d))
+                  (onUri objs manifestUri)),
+            ),
+            ("no URI through ..", expectEqual [] (dotDotUris objs)),
+          ])
+
 test "a percent-encoded document URI is decoded and the manifest's URI encoded" = withScratchDir
   (dir => match packageFaultProject "\{dir}/sp ace"
     Err e => fail e
