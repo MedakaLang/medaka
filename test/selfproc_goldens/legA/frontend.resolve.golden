@@ -175,6 +175,7 @@ haskellCtorAliases : List (String, String)
 haskellNote : String -> String -> String
 haskellTypeAliases : List (String, String)
 haskellValueAliases : List (String, String)
+headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
 hintFromExports : List (String, List String) -> ResError -> ResError
 hintableName : ResError -> List String
 hintableUnboundNames : List ResError -> List String
@@ -208,7 +209,6 @@ importedTypeOriginsFrom : UsePath -> List (String, String) -> List (String, Stri
 importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
 indexOwners : List (String, String) -> Map String (List String) -> Map String (List String)
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
-insertParams : List Pat -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
 interfaceNamesOf : List Decl -> List String
 internalExterns : List String
@@ -369,16 +369,16 @@ splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
+stampBody : StampEnv -> List Pat -> Expr -> Expr
 stampClause : StampEnv -> FunClause -> FunClause
 stampDecl : StampEnv -> Decl -> Decl
 stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl
 stampDeclOrigins : String -> List Decl -> List Decl
 stampDeclTyOrigins : List String -> Map String TyConOrigin -> (String -> Option NameRef) -> Decl -> Decl
-stampDeclWith : (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
+stampDeclWith : (String -> Option NameRef) -> (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
 stampEffAtoms : Map String TyConOrigin -> List EffAtomTy -> (List EffAtomTy, Bool)
 stampExpr : StampEnv -> Expr -> Expr
-stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
 stampGraphTyOrigins : List SiblingPair -> (String -> String -> Option NameRef) -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
@@ -394,6 +394,7 @@ stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLookup : String -> StampEnv -> Option NameRef
 stampOneModule : Map String TyConOrigin -> Map String (List (String, String)) -> String -> (String -> Option NameRef) -> List Decl -> List Decl
+stampPat : StampEnv -> Pat -> Pat
 stampSection : StampEnv -> Section -> Section
 stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
@@ -446,7 +447,6 @@ unqualCtor : AliasCtx -> String -> String
 unqualCtorOcc : AliasCtx -> String -> Expr
 unqualDecl : AliasCtx -> Decl -> Decl
 unqualExpr : AliasCtx -> Expr -> Expr
-unqualFieldAssign : AliasCtx -> FieldAssign -> FieldAssign
 unqualGuard : AliasCtx -> Guard -> Guard
 unqualGuardArm : AliasCtx -> GuardArm -> GuardArm
 unqualHead : AliasCtx -> String -> String
@@ -458,7 +458,8 @@ unqualInterp : AliasCtx -> InterpPart -> InterpPart
 unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
 unqualLetBind : AliasCtx -> LetBind -> LetBind
 unqualPat : AliasCtx -> Pat -> Pat
-unqualRecPatField : AliasCtx -> RecPatField -> RecPatField
+unqualPatHead : AliasCtx -> Pat -> Pat
+unqualRecordHead : AliasCtx -> Expr -> Expr
 unqualRequire : AliasCtx -> Require -> Require
 unqualSection : AliasCtx -> Section -> Section
 unqualStmt : AliasCtx -> DoStmt -> DoStmt
