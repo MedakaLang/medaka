@@ -1044,7 +1044,9 @@ data LineFact = LineFact {
 -- refuses outside `[dependencies]`, keyed alike; `fKeyFaults` the faults of
 -- the keys each manifest states (`ManifestUnread`), in line order, or the one
 -- fault of a manifest that cannot be read; `fDirs` the directory each was read
--- from, spelled as its manifest's faults spell it.
+-- from, spelled as its manifest's faults spell it; `fHeld` the packages whose directory
+-- holds a manifest (read, whether or not it could be); `fRootOnly` the faults
+-- of the keys the entry's manifest alone is judged for.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1055,6 +1057,8 @@ data Facts = Facts {
   fUnread : OrdMap (List Unread),
   fKeyFaults : OrdMap (List PackageError),
   fDirs : OrdMap String,
+  fHeld : OrdMap Unit,
+  fRootOnly : List PackageError,
 }
 
 readFacts : String -> List String -> <IO> Facts
@@ -1075,6 +1079,8 @@ readFacts entry roots =
     fUnread = read.rpUnread,
     fKeyFaults = read.rpKeyFaults,
     fDirs = read.rpDirs,
+    fHeld = read.rpHeld,
+    fRootOnly = read.rpRootOnly,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -1087,12 +1093,15 @@ lastRoot roots = match reverseL roots
 -- What `readPackages` read, each map keyed by a package's identity: its
 -- dependency lines, the lines of its manifest the reader refuses outside
 -- `[dependencies]`, the faults of its manifest's keys, and the directory it
--- was read from.
+-- was read from, the packages whose directory holds a manifest, and the faults
+-- of the keys only the root package's manifest is judged for.
 data ReadPackages = ReadPackages {
   rpLines : OrdMap (List LineFact),
   rpUnread : OrdMap (List Unread),
   rpKeyFaults : OrdMap (List PackageError),
   rpDirs : OrdMap String,
+  rpHeld : OrdMap Unit,
+  rpRootOnly : List PackageError,
 }
 
 -- Every package reachable through any line from the root package's directory
@@ -1112,43 +1121,69 @@ readPackages cachePkg rootDir rootCanon stdlib = go [(rootCanon, rootDir)] noneR
       rpUnread = omEmpty,
       rpKeyFaults = omEmpty,
       rpDirs = omEmpty,
+      rpHeld = omEmpty,
+      rpRootOnly = [],
     }
     go [] acc = acc
     go ((c, dir) :: rest) acc =
       if omHasKey c acc.rpLines then
         go rest acc
       else
-        let judge = if c == rootCanon then rootKeyFaults else packageKeyFaults
-        let (said, keyFaults) = readPackage judge dir
-        let (deps, unreads) = partitionSaid said
+        let read = readPackage (c == rootCanon) dir
+        let (deps, unreads) = partitionSaid read.prSaid
         let roots = canonicalSet (map (l => l.dlRoot) deps ++ toList stdlib)
         let lines = map (lineFact cachePkg dir rootDir stdlib roots) deps
         go (lineTargets lines ++ rest) ReadPackages {
           rpLines = omInsert c lines acc.rpLines,
           rpUnread = omInsert c unreads acc.rpUnread,
-          rpKeyFaults = omInsert c keyFaults acc.rpKeyFaults,
+          rpKeyFaults = omInsert c read.prKeyFaults acc.rpKeyFaults,
           rpDirs = omInsert c dir acc.rpDirs,
+          rpHeld = if read.prHeld then omInsert c () acc.rpHeld else acc.rpHeld,
+          rpRootOnly = acc.rpRootOnly ++ read.prRootOnly,
         }
 
+-- What one manifest says: its dependency lines, the faults of the keys it
+-- states, those of them that only the root package's manifest is judged for,
+-- and whether the directory holds a manifest at all.
+data PackageRead = PackageRead {
+  prSaid : List Said,
+  prKeyFaults : List PackageError,
+  prRootOnly : List PackageError,
+  prHeld : Bool,
+}
+
 -- What the lines of `<dir>/medaka.toml` say, git sources placed under the
--- package cache, and the faults of the keys [judge] reads in them; nothing
--- when there is no manifest, and one fault with no line when it exists and
--- cannot be read.
-readPackage : (List ManifestLine -> List KeyFault) ->
-  String ->
-  <IO> (List Said, List PackageError)
-readPackage judge dir =
+-- package cache, and the faults of the keys [isRoot] says are read in them;
+-- nothing when there is no manifest, and one fault with no line when it exists
+-- and cannot be read.
+readPackage : Bool -> String -> <IO> PackageRead
+readPackage isRoot dir =
   let manifest = manifestPath dir
+  let faultOfKey = f => ManifestUnread manifest f.kfLine f.kfReason
   match tryReadManifestAt dir
-    Ok (Some ls) => (
-      scanDeps (packageCacheRoot ()) dir ls,
-      map (f => ManifestUnread manifest f.kfLine f.kfReason) (judge ls),
-    )
-    Ok None => ([], [])
-    Err why => (
-      [],
-      [ManifestUnread manifest None "cannot read the manifest: \{hostText why}"],
-    )
+    Ok (Some ls) =>
+      let shared = packageKeyFaults ls
+      let judged = if isRoot then rootKeyFaults ls else shared
+      PackageRead {
+        prSaid = scanDeps (packageCacheRoot ()) dir ls,
+        prKeyFaults = map faultOfKey judged,
+        prRootOnly = map faultOfKey (filter (f => not (elem f shared)) judged),
+        prHeld = True,
+      }
+    Ok None => PackageRead {
+      prSaid = [],
+      prKeyFaults = [],
+      prRootOnly = [],
+      prHeld = False,
+    }
+    Err why => PackageRead {
+      prSaid = [],
+      prKeyFaults = [
+        ManifestUnread manifest None "cannot read the manifest: \{hostText why}",
+      ],
+      prRootOnly = [],
+      prHeld = True,
+    }
 
 -- The canonical spellings of [dirs], as a set.
 canonicalSet : List String -> <IO> OrdMap Unit
@@ -1324,24 +1359,53 @@ export data PackageGraph = PackageGraph {
   pgDirs : List String,
 }
 
+-- What a graph's judgement read, whether or not it found a fault: `grManifests`
+-- the manifests it read, the root package's first and then in reach order,
+-- spelled as its faults spell them (one that cannot be read is among them, a
+-- package directory without a manifest is not), and `grRootFaults` the faults
+-- of the keys the entry project's manifest alone is judged for.
+public export data GraphReading = GraphReading {
+  grManifests : List String,
+  grRootFaults : List PackageError,
+} deriving (Eq, Debug)
+
 -- The packages of the load of [entry] over [roots] (the stdlib root last), or
 -- every fault in them.
 export
 packageGraphOf : String ->
   List String ->
   <IO> Result (List PackageError) PackageGraph
-packageGraphOf entry roots = decide (readFacts entry roots)
+packageGraphOf entry roots = snd (judgePackageGraph entry roots)
 
-decide : Facts -> Result (List PackageError) PackageGraph
+-- `packageGraphOf` beside what the judgement read, on either outcome.
+export
+judgePackageGraph : String ->
+  List String ->
+  <IO> (GraphReading, Result (List PackageError) PackageGraph)
+judgePackageGraph entry roots = decide (readFacts entry roots)
+
+decide : Facts -> (GraphReading, Result (List PackageError) PackageGraph)
 decide facts =
   let choice = rootChoice facts
   let order = reachOrder facts choice
   let byName = requirements facts choice order
   let lineErrs = lineErrors facts choice order (conflicted byName)
   let twoRoots = twoRootErrors byName
-  match lineErrs ++ twoRoots
+  let verdict = match lineErrs ++ twoRoots
     [] => Ok (graphOf facts choice order)
     errs => Err errs
+  (readingOf facts order, verdict)
+
+-- The manifests of the packages of [order] whose directory holds one, and the
+-- root-only faults.
+readingOf : Facts -> List String -> GraphReading
+readingOf facts order = GraphReading {
+  grManifests =
+    order
+      |> filter (c => omHasKey c facts.fHeld)
+      |> map (c => manifestPath (optionOr c (omLookup c facts.fDirs))),
+  grRootFaults = facts.fRootOnly,
+}
 
 -- The entry manifest's line for each name it declares; the first line wins.
 rootChoice : Facts -> OrdMap LineFact

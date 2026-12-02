@@ -1846,7 +1846,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
   -- stdlib's modules, and the entry project's own when its manifest grants
   -- `allow-internal`, are trusted; a dependency's never.  The single-document
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
-  let (keyed, results, sources) =
+  let (keyed, results, sources, _) =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
