@@ -1,0 +1,57 @@
+import csv
+import os
+from pathlib import Path
+import random
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+parent, candidate, checkout, scratch = map(Path, sys.argv[1:])
+work = Path(tempfile.mkdtemp(dir=scratch, prefix="vm-default-comparison-"))
+print(work, flush=True)
+arms = {"parent": parent.resolve(), "candidate": candidate.resolve()}
+cases = {}
+for name in ["port_02", "port_04"]:
+    fixture = checkout.resolve() / "test/vm_split_fixtures" / name
+    arguments = [fixture / arg for arg in (fixture / "args").read_text().splitlines()]
+    cases[name] = ([fixture / "entry.mdk", *arguments], (fixture / "expected.out").read_bytes())
+cases["startup4"] = ([checkout / "test/stage_count_fixtures/startup4.mdk"], b"hi\n")
+fib = work / "fib.mdk"
+fixture = checkout / "archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/fib.mdk.txt"
+fib.write_bytes(fixture.read_bytes())
+cases["fib25"] = ([fib, "25"], b"75025\n")
+for label, imports in [("only_io", "import io"), ("only_fs", "import fs"), ("both", "import fs\nimport io")]:
+    target = work / (label + ".mdk")
+    target.write_text(imports + '\nmain = println "hi"\n')
+    cases[label] = ([target], b"hi\n")
+rng = random.Random(4792)
+base = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+with (work / "ports.tsv").open("w") as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["case", "metric", "lap", "arm", "value"])
+    for metric, reps in [("warmup", 2), ("ms", 21), ("instructions", 7)]:
+        rows = {}
+        for lap in range(reps):
+            batch = [(label, arm) for label in cases for arm in arms]
+            rng.shuffle(batch)
+            for label, arm in batch:
+                root = arms[arm]
+                args, expected = cases[label]
+                env = dict(base, MEDAKA_ROOT=str(root), MEDAKA_STRICT="1", MEDAKA_VM_LINK="require",GC_INITIAL_HEAP_SIZE="2147483648")
+                command = [root / "medaka", "run", "--engine=vm", *args]
+                if metric == "instructions":
+                    command = ["perf", "stat", "-x,", "-e", "instructions:u", "-o", work / "counter", "--", *command]
+                start = time.monotonic_ns()
+                run = subprocess.run(command, env=env, cwd=root, capture_output=True, check=True)
+                elapsed = (time.monotonic_ns() - start) / 1e6
+                assert run.stdout == expected and not run.stderr, (label, arm, run)
+                if metric == "warmup":
+                    continue
+                value = elapsed if metric == "ms" else int(next(line.split(",")[0] for line in (work / "counter").read_text().splitlines() if ",instructions:u," in line))
+                writer.writerow([label, metric, lap, arm, value])
+                rows.setdefault((label, arm), []).append(value)
+            stream.flush()
+        for key, values in sorted(rows.items()):
+            print(metric, *key, statistics.median(values), flush=True)
