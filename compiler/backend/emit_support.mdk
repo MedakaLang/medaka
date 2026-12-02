@@ -21,9 +21,10 @@ import ir.core_ir.{
   CImplBody(..),
   MethodEvidence(..),
   entryParts,
+  siteSentinelName,
 }
-import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
-import backend.trmc_analysis.{bindNames, bindName}
+import frontend.ast.{Lit(..), Loc(..), noDeclLoc, Pat, Route(..)}
+import backend.trmc_analysis.{bindNames, bindName, flattenApp}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -591,6 +592,25 @@ appParts : CExpr -> (CExpr, List CExpr, CallMode)
 appParts (CApp hd args (CallSite mode _ _)) = (hd, args, mode)
 appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
+
+-- the site a trap-site literal names, if [x] is one.
+export
+siteLiteralLoc : CExpr -> Option Loc
+siteLiteralLoc x = match flattenApp x []
+  (CVar v _, args) =>
+    if v == siteSentinelName then siteLiteralLocOf args else None
+  _ => None
+
+export
+siteLiteralLocOf : List CExpr -> Option Loc
+siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  Some (Loc f line col endLine endCol)
+siteLiteralLocOf _ = None
+
+export
+appSourceLoc : CExpr -> Loc
+appSourceLoc (CApp _ _ (CallSite _ _ loc)) = loc
+appSourceLoc _ = noDeclLoc
 
 export
 isExactCall : CallMode -> Bool

@@ -299,6 +299,9 @@ import backend.emit_support.{
   labelFallthrough,
   rngBound,
   appParts,
+  appSourceLoc,
+  siteLiteralLoc,
+  siteLiteralLocOf,
   isExactCall,
   isTailCall,
   implEntryDeclaredArity,
@@ -5365,18 +5368,6 @@ emitSiteLiteral e args = match siteLiteralLocOf args
   Some l => emitLit e (LInt (sitePacked e l))
   None => gapE e "a trap-site literal takes a file and four range coordinates"
 
--- the site a trap-site literal names, if [x] is one.
-siteLiteralLoc : CExpr -> Option Loc
-siteLiteralLoc x = match flattenApp x []
-  (CVar v _, args) =>
-    if v == siteSentinelName then siteLiteralLocOf args else None
-  _ => None
-
-siteLiteralLocOf : List CExpr -> Option Loc
-siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
-  Some (Loc f line col endLine endCol)
-siteLiteralLocOf _ = None
-
 -- `call void @<fn>(<args>)` on i64 words, or its `_at` twin with the packed
 -- [site] appended when the site is located.
 emitTrapCall : Emit -> String -> List String -> String -> Unit
@@ -6502,10 +6493,6 @@ sourceCallModifier ex = if isTailCall ex then TailCall else NoTailCall
 packageCallSite : Emit -> CExpr -> String
 packageCallSite e app =
   if packageMode e.input then siteImm e (appSourceLoc app) else "0"
-
-appSourceLoc : CExpr -> Loc
-appSourceLoc (CApp _ _ (CallSite _ _ loc)) = loc
-appSourceLoc _ = noDeclLoc
 
 emitAppBody : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitAppBody e env app =
