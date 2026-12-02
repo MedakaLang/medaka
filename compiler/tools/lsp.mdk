@@ -95,7 +95,9 @@ import driver.loader.{
   EntryTrust(..), entryTrustFrom, DerivedProject(..), deriveProject,
   projectDirOf, projectRootFrom
 }
-import driver.package_graph.{PackageError, faultSites, faultManifests}
+import driver.package_graph.{
+  PackageError, faultSites, faultManifests, rootDependent
+}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
@@ -104,7 +106,7 @@ import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  fileUri, uriPath, uriSpellings
+  fileUri, uriPath, uriSpellings, projectOwners
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -1975,10 +1977,11 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
 
 -- The statements of the package graph judgement [judged] of the project whose
 -- real root directory is [dir].  The project's owner states every manifest the
--- graph read, `[]` when clean, with the faults of the keys every package is
--- judged for and the notes of the requirements the root manifest replaced,
--- each on the manifest that holds it.  The root-only owner states the root
--- manifest with the faults of the keys only it is judged for.
+-- graph read, `[]` when clean, with the faults any reader of it finds; the
+-- root graph's owner states them with the faults that depend on the root
+-- (`rootDependent`) and the notes of the requirements the root replaced.  The
+-- root-only owner states the root manifest with the faults of the keys only it
+-- is judged for.
 graphStatements : String ->
   GraphJudged ->
   <IO> List (Owner, List (String, List Diag))
@@ -1986,13 +1989,15 @@ graphStatements dir judged =
   let reading = judged.gjReading
   let read = map (manifest => (manifest, [])) reading.grManifests
   let rootOnly = err => elem err reading.grRootFaults
-  let (shared, ownRoot) = match judged.gjResult
-    Ok (_, graph) => (withOverrideNotes (overrideNotesOf graph) read, [])
-    Err fault => (
-      read ++ diagsByManifest (placedFaults (err => not (rootOnly err)) fault),
-      diagsByManifest (placedFaults rootOnly fault),
-    )
-  [(OwnerProject dir, shared), (OwnerRootKeys dir, take 1 read ++ ownRoot)]
+  let (notes, placed) = match judged.gjResult
+    Ok (_, graph) => (withOverrideNotes (overrideNotesOf graph) read, _ => [])
+    Err fault => (read, keep => diagsByManifest (placedFaults keep fault))
+  let anyReader = err => not (rootOnly err || rootDependent err)
+  [
+    (OwnerProject dir, read ++ placed anyReader),
+    (OwnerRootGraph dir, notes ++ placed rootDependent),
+    (OwnerRootKeys dir, take 1 read ++ placed rootOnly),
+  ]
 
 -- Each fault [keep] picks of a failed load's packages as the diagnostic of
 -- the manifest it is in, at the start of the line it is at (a `Loc` line
@@ -2098,7 +2103,7 @@ graphJudgement stdlibDir derived uri text =
 
 -- The project the open document [uri] is in now is the one [judged] states.
 -- When it is not the one the document was in, the project it left states
--- nothing more once its directory holds no manifest: both of its owners are
+-- nothing more once its directory holds no manifest: each of its owners is
 -- taken back, ahead of the new judgements.  Asked once per move, of the
 -- directory left.
 leftProject : String ->
@@ -2118,7 +2123,7 @@ leftProject uri ledger judged = match (flatMap
         if manifestThere prev then
           ([], homed)
         else
-          ([(OwnerProject prev, []), (OwnerRootKeys prev, [])], homed)
+          (map (owner => (owner, [])) (projectOwners prev), homed)
       None => ([], homed)
 
 -- The ledger's key for the file at [path]: its real path, or, when it has none

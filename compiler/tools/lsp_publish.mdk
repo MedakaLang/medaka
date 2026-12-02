@@ -5,41 +5,59 @@
    document shows its own analysis's diagnostics. Any other file shows, for each
    question asked of it, what the most recent judgement that stated it says: a
    module's diagnostics, its project's package graph and the keys only a
-   project's own manifest is judged for are three questions, shown together.
-   A judgement states every file it read, a clean one as `[]`. An owner that
-   stops reading a file, or a document that is closed, takes its statement
-   back, and the file shows the latest statement of the owners that still read
-   it. A URI is published when what it shows changes, `[]` once it is empty or
-   no longer names its file, and whenever a document restates its file or
-   another owner restates it with something to show. Real paths are the
-   caller's: nothing here reads the file system. -}
+   project's own manifest is judged for are questions shown together. What a
+   project's package graph says of a manifest because of the project's root is
+   a question each project answers for itself: a file shows every project's
+   latest answer at once, so one project's clean reading clears none of
+   another's. A judgement states every file it read, a clean one as `[]`. An
+   owner that stops reading a file, or a document that is closed, takes its
+   statement back, and the file shows what the owners that still read it
+   state. A URI is published when what it shows changes, `[]` once it is
+   empty or no longer names its file, and whenever a document restates its
+   file or another owner restates it with something to show. Real paths are
+   the caller's: nothing here reads the file system. -}
 
 import driver.diagnostic_value.{Diag}
 import map as M
 import set as S
-import list.{lookup, maximumBy, sortOn}
+import list.{lookup, maximumBy, nub, sortOn}
 import percent.{decodeString, encodeString}
 import string.{join, split, stripPrefix}
 import support.util.{dedupBy}
 
--- An open document by the URI the client opened it under; a project's package
--- graph judgement, and its judgement of the keys only its own manifest is
--- judged for, by the project's real root directory. A graph that reads a
--- manifest as a dependency's never asks about that manifest's root-only keys.
+-- An open document by the URI the client opened it under; and, by a project's
+-- real root directory, its package graph's judgement of what any reader of a
+-- manifest finds, of what depends on the project's root (the faults
+-- `driver.package_graph.rootDependent` picks, and the requirements the root
+-- replaced), and of the keys only its own manifest is judged for. A graph
+-- that reads a manifest as a dependency's never asks about that manifest's
+-- root-only keys.
 public export data Owner =
   | OwnerDoc String
   | OwnerProject String
+  | OwnerRootGraph String
   | OwnerRootKeys String
   deriving (Eq, Ord, Debug)
 
+-- The owners that judge for the project whose real root directory is [dir].
+export
+projectOwners : String -> List Owner
+projectOwners dir = [OwnerProject dir, OwnerRootGraph dir, OwnerRootKeys dir]
+
 -- The question an owner's judgement of a file answers. A file that is not open
 -- shows, for each question in this order, the most recent statement of it,
--- whichever owner made that one.
-data Question = OfModule | OfGraph | OfRootKeys deriving (Eq, Ord, Debug)
+-- whichever owner made that one; of `OfRootGraph`, every owner's own.
+data Question =
+  | OfModule
+  | OfGraph
+  | OfRootGraph
+  | OfRootKeys
+  deriving (Eq, Ord, Debug)
 
 questionOf : Owner -> Question
 questionOf (OwnerDoc _) = OfModule
 questionOf (OwnerProject _) = OfGraph
+questionOf (OwnerRootGraph _) = OfRootGraph
 questionOf (OwnerRootKeys _) = OfRootKeys
 
 -- Every owner's latest judgement by real path, stamped with the turn that
@@ -249,8 +267,17 @@ shownAt open ledger path uri = match M.get path open
     M.getOr (M.fromList []) path ledger.lgStated
       |> M.entries
       |> M.groupByKey (statement => questionOf (fst statement))
-      |> M.values
-      |> flatMap latestOf
+      |> M.entries
+      |> flatMap ((question, statements) => answerOf question statements)
+
+-- What a file shows of one question's statements: of what depends on the root
+-- that judged a graph, every owner's, each diagnostic once; of any other
+-- question, the most recent.
+answerOf : Question -> List (Owner, (Int, List Diag)) -> List Diag
+answerOf OfRootGraph statements = nub (flatMap (b => snd (snd b)) statements)
+answerOf OfModule statements = latestOf statements
+answerOf OfGraph statements = latestOf statements
+answerOf OfRootKeys statements = latestOf statements
 
 -- The diagnostics of the most recent of one question's statements.
 latestOf : List (Owner, (Int, List Diag)) -> List Diag

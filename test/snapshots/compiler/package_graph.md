@@ -1,5 +1,5 @@
 # META
-source_lines=1980
+source_lines=2008
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -1016,6 +1016,34 @@ export
 faultManifests : PackageError -> List String
 faultManifests (ManifestUnread manifest _ _) = [manifest]
 faultManifests err = map fst (faultSites err)
+
+-- Whether what [err] says of its manifest depends on the root whose graph
+-- judged it, so that a graph from another root reading the same manifest can
+-- say otherwise.  A fault that does not is the manifest's alone.
+export
+rootDependent : PackageError -> Bool
+-- the root's graph decides which packages require one name, and where
+rootDependent (TwoRoots _ _) = True
+rootDependent (ShadowingName _ what) = match what.shOwner
+  DeclaringPackage => False
+  -- the root package's top-level entries are searched
+  RootPackage => True
+  -- found only when the root package has no entry of that name
+  StdlibPackage => True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (MissingDirectory _) = True
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotADirectory _) = True
+-- a named line is replaced when the root names it too; one that guesses no name never is
+rootDependent (BadForm l _) = not (guessesName l)
+-- replaced when the root names it too; a git line clashing in the root's graph is not judged
+rootDependent (NotFetched _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NoCacheDirectory _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (LeavesEntry _ _) = True
+rootDependent (UnreadLine _) = False
+rootDependent (ManifestUnread _ _ _) = False
 
 siteOf : DepLine -> (String, Int)
 siteOf l = (l.dlManifest, l.dlLine)
@@ -2205,6 +2233,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "faultManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "faultManifests" ((PCon "ManifestUnread" (PVar "manifest") PWild PWild)) (EListLit (EVar "manifest")))
 (DFunDef false "faultManifests" ((PVar "err")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "faultSites") (EVar "err"))))
+(DTypeSig true "rootDependent" (TyFun (TyCon "PackageError") (TyCon "Bool")))
+(DFunDef false "rootDependent" ((PCon "TwoRoots" PWild PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "ShadowingName" PWild (PVar "what"))) (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "DeclaringPackage") () (EVar "False")) (arm (PCon "RootPackage") () (EVar "True")) (arm (PCon "StdlibPackage") () (EVar "True"))))
+(DFunDef false "rootDependent" ((PCon "MissingDirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "NotADirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "BadForm" (PVar "l") PWild)) (EApp (EVar "not") (EApp (EVar "guessesName") (EVar "l"))))
+(DFunDef false "rootDependent" ((PCon "NotFetched" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "NoCacheDirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "LeavesEntry" PWild PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "UnreadLine" PWild)) (EVar "False"))
+(DFunDef false "rootDependent" ((PCon "ManifestUnread" PWild PWild PWild)) (EVar "False"))
 (DTypeSig false "siteOf" (TyFun (TyCon "DepLine") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "siteOf" ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlManifest") (EFieldAccess (EVar "l") "dlLine")))
 (DData Private "OnDisk" () ((variant "Absent" (ConPos)) (variant "AFile" (ConPos)) (variant "ADirectory" (ConPos))) ())
@@ -2598,6 +2637,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "faultManifests" (TyFun (TyCon "PackageError") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "faultManifests" ((PCon "ManifestUnread" (PVar "manifest") PWild PWild)) (EListLit (EVar "manifest")))
 (DFunDef false "faultManifests" ((PVar "err")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "faultSites") (EVar "err"))))
+(DTypeSig true "rootDependent" (TyFun (TyCon "PackageError") (TyCon "Bool")))
+(DFunDef false "rootDependent" ((PCon "TwoRoots" PWild PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "ShadowingName" PWild (PVar "what"))) (EMatch (EFieldAccess (EVar "what") "shOwner") (arm (PCon "DeclaringPackage") () (EVar "False")) (arm (PCon "RootPackage") () (EVar "True")) (arm (PCon "StdlibPackage") () (EVar "True"))))
+(DFunDef false "rootDependent" ((PCon "MissingDirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "NotADirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "BadForm" (PVar "l") PWild)) (EApp (EVar "not") (EApp (EVar "guessesName") (EVar "l"))))
+(DFunDef false "rootDependent" ((PCon "NotFetched" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "NoCacheDirectory" PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "LeavesEntry" PWild PWild)) (EVar "True"))
+(DFunDef false "rootDependent" ((PCon "UnreadLine" PWild)) (EVar "False"))
+(DFunDef false "rootDependent" ((PCon "ManifestUnread" PWild PWild PWild)) (EVar "False"))
 (DTypeSig false "siteOf" (TyFun (TyCon "DepLine") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "siteOf" ((PVar "l")) (ETuple (EFieldAccess (EVar "l") "dlManifest") (EFieldAccess (EVar "l") "dlLine")))
 (DData Private "OnDisk" () ((variant "Absent" (ConPos)) (variant "AFile" (ConPos)) (variant "ADirectory" (ConPos))) ())

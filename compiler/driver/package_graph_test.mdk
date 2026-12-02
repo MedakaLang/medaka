@@ -29,6 +29,7 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unread(..),
   contextOf,
   decide,
   declaredContext,
@@ -45,6 +46,7 @@ import driver.package_graph.{
   resolveImport,
   rootName,
   rootOverrides,
+  rootDependent,
   rootPackageDir,
   scanDeps,
   setDependencyLine,
@@ -1797,3 +1799,104 @@ test "the faults of the root-only keys are the root manifest's alone" = withScra
             (keyFaultsAt (verdictErrors verdict)),
         ),
       ]))
+
+-- ── what depends on the root ─────────────────────────────────────────────────
+
+-- The line `name = "../x"` at line 3 of `/d/medaka.toml`, naming [source].
+depLine : String -> DepSource -> DepLine
+depLine name source = DepLine {
+  dlManifest = "/d/medaka.toml",
+  dlLine = 3,
+  dlName = name,
+  dlPath = "../x",
+  dlSource = source,
+  dlRoot = "/x",
+}
+
+shadowedAs : ShadowOwner -> Shadowed
+shadowedAs owner =
+  Shadowed { shOwner = owner, shKind = ShadowModule, shPath = "/d/m.mdk" }
+
+unread : Unread
+unread = Unread {
+  urManifest = "/d/medaka.toml",
+  urLine = 2,
+  urText = "x = junk",
+  urReason = "not a value",
+  urOpens = None,
+}
+
+test "a fault depends on the root when another root reading its manifest can say otherwise" =
+  let named = depLine "g" PathSource
+  let git = depLine "g" (GitSource "file:///repo" sha)
+  let notAString = NotAString None
+  let row =
+    why err dependent => (why, expectEqual dependent (rootDependent err))
+  expectEach [
+    row
+      "two roots: the root's graph decides who requires a name, and where"
+      (TwoRoots named named)
+      True,
+    row
+      "a shadowed module of the declaring package: searched first, whatever the root"
+      (ShadowingName named (shadowedAs DeclaringPackage))
+      False,
+    row
+      "a shadowed top-level entry of the root package"
+      (ShadowingName named (shadowedAs RootPackage))
+      True,
+    row
+      "a shadowed stdlib module: found only when the root package has no entry of that name"
+      (ShadowingName named (shadowedAs StdlibPackage))
+      True,
+    row
+      "a missing directory: the root may name the line's package, replacing it"
+      (MissingDirectory named)
+      True,
+    row
+      "not a directory: replaced, or a git line clashing in the root's graph"
+      (NotADirectory git)
+      True,
+    row
+      "a named line of a bad form: the root may name it too"
+      (BadForm (depLine "g" (BadSource notAString)) notAString)
+      True,
+    row
+      "a line of a bad form that guesses no name: never replaced"
+      (BadForm (depLine "junk" (BadSource NoEquals)) NoEquals)
+      False,
+    row
+      "not fetched: replaced, or a git line clashing in the root's graph"
+      (NotFetched git)
+      True,
+    row
+      "no cache directory: the root may name the line's package, replacing it"
+      (NoCacheDirectory git)
+      True,
+    row
+      "a line leaving its cache entry: the root may name its package, replacing it"
+      (LeavesEntry named "/cache/pkg/j/\{sha}")
+      True,
+    row "a refused line: read alike by every reader" (UnreadLine unread) False,
+    row
+      "a key's fault: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" (Some 2) "not a string")
+      False,
+    row
+      "an unreadable manifest: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" None "is a directory")
+      False,
+  ]
+
+test "one dependency's manifest is judged otherwise under a root that names its line" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p4"]
+  expectEach [
+    (
+      "a root that does not name it: the missing directory",
+      expectEqual ["missing /p1/medaka.toml g"] (verdict (factsOf reqs)),
+    ),
+    (
+      "a root that names it: the line is replaced and not judged",
+      expectEqual ["ok"] (verdict (factsOf (reqs ++ [req "/r" "g" "/p3"]))),
+    ),
+  ]
