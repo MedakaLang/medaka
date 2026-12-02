@@ -1006,13 +1006,19 @@ test "toLower of accented capitals after text with no case" =
 codeAt : Int -> String -> Int
 codeAt i text = charCode (arrayGetUnsafe i (toChars text))
 
+mediaSigma : Int
+mediaSigma = charCode 'σ'
+
+wordFinalSigma : Int
+wordFinalSigma = charCode 'ς'
+
 test "toLower gives sigma when the next chunk of the walk holds a cased letter" =
   let lowered = toLower (repeat (caseChunk - 1) "Α" ++ "ΣΑ")
-  expectEqual 963 (codeAt (caseChunk - 1) lowered)
+  expectEqual mediaSigma (codeAt (caseChunk - 1) lowered)
 
 test "toLower gives final sigma when the cased letter is in the previous chunk" =
   let lowered = toLower (repeat caseChunk "Α" ++ "Σ")
-  expectEqual 962 (codeAt caseChunk lowered)
+  expectEqual wordFinalSigma (codeAt caseChunk lowered)
 
 test "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" =
   let text = repeat 2273 "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! "
@@ -1664,11 +1670,11 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 -- code point into the ASCII range first.
 asciiOnly : String -> String
 asciiOnly s =
-  fromChars
-    (map
-      (c =>
-        optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
-      (toList (toChars s)))
+  toChars s
+    |> toList
+    |> map (c =>
+      optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
+    |> fromChars
 
 prop "toUpperAscii agrees with toUpper on ASCII input" (s : String) =
   toUpperAscii (asciiOnly s) == toUpper (asciiOnly s)
