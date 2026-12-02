@@ -1486,26 +1486,32 @@ rowField : Array Char -> Int -> Int -> Int -> Int
 rowField table stride row field =
   charCode (arrayGetUnsafe (row * stride + field) table)
 
--- The row of `table` whose field 0 and field `hiField` bound `key`.
-searchRows : Array Char -> Int -> Int -> Int -> Option Int
-searchRows table stride hiField key = go 0 (arrayLength table / stride)
+-- The row of caseRows whose lo and hi bound `cp`, or -1. Each table has its own
+-- search with the stride as a constant, and a miss is -1 rather than an Option: one
+-- search taking stride and field as arguments and answering an Option costs +10% to
+-- +23% instructions on non-ASCII text (perf stat, 10,000 code points x 2,000 calls).
+caseRowOf : Int -> Int
+caseRowOf cp = go 0 (arrayLength caseRows / caseStride)
   where
     go lo hi =
       if lo >= hi then
-        None
+        0 - 1
       else
         let mid = (lo + hi) / 2
-        if key < rowField table stride mid 0 then
+        let base = mid * caseStride
+        if cp < charCode (arrayGetUnsafe base caseRows) then
           go lo mid
-        else if key > rowField table stride mid hiField then
+        else if cp > charCode (arrayGetUnsafe (base + 1) caseRows) then
           go (mid + 1) hi
         else
-          Some mid
+          mid
 
 simpleMap : CaseKind -> Int -> Int
-simpleMap kind cp = match searchRows caseRows caseStride 1 cp
-  None => cp
-  Some r =>
+simpleMap kind cp =
+  let r = caseRowOf cp
+  if r < 0 then
+    cp
+  else
     let du = rowField caseRows caseStride r 2
     if du == caseAltMark then
       let even = isEven (cp - rowField caseRows caseStride r 0)
@@ -1518,19 +1524,42 @@ simpleMap kind cp = match searchRows caseRows caseStride 1 cp
     else
       cp + rowField caseRows caseStride r (2 + kindIndex kind) - caseBias
 
--- The row of specialRows for (cp, kind), if any.
-specialOf : CaseKind -> Int -> Option Int
+-- The row of specialRows for (cp, kind), or -1.
+specialOf : CaseKind -> Int -> Int
 specialOf kind cp =
   if cp < specialLo || cp > specialHi then
-    None
+    0 - 1
   else
-    searchRows specialRows specialStride 0 (cp * 4 + kindIndex kind)
+    specialRowOf (cp * 4 + kindIndex kind)
+
+-- The row of specialRows whose key is `key`, or -1.
+specialRowOf : Int -> Int
+specialRowOf key = go 0 (arrayLength specialRows / specialStride)
+  where
+    go lo hi =
+      if lo >= hi then
+        0 - 1
+      else
+        let mid = (lo + hi) / 2
+        let k = charCode (arrayGetUnsafe (mid * specialStride) specialRows)
+        if key < k then go lo mid else if key > k then go (mid + 1) hi else mid
 
 -- Bit 1 Cased, bit 2 Case_Ignorable; 0 when cp is in no row.
 propOf : Int -> Int
-propOf cp = match searchRows propRows propStride 1 cp
-  None => 0
-  Some r => rowField propRows propStride r 2
+propOf cp = go 0 (arrayLength propRows / propStride)
+  where
+    go lo hi =
+      if lo >= hi then
+        0
+      else
+        let mid = (lo + hi) / 2
+        let base = mid * propStride
+        if cp < charCode (arrayGetUnsafe base propRows) then
+          go lo mid
+        else if cp > charCode (arrayGetUnsafe (base + 1) propRows) then
+          go (mid + 1) hi
+        else
+          charCode (arrayGetUnsafe (base + 2) propRows)
 
 isCased : Int -> Bool
 isCased cp = propOf cp % 2 == 1
@@ -1541,7 +1570,12 @@ isIgnorable cp = propOf cp / 2 % 2 == 1
 -- Every mapping target is a scalar value, so the None arm keeps the input.
 putCode : Array Char -> Int -> Char -> Int -> Int
 putCode out k orig code =
-  arraySetUnsafe k (optionOr orig (charFromCode code)) out
+  -- Skipping charFromCode for an unchanged code point saves 6% to 11% instructions
+  -- on lowercasing non-ASCII text (perf stat, 10,000 code points x 2,000 calls).
+  if code == charCode orig then
+    arraySetUnsafe k orig out
+  else
+    arraySetUnsafe k (optionOr orig (charFromCode code)) out
   k + 1
 
 -- Writes the mapping of chars[i] at out[k]; returns the next k.
@@ -1553,9 +1587,12 @@ putMapped w i k =
     putCode w.out k c (asciiMap w.kind cp)
   else if isLowerKind w.kind && cp == sigmaCapital then
     putCode w.out k c (if finalSigma w.chars i then sigmaFinal else sigmaSmall)
-  else match specialOf w.kind cp
-    Some sp => putSpecial w.out k c (sp * specialStride)
-    None => putCode w.out k c (simpleMap w.kind cp)
+  else
+    let sp = specialOf w.kind cp
+    if sp >= 0 then
+      putSpecial w.out k c (sp * specialStride)
+    else
+      putCode w.out k c (simpleMap w.kind cp)
 
 isLowerKind : CaseKind -> Bool
 isLowerKind Lower = True
