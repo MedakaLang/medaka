@@ -1,0 +1,14 @@
+#!/bin/sh
+# Captures the run output of the Foldable control probe on three engines.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+M=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136/medaka
+O=$D/out/facts
+for eng in run vm; do
+  if [ $eng = vm ]; then a="--engine vm"; else a=""; fi
+  MEDAKA_STRICT=1 "$M" run $a "$D/facts/f_pureseq_foldable.mdk" > "$O/f_pureseq_foldable.$eng.txt" 2>&1
+  echo "exit $?" >> "$O/f_pureseq_foldable.$eng.txt"
+done
+MEDAKA_STRICT=1 "$M" build "$D/facts/f_pureseq_foldable.mdk" -o "$O/f_pureseq_foldable.bin" > /dev/null 2>&1
+"$O/f_pureseq_foldable.bin" > "$O/f_pureseq_foldable.native.txt" 2>&1
+echo "exit $?" >> "$O/f_pureseq_foldable.native.txt"
+cat "$O"/f_pureseq_foldable.*.txt

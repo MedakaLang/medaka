@@ -1,0 +1,13 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable.mdk:21:24: `fold` runs the caller-chosen row <a> where only <b> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+  |
+21 |   fold f acc s = foldGo f acc s
+  |                         ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable.mdk:21:17: `fold` runs the caller-chosen row <a> where only <b> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+  |
+21 |   fold f acc s = foldGo f acc s
+  |                  ^
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_seq_foldable.mdk:23:13: `toList` runs the caller-chosen row <a> where only <> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+  |
+23 |   toList s = reverse (foldGo (acc x => x :: acc) [] s)
+  |              ^
+exit 1

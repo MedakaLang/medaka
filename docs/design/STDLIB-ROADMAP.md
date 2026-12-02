@@ -87,6 +87,10 @@ add when a caller appears.
 - No `list.tabulate`: the run-safe list builder two test files each carry stays a pair of
   copies until `medaka run` stops overflowing on a long `map` (`MedakaLang/medaka#5473`;
   adopted under decision triage).
+- The iteration protocol (`MedakaLang/medaka#4513`, D2; ruled by Val on 2026-12-01, see
+  [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)): a pure `seq.Seq a` is
+  the one external iterator beside `Foldable`. The `seq` surface (the B8 names,
+  `impl Foldable Seq`, adapters from `map`, `set` and `string`) is not reviewed yet.
 
 ### Limits a library author meets today
 
@@ -128,8 +132,8 @@ set in section 2, the gaps fall into five groups.
 2. **Thin modules.** `hash_map` (12 names then, 22 now), `hash_set` (6, now 12) and
    `nonempty` (5, now 9) had a small fraction of the surface their peers carry in
    every reference library, and `time` could not add a duration to a date. Those
-   are filled as far as the tree has callers for. `seq` (10 names) still waits on
-   the iteration protocol.
+   are filled as far as the tree has callers for. `seq` (10 names) waits on the
+   surface review of the iteration protocol's names (D2, ruled 2026-12-01).
 3. **Missing modules that every reference library ships.** `random`, a queue and
    a priority queue are built. Still missing: Unicode case mapping, logging,
    environment and signals, UDP.
@@ -228,7 +232,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Ordered `map` and `set` | weight-balanced trees, 35 and 19 names, with `map.unions` and `set.filter` | Haskell `containers` | solid for what the tree calls; held: `alter`/`update`, `mapKeys`, `partition`, `fromListWith`, and for `set` `partition`, `isDisjoint` and a mapping function |
 | `hash_map` and `hash_set` | 22 and 12 names | Rust `HashMap` (entry API), Python `dict` | solid; no entry-style `getOrInsertWith`, no `clear` |
 | Queue, deque, priority queue | `deque` and `heap` | Rust `VecDeque`/`BinaryHeap`, Python `deque`/`heapq`, Go `container/heap`, OCaml `Queue` | solid; no keyed heap |
-| Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin, and blocked on `MedakaLang/medaka#4513` (iteration protocol) |
+| Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin, and unblocked: `MedakaLang/medaka#4513` (iteration protocol) is ruled (D2); the `seq` surface is not reviewed yet |
 | `nonempty` | 9 names, with `last`, `tail` and `reduce` | Haskell `Data.List.NonEmpty` | thin, and unused in the tree; held: `cons`, `reverse`, grouping into non-empty groups |
 | Graph algorithms | reachability and Tarjan's components, private and string-keyed, in `compiler/support/graph.mdk` and `scc.mdk` | Haskell Data.Graph, Python graphlib | missing from the public surface |
 | Numbers | `Int`, `Float`, `U8` to `U64`, `I32`, `I64`, checked arithmetic, `math` | same | solid; no arbitrary-precision integer, rational or decimal |
@@ -322,7 +326,7 @@ its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON dep
 | B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2, full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize`, is **approved** and not built (section 0). Not reviewed yet, as one unit: whether the `Char` predicates and mappings (`isAlpha`, `isAlphaNum`, `isUpper`, `isLower`, the runtime's `charToUpper` and `charToLower`), all ASCII today, become Unicode or take `Ascii` in the name. Callers left on the old names, for step 2 to move (all ASCII-intent): `compiler/backend/bc_emit_prim.mdk`, `compiler/driver/package_graph_test.mdk`, `compiler/support/manifest.mdk`, `compiler/tools/check_policy.mdk`, `compiler/tools/doc.mdk`, `compiler/tools/lint_rule_internal_directive_reason.mdk`, `compiler/tools/snapshot.mdk`, `compiler/tools/vm_run_test.mdk`, `compiler/types/ffi_bindings.mdk`; `git grep -n -w -E 'toUpper|toLower' -- '*.mdk'` finds them. Left on the old names on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`, `stdlib/regex.mdk`. Tables generated like `grapheme_data`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
-| B8 | `seq`: `drop`, `takeWhile`, `dropWhile`, `zip`, `append`, `flatMap`, `iterate`, `repeat`, `cycle`, `range`, `chunks`, `indexed`, `scan` | OCaml `Seq`, Elixir `Stream` | After D2 rules on the protocol, so the names are written once |
+| B8 | `seq`: `drop`, `takeWhile`, `dropWhile`, `zip`, `append`, `flatMap`, `iterate`, `repeat`, `cycle`, `range`, `chunks`, `indexed`, `scan` | OCaml `Seq`, Elixir `Stream` | D2 has ruled: pure-`Seq` signatures as listed in [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md) section 4; not reviewed yet, so the names are written once after the surface review |
 
 ### Phase C: new modules
 
@@ -350,7 +354,7 @@ many signatures. None should start as code.
 | # | Design | Why it cannot wait long | Reference |
 |---|---|---|---|
 | D1 | **Byte streams** (design note written: [`BYTE-STREAMS-DESIGN.md`](BYTE-STREAMS-DESIGN.md)). One `Reader` and one `Writer` interface that `file`, `net`, `process` and standard input and output all implement, with buffering and line reading written once | Every protocol library (HTTP client, TLS, gzip, SQLite) currently picks one concrete transport or takes callbacks. The effect row each stream performs, and the blocking versus async split (`net` and `net_async`, `process` and `process_async`), are the open design questions | Go `io`, Rust `std::io`; Haskell's lack of one is its cautionary tale |
-| D2 | **Iteration protocol.** Whether a `next`-style iterator sits beside `Foldable` | `seq`, the string cursor, lockstep walks and fused pipelines all wait on it | `MedakaLang/medaka#4513` (iteration protocol) |
+| D2 | **Iteration protocol** (design note written and ruled 2026-12-01: [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)). A pure `seq.Seq a` is the one `next`-style iterator beside `Foldable` | `seq`, a `string` adapter and lockstep walks wait on its surface review; the string cursor is built, and fused pipelines are the optimizer's | `MedakaLang/medaka#4513` (iteration protocol) |
 | D3 | **Async vocabulary.** A channel between tasks, `timeout`, and the `Deadline` and `CancelToken` types lifted from `process_async` into `async` so network code uses the same ones | Two async modules already carry their own deadline handling | Go channels and `context`, Elixir `Task` |
 | D4 | **Codec interfaces.** `ToJson` and `FromJson` with defaults through `Generic`, so a record gets a codec from `deriving` | Hand-written codecs are the top complaint about Elm and Gleam; `Generic` already exists | Rust `serde`, Haskell `aeson` |
 
@@ -390,7 +394,7 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 ## 7. Order
 
 Steps 1, 3 and 5 are done, and step 2's first half. What is left, in order: the design
-notes of step 4 (D1 is written, D2 is not), then steps 6 and 7; the second half of step 2
+notes of step 4 (D1 and D2 are written; D2 is ruled), then steps 6 and 7; the second half of step 2
 waits for 0.1.0.
 
 1. **A1 and A2.** Done. Approved, pure, small, and they cleared the oldest promises.
@@ -436,7 +440,7 @@ Adopted under decision triage. Each can be overturned in one line.
 
 Ruled by Val, 2026-11-25: **the order in section 7 stands** (optimize for not
 building anything twice). The design notes D1 and D2 run alongside phase A as
-notes; each still ends in its own ruling before any code.
+notes; each still ends in its own ruling before any code (D2's came on 2026-12-01).
 
 Ruled by Val since, each through the surface review:
 

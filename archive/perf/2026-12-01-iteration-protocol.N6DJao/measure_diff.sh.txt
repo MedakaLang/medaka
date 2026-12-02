@@ -1,0 +1,14 @@
+#!/bin/sh
+# Re-runs the "first key differs" lockstep rows (the first attempt named
+# `M.insert`, which `map` does not export; the setter is `M.set`).
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+grep -v '_diff' "$D/out/results.tsv" > "$D/out/results.tmp"
+mv "$D/out/results.tmp" "$D/out/results.tsv"
+DIFFB='M.set 0 0 (M.delete 1 a)'
+for v in l_build l_entries l_enum l_seq; do
+  for n in 10000 100000 1000000; do
+    SKIP_RUN=1 sh "$D/run_one.sh" "$D/lockstep/$v.mdk" $n "$DIFFB" "${v}_diff"
+  done
+done
+sed -i 's/M.insert 0 0/M.set 0 0/' "$D/measure_all.sh"
+echo done

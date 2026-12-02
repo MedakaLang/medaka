@@ -1,9 +1,8 @@
 # Byte streams: one reader and one writer
 
-Status: design note, draft, 2026-11-25. Nothing is built. One question is ruled
-(section 8); the surface still needs its review. It is unit
+Status: design note, draft, 2026-11-25. Nothing is built. Both of its questions
+are ruled (section 8); the surface still needs its review. It is unit
 D1 of [`STDLIB-ROADMAP.md`](STDLIB-ROADMAP.md) and runs alongside phase A.
-It ends in the questions of section 8, which need a ruling before any code.
 
 ## 1. The problem
 
@@ -227,7 +226,12 @@ Ruled by Val, 2026-11-25:
   blocking calls should one day park under the scheduler was not ruled and is not
   assumed.
 
-Still open:
+Ruled by Val, 2026-12-01:
 
-1. **Whether `lines` returns a fold or a lazy sequence.** This waits on
-   `MedakaLang/medaka#4513` (iteration protocol) and should be asked after it.
+- **`lines` over a source is a fold with early exit, not a lazy sequence.** The
+  iteration protocol's `Seq a` is pure (`MedakaLang/medaka#4513` (iteration protocol);
+  [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md), section 10), so
+  effectful iteration stays here, in `Source e`, as folds. The accepted cost is no lazy
+  `zip` of two effectful sources without a hand-written loop.
+
+Still open: nothing.

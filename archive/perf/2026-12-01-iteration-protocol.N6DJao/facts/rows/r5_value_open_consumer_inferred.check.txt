@@ -1,0 +1,10 @@
+next : ESeq a b -> <a> Option (b, ESeq a b)
+fold : (a -> b -> <c> a) -> a -> ESeq c b -> <c> a
+fromList : List a -> ESeq b a
+zip : ESeq a b -> ESeq a c -> ESeq a (b, c)
+unfold0 : (Unit -> <a> Option b) -> ESeq a b
+stdinLines : ESeq <Stdin | a> String
+countLines : a -> <Stdin | b> Int
+main : <Stdin, Stdout | a> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/rows/r5_value_open_consumer_inferred.mdk: ok (8 declaration(s) checked, 0 errors)
+exit 0
