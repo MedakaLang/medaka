@@ -621,23 +621,20 @@ Ok ["a", "b"]
 
 ### Which engine
 
-`medaka run` interprets the program: it starts fast and needs no build. `medaka
-build` compiles it to a native binary: it is slow to start the first time, runs
-much faster, and has no recursion limit worth the name. Everything above runs under
-both, apart from subprocesses (build only) and the limits in the next section. The
-[engines table](../stdlib/ENGINES.md) lists, extern by extern, what each way of
-running does.
+Use `medaka run` to execute a script on the bytecode VM. For repeated runs of a
+compute-heavy script, `medaka build` produces a native executable. Scripts that
+spawn subprocesses need a native build. The [engines table](../stdlib/ENGINES.md)
+lists which operations each engine supports.
 
 ## Limits of `medaka run`
 
-The interpreter has no tail calls and stops a call chain at depth 25,000. A
-function that is a loop in compiled code is a deep chain here, so library functions
-that walk a whole input recursively overflow on a large one under `run`. The message
-is `recursion too deep: evaluator call depth exceeded 25000`, and the advice in it
-is to build. The edges below were measured on small inputs of one shape; your input's
-edge will differ, and all of them work natively.
+The default bytecode VM reuses frames for tail calls. The CSV example below
+prints `rows: 25000` with bare `medaka run`. The tree-walking evaluator,
+selected with `--engine=eval`, has a call-depth limit of 25,000. These
+measurements show where that evaluator reaches its limit on the given input
+shapes, alongside sizes handled by native builds.
 
-| call | `medaka run` | `medaka build` |
+| call | `medaka run --engine=eval` | `medaka build` |
 |---|---|---|
 | `csv.parse` of rows `a,b,c` | 24,000 rows ok; 25,000 overflow | 300,000 ok |
 | `diff.editScript` of two lists of lines, one in a thousand different | 12,000 lines ok; 13,000 overflow | 100,000 ok |
@@ -646,10 +643,10 @@ edge will differ, and all of them work natively.
 For big inputs, `medaka build`. The `json` functions are not in the table: `parse`
 and `parseLines` run under `run` on wide input, such as an array of 100,000 objects,
 a string of 200,000 characters or 100,000 lines. They refuse a value nested deeper
-than 2048 levels, under `run` and `build` alike. A large JSON Lines log still stops
-the report program above, because `list.partitionResults`, which follows
-`parseLines`, is a recursive walk: under `run` the program stops at about 25,000
-lines. The probe behind the first row reads its size from the environment:
+than 2048 levels under either engine. With `--engine=eval`, the report program
+above still reaches the depth limit on a large JSON Lines log because
+`list.partitionResults` consumes one evaluator frame per row after `parseLines`
+returns. The CSV probe reads its row count from the environment.
 
 ```medaka
 import csv as C
@@ -663,10 +660,12 @@ main =
 ```
 
 ```
-$ N=24000 medaka run limit_csv.mdk
+$ N=24000 medaka run --engine=eval limit_csv.mdk
 rows: 24000
 $ N=25000 medaka run limit_csv.mdk
-…: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
+rows: 25000
+$ N=25000 medaka run --engine=eval limit_csv.mdk
+…: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`
 ```
 
 ### Floats in JSON

@@ -418,18 +418,14 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
         fixture "three_mod/main.mdk",
       ],
       probeRows "run_hello" ["run", fixture "hello.mdk"],
-      -- Both drives check only the entry. The interpreter also reads the
-      -- marked declarations and evidence of each stdlib import.
       probeRows "check_startup4" ["check", fixture "startup4.mdk"],
       probeRows "run_startup4" ["run", fixture "startup4.mdk"],
-      -- the linked VM serves them as `check` does; its second `typecheck.drive`
-      -- stamps the load the served modules' declarations are read from
-      -- (`tools.vm_run.withServedDeclarations`), and checks no module
-      probeRowsExitEnv
-        "runvm_startup4"
-        0
-        ["MEDAKA_VM_LINK=require"]
-        ["run", "--engine", "vm", fixture "startup4.mdk"],
+      -- The tree interpreter reads marked declarations and evidence for each import.
+      probeRows "runeval_startup4" [
+        "run",
+        "--engine=eval",
+        fixture "startup4.mdk",
+      ],
       probeRows "build_hello" ["build", fixture "hello.mdk", "-o", "\{dir}/h"],
       probeRows
         "build_startup4"

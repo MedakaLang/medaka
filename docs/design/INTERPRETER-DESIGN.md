@@ -813,9 +813,16 @@ V4 is met when, on the build box:
 | engines differential | eval, vm, native, wasm agree on every corpus |
 | [Performance report](../../archive/perf/README.md) | an independent dated report with the method and results, as #4758's historical measurement |
 
-The December 2 linked VM met both survey-port targets and completed both large
-inputs. Four-import startup took 230 ms and `fib 25` took 27 times native.
-[Measurements and reproduction commands](../../archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/REPORT.md).
+The December 2 linked VM ran the regex census in 164 ms (7.24× Python) and the
+TOML grouping in 193 ms (5.39× Python). It reversed a million strings and walked
+100,000 files. Four-import startup took 162 ms and `fib 25` took 61 ms (16.9×
+native). Both still exceeded their targets in that acceptance run.
+[Measurements and reproduction commands](../../archive/perf/2026-12-02-default-run-acceptance.cnRuXc8n/REPORT.md).
+
+Subsequent dispatch work reduced median `fib 35` from 975 to 796 ms. In that
+paired comparison `fib 0` took 64 ms and `fib 25` took 70 ms. Most elapsed
+time on the smaller Fibonacci command came before the recursive workload.
+[Dispatch measurements](../../archive/perf/2026-12-02-vm-decoded-unary-calls.1oqp4bg_/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.

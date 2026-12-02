@@ -114,7 +114,7 @@ runCommandMessage =
 
 overflowMessage : String
 overflowMessage =
-  "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`"
+  "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`"
 
 noMainMessage : String
 noMainMessage = "no `main` in this file; add `main = ...`"
@@ -315,14 +315,24 @@ test "without MEDAKA_SEED three runs of the same program draw differently" = wit
 
 -- # Limits
 
-test "csv.parse overflows the interpreter at 25000 rows and not at 24000" = expectAll
+test "the VM parses 25000 CSV rows and the tree evaluator reaches its depth limit" = expectAll
   [
     labelFail
       "24000 rows run"
-      (gradedAs "limit_csv_ok" "limit_csv" (runIn "N=24000 ")),
+      (gradedAs
+        "limit_csv_ok"
+        "limit_csv"
+        "N=24000 MEDAKA_STRICT=1 \"$0\" run --engine=eval \"$1\""),
     labelFail
       "25000 rows run"
-      (rejected "limit_csv" (runIn "N=25000 ") overflowMessage),
+      (rejected
+        "limit_csv"
+        "N=25000 MEDAKA_STRICT=1 \"$0\" run --engine=eval \"$1\""
+        overflowMessage),
+    withBinAndFile "limit_csv" (bin file =>
+      expectEqual
+        (Ok "rows: 25000\n")
+        (clean (spawnBody bin file (runIn "N=25000 ")))),
     labelFail
       "300000 rows built"
       (withBinAndFile
@@ -332,8 +342,8 @@ test "csv.parse overflows the interpreter at 25000 rows and not at 24000" = expe
           Ok out => expectEqual "rows: 300000\n" out)),
   ]
 
--- The "Limits of `medaka run`" table. `ok` is the last size that runs under
--- `run`, `over` the first that overflows, `big` a size built code handles. The
+-- The "Limits of `medaka run`" table. `ok` and `over` are the tree evaluator
+-- sizes on either side of its depth limit. `big` runs natively. The
 -- csv row is measured by its own test above; the diff and fs rows are numbers a
 -- reviewer measured, held here so the page cannot move them unnoticed.
 data Limit = { call : String, unit : String, ok : Int, over : Int, big : Int }
@@ -395,8 +405,7 @@ jsonWideOut kind = match kind
   "longline" => "line: [\"ok\"]\n"
   _ => "objects: ok\n"
 
--- (kind, size): each size is far past 25,000, the interpreter's call depth, so
--- a json loop that took one frame per element would overflow here.
+-- Each shape exercises a wide JSON input in the public run engine.
 jsonWide : List (String, Int)
 jsonWide = [
   ("objects", 100000),

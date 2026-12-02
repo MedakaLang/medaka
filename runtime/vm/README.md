@@ -385,10 +385,11 @@ range, plus a fallback entry for an unknown site. The runtime fills the template
 from the failing operation, including a callback into another loaded object.
 Embeddings can also supply one preformatted entry for each site in the root object.
 
-`medaka run --engine vm` (`tools/vm_run.mdk`) links a program against that package when
-it applies, falls back to the closed object when it does not (no package in the binary, other
-stdlib sources) and refuses when it applies but
-disagrees; `MEDAKA_VM_LINK=auto|require|closed` selects the policy and
+The VM behind `medaka run` and `medaka run --engine vm` links the program
+against the package when it applies. It uses a closed bytecode object when the
+binary lacks a package or the stdlib sources differ. It refuses to run if an
+applicable package disagrees with the program. Set
+`MEDAKA_VM_LINK=auto|require|closed` to select the policy.
 `MEDAKA_VM_LINK_REPORT=<file>` receives one `path=linked|closed|refused` line. A
 collector-scanned opaque `VmProgram` handle owns the loaded program after its
 temporary C root is released. The handle also owns its validated program-argument

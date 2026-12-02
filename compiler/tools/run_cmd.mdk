@@ -69,7 +69,7 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental)\n",
+  "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -91,9 +91,9 @@ runArgSpec : ArgSpec
 runArgSpec = spec "run" [
   switch ["--json"] "emit the structured-diagnostics envelope on stderr",
   switch ["--allow-internal"] "permit internal-only externs outside stdlib/",
-  switch ["--release"] "accepted and ignored (eval is never optimized)",
+  switch ["--release"] "accepted and ignored by both interpreters",
   value ["--target"] "NAME" "target profile `main` must also fit",
-  value ["--engine"] "eval|vm" "interpreter engine (default: eval)",
+  value ["--engine"] "eval|vm" "interpreter engine (default: vm)",
 ]
 
 data PerfMarks = PerfMarks {

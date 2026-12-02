@@ -15,14 +15,14 @@ after the check.
 
 ## `run` and `build`
 
-`medaka run` starts at once and executes the program by walking it. `medaka build`
+`medaka run` executes bytecode and can call compiled library code. `medaka build`
 spends a few seconds compiling, and the result runs at native speed. For a script
 that finishes in a moment the interpreter is the better choice, and for anything
 that computes it is not.
 
-The second difference is recursion. The interpreter gives every call a frame,
-including a call in tail position, and stops at a depth of 25,000. Compiled code
-turns a tail call into a jump. This program shows both kinds of recursion:
+The bytecode VM reuses its frame for tail calls. The optional tree evaluator
+(`--engine=eval`) gives each call a frame and stops at depth 25,000. Native
+code turns a tail call into a jump. This program shows both kinds of recursion:
 
 ```medaka
 count : Int -> Int
@@ -40,19 +40,23 @@ main =
 ```
 
 `count` is not tail-recursive: it still has an addition to do after each call
-returns. `loop` is, because its recursive call is the whole result. Under
-`medaka run` the difference does not help:
+returns. `loop` is, because its recursive call is the whole result. The tree
+evaluator reaches its depth limit on the last line.
+
+```
+$ medaka run --engine=eval deep.mdk
+20000
+20000
+deep.mdk:7:25: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`
+```
+
+Both the default VM and the native build complete the same program.
 
 ```
 $ medaka run deep.mdk
 20000
 20000
-deep.mdk:7:25: runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`
-```
-
-Built, the same program finishes:
-
-```
+30000
 $ medaka build deep.mdk -o deep
 built deep.mdk -> deep
 $ ./deep
@@ -63,13 +67,13 @@ $ ./deep
 
 A compiled `loop` runs in constant stack space however large `n` is. A compiled
 `count` still uses a frame per call, and a native stack is far deeper than the
-interpreter's limit but not endless: `count 1000000` returns, and
+tree evaluator's limit. In the native build, `count 1000000` returns, and
 `count 100000000` ends with `runtime error [E-STACK-OVERFLOW]: stack overflow
 (recursion too deep)`. For a loop over a large input, write it tail-recursively
 or use a fold, and build it.
 
 This is also why some standard library functions that are fine when compiled
-overflow under `run` on a large input. The guide's
+overflow under `--engine=eval` on a large input. The guide's
 [scripts chapter](../guide/11-writing-scripts.md#limits-of-medaka-run) has
 measured limits for the common ones.
 
@@ -112,7 +116,8 @@ running a program. A cell is one of three words:
 - `refused`: the name is not bound, and a program that reaches it is rejected or
   stopped.
 
-Two columns are worth knowing by name. **run** is `medaka run`, and
+Read **run (vm)** for bare `medaka run` and **run (eval)** for
+`medaka run --engine=eval`. The column
 **test --engines eval, repl** is the stricter interpreter that `medaka repl` and
 `medaka test --engines eval` use. In that column the file and environment
 primitives are `refused`, printing is `canned` because the output is captured,

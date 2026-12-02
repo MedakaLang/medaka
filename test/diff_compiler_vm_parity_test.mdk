@@ -583,23 +583,28 @@ paritySweep scratch = match (
 test "every corpus program runs alike under eval and the linked VM, is rejected alike, or is ledgered" =
   withScratchDir paritySweep
 
-test "bare run uses the evaluator and reaches its call-depth limit" = withScratchDir
+test "bare run uses the linked VM and completes deep recursion" = withScratchDir
   (scratch =>
     let report = "\{scratch}/link.report"
     let result =
       spawnRun
-        depthLimitedEvalSeconds
+        runSeconds
         (underRoot "test/visitor_battery")
         scratch
         ["MEDAKA_VM_LINK_REPORT=\{report}"]
         ["14_deep_recursion.mdk"]
     match result
+      Err reason => fail reason
       Ok run => expectAll [
-        expectEqual None (depthLimitProblem run),
-        expectEqual "" run.stdout,
-        expectEqual (Ok None) (readReport report),
-      ]
-      Err reason => fail reason)
+        expectEqual 0 run.exitCode,
+        expectEqual "500000500000\n" run.stdout,
+        expectEqual "" run.stderr,
+        expectEqual
+          (Ok (Some "linked"))
+          (map
+            (flatMap (text => map (r => r.reportPath) (parseLinkReport text)))
+            (readReport report)),
+      ])
 
 expectCallRange : String ->
   Int ->
