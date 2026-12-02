@@ -39,7 +39,8 @@
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, boundedVerbsSeconds, checkRunBuild,
-  checkRunBuildAll, summarizeSweep, sweepAgreements, verdictOf
+  checkRunBuildAll, expectCheckAccept, summarizeSweep, sweepAgreements,
+  verdictOf
 }
 import fs.{fixtureDirs, mkdirAll}
 import list.{sort}
@@ -949,6 +950,10 @@ table = [
     "i123_importer_record_head_by_type_member/contested.mdk"
     "A head naming a's type `R` beside b's constructor `R` that `b.*` binds is contested, an ambiguity at the head on every verb"
     "ambiguous constructor: `R` is brought into scope by both `a` and `b`",
+  accepts
+    "i124_importer_record_pattern_by_type_member/main.mdk"
+    "A record head names a type, so through `import a.{R}` a record pattern and a record construction both name a's record on every engine: 3"
+    "3\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1511,6 +1516,15 @@ corpusUnits () = match fixtureDirs (corpus ())
     map
       (names => sort (map basename dirs ++ filter (endsWith ".mdk") names))
       (listDir (corpus ()))
+
+-- The dotted twin of i124 is pinned on `check` alone: through `import a.R` its
+-- record pattern and construction name a's record, and `check` accepts it with
+-- no internal error, so resolve gave both heads a declaring module.  The vm and
+-- the build fail it at emission, the dotted split MedakaLang/medaka#5478
+-- records, which no row of this gate pins.
+test "a record head through a dotted import checks clean" =
+  expectCheckAccept
+    "\{corpus ()}/i124_importer_record_pattern_by_type_member/dotted.mdk"
 
 test "every fixture in the corpus is wired into the table" =
   match corpusUnits ()

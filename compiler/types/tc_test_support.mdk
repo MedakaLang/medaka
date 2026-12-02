@@ -115,6 +115,7 @@ placeholderMarkSets = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
+  msHeadReference = _ _ => None,
   msDeclared = _ => True,
 }
 
@@ -464,7 +465,7 @@ export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
 stampedUnder reference mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference top) decls
+  map (stampDeclWith reference reference top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)

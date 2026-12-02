@@ -2500,8 +2500,11 @@ implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DD
 -- none of them expands an alias on it.  The alias table is the whole graph's,
 -- keyed by declaration identity, so a head expands with the aliases of the
 -- module that wrote it.  [inputs] gives the test siblings and what each module's
--- scope answers, which an alias-qualified constructor the strip shortens is
--- stamped with; a record without answers stamps none.
+-- scope answers for a constructor or record head (`saHeadReference`), which an
+-- alias-qualified constructor or head the strip shortens is stamped with.  For a
+-- spelling a constructor binds it is the constructor answer, and the strip
+-- shortens an expression occurrence only when the alias exports a constructor so
+-- spelled.  A record without answers stamps none.
 export
 stampGraphDecls : DriveInputs ->
   List Decl ->
@@ -2509,7 +2512,7 @@ stampGraphDecls : DriveInputs ->
   (List Decl, List (String, List Decl))
 stampGraphDecls inputs coreDecls0 modules0 =
   let reference = match inputs.diScopeAnswers
-    Some answers => answers.saReference
+    Some answers => answers.saHeadReference
     None => _ _ => None
   let (coreDecls, modules) =
     stampGraphTyOrigins inputs.diSibling reference coreDecls0 modules0

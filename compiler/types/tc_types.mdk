@@ -973,6 +973,7 @@ public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
+  saHeadReference : String -> String -> Option NameRef,
   saRuntime : List Decl,
 }
 
@@ -3670,6 +3671,10 @@ public export data MarkSets = MarkSets {
   -- module id and spelling: the stamp's answer for an occurrence no local or own
   -- top-level binder holds.  Nothing when the scope binds none or two.
   msReference : String -> String -> Option NameRef,
+  -- The declaration a module's scope binds a constructor or record head to, by
+  -- module id and spelling: `msReference`'s constructor answer, else, for a
+  -- spelling no constructor binds, the type (`recordHeadBinding`).
+  msHeadReference : String -> String -> Option NameRef,
   -- Whether the module graph declares the identity: a value, interface method
   -- or constructor of the module it names, private declarations included.
   msDeclared : Ident -> Bool,

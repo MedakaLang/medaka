@@ -304,6 +304,8 @@ compiler/tools/prop_runner_test.mdk"
 # which this is not); `frontend/exhaust.mdk` builds witness patterns from an oracle's
 # constructor NAME alone, for rendering, and never reads them back by identity. Every
 # other post-resolve rebuild carries the origin it matched or writes `OriginBuiltin`.
+# `frontend/resolved_check.mdk` is validator clause 1's origin half: it matches the
+# sentinel to report a head left without a declaring module, and builds none.
 originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
 compiler/backend/package_identity_sexp_test.mdk
 compiler/backend/wasm_fn_values_test.mdk
@@ -318,6 +320,7 @@ compiler/frontend/exhaust.mdk
 compiler/frontend/exhaust_test.mdk
 compiler/frontend/parser.mdk
 compiler/frontend/resolve.mdk
+compiler/frontend/resolved_check.mdk
 compiler/frontend/resolved_check_test.mdk
 compiler/ir/core_ir_eval.mdk
 compiler/ir/core_ir_lower_test.mdk

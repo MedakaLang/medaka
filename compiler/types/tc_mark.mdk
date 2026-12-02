@@ -125,6 +125,7 @@ import frontend.name_scope.{
   declaredValueSets,
   namespaceBinding,
   occurrenceBinding,
+  recordHeadBinding,
   spellingNs,
 }
 import types.tc_foreign.{
@@ -686,6 +687,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
+    msHeadReference = scopes.saHeadReference,
     msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
@@ -751,8 +753,24 @@ scopeAnswersOf rp =
           n => referenceIn (coreScopeIn built scopes rp) n
         else
           referenceFrom userScopes mid,
+    saHeadReference = headReferenceOf built scopes rp,
     saRuntime = resolvedRuntime rp,
   }
+
+-- What module [mid]'s scope binds a constructor or record head to
+-- (`recordHeadBinding`), from the scope `saReference` reads for the same id.
+headReferenceOf : Ref (Option NameScope) ->
+  OrdMap NameScope ->
+  ResolvedProgram ->
+  String ->
+  String ->
+  Option NameRef
+headReferenceOf built scopes rp mid =
+  if mid == "" || mid == "core" then
+    n => referenceOf (recordHeadBinding (coreScopeIn built scopes rp) n)
+  else match omLookup mid scopes
+    Some scope => n => referenceOf (recordHeadBinding scope n)
+    None => _ => None
 
 -- Core's scope, built on the first question and kept in [built] for the drive:
 -- the program's own `core` module when it has one (core's text under test,

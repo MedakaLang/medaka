@@ -28,12 +28,16 @@
 
 import frontend.ast.{
   Decl(..),
+  Expr(..),
   ExternDecl(..),
+  FieldAssign(..),
   Ident(..),
   IfaceMethod(..),
   LetBind(..),
   Loc(..),
   Ns(..),
+  Pat(..),
+  RecPatField(..),
   TyConOrigin(..),
   UsePath(..),
   identModule,
@@ -851,6 +855,20 @@ recordHeadContest scope n = match (
     Some (bindingImporters scope NsType n ++ bindingImporters scope NsCtor n)
   _ => None
 
+-- The declaration a record head [n] names: the constructor its spelling binds,
+-- else, only when no constructor binds the spelling at all, the type it names.
+-- A plain member or a dotted name brings a record's type and not its
+-- constructor, and resolve admits the spelling as a record head; the record
+-- type and its constructor are declared in one module.  The engines read such a
+-- head the same way, constructors first (`private_mangle`'s record-head entries,
+-- `refindex`'s record-head rows).  A constructor two imports bind stays
+-- ambiguous, as `recordHeadContest` reports it.
+export
+recordHeadBinding : NameScope -> String -> Option NameBinding
+recordHeadBinding scope n = match namespaceBinding scope NsCtor n
+  None => namespaceBinding scope NsType n
+  b => b
+
 -- An explicit import of a constructor, type, interface or label the module
 -- declares in that namespace, at the import member.  That the import names it
 -- decides, not the rung it binds at: a constructor a `T(..)` member brings
@@ -974,6 +992,60 @@ preludeCtorBindings builtinCtors prelude =
 preludeBindings : ModuleExports -> OrdMap NameBinding
 preludeBindings prelude =
   firstOriginBindings (_ d => classify d) (valueOriginRows prelude)
+
+-- ── the declaring module of each constructor head ───────────────────────────
+-- The walks that write into each constructor or record head of a pattern, a
+-- record construction and a variant update the origin [fill] gives for its
+-- spelling and the origin it carries.  The spelling is the one written: a
+-- caller that shortens `A.C` to `C` fills first, because the bare `C` may be
+-- bound to another declaration or to none.
+
+-- [p] with the head of a constructor or record node filled and [g] applied to
+-- each of its immediate sub-patterns.
+export
+fillPatNode : (String -> TyConOrigin -> TyConOrigin) ->
+  (Pat -> Pat) ->
+  Pat ->
+  Pat
+fillPatNode fill g (PCon c o ps) = PCon c (fill c o) (map g ps)
+fillPatNode fill g (PRec c o fs rest) =
+  PRec c (fill c o) (map (fillRecPatField g) fs) rest
+fillPatNode _ g (PCons a b) = PCons (g a) (g b)
+fillPatNode _ g (PTuple ps) = PTuple (map g ps)
+fillPatNode _ g (PList ps) = PList (map g ps)
+fillPatNode _ g (PAs x l b p) = PAs x l b (g p)
+fillPatNode _ g (PAnn p t) = PAnn (g p) t
+fillPatNode _ g (POr ps) = POr (map g ps)
+fillPatNode _ _ (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
+
+fillRecPatField : (Pat -> Pat) -> RecPatField -> RecPatField
+fillRecPatField g (RecPatField f l b (Some p)) = RecPatField f l b (Some (g p))
+fillRecPatField _ (f@(RecPatField _ _ _ None)) = f
+
+-- Every head of [p] filled.
+export
+fillPatHeads : (String -> TyConOrigin -> TyConOrigin) -> Pat -> Pat
+fillPatHeads _ (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
+fillPatHeads fill p = fillPatNode fill (fillPatHeads fill) p
+
+-- A record construction or variant update with its head filled, and [g] applied
+-- to the immediate sub-expressions of the three record forms; a record update
+-- has no head, and any other node is returned as it is.
+export
+fillRecordNode : (String -> TyConOrigin -> TyConOrigin) ->
+  (Expr -> Expr) ->
+  Expr ->
+  Expr
+fillRecordNode fill g (ERecordCreate n o fs) =
+  ERecordCreate n (fill n o) (map (fillFieldAssign g) fs)
+fillRecordNode _ g (ERecordUpdate e fs r) =
+  ERecordUpdate (g e) (map (fillFieldAssign g) fs) r
+fillRecordNode fill g (EVariantUpdate n o e fs) =
+  EVariantUpdate n (fill n o) (g e) (map (fillFieldAssign g) fs)
+fillRecordNode _ _ e = e
+
+fillFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
+fillFieldAssign g (FieldAssign n e) = FieldAssign n (g e)
 
 -- Each name at the prelude rung, by the first origin of it that [mint] names an
 -- identity for.

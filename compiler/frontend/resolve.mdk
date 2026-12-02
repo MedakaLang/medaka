@@ -28,6 +28,7 @@ import frontend.ast.{
   Ident(..),
   Ns(..),
   identModule,
+  identOriginFold,
   mkIdent,
   variantFieldTys,
   letBindName,
@@ -177,6 +178,9 @@ import frontend.name_scope.{
   NameRung(..),
   NameScope,
   bindingImporters,
+  fillPatHeads,
+  fillPatNode,
+  fillRecordNode,
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
@@ -4924,6 +4928,12 @@ resolvedCoreScope (ResolvedProgram key rt core _) =
 -- binder holds and the scope binds to none or to two declarations (a reported
 -- resolve error), and a hint stay a plain `EVar`.
 --
+-- The same walk writes into every constructor and record head of a pattern, a
+-- record construction and a variant update the module that declares what the
+-- scope binds its spelling to (`fillPatHeads`, `fillRecordNode`).  An
+-- alias-qualified head reaches it already filled by the alias strip, which fills
+-- from the spelling written before it shortens `A.C` to `C`.
+--
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
 -- its name, a `Local` one reads as id 0, the bare-name fallback.
@@ -4944,15 +4954,17 @@ resolvedCoreScope (ResolvedProgram key rt core _) =
 -- Keeping them apart keeps every local insert O(log locals) instead of
 -- O(log module size) allocation; a lookup tries the locals first, so a local still
 -- hides a top-level name, and the module's scope answers last, as a function: a
--- table per module would copy every import's surface.
+-- table per module would copy every import's surface.  The scope answers twice:
+-- an occurrence's spelling in its namespace, and a constructor or record head,
+-- which a spelling bound only as a record's type also answers.
 data StampEnv =
-  StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
+  StampEnv (String -> Option NameRef) (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
 -- `orElse` is strict in its second argument, so the `top` and scope probes would run on
 -- every `EVar` even when a local answers it; the scope probe walks the whole ladder.
 -- lint-disable-next-line rule-orelse-staircase
-stampLookup n (StampEnv reference top locals) = match omLookup n locals
+stampLookup n (StampEnv reference _ top locals) = match omLookup n locals
   Some r => Some r
   None => match omLookup n top
     Some r => Some r
@@ -4962,17 +4974,34 @@ stampLookup n (StampEnv reference top locals) = match omLookup n locals
 -- left-to-right so a later name in the same list wins a same-name collision.
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) (StampEnv reference top locals) =
-  insertBinders rest (StampEnv reference top (omInsert n (Local b) locals))
+insertBinders ((n, b) :: rest) (StampEnv reference heads top locals) =
+  insertBinders
+    rest
+    (StampEnv reference heads top (omInsert n (Local b) locals))
 
 insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
 
--- per-parameter shadow-insert, in signature order — a LATER param's name wins a
--- same-name collision.
-insertParams : List Pat -> StampEnv -> StampEnv
-insertParams [] env = env
-insertParams (p :: rest) env = insertParams rest (insertPat p env)
+-- [p] with every constructor and record head carrying the declaration the
+-- module's scope binds its spelling to (`fillPatHeads`).
+stampPat : StampEnv -> Pat -> Pat
+stampPat (StampEnv _ heads _ _) = fillPatHeads (headOrigin heads)
+
+-- The origin of a head spelled [c]: the declaring module of what [answer] binds
+-- the spelling to, `OriginBuiltin` for a constructor the language provides.
+-- Only an `OriginUnresolved` head is written, so a tree that already carries an
+-- origin keeps it however often a walk runs.
+headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
+headOrigin answer c OriginUnresolved = match answer c
+  Some (Global (Ident _ o _)) => identOriginFold OriginBuiltin OriginModule o
+  _ => OriginUnresolved
+headOrigin _ _ o = o
+
+-- [body] stamped under the binders of [pats], shadow-inserted in signature
+-- order — a LATER param's name wins a same-name collision.
+stampBody : StampEnv -> List Pat -> Expr -> Expr
+stampBody env [] body = stampExpr env body
+stampBody env (p :: rest) body = stampBody (insertPat p env) rest body
 
 letBinders : List LetBind -> List (String, BinderId)
 letBinders binds = map (b => (letBindName b, letBindBinderId b)) binds
@@ -5001,7 +5030,7 @@ stampExpr env (e@(EVar n)) = match stampLookup n env
   None => e
 stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
 stampExpr env (ELam pats body) =
-  ELam pats (stampExpr (insertParams pats env) body)
+  ELam (map (stampPat env) pats) (stampBody env pats body)
 stampExpr env (ELet m isRec pat e1 e2) = stampLet env m isRec pat e1 e2
 stampExpr env (ELetGroup binds body) = stampLetGroup env binds body
 stampExpr env (EMatch e0 arms) =
@@ -5030,12 +5059,8 @@ stampExpr env (EDo d stmts) = EDo d (stampStmts env stmts)
 stampExpr env (EStringInterp parts) =
   EStringInterp (map (stampInterp env) parts)
 stampExpr env (EGuards arms) = EGuards (map (stampGuardArm env) arms)
-stampExpr env (ERecordCreate name org fs) =
-  ERecordCreate name org (map (stampFieldAssign env) fs)
-stampExpr env (ERecordUpdate e0 fs r) =
-  ERecordUpdate (stampExpr env e0) (map (stampFieldAssign env) fs) r
-stampExpr env (EVariantUpdate con org e0 fs) =
-  EVariantUpdate con org (stampExpr env e0) (map (stampFieldAssign env) fs)
+stampExpr (env@(StampEnv _ heads _ _)) (e@(ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _)) =
+  fillRecordNode (headOrigin heads) (stampExpr env) e
 stampExpr env (EMapLit n kvs) = EMapLit n (map (stampKv env) kvs)
 stampExpr env (ESetLit n es) = ESetLit n (map (stampExpr env) es)
 stampExpr env (EAsPat x e0) = EAsPat x (stampExpr env e0)
@@ -5049,7 +5074,7 @@ stampLet env m True (PVar f fl bid) e1 e2 =
   let inner = insertBinders [(f, bid)] env
   ELet m True (PVar f fl bid) (stampExpr inner e1) (stampExpr inner e2)
 stampLet env m isRec pat e1 e2 =
-  ELet m isRec pat (stampExpr env e1) (stampExpr (insertPat pat env) e2)
+  ELet m isRec (stampPat env pat) (stampExpr env e1) (stampBody env [pat] e2)
 
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLetGroup env binds body =
@@ -5062,13 +5087,13 @@ stampLetBind groupScope (LetBind name clauses site bid) =
 
 stampClause : StampEnv -> FunClause -> FunClause
 stampClause groupScope (FunClause pats body) =
-  FunClause pats (stampExpr (insertParams pats groupScope) body)
+  FunClause (map (stampPat groupScope) pats) (stampBody groupScope pats body)
 
 stampArm : StampEnv -> Arm -> Arm
 stampArm env (Arm pat gs body) =
   let scope0 = insertPat pat env
   let (gs2, scope2) = stampGuards scope0 gs
-  Arm pat gs2 (stampExpr scope2 body)
+  Arm (stampPat env pat) gs2 (stampExpr scope2 body)
 
 stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
 stampGuards scope [] = ([], scope)
@@ -5078,7 +5103,7 @@ stampGuards scope ((GBool e) :: rest) =
 stampGuards scope ((GBind p e) :: rest) =
   let e2 = stampExpr scope e
   let (rest2, scope2) = stampGuards (insertPat p scope) rest
-  (GBind p e2 :: rest2, scope2)
+  (GBind (stampPat scope p) e2 :: rest2, scope2)
 
 stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuardArm env (GuardArm gs body) =
@@ -5091,10 +5116,10 @@ stampStmts env ((DoExpr e) :: rest) =
   DoExpr (stampExpr env e) :: stampStmts env rest
 stampStmts env ((DoLet m r p e site) :: rest) =
   let inner = insertPat p env
-  DoLet m r p (stampExpr (if r then inner else env) e) site
+  DoLet m r (stampPat env p) (stampExpr (if r then inner else env) e) site
     :: stampStmts inner rest
 stampStmts env ((DoBind p e) :: rest) =
-  DoBind p (stampExpr env e) :: stampStmts (insertPat p env) rest
+  DoBind (stampPat env p) (stampExpr env e) :: stampStmts (insertPat p env) rest
 stampStmts env ((DoAssign x e) :: rest) =
   DoAssign x (stampExpr env e) :: stampStmts env rest
 stampStmts env ((DoFieldAssign x fs e) :: rest) =
@@ -5103,9 +5128,6 @@ stampStmts env ((DoFieldAssign x fs e) :: rest) =
 stampInterp : StampEnv -> InterpPart -> InterpPart
 stampInterp _ (p@(InterpStr _)) = p
 stampInterp env (InterpExpr e) = InterpExpr (stampExpr env e)
-
-stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
-stampFieldAssign env (FieldAssign n e) = FieldAssign n (stampExpr env e)
 
 stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
 stampKv env (k, v) = (stampExpr env k, stampExpr env v)
@@ -5120,7 +5142,7 @@ stampSection env (SecLeft e op) = SecLeft (stampExpr env e) op
 -- names resolve through `top` to their minted id.
 stampDecl : StampEnv -> Decl -> Decl
 stampDecl top (DFunDef p n pats body site bid) =
-  DFunDef p n pats (stampExpr (insertParams pats top) body) site bid
+  DFunDef p n (map (stampPat top) pats) (stampBody top pats body) site bid
 stampDecl top (DProp p n params body) =
   DProp
     p
@@ -5144,7 +5166,7 @@ stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
 
 stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
-  ImplMethod nm pats (stampExpr (insertParams pats top) body)
+  ImplMethod nm (map (stampPat top) pats) (stampBody top pats body)
 
 -- Mints the top-level binder ids: the scope (name → `Global` identity) and the
 -- defIds pair list, which typecheck's `registerSchemeObligations` reads to key a
@@ -5193,11 +5215,17 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
     None => mintTop origin i rest ids scope
 
 -- Stamps one declaration: [reference] answers a spelling the module's scope binds
--- (`ScopeAnswers.saReference` at the module's id), [top] the module's own top-level
--- binders (`stampTopScope`).
+-- (`ScopeAnswers.saReference` at the module's id), [heads] a constructor or record
+-- head (`saHeadReference`), [top] the module's own top-level binders
+-- (`stampTopScope`).
 export
-stampDeclWith : (String -> Option NameRef) -> OrdMap NameRef -> Decl -> Decl
-stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
+stampDeclWith : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  OrdMap NameRef ->
+  Decl ->
+  Decl
+stampDeclWith reference heads top d =
+  stampDecl (StampEnv reference heads top omEmpty) d
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a
@@ -5863,6 +5891,11 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- bypass `applyCtorScopeOverrides` and the whole #674 ambiguity apparatus rather
 -- than participate in it.
 --
+-- A pattern or record head the strip may shorten takes its declaring module
+-- first, from the spelling written (`fillPatNode`, `fillRecordNode`): the bare
+-- spelling is bound by no import of the alias alone, and may name another
+-- declaration.  The term stamp fills the heads of a module with no alias.
+--
 -- It runs after the origin stamping, not before.  An interface occurrence
 -- acquires identity from `scope` under the name the author wrote
 -- (`iface:D.Speak`).  Shortening first would leave `fillIfaceOccOrigin` looking up
@@ -5989,26 +6022,15 @@ unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
 unqualImplMethod ctx (ImplMethod nm pats body) =
   ImplMethod nm (map (unqualPat ctx) pats) (unqualExpr ctx body)
 
+-- A head is filled from the spelling written, then shortened.
 unqualPat : AliasCtx -> Pat -> Pat
-unqualPat _ (PVar x l bid) = PVar x l bid
-unqualPat _ PWild = PWild
-unqualPat _ (PLit l) = PLit l
-unqualPat ctx (PCon c org ps) =
-  PCon (unqualCtor ctx c) org (map (unqualPat ctx) ps)
-unqualPat ctx (PCons a b) = PCons (unqualPat ctx a) (unqualPat ctx b)
-unqualPat ctx (PTuple ps) = PTuple (map (unqualPat ctx) ps)
-unqualPat ctx (PList ps) = PList (map (unqualPat ctx) ps)
-unqualPat ctx (PAs x l bid p) = PAs x l bid (unqualPat ctx p)
-unqualPat ctx (PAnn p t) = PAnn (unqualPat ctx p) t
-unqualPat ctx (POr ps) = POr (map (unqualPat ctx) ps)
-unqualPat _ (PRng a b incl) = PRng a b incl
-unqualPat ctx (PRec name org fs rest) =
-  PRec (unqualHead ctx name) org (map (unqualRecPatField ctx) fs) rest
+unqualPat ctx p =
+  unqualPatHead ctx (fillPatNode (headOrigin ctx.acReference) (unqualPat ctx) p)
 
-unqualRecPatField : AliasCtx -> RecPatField -> RecPatField
-unqualRecPatField _ (RecPatField f l bid None) = RecPatField f l bid None
-unqualRecPatField ctx (RecPatField f l bid (Some p)) =
-  RecPatField f l bid (Some (unqualPat ctx p))
+unqualPatHead : AliasCtx -> Pat -> Pat
+unqualPatHead ctx (PCon c o ps) = PCon (unqualCtor ctx c) o ps
+unqualPatHead ctx (PRec c o fs rest) = PRec (unqualHead ctx c) o fs rest
+unqualPatHead _ p = p
 
 unqualExpr : AliasCtx -> Expr -> Expr
 unqualExpr _ (ELit l) = ELit l
@@ -6054,16 +6076,10 @@ unqualExpr ctx (EDo d stmts) = EDo d (unqualStmts ctx stmts)
 unqualExpr ctx (EStringInterp parts) =
   EStringInterp (map (unqualInterp ctx) parts)
 unqualExpr ctx (EGuards arms) = EGuards (map (unqualGuardArm ctx) arms)
-unqualExpr ctx (ERecordCreate name org fs) =
-  ERecordCreate (unqualHead ctx name) org (map (unqualFieldAssign ctx) fs)
-unqualExpr ctx (ERecordUpdate e0 fs r) =
-  ERecordUpdate (unqualExpr ctx e0) (map (unqualFieldAssign ctx) fs) r
-unqualExpr ctx (EVariantUpdate con o e0 fs) =
-  EVariantUpdate
-    (unqualHead ctx con)
-    o
-    (unqualExpr ctx e0)
-    (map (unqualFieldAssign ctx) fs)
+unqualExpr ctx (e@(ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _)) =
+  unqualRecordHead
+    ctx
+    (fillRecordNode (headOrigin ctx.acReference) (unqualExpr ctx) e)
 unqualExpr ctx (EMapLit n kvs) =
   EMapLit (unqualHead ctx n) (map (unqualKv ctx) kvs)
 unqualExpr ctx (ESetLit n es) =
@@ -6109,8 +6125,13 @@ unqualInterp : AliasCtx -> InterpPart -> InterpPart
 unqualInterp _ (InterpStr s) = InterpStr s
 unqualInterp ctx (InterpExpr e) = InterpExpr (unqualExpr ctx e)
 
-unqualFieldAssign : AliasCtx -> FieldAssign -> FieldAssign
-unqualFieldAssign ctx (FieldAssign n e) = FieldAssign n (unqualExpr ctx e)
+-- A record head is filled from the spelling written, then shortened.
+unqualRecordHead : AliasCtx -> Expr -> Expr
+unqualRecordHead ctx (ERecordCreate n o fs) =
+  ERecordCreate (unqualHead ctx n) o fs
+unqualRecordHead ctx (EVariantUpdate n o e fs) =
+  EVariantUpdate (unqualHead ctx n) o e fs
+unqualRecordHead _ e = e
 
 unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
 unqualKv ctx (k, v) = (unqualExpr ctx k, unqualExpr ctx v)

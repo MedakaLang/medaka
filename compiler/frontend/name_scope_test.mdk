@@ -37,6 +37,7 @@ import frontend.name_scope.{
   ownCollisions,
   preludeNamesOf,
   qualifiedBinding,
+  recordHeadBinding,
   recordHeadContest,
   scopeCollisions,
   spellingNs,
@@ -1472,6 +1473,45 @@ test "a record head naming a member's type beside another import's constructor o
     (
       "a (..) member, whose constructor is ambiguous instead",
       expectEqual None (contest "import a.{R(..)}\nimport b.*\nmain = 0\n"),
+    ),
+  ]
+
+-- A record head answers the constructor its spelling binds, and the type a plain
+-- member or a dotted name brings only when no constructor binds the spelling.
+test "a record head answers its constructor first, then the type a member names" =
+  let mods = [
+    ("a", "public export data R = R { v : Int }\n"),
+    ("b", "public export data S = Z | R Int\n"),
+  ]
+  let head src = recordHeadBinding (scopeOf mods src) "R"
+  expectEach [
+    (
+      "the member alone answers the type",
+      expectEqual
+        (Some (Bound RungExplicit (declId NsType "a" "R")))
+        (head "import a.{R}\nmain = 0\n"),
+    ),
+    (
+      "the dotted name answers the type",
+      expectEqual
+        (Some (Bound RungExplicit (declId NsType "a" "R")))
+        (head "import a.R\nmain = 0\n"),
+    ),
+    (
+      "a (..) member answers the constructor",
+      expectEqual
+        (Some (Bound RungImport (declId NsCtor "a" "R")))
+        (head "import a.{R(..)}\nmain = 0\n"),
+    ),
+    (
+      "another import's constructor answers over the member's type",
+      expectEqual
+        (Some (Bound RungImport (declId NsCtor "b" "R")))
+        (head "import a.{R}\nimport b.*\nmain = 0\n"),
+    ),
+    (
+      "a spelling neither namespace binds answers nothing",
+      expectEqual None (head "main = 0\n"),
     ),
   ]
 
