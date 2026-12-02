@@ -1,13 +1,15 @@
 # META
-source_lines=183
+source_lines=201
 stages=DESUGAR,MARK
 # SOURCE
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), MethodEvidence(..),
-  isGivenRooted
+  CProgram(..), CBind(..), CClause(..), CExpr(..), CArm(..), CallSite(..),
+  MethodEvidence(..), isGivenRooted
 }
 import frontend.ast.{Lit(..), Pat, Loc, BinderId, patBinders}
 import types.runtime_types.{BinderRow, binderOrdinal}
+import backend.trmc_analysis.{lastStmtExpr}
+import backend.emit_support.{isExactCall}
 import map as M
 import list.{reverse}
 
@@ -185,11 +187,29 @@ clauseReturnsCallback (parameters, body) =
   let names =
     fold (m (name, _) => M.set name () m) empty (flatMap patBinders parameters)
   optionOr False (callbackBody (_ _ => True) names body)
+
+-- An exact tail call to a package export can return through its raw VM entry.
+export
+tailsToExport : M.Map String Int -> CExpr -> Bool
+tailsToExport targets = go
+  where
+    go (CApp (CVar target _) args (CallSite mode tail _)) =
+      tail && isExactCall mode && M.get target targets == Some (length args)
+    go (CIf _ t f) = go t || go f
+    go (CDecision _ arms _) = any armTail arms
+    go (CLet _ _ _ body | CLetGroup _ body) = go body
+    go (CBlock stmts) = optionOr False (map go (lastStmtExpr stmts))
+    go (CStatic _ | CLit _ | CVar _ _ | CTuple _ | CApp _ _ _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+      False
+    armTail (CArm _ _ body) = go body
+    armTail (CArmAlt _ _ _) = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CArm" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" false) (mem "Loc" false) (mem "BinderId" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "binderOrdinal" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lastStmtExpr" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "isExactCall" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "VmBridge" () ((variant "VmBridge" (ConNamed (field "name" (TyCon "String")) (field "arity" (TyCon "Int")) (field "clauses" (TyApp (TyCon "List") (TyCon "CClause"))) (field "site" (TyCon "Loc"))))) ())
@@ -219,11 +239,15 @@ clauseReturnsCallback (parameters, body) =
 (DFunDef false "bridgeInputs" ((PCon "CProgram" (PVar "bindings") (PVar "constructors") PWild PWild PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "table") (PAs "binding" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (EVar "binding")) (EVar "table")))) (EVar "empty")) (EVar "bindings"))) (DoLet false false (PVar "globals") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "names") (PVar "name")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "names")))) (EVar "empty")) (EBinOp "++" (EBinOp "++" (EApp (EVar "M.keys") (EVar "table")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "constructors"))) (EApp (EVar "M.keys") (EFieldAccess (EVar "facts") "factExterns"))))) (DoLet false false (PVar "ambiguousBinders") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "ids") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "BinderRow")) (EIf (EApp (EApp (EVar "M.has") (EFieldAccess (EVar "row") "brName")) (EVar "globals")) (EApp (EApp (EApp (EVar "M.set") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (ELit LUnit)) (EVar "ids")) (EVar "ids"))))) (EVar "empty")) (EFieldAccess (EVar "facts") "factBinders"))) (DoExpr (ETuple (EVar "table") (EVar "globals") (EVar "ambiguousBinders")))))
 (DTypeSig true "clauseReturnsCallback" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")) (TyCon "Bool")))
 (DFunDef false "clauseReturnsCallback" ((PTuple (PVar "parameters") (PVar "body"))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "name") PWild)) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "m")))) (EVar "empty")) (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "parameters")))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "False")) (EApp (EApp (EApp (EVar "callbackBody") (ELam (PWild PWild) (EVar "True"))) (EVar "names")) (EVar "body"))))))
+(DTypeSig true "tailsToExport" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "tailsToExport" ((PVar "targets")) (ELetGroup ((lgb "go" (clause ((PCon "CApp" (PCon "CVar" (PVar "target") PWild) (PVar "args") (PCon "CallSite" (PVar "mode") (PVar "tail") PWild))) (EBinOp "&&" (EBinOp "&&" (EVar "tail") (EApp (EVar "isExactCall") (EVar "mode"))) (EBinOp "==" (EApp (EApp (EVar "M.get") (EVar "target")) (EVar "targets")) (EApp (EVar "Some") (EApp (EVar "length") (EVar "args")))))) (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "any") (EVar "armTail")) (EVar "arms"))) (clause ((POr (PCon "CLet" PWild PWild PWild (PVar "body")) (PCon "CLetGroup" PWild (PVar "body")))) (EApp (EVar "go") (EVar "body"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "optionOr") (EVar "False")) (EApp (EApp (EVar "map") (EVar "go")) (EApp (EVar "lastStmtExpr") (EVar "stmts"))))) (clause ((POr (PCon "CStatic" PWild) (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CTuple" PWild) (PCon "CApp" PWild PWild PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False"))) (lgb "armTail" (clause ((PCon "CArm" PWild PWild (PVar "body"))) (EApp (EVar "go") (EVar "body"))) (clause ((PCon "CArmAlt" PWild PWild PWild)) (EVar "False")))) (EVar "go")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CArm" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" false) (mem "Loc" false) (mem "BinderId" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "binderOrdinal" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lastStmtExpr" false))))
+(DUse false (UseGroup ("backend" "emit_support") ((mem "isExactCall" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "VmBridge" () ((variant "VmBridge" (ConNamed (field "name" (TyCon "String")) (field "arity" (TyCon "Int")) (field "clauses" (TyApp (TyCon "List") (TyCon "CClause"))) (field "site" (TyCon "Loc"))))) ())
@@ -253,3 +277,5 @@ clauseReturnsCallback (parameters, body) =
 (DFunDef false "bridgeInputs" ((PCon "CProgram" (PVar "bindings") (PVar "constructors") PWild PWild PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "table") (PAs "binding" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (EVar "binding")) (EVar "table")))) (EMethodRef "empty")) (EVar "bindings"))) (DoLet false false (PVar "globals") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "names") (PVar "name")) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "names")))) (EMethodRef "empty")) (EBinOp "++" (EBinOp "++" (EApp (EVar "M.keys") (EVar "table")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "constructors"))) (EApp (EVar "M.keys") (EFieldAccess (EVar "facts") "factExterns"))))) (DoLet false false (PVar "ambiguousBinders") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "ids") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "BinderRow")) (EIf (EApp (EApp (EVar "M.has") (EFieldAccess (EVar "row") "brName")) (EVar "globals")) (EApp (EApp (EApp (EVar "M.set") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (ELit LUnit)) (EVar "ids")) (EVar "ids"))))) (EMethodRef "empty")) (EFieldAccess (EVar "facts") "factBinders"))) (DoExpr (ETuple (EVar "table") (EVar "globals") (EVar "ambiguousBinders")))))
 (DTypeSig true "clauseReturnsCallback" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")) (TyCon "Bool")))
 (DFunDef false "clauseReturnsCallback" ((PTuple (PVar "parameters") (PVar "body"))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "name") PWild)) (EApp (EApp (EApp (EVar "M.set") (EVar "name")) (ELit LUnit)) (EVar "m")))) (EMethodRef "empty")) (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "parameters")))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "False")) (EApp (EApp (EApp (EVar "callbackBody") (ELam (PWild PWild) (EVar "True"))) (EVar "names")) (EVar "body"))))))
+(DTypeSig true "tailsToExport" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "tailsToExport" ((PVar "targets")) (ELetGroup ((lgb "go" (clause ((PCon "CApp" (PCon "CVar" (PVar "target") PWild) (PVar "args") (PCon "CallSite" (PVar "mode") (PVar "tail") PWild))) (EBinOp "&&" (EBinOp "&&" (EVar "tail") (EApp (EVar "isExactCall") (EVar "mode"))) (EBinOp "==" (EApp (EApp (EVar "M.get") (EVar "target")) (EVar "targets")) (EApp (EVar "Some") (EApp (EMethodRef "length") (EVar "args")))))) (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EDictApp "any") (EVar "armTail")) (EVar "arms"))) (clause ((POr (PCon "CLet" PWild PWild PWild (PVar "body")) (PCon "CLetGroup" PWild (PVar "body")))) (EApp (EVar "go") (EVar "body"))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "optionOr") (EVar "False")) (EApp (EApp (EMethodRef "map") (EVar "go")) (EApp (EVar "lastStmtExpr") (EVar "stmts"))))) (clause ((POr (PCon "CStatic" PWild) (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CTuple" PWild) (PCon "CApp" PWild PWild PWild) (PCon "CLam" PWild PWild) (PCon "CMatch" PWild PWild) (PCon "CBinPrim" PWild PWild PWild PWild PWild) (PCon "CUnOp" PWild PWild PWild) (PCon "CList" PWild) (PCon "CRecord" PWild PWild) (PCon "CFieldAccess" PWild PWild PWild PWild) (PCon "CRecordUpdate" PWild PWild PWild) (PCon "CVariantUpdate" PWild PWild PWild) (PCon "CArray" PWild) (PCon "CRangeList" PWild PWild PWild) (PCon "CRangeArray" PWild PWild PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False"))) (lgb "armTail" (clause ((PCon "CArm" PWild PWild (PVar "body"))) (EApp (EVar "go") (EVar "body"))) (clause ((PCon "CArmAlt" PWild PWild PWild)) (EVar "False")))) (EVar "go")))

@@ -1,5 +1,6 @@
 #include "exports.h"
 #include <gc.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,26 +10,61 @@ static int compare_exports(const void *left, const void *right) {
   return module ? module : strcmp(a->name, b->name);
 }
 
+struct code_image {
+  const struct code_image *next;
+  const void *exports;
+  size_t count;
+  mdk_vm_lifted_adapter rows[];
+};
+static _Atomic(const struct code_image *) code_images;
+
 typedef struct {
   mdk_vm_word closure;
   mdk_vm_native_fn entry;
 } native_adapter;
 
 struct mdk_vm_adapters {
+  const struct code_image *code;
   size_t count;
   native_adapter rows[];
 };
 
+/* Each sorted row starts with its lookup key. */
 static int compare_adapters(const void *left, const void *right) {
-  const native_adapter *a = left, *b = right;
-  return (a->closure > b->closure) - (a->closure < b->closure);
+  const mdk_vm_word *a = left, *b = right;
+  return (*a > *b) - (*a < *b);
+}
+
+void mdk_register_closure_adapters(const void *exports, const mdk_vm_lifted_adapter *rows, long long count) {
+  if (!exports || !rows || count <= 0 ||
+      (uint64_t)count > (SIZE_MAX - sizeof(struct code_image)) / sizeof(*rows)) abort();
+  struct code_image *image = malloc(sizeof(*image) + count * sizeof(*rows));
+  if (!image) abort();
+  image->exports = exports;
+  image->count = (size_t)count;
+  memcpy(image->rows, rows, image->count * sizeof(*rows));
+  qsort(image->rows, image->count, sizeof(*rows), compare_adapters);
+  for (size_t i = 0; i < image->count; ++i) {
+    const mdk_vm_lifted_adapter *row = &image->rows[i];
+    if (!row->code || !row->vector || !row->entry || (uint64_t)row->arity > UINT32_MAX ||
+        (i && row->code == image->rows[i - 1].code)) abort();
+  }
+  image->next = atomic_load_explicit(&code_images, memory_order_relaxed);
+  while (!atomic_compare_exchange_weak_explicit(&code_images, &image->next, image,
+                                                memory_order_release, memory_order_relaxed)) {}
 }
 
 mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *adapters, mdk_vm_word closure) {
-  const native_adapter key = {.closure = closure};
-  const native_adapter *row = bsearch(&key, adapters->rows, adapters->count,
-                                      sizeof(*adapters->rows), compare_adapters);
-  return row ? row->entry : NULL;
+  const native_adapter *exact = bsearch(&closure, adapters->rows, adapters->count,
+                                        sizeof(*exact), compare_adapters);
+  if (exact) return exact->entry;
+  const struct code_image *code = adapters->code;
+  if (!code) return NULL;
+  const mdk_vm_word *cell = (const void *)(uintptr_t)closure;
+  const mdk_vm_lifted_adapter *row = bsearch(cell + MDK_CLOSURE_CODE_SLOT, code->rows, code->count,
+                                             sizeof(*row), compare_adapters);
+  return row && row->vector == cell[MDK_CLOSURE_VECTOR_SLOT] && row->arity == cell[0]
+           ? row->entry : NULL;
 }
 
 static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_export *exports,
@@ -68,11 +104,14 @@ static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_expor
     if (added > max_adapters - adapters) return "native adapter table too large";
     adapters += added;
   }
-  if (adapters) {
+  const struct code_image *code = atomic_load_explicit(&code_images, memory_order_acquire);
+  while (code && code->exports != exports) code = code->next;
+  if (adapters || code) {
     /* Programs retain the index after a loader or session releases its table. */
     struct mdk_vm_adapters *map = GC_malloc(sizeof(*map) + adapters * sizeof(*map->rows));
     if (!map) return "could not allocate native adapter index";
     map->count = adapters;
+    map->code = code;
     for (size_t i = 0, j = 0; i < count; ++i) {
       if (exports[i].slots && exports[i].slot_entries) {
         for (uint32_t k = 0; k < exports[i].slot_count; ++k)
