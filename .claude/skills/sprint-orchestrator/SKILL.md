@@ -227,9 +227,7 @@ in doubt, serial.
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
-   `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
-   or add it in the UI. An armed MR that never becomes a car, or whose car keeps
+   before touching code, then re-run `land`. An armed MR that never becomes a car, or whose car keeps
    leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
    for "conflicting files" means resync and re-arm (`mr.sh` does not read the
    notes or say it was refused: MedakaLang/medaka#5506; a snapshot-only resync
