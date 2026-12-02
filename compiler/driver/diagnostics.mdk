@@ -46,8 +46,13 @@ import frontend.resolve.{
   ResError,
   ResolvedModule,
   ResolvedProgram,
+  TrustClass(..),
+  TrustClasses,
   assembleResolved,
+  moduleClass,
   moduleTrusted,
+  noClasses,
+  ownClasses,
   ppResError,
   resErrorLoc,
   resErrorCode,
@@ -143,7 +148,7 @@ import driver.loader.{
   parseCachedLocated,
   loadProgramFilesUsing,
   dropPathTriple,
-  projectTrustedMods,
+  projectTrust,
   stdlibOwnership,
   targetSearchRoots,
   findImportLoc,
@@ -684,22 +689,33 @@ analyzeFrom : (List String -> <e> List (String, List String)) ->
   List Decl ->
   <e> List Diag
 analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
-  flatMap snd (fileFront exportsFor modName True runtimeSrc coreSrc raw).foDiags
+  flatMap
+    snd
+    (fileFront
+      exportsFor
+      modName
+      True
+      TrustNoProject
+      runtimeSrc
+      coreSrc
+      raw).foDiags
 
 -- One file through `frontEnd` and the check drive, with nothing kept beside the
 -- drive's report: the faces that render only diagnostics (the LSP's
 -- single-document path, the playground, `check --json`'s inline source).
--- `allowInternal` lifts the internal-extern guard.  No loader saw the file, so
--- no module is stdlib-owned; the profile is the one the process selected.
+-- `allowInternal` lifts the internal-extern guard; where it does not, [cls] is
+-- the file's class for the guard's remedy.  No loader saw the file, so no module
+-- is stdlib-owned; the profile is the one the process selected.
 export
 fileFront : (List String -> <e> List (String, List String)) ->
   String ->
   Bool ->
+  TrustClass ->
   String ->
   String ->
   List Decl ->
   <e> FrontOutput Unit
-fileFront exportsFor modName allowInternal runtimeSrc coreSrc raw =
+fileFront exportsFor modName allowInternal cls runtimeSrc coreSrc raw =
   frontEnd
     exportsFor
     (d => unkept (checkReportOf NoSteps "" d))
@@ -707,6 +723,7 @@ fileFront exportsFor modName allowInternal runtimeSrc coreSrc raw =
       fiInputs = driveInputsFor !selectedProfile False [],
       fiAllowInternal = allowInternal,
       fiTrusted = [],
+      fiClasses = ownClasses cls,
       fiRuntimeSrc = runtimeSrc,
       fiCoreSrc = coreSrc,
       fiPolicy = NeverDriveRejected,
@@ -1026,11 +1043,13 @@ public export data ChainSteps =
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
 -- stdlib ownership its loader computed.  `fiAllowInternal`/`fiTrusted` lift the
 -- internal-extern guard: off for every module under `--allow-internal`, else off
--- for the modules named.
+-- for the modules named; `fiClasses` is each module's class for the remedy a
+-- guarded module's error gives.
 public export data FrontInput = FrontInput {
   fiInputs : DriveInputs,
   fiAllowInternal : Bool,
   fiTrusted : List String,
+  fiClasses : TrustClasses,
   fiRuntimeSrc : String,
   fiCoreSrc : String,
   fiPolicy : FrontPolicy,
@@ -1098,6 +1117,7 @@ frontEnd exportsFor drive fi = match fi.fiProgram
       guardedFrontWalk
         fi.fiAllowInternal
         fi.fiTrusted
+        fi.fiClasses
         fi.fiInputs.diSibling
         fi.fiRuntimeSrc
         fi.fiCoreSrc
@@ -1170,6 +1190,7 @@ frontSingle exportsFor drive fi naming (mid, path, raw) =
     guardedFrontWalk
       (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
       []
+      (ownClasses (moduleClass fi.fiClasses mid))
       []
       fi.fiRuntimeSrc
       fi.fiCoreSrc
@@ -1202,13 +1223,15 @@ internalFrontWalk sibling rsrc csrc =
 export
 guardedFrontWalk : Bool ->
   List String ->
+  TrustClasses ->
   List SiblingPair ->
   String ->
   String ->
   ResolveWalk
-guardedFrontWalk allowInternal trusted sibling rsrc csrc = { internalFrontWalk sibling rsrc csrc |
+guardedFrontWalk allowInternal trusted classes sibling rsrc csrc = { internalFrontWalk sibling rsrc csrc |
   rwAllowInternal = allowInternal,
   rwTrusted = trusted,
+  rwClasses = classes,
 }
 
 -- The verb's drive of a graph resolve admitted, its per-module diagnostics
@@ -1559,7 +1582,7 @@ public export data ProjectLoad = ProjectLoad {
 
 -- A `ProjectLoad` plus the internal-extern trust the resolve pass applies:
 -- `None` trusts every module, `Some stdlibDir` trusts the modules
--- `projectTrustedMods` derives from the loaded graph, judged against
+-- `projectTrust` derives from the loaded graph, judged against
 -- `stdlibDir`.
 public export data ProjectQuery = ProjectQuery {
   pqLoad : ProjectLoad,
@@ -1593,7 +1616,7 @@ openQuery : ProjectLoad -> ProjectQuery
 openQuery load = ProjectQuery { pqLoad = load, pqTrustRoot = None }
 
 -- The query that trusts what `check` trusts without `--allow-internal`: the
--- modules `projectTrustedMods` derives from the loaded graph, judged against
+-- modules `projectTrust` derives from the loaded graph, judged against
 -- [stdlibDir].
 export
 checkQuery : ProjectLoad -> String -> ProjectQuery
@@ -1609,16 +1632,12 @@ checkQuery load stdlibDir =
 queryTrust : Option String ->
   ProjectLoad ->
   List (String, String, List Decl) ->
-  <IO> (Bool, List String)
-queryTrust None _ _ = (True, [])
-queryTrust (Some stdlibDir) load mods = (
-  False,
-  projectTrustedMods
-    load.plEntry
-    load.plRoots
-    stdlibDir
-    (map dropPathTriple mods),
-)
+  <IO> (Bool, List String, TrustClasses)
+queryTrust None _ _ = (True, [], noClasses)
+queryTrust (Some stdlibDir) load mods =
+  let (trusted, classes) =
+    projectTrust load.plEntry load.plRoots stdlibDir (map dropPathTriple mods)
+  (False, trusted, classes)
 
 export
 analyzeProject : (List String -> <e> List (String, List String)) ->
@@ -1754,7 +1773,7 @@ projectKeyedFromLoad _exportsFor query staleRef (Err le) =
 projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let load = query.pqLoad
   let roots = load.plRoots
-  let (allowInternal, trusted) = queryTrust query.pqTrustRoot load mods
+  let (allowInternal, trusted, classes) = queryTrust query.pqTrustRoot load mods
   let chainKey = chainKeyOf load.plEntry roots
   let (inputs, steps) = match load.plFacts
     None => (driveInputsFor !selectedProfile False [], RecordSteps)
@@ -1767,6 +1786,7 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
     },
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
+    fiClasses = classes,
     fiRuntimeSrc = load.plRuntimeSrc,
     fiCoreSrc = load.plCoreSrc,
     fiPolicy = DriveUnblocked chainKey steps,
@@ -1980,6 +2000,7 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
       (k => joinNl [
         k,
         boolKey trusted,
+        classKey (moduleClass walk.rwClasses mid),
         boolKey (omSize known == 0),
         boolKey (isSome subject),
       ])
@@ -2029,6 +2050,13 @@ withIdentity mid ident ids = option ids (i => omInsert mid i ids) ident
 boolKey : Bool -> String
 boolKey True = "T"
 boolKey False = "F"
+
+-- The cache key of a module's class: it picks the remedy its internal-extern
+-- error prints, which a served verdict carries.
+classKey : TrustClass -> String
+classKey TrustOwnProject = "own"
+classKey TrustDependency = "dep"
+classKey TrustNoProject = "none"
 
 -- ── typecheck pass (per module, ISOLATED) ───────────────────────────────────
 -- Run the shared multi-module typecheck (`checkModulesDiagsChain`): core + runtime are
@@ -3464,7 +3492,14 @@ checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src =
     Err e => (CjRendered (cjParseErrJson target src e), True)
     Ok _ =>
       let front =
-        fileFront exportsFor modName allowInternal rsrc csrc (parseLocated src)
+        fileFront
+          exportsFor
+          modName
+          allowInternal
+          TrustNoProject
+          rsrc
+          csrc
+          (parseLocated src)
       let diags = flatMap snd front.foDiags
       let hasErr = anyList diagIsError diags
       -- #1236: fold the main-shape warning (`main () = …` / `main = 1 + 2`) into
@@ -3547,7 +3582,7 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
     Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath
       -- #1362: one trust set guards every module count, as on human `check`.
-      let trusted = projectTrustedMods target roots stdlibDir mods
+      let (trusted, classes) = projectTrust target roots stdlibDir mods
       -- #2072: the FFI-stamp discriminator (stdlib-root ownership, NO
       -- `allow-internal` opt-out) — see `stdlibOwnedMods` in loader.mdk for
       -- why it is not `trusted` above.
@@ -3567,6 +3602,7 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
         fiInputs = inputs,
         fiAllowInternal = allowInternal,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = DriveUnblocked chainKey NoSteps,

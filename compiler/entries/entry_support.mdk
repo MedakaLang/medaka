@@ -47,6 +47,7 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
   userModuleId,
   ResolvedProgram,
+  noClasses,
   openWalk,
   resolveFile,
   resolveGraph,
@@ -815,6 +816,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       fiInputs = emitDriveInputs !selectedProfile ask,
       fiAllowInternal = True,
       fiTrusted = [],
+      fiClasses = noClasses,
       fiRuntimeSrc = rsrc,
       fiCoreSrc = csrc,
       fiPolicy = ResolvedByGate resolved,
@@ -831,6 +833,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           fiInputs = emitDriveInputs !selectedProfile ask,
           fiAllowInternal = front.jfAllowInternal,
           fiTrusted = front.jfTrusted,
+          fiClasses = front.jfClasses,
           fiRuntimeSrc = rsrc,
           fiCoreSrc = csrc,
           fiPolicy =

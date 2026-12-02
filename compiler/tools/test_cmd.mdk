@@ -63,8 +63,10 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
   ResError,
   ResolvedProgram,
+  TrustClasses,
   internalGuardFor,
   openWalk,
+  ownClasses,
   ppResError,
   resErrorLoc,
   resolveFile,
@@ -84,14 +86,16 @@ import driver.loader.{
   modIdToPath,
   loadErrorMessage,
   LoadError(..),
+  packageFaultsOf,
   targetSearchRoots,
   canonicalPathId,
   readDeps,
   findProjectRoot,
   findProjectRootOrSelf,
   readSource,
-  projectTrustedMods,
-  entryTrusted,
+  projectTrust,
+  EntryTrust(..),
+  entryTrust,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.package_graph.{entryDirOfRoots}
@@ -364,19 +368,26 @@ runTest engines runtimeP coreP target roots cases filterOpt
     Ok _ => runTestUnderProfile engines runtimeP target roots cases filterOpt
 
 -- What a target needs before anything is built, in the order it is checked:
--- every selected engine's tools, then the target's project profile, read with
--- the stdlib directory [stdlibDir].  The first failure: a missing tool as the
--- error line to print, a manifest whose `[target]` cannot be read as the
--- manifest's fault, as a failed load reports it.
+-- the package graph of the target's load, judged as `medaka check` judges it
+-- with the stdlib directory [stdlibDir]; every selected engine's tools; then
+-- the target's project profile.  The first failure: a package fault as the
+-- load failure `check` prints, a missing tool as the error line to print.  The
+-- profile step selects the manifest's profile and reports nothing, since the
+-- graph already judged the manifest.
 prepareTarget : List Engine ->
   String ->
   String ->
   <IO> Result TestReportError Unit
-prepareTarget engines stdlibDir target = match enginesReady engines
-  Err m => Err (TestSetupError (engineNotReady target m))
-  Ok _ => match carryManifestProfile stdlibDir target
-    Err le => Err (loadFailure stdlibDir target le)
-    Ok _ => Ok ()
+prepareTarget engines stdlibDir target =
+  match packageFaultsOf target (targetSearchRoots stdlibDir target)
+    Some le => Err (loadFailure stdlibDir target le)
+    None => match enginesReady engines
+      Err m => Err (TestSetupError (engineNotReady target m))
+      Ok _ =>
+        bestEffort
+          "the package graph judged the manifest above"
+          (carryManifestProfile stdlibDir target)
+        Ok ()
 
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.
@@ -726,7 +737,7 @@ renderTestReportError (TestDiagnosticError triples) =
 -- elaboration: the gate's verdict and the trees the phases read come off the
 -- same drive.  It handles the target==prelude case (`medaka test
 -- stdlib/core.mdk`, the neq-hang canary) via the shared shadow-scoping.  Both
--- arms lift the internal-extern guard only for a target `entryTrusted` names, a
+-- arms lift the internal-extern guard only for a target `entryTrust` trusts, a
 -- file under the stdlib or in a project that grants `allow-internal`, as
 -- `medaka check` judges it.
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
@@ -747,7 +758,8 @@ singleFileGateParts : Bool ->
   List Decl ->
   <IO> (Option TestReportError, Option TestPair)
 singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
-  let guard = internalGuardFor (entryTrusted target stdlibDir)
+  let trust = entryTrust target stdlibDir
+  let guard = internalGuardFor trust.etTrusted trust.etClass
   match resolveProgramG2 guard runtimeDecls coreDecls (targetDesugared tsrc)
     [] => (None, None)
     errs => (
@@ -765,6 +777,7 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
     )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
   let rootId = singleRootId roots target
+  let trust = entryTrust target stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       noStdlibExports
@@ -778,8 +791,9 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
           d.fdResolved)
       FrontInput {
         fiInputs = testDriveInputs [] coreDecls,
-        fiAllowInternal = entryTrusted target stdlibDir,
+        fiAllowInternal = trust.etTrusted,
         fiTrusted = [],
+        fiClasses = ownClasses trust.etClass,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
@@ -900,6 +914,7 @@ singleDoctestPhase phase =
 -- the internal-extern guard lifted for the modules [trusted] names.
 gatedDrive : List SiblingPair ->
   List String ->
+  TrustClasses ->
   String ->
   String ->
   String ->
@@ -908,7 +923,7 @@ gatedDrive : List SiblingPair ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> (Option TestReportError, Option ElabResult)
-gatedDrive sibling trusted rsrc csrc chainKey sources mods written drive =
+gatedDrive sibling trusted classes rsrc csrc chainKey sources mods written drive =
   let front =
     frontEnd
       noStdlibExports
@@ -919,6 +934,7 @@ gatedDrive sibling trusted rsrc csrc chainKey sources mods written drive =
         },
         fiAllowInternal = False,
         fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = DriveUnblockedOf chainKey NoSteps written,
@@ -1052,8 +1068,10 @@ singleExamplesResolved : List Decl ->
 singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
   let livePrelude = livePreludeOf coreDecls userDecls
   let synthResults = buildSynthResults userDecls examples
+  let trust = entryTrust target stdlibDir
   let walk = { openWalk runtimeDecls livePrelude |
-    rwAllowInternal = entryTrusted target stdlibDir,
+    rwAllowInternal = trust.etTrusted,
+    rwClasses = ownClasses trust.etClass,
   }
   examplesJudged stdlibDir examples synthResults (synthDecls =>
     resolveFile walk (singleRootId roots target) (userDecls ++ synthDecls))
@@ -1327,9 +1345,9 @@ prepareMultiParts request =
       -- The graph as written is resolved once, and every reader of it (the gate,
       -- the exempt gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
-      let trusted =
-        projectTrustedMods target roots stdlibDir (map dropPathTriple mods)
-      let walk = guardedFrontWalk False trusted sibling rsrc csrc
+      let (trusted, classes) =
+        projectTrust target roots stdlibDir (map dropPathTriple mods)
+      let walk = guardedFrontWalk False trusted classes sibling rsrc csrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =
         examplesResolved
@@ -1393,6 +1411,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
           (gatedDrive
             sibling
             walk.rwTrusted
+            walk.rwClasses
             rsrc
             csrc
             chainKey
@@ -1433,6 +1452,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
         gatedDrive
           sibling
           walk.rwTrusted
+          walk.rwClasses
           rsrc
           csrc
           (chainKeyOf target roots)
