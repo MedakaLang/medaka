@@ -1,6 +1,8 @@
 #include "budget.h"
 #include <string.h>
 #include <gc.h>
+#include <gc/gc_inline.h>
+#include <gc/gc_mark.h>
 
 static _Thread_local mdk_vm_budget *active;
 
@@ -135,10 +137,19 @@ int mdk_vm_budget_initializing(const mdk_vm_program *program) {
   return 0;
 }
 
-int mdk_vm_budget_borrows(const mdk_vm_word *arguments) {
+int mdk_vm_transfer_owns(const mdk_vm_word *arguments, uint64_t words) {
+  if (!words) return arguments == NULL;
+  if (!arguments || words > SIZE_MAX / sizeof(*arguments) ||
+      GC_base((void *)arguments) != arguments) return 0;
+  size_t bytes;
+  int kind = GC_get_kind_and_size(arguments, &bytes);
+  if (bytes < words * sizeof(*arguments)) return 0;
+  /* Transfer helpers allocate normal scanned blocks. VM word stacks use
+     uncollectable blocks, so a normal vector cannot alias an ancestor. */
+  if (kind == GC_I_NORMAL) return 1;
   for (mdk_vm_budget *scope = active; scope; scope = scope->parent)
-    if (scope->stack->words == arguments) return 1;
-  return 0;
+    if (scope->stack->words == arguments) return 0;
+  return 1;
 }
 
 void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
