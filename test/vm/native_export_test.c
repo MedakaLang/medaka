@@ -169,6 +169,9 @@ int mdk_program_main(int argc, char **argv) {
   memcpy(sibling, ordinary, MDK_CLOSURE_CAPTURE_START * sizeof(*sibling));
   sibling[MDK_CLOSURE_CAPTURE_START] = 77;
   mdk_vm_word sibling_word = (mdk_vm_word)(uintptr_t)sibling;
+  /* The imported name has no raw entry of its own. Its alias supplies the
+     exact adapter, which must win over the lifted code mapping. */
+  bad[4].entry = NULL;
   mdk_register_closure_adapters(bad, lifted, 1);
   program = mdk_vm_load_with_exports(bytes, length, bad, 7, &fault);
   CHECK(program && program->adapters, "two names with the same adapter");

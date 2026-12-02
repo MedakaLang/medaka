@@ -67,6 +67,9 @@ typedef struct {
   mdk_vm_word header;
 } mdk_vm_constructor;
 
+typedef struct mdk_vm_native_result mdk_vm_native_result;
+typedef void (*mdk_vm_native_fn)(mdk_vm_word, const mdk_vm_word *, mdk_vm_native_result *);
+
 typedef struct {
   unsigned kind;
   uint32_t function;
@@ -74,7 +77,10 @@ typedef struct {
   mdk_vm_dictionary_template *dictionary;
   mdk_vm_global *global;
   const mdk_vm_word *cell;
-  const mdk_vm_extern *external;
+  union {
+    const mdk_vm_extern *external;
+    mdk_vm_native_fn native_entry;
+  };
   unsigned runtime_type;
   uint32_t type_id, type_name_size;
   const unsigned char *type_name;
