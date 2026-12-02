@@ -185,6 +185,7 @@ import frontend.name_scope.{
   fillPatNode,
   fillRecordNode,
   importedSurfaces,
+  BuiltinNames(..),
   PreludeNames,
   nameScopeWith,
   ambiguousSpaceImporters,
@@ -843,19 +844,8 @@ checkAuthorityName bound cur n =
 
 builtInEffects : List String
 builtInEffects = [
-  "IO",
-  "Rand",
-  "Stdout",
-  "Stderr",
-  "Stdin",
-  "Clock",
-  "Env",
-  "Exec",
-  "Net",
-  "FileRead",
-  "FileWrite",
-  "Signal",
-  "FFI",
+  "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
+  "FileRead", "FileWrite", "Signal", "FFI"
 ]
 
 checkEffect : Option Loc -> Env -> String -> List ResError
@@ -1694,7 +1684,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
     buildEnv
       (nameScopeWith
         userModuleId
-        (preludeNamesOf omEmpty [] (coreExports []))
+        (preludeNamesOf omEmpty builtinNames (coreExports []))
         []
         [])
       []
@@ -1713,7 +1703,7 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
     buildEnv
       (nameScopeWith
         userModuleId
-        (preludeNamesOf omEmpty [] (coreExports []))
+        (preludeNamesOf omEmpty builtinNames (coreExports []))
         []
         [])
       []
@@ -2305,6 +2295,14 @@ isTupleCtorTyName n = contains n tupleCtorTyNames
 -- set to give every tuple head the reserved BUILTIN origin.
 tupleCtorTyNames : List String
 tupleCtorTyNames = ["__tuple2__", "__tuple3__", "__tuple4__", "__tuple5__"]
+
+-- The constructors, type heads and effect labels the language provides.
+builtinNames : BuiltinNames
+builtinNames = BuiltinNames {
+  bnCtors = primitiveConstructors,
+  bnTypes = primitiveTypes ++ tupleCtorTyNames,
+  bnLabels = builtInEffects,
+}
 
 primitiveTypes : List String
 primitiveTypes = [
@@ -3233,7 +3231,7 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
   -- which a single file never reads and the record would build eagerly; a change
   -- to how the prelude rung's names are built goes to both.
-  let prelude = preludeNamesOf externs primitiveConstructors coreExp
+  let prelude = preludeNamesOf externs builtinNames coreExp
   let scope = nameScopeWith name prelude prog surfaces
   let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
   let errs =
@@ -4309,7 +4307,7 @@ preludeScopeOf runtimeDecls preludeDecls =
     psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
     psExternsM = externsM,
     psCoreExports = coreExp,
-    psNames = preludeNamesOf externsM primitiveConstructors coreExp,
+    psNames = preludeNamesOf externsM builtinNames coreExp,
     psCoreAliasValues = coreAliasableValues preludeDecls,
   }
 
