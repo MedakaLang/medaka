@@ -55,7 +55,7 @@ runTargetFlag = prefixValue "--target"
 export
 runEngine : List String -> Result String RunEngine
 runEngine argv = match prefixValue "--engine" argv
-  None => Ok EvalEngine
+  None => Ok VmEngine
   Some "eval" => Ok EvalEngine
   Some "vm" => Ok VmEngine
   Some other => Err ("unknown run engine: " ++ other ++ "; expected eval or vm")
@@ -89,7 +89,7 @@ runFlagGiven wanted (name :: rest)
 (DTypeSig true "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "runTargetFlag" () (EApp (EVar "prefixValue") (ELit (LString "--target"))))
 (DTypeSig true "runEngine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunEngine"))))
-(DFunDef false "runEngine" ((PVar "argv")) (EMatch (EApp (EApp (EVar "prefixValue") (ELit (LString "--engine"))) (EVar "argv")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "eval"))) () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "vm"))) () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PVar "other")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown run engine: ")) (EVar "other")) (ELit (LString "; expected eval or vm")))))))
+(DFunDef false "runEngine" ((PVar "argv")) (EMatch (EApp (EApp (EVar "prefixValue") (ELit (LString "--engine"))) (EVar "argv")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PLit (LString "eval"))) () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "vm"))) () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PVar "other")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown run engine: ")) (EVar "other")) (ELit (LString "; expected eval or vm")))))))
 (DTypeSig true "runFlagGiven" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "runFlagGiven" (PWild (PList)) (EVar "False"))
 (DFunDef false "runFlagGiven" ((PVar "wanted") (PCons (PVar "name") (PCons PWild (PVar "rest")))) (EIf (EApp (EVar "isValuedFlag") (EVar "name")) (EApp (EApp (EVar "runFlagGiven") (EVar "wanted")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -114,7 +114,7 @@ runFlagGiven wanted (name :: rest)
 (DTypeSig true "runTargetFlag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "runTargetFlag" () (EApp (EVar "prefixValue") (ELit (LString "--target"))))
 (DTypeSig true "runEngine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunEngine"))))
-(DFunDef false "runEngine" ((PVar "argv")) (EMatch (EApp (EApp (EVar "prefixValue") (ELit (LString "--engine"))) (EVar "argv")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "eval"))) () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "vm"))) () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PVar "other")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown run engine: ")) (EVar "other")) (ELit (LString "; expected eval or vm")))))))
+(DFunDef false "runEngine" ((PVar "argv")) (EMatch (EApp (EApp (EVar "prefixValue") (ELit (LString "--engine"))) (EVar "argv")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PLit (LString "eval"))) () (EApp (EVar "Ok") (EVar "EvalEngine"))) (arm (PCon "Some" (PLit (LString "vm"))) () (EApp (EVar "Ok") (EVar "VmEngine"))) (arm (PCon "Some" (PVar "other")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown run engine: ")) (EVar "other")) (ELit (LString "; expected eval or vm")))))))
 (DTypeSig true "runFlagGiven" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "runFlagGiven" (PWild (PList)) (EVar "False"))
 (DFunDef false "runFlagGiven" ((PVar "wanted") (PCons (PVar "name") (PCons PWild (PVar "rest")))) (EIf (EApp (EVar "isValuedFlag") (EVar "name")) (EApp (EApp (EVar "runFlagGiven") (EVar "wanted")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
