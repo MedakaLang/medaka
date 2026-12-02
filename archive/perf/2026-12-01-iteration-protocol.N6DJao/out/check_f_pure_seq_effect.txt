@@ -1,0 +1,5 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_pure_seq_effect.mdk:8:46: performs <Stdin> where only <> is allowed
+  |
+8 | stdinLines = S.unfold (_ => match readLineOpt ()
+  |                                               ^
+exit 1

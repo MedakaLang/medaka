@@ -1,0 +1,13 @@
+import map as M
+
+n : Int
+n = @N@
+
+main =
+  let a = M.fromList (map (i => (i, i)) [1..=n])
+  let b = @B@
+  let before = allocBytes ()
+  let r = M.size a + M.size b
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

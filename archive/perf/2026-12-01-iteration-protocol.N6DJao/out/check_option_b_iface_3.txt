@@ -1,0 +1,8 @@
+next : Seq a b -> <a> Option (b, Seq a b)
+listToSeq : List a -> Seq b a
+zip : Seq a b -> Seq a c -> Seq a (b, c)
+stdinLines : Seq <Stdin | a> String
+firstNumbered : Unit -> <Stdin> Option (Int, String)
+main : <Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_option_b_iface_3.mdk: ok (6 declaration(s) checked, 0 errors)
+exit 0

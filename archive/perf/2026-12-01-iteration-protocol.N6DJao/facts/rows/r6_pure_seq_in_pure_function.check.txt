@@ -1,0 +1,9 @@
+next : ESeq a b -> <a> Option (b, ESeq a b)
+fold : (a -> b -> <c> a) -> a -> ESeq c b -> <c> a
+fromList : List a -> ESeq b a
+zip : ESeq a b -> ESeq a c -> ESeq a (b, c)
+unfold0 : (Unit -> <a> Option b) -> ESeq a b
+total : List Int -> Int
+main : <Stdout> Unit
+-- /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/rows/r6_pure_seq_in_pure_function.mdk: ok (7 declaration(s) checked, 0 errors)
+exit 0

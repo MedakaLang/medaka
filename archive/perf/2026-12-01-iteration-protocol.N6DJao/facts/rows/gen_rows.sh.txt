@@ -1,0 +1,64 @@
+#!/bin/sh
+# Builds and checks five row-placement variants of an effectful sequence source.
+R=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/rows
+M=/root/medaka/.claude/worktrees/agent-a6c0b55b8a99d4136/medaka
+SRC='unfold0 (_ => match readLineOpt ()
+  None => None
+  Some line => Some line)'
+helper='unfold0 : (Unit -> <e> Option a) -> ESeq e a
+unfold0 step = ESeq (_ => match step ()
+  None => None
+  Some x => Some (x, unfold0 step))
+'
+w() { { cat "$R/base.txt"; printf '\n%s\n' "$helper"; printf '%s\n' "$2"; } > "$R/$1.mdk"; }
+
+w r1_value_open_consumer_open "stdinLines : ESeq <Stdin | e> String
+stdinLines = $SRC
+
+countLines : Unit -> <Stdin | e> Int
+countLines _ = fold (acc _ => acc + 1) 0 (zip (fromList [1, 2]) stdinLines)
+
+main = println (debug (countLines ()))"
+
+w r2_function_open_consumer_closed "stdinLines : Unit -> ESeq <Stdin | e> String
+stdinLines _ = $SRC
+
+countLines : Unit -> <Stdin> Int
+countLines _ = fold (acc _ => acc + 1) 0 (zip (fromList [1, 2]) (stdinLines ()))
+
+main = println (debug (countLines ()))"
+
+w r3_value_closed_consumer_closed "stdinLines : ESeq <Stdin> String
+stdinLines = $SRC
+
+countLines : Unit -> <Stdin> Int
+countLines _ = fold (acc _ => acc + 1) 0 (zip (fromList [1, 2]) stdinLines)
+
+main = println (debug (countLines ()))"
+
+w r4_neg_closed_source_pure_consumer "stdinLines : ESeq <Stdin> String
+stdinLines = $SRC
+
+countLines : Unit -> Int
+countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+
+main = println (debug (countLines ()))"
+
+w r5_value_open_consumer_inferred "stdinLines : ESeq <Stdin | e> String
+stdinLines = $SRC
+
+countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+
+main = println (debug (countLines ()))"
+
+w r6_pure_seq_in_pure_function "total : List Int -> Int
+total xs = fold (+) 0 (fromList xs)
+
+main = println (debug (total [1, 2, 3]))"
+
+for f in "$R"/r*.mdk; do
+  b=$(basename "$f" .mdk)
+  MEDAKA_STRICT=1 "$M" check "$f" > "$R/$b.check.txt" 2>&1
+  echo "exit $?" >> "$R/$b.check.txt"
+  echo "== $b: $(tail -1 "$R/$b.check.txt")"
+done

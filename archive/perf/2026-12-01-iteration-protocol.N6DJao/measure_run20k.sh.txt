@@ -1,0 +1,10 @@
+#!/bin/sh
+# Adds a 20,000-element row on every engine for each pipeline, so `medaka run`
+# gets a per-element figure ((I(20k) - I(10k)) / 10k) below its 25,000-frame wall.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+for v in t_v0_hand t_va_list t_va_fold t_vb_step t_vb_iface t_vc_seq t_vd_reduce t_vd_foldUntil; do
+  sh "$D/run_one.sh" "$D/pipeline/$v.mdk" 20000 - "$v"
+done
+awk -F'\t' '$3=="run" && ($2=="10000" || $2=="20000") { if ($4=="0") v[$1,$2]=$5; else f[$1,$2]=$8; t[$1]=1 }
+END { print "variant\trun_instr_per_elem_10k_20k\tfailure_at_20k"; for (k in t) printf "%s\t%s\t%s\n", k, (v[k,"20000"] && v[k,"10000"]) ? sprintf("%.0f", (v[k,"20000"]-v[k,"10000"])/10000) : "-", f[k,"20000"] }' "$D/out/results.tsv" | sort > "$D/out/run_per_element.tsv"
+cat "$D/out/run_per_element.tsv"

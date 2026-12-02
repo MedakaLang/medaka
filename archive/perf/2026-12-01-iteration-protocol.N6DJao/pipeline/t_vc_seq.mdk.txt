@@ -1,0 +1,18 @@
+-- The thunk sequence in `stdlib/seq.mdk` as it is today (OCaml `Seq` shape).
+-- `S.fold` and `S.filter` are written in chunks for the interpreter.
+
+import seq as S
+
+n : Int
+n = @N@
+
+main =
+  let before = allocBytes ()
+  let r =
+    S.unfold (i => if i > n then None else Some (i, i + 1)) 1
+      |> S.map (x => x * 3)
+      |> S.filter (x => x % 2 == 0)
+      |> S.fold (+) 0
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

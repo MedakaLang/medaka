@@ -1,0 +1,80 @@
+-- Option A: no new protocol.  `Foldable` (with `foldUntil`) stays the only
+-- iteration interface; `seq.Seq a` stays a pure, persistent lazy sequence and
+-- gains the thirteen B8 names.  Self-contained copy of the type so the stub
+-- checks alone; bodies are real where short, `panic` where the body is not
+-- the point.
+
+data Seq a = Seq (Unit -> Option (a, Seq a))
+
+next : Seq a -> Option (a, Seq a)
+next (Seq step) = step ()
+
+unfold : (s -> Option (a, s)) -> s -> Seq a
+unfold step s =
+  Seq (_ => match step s
+    None => None
+    Some (x, s1) => Some (x, unfold step s1))
+
+-- The thirteen B8 names over the pure type.
+drop : Int -> Seq a -> Seq a
+drop _ _ = panic "stub"
+
+takeWhile : (a -> Bool) -> Seq a -> Seq a
+takeWhile _ _ = panic "stub"
+
+dropWhile : (a -> Bool) -> Seq a -> Seq a
+dropWhile _ _ = panic "stub"
+
+zip : Seq a -> Seq b -> Seq (a, b)
+zip xs ys =
+  Seq (_ => match next xs
+    None => None
+    Some (x, xs1) => match next ys
+      None => None
+      Some (y, ys1) => Some ((x, y), zip xs1 ys1))
+
+append : Seq a -> Seq a -> Seq a
+append _ _ = panic "stub"
+
+flatMap : (a -> Seq b) -> Seq a -> Seq b
+flatMap _ _ = panic "stub"
+
+iterate : (a -> a) -> a -> Seq a
+iterate f x = unfold (y => Some (y, f y)) x
+
+repeat : a -> Seq a
+repeat x = Seq (_ => Some (x, repeat x))
+
+cycle : Seq a -> Seq a
+cycle _ = panic "stub"
+
+range : Int -> Int -> Seq Int
+range lo hi = unfold (i => if i >= hi then None else Some (i, i + 1)) lo
+
+chunks : Int -> Seq a -> Seq (Array a)
+chunks _ _ = panic "stub"
+
+indexed : Seq a -> Seq (Int, a)
+indexed xs = zip (unfold (i => Some (i, i + 1)) 0) xs
+
+scan : (b -> a -> b) -> b -> Seq a -> Seq b
+scan _ _ _ = panic "stub"
+
+-- The string cursor (built, `stdlib/string.mdk`) already has the step shape,
+-- so a character sequence is one line.  Shown over a stand-in cursor.
+data StrCursor = StrCursor String Int
+
+nextChar : StrCursor -> Option (Char, StrCursor)
+nextChar _ = panic "stub"
+
+startCursor : String -> StrCursor
+startCursor s = StrCursor s 0
+
+chars : String -> Seq Char
+chars s = unfold nextChar (startCursor s)
+
+-- A lockstep walk of two maps under A: materialise both entry lists.
+--   zip (M.entries a) (M.entries b)            -- 2n cons cells + n pairs
+-- An effectful source cannot be a `Seq a`: see raw/facts/f_pure_seq_effect.mdk.
+
+main = println (debug (fold (+) 0 (map fst [(1, 2)])))

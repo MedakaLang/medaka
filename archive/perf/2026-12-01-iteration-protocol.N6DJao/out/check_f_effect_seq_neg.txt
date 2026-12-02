@@ -1,0 +1,5 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_effect_seq_neg.mdk:26:19: performs <Stdin> where only <> is allowed
+  |
+26 | countLinesPure _ = fold (acc _ => acc + 1) 0 stdinLines
+  |                    ^
+exit 1

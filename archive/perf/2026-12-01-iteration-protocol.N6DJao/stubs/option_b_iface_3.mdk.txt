@@ -1,0 +1,32 @@
+-- 3. `toSeq` as a free function per module (no interface): the row is free
+--    in the result, which a free function may do.
+
+data Seq (e : Effect) a = Seq (Unit -> <e> Option (a, Seq e a))
+
+next : Seq e a -> <e> Option (a, Seq e a)
+next (Seq step) = step ()
+
+listToSeq : List a -> Seq e a
+listToSeq [] = Seq (_ => None)
+listToSeq (x :: rest) = Seq (_ => Some (x, listToSeq rest))
+
+zip : Seq e a -> Seq e b -> Seq e (a, b)
+zip xs ys =
+  Seq (_ => match next xs
+    None => None
+    Some (x, xs1) => match next ys
+      None => None
+      Some (y, ys1) => Some ((x, y), zip xs1 ys1))
+
+stdinLines : Seq <Stdin | e> String
+stdinLines =
+  Seq (_ => match readLineOpt ()
+    None => None
+    Some line => Some (line, stdinLines))
+
+firstNumbered : Unit -> <Stdin> Option (Int, String)
+firstNumbered _ = match next (zip (listToSeq [1, 2, 3]) stdinLines)
+  None => None
+  Some (p, _) => Some p
+
+main = println "ok"
