@@ -17,6 +17,7 @@ carriedTypeCtors : Map String Unit -> Map String Unit -> List (String, List Stri
 carriedTypeCtorsFrom : ModuleExports -> List String -> List String -> List (String, List String)
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
+carriedWithoutCtors : ModuleExports -> String -> Option String
 coreExports : List Decl -> ModuleExports
 coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorNames : List Decl -> List String
