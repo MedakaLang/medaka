@@ -47,10 +47,12 @@ import frontend.resolve.{
   ResolvedModule,
   ResolvedProgram,
   TrustClass(..),
-  TrustClasses(..),
+  TrustClasses,
   assembleResolved,
   moduleClass,
   moduleTrusted,
+  noClasses,
+  ownClasses,
   ppResError,
   resErrorLoc,
   resErrorCode,
@@ -719,7 +721,7 @@ fileFront exportsFor modName allowInternal cls runtimeSrc coreSrc raw =
       fiInputs = driveInputsFor !selectedProfile False [],
       fiAllowInternal = allowInternal,
       fiTrusted = [],
-      fiClasses = TrustClasses cls [],
+      fiClasses = ownClasses cls,
       fiRuntimeSrc = runtimeSrc,
       fiCoreSrc = coreSrc,
       fiPolicy = NeverDriveRejected,
@@ -1181,7 +1183,7 @@ frontSingle exportsFor drive fi naming (mid, path, raw) =
     guardedFrontWalk
       (moduleTrusted fi.fiAllowInternal fi.fiTrusted mid)
       []
-      (TrustClasses (moduleClass fi.fiClasses mid) [])
+      (ownClasses (moduleClass fi.fiClasses mid))
       []
       fi.fiRuntimeSrc
       fi.fiCoreSrc
@@ -1625,7 +1627,7 @@ queryTrust : Option String ->
   ProjectLoad ->
   List (String, String, List Decl) ->
   <IO> (Bool, List String, TrustClasses)
-queryTrust None _ _ = (True, [], TrustClasses TrustNoProject [])
+queryTrust None _ _ = (True, [], noClasses)
 queryTrust (Some stdlibDir) load mods =
   let (trusted, classes) =
     projectTrust load.plEntry load.plRoots stdlibDir (map dropPathTriple mods)

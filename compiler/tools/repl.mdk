@@ -33,7 +33,7 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResolveWalk(..), TrustClass(..), TrustClasses(..), openWalk, resolveFile,
+  ResolveWalk(..), TrustClass(..), ownClasses, openWalk, resolveFile,
   resolvedErrors, ppResError
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
@@ -42,7 +42,7 @@ import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
 import driver.diagnostics.{loadErrorText}
 import driver.loader.{
-  entryClass, entryTrusted, packageFaultsOf, targetSearchRoots
+  EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -57,6 +57,7 @@ import eval.eval.{
   force,
   applyValue,
 }
+import support.path.{canonicalOrSelf, joinPath}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
   split as splitString, trimAscii, replaceAll, contains as hasSubstring
@@ -70,26 +71,34 @@ accumulatedRef = Ref []
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
 
-runtimeDeclsRef : Ref (List Decl)
-runtimeDeclsRef = Ref []
+-- What the session resolves against, set once by `initSession`: the runtime and
+-- prelude declarations, and whether the session module may reference
+-- internal-only externs with the class of the directory it runs in for the
+-- remedy of a refusal.
+data Session = Session {
+  seRuntime : List Decl,
+  sePrelude : List Decl,
+  seTrust : EntryTrust,
+}
 
-preludeDeclsRef : Ref (List Decl)
-preludeDeclsRef = Ref []
-
--- Whether the session module may reference internal-only externs, and the class
--- of the directory it runs in for the remedy of a refusal.
-sessionTrustedRef : Ref (Bool, TrustClass)
-sessionTrustedRef = Ref (False, TrustNoProject)
+sessionRef : Ref Session
+sessionRef = Ref Session {
+  seRuntime = [],
+  sePrelude = [],
+  seTrust = EntryTrust { etTrusted = False, etClass = TrustNoProject },
+}
 
 -- The session over [runtimeDecls] and [preludeDecls], whose own module is
--- trusted with internal-only externs when [trusted] says so (`judgeReplProject`'s
--- bit and class).
+-- trusted with internal-only externs when [trust] says so (`judgeReplProject`'s
+-- judgement).
 export
-initSession : List Decl -> List Decl -> (Bool, TrustClass) -> Unit
-initSession runtimeDecls preludeDecls trusted =
-  runtimeDeclsRef := runtimeDecls
-  preludeDeclsRef := preludeDecls
-  sessionTrustedRef := trusted
+initSession : List Decl -> List Decl -> EntryTrust -> Unit
+initSession runtimeDecls preludeDecls trust =
+  sessionRef := Session {
+    seRuntime = runtimeDecls,
+    sePrelude = preludeDecls,
+    seTrust = trust,
+  }
   accumulatedRef := []
   userBindingsRef := []
 
@@ -175,12 +184,12 @@ sessionModuleId : String
 sessionModuleId = "__repl__"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
--- session module exempt from it when [trusted].
-sessionWalk : (Bool, TrustClass) -> List Decl -> List Decl -> ResolveWalk
-sessionWalk (trusted, cls) runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
+-- session module exempt from it when [trust] says so.
+sessionWalk : EntryTrust -> List Decl -> List Decl -> ResolveWalk
+sessionWalk trust runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
   rwAllowInternal = False,
-  rwTrusted = if trusted then [sessionModuleId] else [],
-  rwClasses = TrustClasses cls [],
+  rwTrusted = if trust.etTrusted then [sessionModuleId] else [],
+  rwClasses = ownClasses trust.etClass,
 }
 
 -- The file the working directory's project is judged through: an entry there
@@ -191,11 +200,13 @@ replEntry = "./repl"
 -- The project holding the working directory, judged before the prompt as
 -- `check` judges an entry there that imports nothing: [Err text] is `check`'s
 -- text for the first fault of the project's packages.  Otherwise the project's
--- target profile is selected and the bit is whether the session module may
+-- target profile is selected and the trust says whether the session module may
 -- reference internal-only externs (the project grants `allow-internal`, or the
--- directory lies under [stdlibDir]), with the directory's class.
+-- directory lies under [stdlibDir]), with the directory's class.  The faults
+-- spell the entry as `replEntry`; the trust judges the same entry by its
+-- absolute path, which can lie under [stdlibDir].
 export
-judgeReplProject : String -> <IO> Result String (Bool, TrustClass)
+judgeReplProject : String -> <IO> Result String EntryTrust
 judgeReplProject stdlibDir =
   match packageFaultsOf replEntry (targetSearchRoots stdlibDir replEntry)
     Some le => Err (loadErrorText (Some stdlibDir) "" replEntry le)
@@ -203,16 +214,17 @@ judgeReplProject stdlibDir =
       bestEffort
         "the package graph judged the manifest above"
         (carryManifestProfile stdlibDir replEntry)
-      Ok (entryTrusted replEntry stdlibDir, entryClass replEntry)
+      Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
 
 runPipeline : List Decl ->
   <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
 runPipeline combined =
-  let runtimeDecls = !runtimeDeclsRef
-  let preludeDecls = !preludeDeclsRef
+  let session = !sessionRef
+  let runtimeDecls = session.seRuntime
+  let preludeDecls = session.sePrelude
   let resolved =
     resolveFile
-      (sessionWalk !sessionTrustedRef runtimeDecls preludeDecls)
+      (sessionWalk session.seTrust runtimeDecls preludeDecls)
       sessionModuleId
       combined
   let resErrs = resolvedErrors resolved

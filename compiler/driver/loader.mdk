@@ -944,7 +944,7 @@ parsedModule parseFn path src =
 --     re-reading the file after the load could race an edit and key or render
 --     the wrong content.
 --   * module key -> (file, home root) of the module a load gave that key, so
---     the trust predicates (`trustedModsGo`) judge the file a module was read
+--     the trust predicates (`judgedModsGo`) judge the file a module was read
 --     from and the package the mint put it in, rather than whatever its key
 --     resolves to.  Keys are injective over a load, so each key has one row.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
@@ -1741,34 +1741,27 @@ projectTrust entry roots stdlibRoot mods =
           trustedRoots
           (map fst mods))
     None =>
-      trustAndClasses
-        TrustNoProject
-        (judgedModsGo
-          []
-          roots
-          stdlibRoot
-          [canonicalOrSelf stdlibRoot]
-          (map fst mods))
+      trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
 
 trustAndClasses : TrustClass ->
   List ModuleJudgement ->
   (List String, TrustClasses)
 trustAndClasses own judged = (
-  map (j => j.mjMod) (filter (j => j.mjTrusted) judged),
-  TrustClasses own (map (j => j.mjMod) (filter (j => j.mjForeign) judged)),
+  trustedNames judged,
+  TrustClasses
+    own
+    (omFromNames
+      (map (j => j.mjMod) (filter (j => j.mjForeign) judged))
+      omEmpty),
 )
 
--- The class of the single file [file], read by no load: its project's, or no
--- project's.  The one-module twin of the classes `projectTrust` derives.
-export
-entryClass : String -> <IO> TrustClass
-entryClass file = match findProjectRoot (parentDir file)
-  Some _ => TrustOwnProject
-  None => TrustNoProject
+-- The modules a judgement trusts.
+trustedNames : List ModuleJudgement -> List String
+trustedNames judged = map (j => j.mjMod) (filter (j => j.mjTrusted) judged)
 
 -- The roots whose modules may reference internal-only externs: `stdlibRoot`
 -- always, and the entry's own search `roots` when its project granted
--- `allow-internal` ([granted]).  Realpath-canonicalized, as `trustedModsGo`
+-- `allow-internal` ([granted]).  Realpath-canonicalized, as `judgedModsGo`
 -- compares them.
 internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 internalTrustedRoots granted roots stdlibRoot =
@@ -1777,22 +1770,33 @@ internalTrustedRoots granted roots stdlibRoot =
   else
     [canonicalOrSelf stdlibRoot]
 
--- Is the single file [file], read by no load, a module that may reference
--- internal-only externs?  It is when it lies under `stdlibRoot`, or when the
--- project holding it grants `allow-internal` (a loose file with no
--- `medaka.toml` is not granted).  The judgement `projectTrust` makes for
--- the entry of a one-module graph.
+-- What the trust judgement says of one file: whether it may reference
+-- internal-only externs, and the class of its project for the remedy of a refusal.
+public export data EntryTrust = EntryTrust {
+  etTrusted : Bool,
+  etClass : TrustClass,
+}
+
+-- The judgement of the single file [file], read by no load: trusted when it
+-- lies under `stdlibRoot`, or when the project holding it grants
+-- `allow-internal` (a loose file with no `medaka.toml` is not granted); its
+-- class is its project's, or no project's.  The judgement `projectTrust` makes
+-- for the entry of a one-module graph, from one walk to the project root.
 export
-entryTrusted : String -> String -> <IO> Bool
-entryTrusted file stdlibRoot =
+entryTrust : String -> String -> <IO> EntryTrust
+entryTrust file stdlibRoot =
   let dir = parentDir file
-  let granted = match findProjectRoot dir
-    Some projectRoot => manifestAllowsInternal projectRoot
-    None => False
-  underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
-    || contains
-      (canonicalOrSelf dir)
-      (internalTrustedRoots granted [dir] stdlibRoot)
+  let (cls, granted) = match findProjectRoot dir
+    Some projectRoot => (TrustOwnProject, manifestAllowsInternal projectRoot)
+    None => (TrustNoProject, False)
+  EntryTrust {
+    etTrusted =
+      underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
+        || contains
+          (canonicalOrSelf dir)
+          (internalTrustedRoots granted [dir] stdlibRoot),
+    etClass = cls,
+  }
 
 -- Which of `mods` does the loader own to `stdlibRoot`?
 --
@@ -1827,19 +1831,23 @@ stdlibOwnedMods entry roots stdlibRoot mods =
       stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
     None => stdlibTrustedMods [] roots stdlibRoot mods
 
--- The `trustedModsGo` walk trusting `stdlibRoot` alone.
+-- The names `stdlibJudged` trusts.
 stdlibTrustedMods : List (String, String) ->
   List String ->
   String ->
   List (String, List Decl) ->
   <IO> List String
 stdlibTrustedMods deps roots stdlibRoot mods =
-  trustedModsGo
-    deps
-    roots
-    stdlibRoot
-    [canonicalOrSelf stdlibRoot]
-    (map fst mods)
+  trustedNames (stdlibJudged deps roots stdlibRoot mods)
+
+-- The `judgedModsGo` walk trusting `stdlibRoot` alone.
+stdlibJudged : List (String, String) ->
+  List String ->
+  String ->
+  List (String, List Decl) ->
+  <IO> List ModuleJudgement
+stdlibJudged deps roots stdlibRoot mods =
+  judgedModsGo deps roots stdlibRoot [canonicalOrSelf stdlibRoot] (map fst mods)
 
 -- The pair every typecheck driver needs from `stdlibOwnedMods`, in one call:
 -- (is the ENTRY module stdlib-owned?, the stdlib-owned modIds).  The first
@@ -1910,23 +1918,10 @@ data ModuleJudgement = ModuleJudgement {
 -- when its file lies anywhere under `stdlibRoot`. The second arm is what
 -- trusts a nested stdlib module (`stdlib/crypto/hmac.mdk`) checked as the
 -- entry: its own directory comes first in `roots`, so it resolves under
--- `stdlib/crypto`, which is not itself a trusted root.
-trustedModsGo : List (String, String) ->
-  List String ->
-  String ->
-  List String ->
-  List String ->
-  <IO> List String
-trustedModsGo deps roots stdlibRoot trustedRoots xs0 =
-  map
-    (j => j.mjMod)
-    (filter
-      (j => j.mjTrusted)
-      (judgedModsGo deps roots stdlibRoot trustedRoots xs0))
-
--- `trustedModsGo`'s walk, keeping each module's home judged against the entry's
--- own `roots` as well, in the same pass.  A module whose home is none of
--- `roots`, `stdlibRoot` or under it belongs to another package.
+-- `stdlib/crypto`, which is not itself a trusted root.  Each module's home is
+-- judged against the entry's own `roots` as well, in the same pass; `trustedNames`
+-- filters the result.  A module whose home is none of `roots`,
+-- `stdlibRoot` or under it belongs to another package.
 judgedModsGo : List (String, String) ->
   List String ->
   String ->

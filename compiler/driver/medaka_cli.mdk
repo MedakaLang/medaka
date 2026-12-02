@@ -124,12 +124,12 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
-import frontend.resolve.{TrustClass, TrustClasses}
+import frontend.resolve.{TrustClasses}
 import tools.target_parse.{targetDesugared, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrust, stdlibOwnership
+  modIdToPath, findProjectRoot, projectTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -3588,7 +3588,7 @@ replUsageLine = stringConcat [
 -- The working directory's project, judged before the prompt: a fault stops
 -- the start as `check` words it, and the bit says whether the session may
 -- reference internal-only externs (`judgeReplProject`).
-judgeReplCwd : String -> <IO> (Bool, TrustClass)
+judgeReplCwd : String -> <IO> EntryTrust
 judgeReplCwd stdlibDir = orExit (judgeReplProject stdlibDir)
 
 -- #657: discarding argv (`runReplCmd _ = ...`) lets `--help`/`-h`/any

@@ -21,7 +21,7 @@ tools.printer	8
 tools.probe_transcript	2
 tools.prop_runner	5
 tools.refindex	2
-tools.repl	5
+tools.repl	3
 tools.target_parse	2
 tools.test_cmd	1
 types.module_interface	1

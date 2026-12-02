@@ -255,6 +255,7 @@ moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
+noClasses : TrustClasses
 noteOriginTrace : String -> List Decl -> Unit
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
@@ -271,6 +272,7 @@ originTraceLog : Ref (List (String, List Decl))
 originsUnder : ExportView -> Map String (List (String, String)) -> String -> List Decl -> List (String, String)
 orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
 orphanSignatureErrors : List Decl -> List ResError
+ownClasses : TrustClass -> TrustClasses
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownEffOrigin : String -> String -> (String, TyConOrigin)
 ownIfaceOrigin : String -> String -> (String, TyConOrigin)
