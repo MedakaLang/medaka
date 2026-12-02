@@ -1,5 +1,5 @@
 -- Runs every program of the eval corpora twice and compares the engines:
--- `medaka run --allow-internal <entry>` (eval) and
+-- `medaka run --engine eval --allow-internal <entry>` and
 -- `MEDAKA_VM_LINK=require medaka run --engine vm --allow-internal <entry>`,
 -- each from the entry's own directory with an empty stdin. Stdout, stderr and
 -- the exit code must be equal and the VM's link report (`MEDAKA_VM_LINK_REPORT`)
@@ -357,7 +357,7 @@ runBoth : Int ->
   <Exec, IO, FileRead> Result String (Capture, Capture, Option LinkReport)
 runBoth evalSeconds vmSeconds report program entry = do
   eval <- spawnRun evalSeconds program.dir "\{report}.eval" [] [
-    "--allow-internal", entry
+    "--engine", "eval", "--allow-internal", entry
   ]
   vm <- spawnRun
     vmSeconds
@@ -626,6 +626,24 @@ paritySweep scratch = match (
 
 test "every corpus program runs alike under eval and the linked VM, is rejected alike, or is ledgered" =
   withScratchDir paritySweep
+
+test "bare run uses the evaluator and reaches its call-depth limit" = withScratchDir
+  (scratch =>
+    let report = "\{scratch}/link.report"
+    let result =
+      spawnRun
+        depthLimitedEvalSeconds
+        (underRoot "test/visitor_battery")
+        scratch
+        ["MEDAKA_VM_LINK_REPORT=\{report}"]
+        ["14_deep_recursion.mdk"]
+    match result
+      Ok run => expectAll [
+        expectEqual None (depthLimitProblem run),
+        expectEqual "" run.stdout,
+        expectEqual (Ok None) (readReport report),
+      ]
+      Err reason => fail reason)
 
 -- # The comparison is live
 
