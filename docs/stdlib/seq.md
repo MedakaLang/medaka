@@ -7,6 +7,9 @@ memoized, so observing the same sequence twice recomputes its steps.
 Generators and transformations are pure. Consumers such as `fold` and
 `find` may use effectful callbacks.
 
+A sequence is `Foldable`, so the prelude's `find`, `any`, `all`, `elem`,
+`sum` and `length` apply to it, and `++` appends two sequences.
+
 Import with `import seq as S` to distinguish sequence operations from
 list operations.
 
@@ -17,6 +20,8 @@ data Seq a  -- abstract: the constructors are not exported
 ```
 
 A sequence whose elements are produced on demand.
+
+Instances: [`Foldable`](#foldable-seq), [`Semigroup`](#semigroup-seq-a), `Monoid`
 
 ## Construction
 
@@ -166,4 +171,31 @@ Stops as soon as the predicate succeeds.
 > find (n => n > 2) (fromList [1, 2, 3, 4])
 Some 3
 ```
+
+## Instances
+
+### `Foldable Seq`
+
+```
+impl Foldable Seq
+```
+
+A sequence is `Foldable`.
+
+`find`, `any`, `all`, `elem`, `foldUntil` and `isEmpty` stop at the first
+decisive element, so they return on an infinite sequence. `length`, `sum`,
+`toList` and `fold` consume every element and do not return on one.
+
+```medaka
+> find (n => n > 10) (unfold (n => Some (n, n * 2)) 1)
+Some 16
+```
+
+### `Semigroup (Seq a)`
+
+```
+impl Semigroup (Seq a)
+```
+
+Neither argument is stepped until the result is.
 

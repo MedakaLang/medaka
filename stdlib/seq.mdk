@@ -5,6 +5,9 @@
    Generators and transformations are pure. Consumers such as `fold` and
    `find` may use effectful callbacks.
 
+   A sequence is `Foldable`, so the prelude's `find`, `any`, `all`, `elem`,
+   `sum` and `length` apply to it, and `++` appends two sequences.
+
    Import with `import seq as S` to distinguish sequence operations from
    list operations. -}
 
@@ -190,6 +193,78 @@ searchLeaf predicate count source = match next source
 export
 find : (a -> <e> Bool) -> Seq a -> <e> Option a
 find predicate source = Core.map fst (search predicate source)
+
+{- | A sequence is `Foldable`.
+
+   `find`, `any`, `all`, `elem`, `foldUntil` and `isEmpty` stop at the first
+   decisive element, so they return on an infinite sequence. `length`, `sum`,
+   `toList` and `fold` consume every element and do not return on one.
+
+   > find (n => n > 10) (unfold (n => Some (n, n * 2)) 1)
+   Some 16 -}
+export impl Foldable Seq where
+  fold f z s = fold f z s
+  foldRight f z s = foldRightBlocks f z s
+  foldMap f s =
+    fold
+      (acc m => append m acc)
+      empty
+      (fromList (fold (acc x => f x :: acc) [] s))
+  foldUntil f z s = foldUntilSeq f z s
+  toList s = toList s
+  isEmpty s = isNone (next s)
+  length s = fold (n _ => n + 1) 0 s
+
+-- The reversed blocks of `toList`, walked last block first, call `f` on the
+-- last element first.
+foldRightBlocks : (a -> b -> <e> b) -> b -> Seq a -> <e> b
+foldRightBlocks f z source =
+  let blocks = fold (acc block => block :: acc) [] (unfold reversedBlock source)
+  fold (acc block => Core.fold (a x => f x a) acc block) z (fromList blocks)
+
+data UntilProgress a b = UntilDone b | UntilMore (Seq a) b
+
+foldUntilSeq : (b -> a -> <e> ControlFlow b) -> b -> Seq a -> <e> b
+foldUntilSeq f initial source = more 16 source initial
+  where
+    more size remaining acc = match untilChunk f size remaining acc
+      UntilDone value => value
+      UntilMore rest value => more (nextChunkSize size) rest value
+
+untilChunk : (b -> a -> <e> ControlFlow b) ->
+  Int ->
+  Seq a ->
+  b ->
+  <e> UntilProgress a b
+untilChunk f size source acc =
+  if size <= 16 then
+    untilLeaf f size source acc
+  else
+    let left = size / 2
+    match untilChunk f left source acc
+      UntilDone value => UntilDone value
+      UntilMore rest value => untilChunk f (size - left) rest value
+
+untilLeaf : (b -> a -> <e> ControlFlow b) ->
+  Int ->
+  Seq a ->
+  b ->
+  <e> UntilProgress a b
+untilLeaf _ 0 source acc = UntilMore source acc
+untilLeaf f count source acc = match next source
+  None => UntilDone acc
+  Some (value, rest) => match f acc value
+    Continue acc1 => untilLeaf f (count - 1) rest acc1
+    Break result => UntilDone result
+
+{- | Neither argument is stepped until the result is. -}
+export impl Semigroup (Seq a) where
+  append xs ys = Seq (_ => match next xs
+    None => next ys
+    Some (x, rest) => Some (x, append rest ys))
+
+export impl Monoid (Seq a) where
+  empty = Seq (_ => None)
 
 prop "fromList followed by toList preserves the list" (values : List Int) =
   toList (fromList values) == values

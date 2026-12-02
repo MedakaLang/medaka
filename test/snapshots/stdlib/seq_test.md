@@ -1,10 +1,11 @@
 # META
-source_lines=134
+source_lines=380
 stages=DESUGAR,MARK
 # SOURCE
 import seq as S
 import array as A
-import test.{expectAll, expectEqual, expectNone, fail}
+import map as M
+import test.{expectAll, expectEqual, expectFalse, expectNone, expectTrue, fail}
 
 test "fromList preserves empty and finite inputs" = expectAll [
   expectEqual ([] : List Int) (S.toList (S.fromList [])),
@@ -136,11 +137,257 @@ prop "mapping over a sequence agrees with mapping over a list" (xs : List Int) =
 
 prop "filtering a sequence agrees with filtering a list" (xs : List Int) =
   S.toList (S.filter (> 0) (S.fromList xs)) == filter (> 0) xs
+
+-- # Foldable, Semigroup and Monoid instances
+
+bigN : Int
+bigN = 100000
+
+countedUp : Int -> S.Seq Int
+countedUp limit = S.unfold (i => if i >= limit then None else Some (i, i + 1)) 0
+
+test "find, append and empty work through the instances" =
+  let xs = S.fromList [1, 2, 3, 4, 5]
+  expectAll [
+    expectEqual (Some 16) (find (> 10) (S.unfold (x => Some (x, x * 2)) 1)),
+    expectEqual [1, 2, 3] (toList (S.fromList [1, 2] ++ S.fromList [3])),
+    expectEqual [1, 2] (toList (append (S.fromList [1]) (S.fromList [2]))),
+    expectEqual (toList xs) (toList ((empty : S.Seq Int) ++ xs)),
+    expectEqual (toList xs) (toList (xs ++ (empty : S.Seq Int))),
+    expectFalse (isEmpty (S.unfold (x => Some (x, x + 1)) 0)),
+    expectTrue (isEmpty (empty : S.Seq Int)),
+    expectFalse (all (< 3) (S.unfold (x => Some (x, x + 1)) 0)),
+  ]
+
+test "the defaulted consumers agree with the list instance" =
+  let xs = S.fromList [1, 2, 3, 4, 5]
+  expectAll [
+    expectEqual 15 (sum xs),
+    expectEqual 5 (length xs),
+    expectEqual [1, 2, 3, 4, 5] (toList xs),
+    expectTrue (any (== 4) xs),
+    expectTrue (all (> 0) xs),
+    expectTrue (elem 4 xs),
+    expectFalse (elem 9 xs),
+    expectEqual (Some 5) (maximum xs),
+    expectEqual (-15) (fold (-) 0 xs),
+    expectEqual [1, 2, 3, 4, 5] (foldRight (::) [] xs),
+    expectEqual [1, 1, 2, 2] (foldMap (x => [x, x]) (S.take 2 xs)),
+    expectEqual
+      3
+      (foldUntil
+        (acc x => if x > 2 then Break acc else Continue (acc + x))
+        0
+        xs),
+  ]
+
+test "any finds a late element of an unbounded sequence" =
+  expectTrue (any (== 7) (countedUp 1000000))
+
+test "sum of a long sequence" = expectEqual 4999950000 (sum (countedUp bigN))
+
+test "length of a long sequence" = expectEqual 100000 (length (countedUp bigN))
+
+test "toList of a long sequence" =
+  let values = arrayFromList (toList (countedUp bigN))
+  expectAll [
+    expectEqual 100000 (arrayLength values),
+    expectEqual (Some 0) (A.get 0 values),
+    expectEqual (Some 99999) (A.get 99999 values),
+  ]
+
+test "any, all and elem scan a long sequence" = expectAll [
+  expectTrue (any (== 99999) (countedUp bigN)),
+  expectTrue (all (>= 0) (countedUp bigN)),
+  expectTrue (elem (bigN - 1) (countedUp bigN)),
+]
+
+test "find and maximum scan a long sequence" = expectAll [
+  expectEqual (Some 99999) (find (== 99999) (countedUp bigN)),
+  expectEqual (Some 99999) (maximum (countedUp bigN)),
+]
+
+test "fold and foldUntil to the end visit a long sequence" = expectAll [
+  expectEqual 4999950000 (fold (+) 0 (countedUp bigN)),
+  expectEqual
+    4999950000
+    (foldUntil (acc x => Continue (acc + x)) 0 (countedUp bigN)),
+]
+
+test "foldRight over a long sequence" =
+  expectEqual 4999950000 (foldRight (+) 0 (countedUp bigN))
+
+test "foldMap over a long sequence into a Map" =
+  expectEqual 100000 (M.size (foldMap (x => M.singleton x x) (countedUp bigN)))
+
+test "foldMap over a long sequence into a list" =
+  let values = arrayFromList (foldMap (x => [x]) (countedUp bigN))
+  expectAll [
+    expectEqual 100000 (arrayLength values),
+    expectEqual (Some 0) (A.get 0 values),
+    expectEqual (Some 99999) (A.get 99999 values),
+  ]
+
+test "isEmpty of a long sequence reads one element" =
+  expectFalse (isEmpty (countedUp bigN))
+
+-- A source that counts the elements it hands out; element i is i + 1.
+countingFrom : Ref Int -> S.Seq Int
+countingFrom visited =
+  S.unfold
+    (i =>
+      visited := !visited + 1
+      Some (i, i + 1))
+    1
+
+breakAt : Int -> Int -> Int -> ControlFlow Int
+breakAt stop acc x = if x == stop then Break acc else Continue (acc + x)
+
+test "foldUntil breaking on the 16th element visits 16 elements" =
+  let visited = Ref 0
+  let total = foldUntil (breakAt 16) 0 (countingFrom visited)
+  expectAll [expectEqual 120 total, expectEqual 16 !visited]
+
+test "foldUntil breaking on the 17th element visits 17 elements" =
+  let visited = Ref 0
+  let total = foldUntil (breakAt 17) 0 (countingFrom visited)
+  expectAll [expectEqual 136 total, expectEqual 17 !visited]
+
+foldTrace : Foldable t => t Int -> (Int, List Int)
+foldTrace xs =
+  let seen = Ref []
+  let total =
+    fold
+      (acc x =>
+        seen := x :: !seen
+        acc + x)
+      0
+      xs
+  (total, !seen)
+
+foldUntilTrace : Foldable t => t Int -> (Int, List Int)
+foldUntilTrace xs =
+  let seen = Ref []
+  let total =
+    foldUntil
+      (acc x =>
+        seen := x :: !seen
+        if x == 3 then Break acc else Continue (acc + x))
+      0
+      xs
+  (total, !seen)
+
+foldMapTrace : Foldable t => t Int -> (List Int, List Int)
+foldMapTrace xs =
+  let seen = Ref []
+  let total =
+    foldMap
+      (x =>
+        seen := x :: !seen
+        [x, x])
+      xs
+  (total, !seen)
+
+foldRightTrace : Foldable t => t Int -> (Int, List Int)
+foldRightTrace xs =
+  let seen = Ref []
+  let total =
+    foldRight
+      (x acc =>
+        seen := x :: !seen
+        acc * 2 + x)
+      0
+      xs
+  (total, !seen)
+
+test "fold, foldUntil, foldMap and foldRight call back in the order the list instance does" = expectAll
+  [
+    expectEqual
+      (foldTrace [1, 2, 3, 4, 5])
+      (foldTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldUntilTrace [1, 2, 3, 4, 5])
+      (foldUntilTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldMapTrace [1, 2, 3, 4, 5])
+      (foldMapTrace (S.fromList [1, 2, 3, 4, 5])),
+    expectEqual
+      (foldRightTrace [1, 2, 3, 4, 5])
+      (foldRightTrace (S.fromList [1, 2, 3, 4, 5])),
+  ]
+
+test "find through the instance visits exactly what seq.find visits" =
+  let viaInstance = Ref []
+  let viaModule = Ref []
+  let counting =
+    visited =>
+      S.unfold
+        (n =>
+          visited := n :: !visited
+          Some (n, n + 1))
+        0
+  let found = find (== 3) (counting viaInstance)
+  let foundDirect = S.find (== 3) (counting viaModule)
+  expectAll [
+    expectEqual (Some 3) found,
+    expectEqual (Some 3) foundDirect,
+    expectEqual [3, 2, 1, 0] !viaInstance,
+    expectEqual !viaModule !viaInstance,
+  ]
+
+test "appending steps neither sequence until the result is stepped" =
+  let leftCalls = Ref 0
+  let rightCalls = Ref 0
+  let left =
+    S.unfold
+      (n =>
+        leftCalls := !leftCalls + 1
+        Some (n, n + 1))
+      0
+  let right =
+    S.unfold
+      (n =>
+        rightCalls := !rightCalls + 1
+        Some (n, n + 1))
+      100
+  let both = left ++ right
+  let beforeLeft = !leftCalls
+  let beforeRight = !rightCalls
+  let first = map fst (S.next both)
+  expectAll [
+    expectEqual 0 beforeLeft,
+    expectEqual 0 beforeRight,
+    expectEqual (Some 0) first,
+    expectEqual 1 !leftCalls,
+    expectEqual 0 !rightCalls,
+  ]
+
+prop "the instance's fold agrees with seq.fold" (xs : List Int) =
+  S.fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+    == fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+
+prop "the instance's find agrees with seq.find" (xs : List Int) =
+  S.find (> 2) (S.fromList xs) == find (> 2) (S.fromList xs)
+
+prop "the instance's toList agrees with seq.toList" (xs : List Int) =
+  S.toList (S.fromList xs) == toList (S.fromList xs)
+
+prop "the instance's fold agrees with the list's" (xs : List Int) =
+  fold (acc x => acc * 3 - x) 7 (S.fromList xs)
+    == fold (acc x => acc * 3 - x) 7 xs
+
+prop "the instance's foldRight agrees with the list's" (xs : List Int) =
+  foldRight (x acc => acc * 3 - x) 7 (S.fromList xs)
+    == foldRight (x acc => acc * 3 - x) 7 xs
+
+prop "the instance's foldMap agrees with the list's" (xs : List Int) =
+  foldMap (x => [x, x + 1]) (S.fromList xs) == foldMap (x => [x, x + 1]) xs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("seq") "S"))
 (DUse false (UseAlias ("array") "A"))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "fail" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "fromList preserves empty and finite inputs" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))) (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))))))))
 (DTest false "next returns one value and a usable remaining sequence" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "source") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EVar "None")))))) (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EVar "S.next") (EVar "source")) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "first value missing")))) (arm (PCon "Some" (PTuple (PVar "first") (PVar "rest"))) () (EBlock (DoLet false false (PVar "firstCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "tail") (EApp (EVar "S.toList") (EVar "rest"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EVar "firstCalls")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EUnOp "!" (EVar "calls"))))))))))))
 (DTest false "take handles nonpositive and oversized counts" (EBlock (DoLet false false (PVar "source") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (EUnOp "-" (ELit (LInt 1)))) (EVar "source")))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 0))) (EVar "source")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EVar "source")))))))))
@@ -154,11 +401,52 @@ prop "filtering a sequence agrees with filtering a list" (xs : List Int) =
 (DTest false "fold visits elements in order with the provided seed" (EApp (EApp (EVar "expectEqual") (ELit (LString "seed:1:2:3"))) (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "acc"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (ELit (LString "seed"))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
 (DProp false "mapping over a sequence agrees with mapping over a list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EApp (EVar "S.map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "xs"))))
 (DProp false "filtering a sequence agrees with filtering a list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EApp (EVar "S.filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs"))))
+(DTypeSig false "bigN" (TyCon "Int"))
+(DFunDef false "bigN" () (ELit (LInt 100000)))
+(DTypeSig false "countedUp" (TyFun (TyCon "Int") (TyApp (TyCon "S.Seq") (TyCon "Int"))))
+(DFunDef false "countedUp" ((PVar "limit")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "limit")) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (ELit (LInt 0))))
+(DTest false "find, append and empty work through the instances" (EBlock (DoLet false false (PVar "xs") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 16)))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 10))))) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "*" (EVar "x") (ELit (LInt 2))))))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "toList") (EBinOp "++" (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "toList") (EApp (EApp (EVar "append") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "toList") (EVar "xs"))) (EApp (EVar "toList") (EBinOp "++" (EAnnot (EVar "empty") (TyApp (TyCon "S.Seq") (TyCon "Int"))) (EVar "xs")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "toList") (EVar "xs"))) (EApp (EVar "toList") (EBinOp "++" (EVar "xs") (EAnnot (EVar "empty") (TyApp (TyCon "S.Seq") (TyCon "Int")))))) (EApp (EVar "expectFalse") (EApp (EVar "isEmpty") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (ELit (LInt 0))))) (EApp (EVar "expectTrue") (EApp (EVar "isEmpty") (EAnnot (EVar "empty") (TyApp (TyCon "S.Seq") (TyCon "Int"))))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (ELit (LInt 0))))))))))
+(DTest false "the defaulted consumers agree with the list instance" (EBlock (DoLet false false (PVar "xs") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 15))) (EApp (EVar "sum") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "length") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "toList") (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 4))))) (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "elem") (ELit (LInt 4))) (EVar "xs"))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "elem") (ELit (LInt 9))) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 5)))) (EApp (EVar "maximum") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EUnOp "-" (ELit (LInt 15)))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))) (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EVar "x")))) (EApp (EApp (EVar "S.take") (ELit (LInt 2))) (EVar "xs")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 2))) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))))))))
+(DTest false "any finds a late element of an unbounded sequence" (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 7))))) (EApp (EVar "countedUp") (ELit (LInt 1000000))))))
+(DTest false "sum of a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EVar "sum") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "length of a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "toList of a long sequence" (EBlock (DoLet false false (PVar "values") (EApp (EVar "arrayFromList") (EApp (EVar "toList") (EApp (EVar "countedUp") (EVar "bigN"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "arrayLength") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "A.get") (ELit (LInt 0))) (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EVar "A.get") (ELit (LInt 99999))) (EVar "values"))))))))
+(DTest false "any, all and elem scan a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 99999))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "elem") (EBinOp "-" (EVar "bigN") (ELit (LInt 1)))) (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "find and maximum scan a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 99999))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EVar "maximum") (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "fold and foldUntil to the end visit a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "foldRight over a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "foldMap over a long sequence into a Map" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "M.size") (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EApp (EApp (EVar "M.singleton") (EVar "x")) (EVar "x")))) (EApp (EVar "countedUp") (EVar "bigN"))))))
+(DTest false "foldMap over a long sequence into a list" (EBlock (DoLet false false (PVar "values") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EApp (EVar "countedUp") (EVar "bigN"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "arrayLength") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "A.get") (ELit (LInt 0))) (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EVar "A.get") (ELit (LInt 99999))) (EVar "values"))))))))
+(DTest false "isEmpty of a long sequence reads one element" (EApp (EVar "expectFalse") (EApp (EVar "isEmpty") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTypeSig false "countingFrom" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "S.Seq") (TyCon "Int"))))
+(DFunDef false "countingFrom" ((PVar "visited")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visited")) (EBinOp "+" (EUnOp "!" (EVar "visited")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (ELit (LInt 1))))
+(DTypeSig false "breakAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "ControlFlow") (TyCon "Int"))))))
+(DFunDef false "breakAt" ((PVar "stop") (PVar "acc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "stop")) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))
+(DTest false "foldUntil breaking on the 16th element visits 16 elements" (EBlock (DoLet false false (PVar "visited") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "breakAt") (ELit (LInt 16)))) (ELit (LInt 0))) (EApp (EVar "countingFrom") (EVar "visited")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 120))) (EVar "total")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 16))) (EUnOp "!" (EVar "visited"))))))))
+(DTest false "foldUntil breaking on the 17th element visits 17 elements" (EBlock (DoLet false false (PVar "visited") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "foldUntil") (EApp (EVar "breakAt") (ELit (LInt 17)))) (ELit (LInt 0))) (EApp (EVar "countingFrom") (EVar "visited")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 136))) (EVar "total")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 17))) (EUnOp "!" (EVar "visited"))))))))
+(DTypeSig false "foldTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "acc") (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldUntilTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldUntilTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp "==" (EVar "x") (ELit (LInt 3))) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldMapTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldMapTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EListLit (EVar "x") (EVar "x")))))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldRightTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldRightTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 2))) (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTest false "fold, foldUntil, foldMap and foldRight call back in the order the list instance does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "foldTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EVar "foldTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "foldUntilTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EVar "foldUntilTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "foldMapTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EVar "foldMapTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "foldRightTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EVar "foldRightTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))))
+(DTest false "find through the instance visits exactly what seq.find visits" (EBlock (DoLet false false (PVar "viaInstance") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "viaModule") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "counting") (ELam ((PVar "visited")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visited")) (EBinOp "::" (EVar "n") (EUnOp "!" (EVar "visited"))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EVar "counting") (EVar "viaInstance")))) (DoLet false false (PVar "foundDirect") (EApp (EApp (EVar "S.find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EVar "counting") (EVar "viaModule")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EVar "found")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EVar "foundDirect")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 0)))) (EUnOp "!" (EVar "viaInstance"))) (EApp (EApp (EVar "expectEqual") (EUnOp "!" (EVar "viaModule"))) (EUnOp "!" (EVar "viaInstance"))))))))
+(DTest false "appending steps neither sequence until the result is stepped" (EBlock (DoLet false false (PVar "leftCalls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "rightCalls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "left") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "leftCalls")) (EBinOp "+" (EUnOp "!" (EVar "leftCalls")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 0)))) (DoLet false false (PVar "right") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "rightCalls")) (EBinOp "+" (EUnOp "!" (EVar "rightCalls")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 100)))) (DoLet false false (PVar "both") (EBinOp "++" (EVar "left") (EVar "right"))) (DoLet false false (PVar "beforeLeft") (EUnOp "!" (EVar "leftCalls"))) (DoLet false false (PVar "beforeRight") (EUnOp "!" (EVar "rightCalls"))) (DoLet false false (PVar "first") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "S.next") (EVar "both")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "beforeLeft")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "beforeRight")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EUnOp "!" (EVar "leftCalls"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EUnOp "!" (EVar "rightCalls"))))))))
+(DProp false "the instance's fold agrees with seq.fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's find agrees with seq.find" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "S.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's toList agrees with seq.toList" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EVar "toList") (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's fold agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
+(DProp false "the instance's foldRight agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
+(DProp false "the instance's foldMap agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EVar "xs"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("seq") "S"))
 (DUse false (UseAlias ("array") "A"))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "fail" false))))
+(DUse false (UseAlias ("map") "M"))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTest false "fromList preserves empty and finite inputs" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EListLit)))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))) (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 3)) (ELit (LInt 2)))))))))
 (DTest false "next returns one value and a usable remaining sequence" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "source") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (EVar "None")))))) (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EVar "S.next") (EVar "source")) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "first value missing")))) (arm (PCon "Some" (PTuple (PVar "first") (PVar "rest"))) () (EBlock (DoLet false false (PVar "firstCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "tail") (EApp (EVar "S.toList") (EVar "rest"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EVar "firstCalls")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)))) (EVar "tail")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EUnOp "!" (EVar "calls"))))))))))))
 (DTest false "take handles nonpositive and oversized counts" (EBlock (DoLet false false (PVar "source") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (EUnOp "-" (ELit (LInt 1)))) (EVar "source")))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 0))) (EVar "source")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EVar "source")))))))))
@@ -172,3 +460,43 @@ prop "filtering a sequence agrees with filtering a list" (xs : List Int) =
 (DTest false "fold visits elements in order with the provided seed" (EApp (EApp (EVar "expectEqual") (ELit (LString "seed:1:2:3"))) (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "acc"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (ELit (LString "seed"))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
 (DProp false "mapping over a sequence agrees with mapping over a list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EApp (EVar "S.map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "xs"))))
 (DProp false "filtering a sequence agrees with filtering a list" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EApp (EVar "S.filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs"))))
+(DTypeSig false "bigN" (TyCon "Int"))
+(DFunDef false "bigN" () (ELit (LInt 100000)))
+(DTypeSig false "countedUp" (TyFun (TyCon "Int") (TyApp (TyCon "S.Seq") (TyCon "Int"))))
+(DFunDef false "countedUp" ((PVar "limit")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "limit")) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (ELit (LInt 0))))
+(DTest false "find, append and empty work through the instances" (EBlock (DoLet false false (PVar "xs") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 16)))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 10))))) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "*" (EVar "x") (ELit (LInt 2))))))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (EApp (EMethodRef "toList") (EBinOp "++" (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EMethodRef "toList") (EApp (EApp (EMethodRef "append") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1))))) (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2))))))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "toList") (EVar "xs"))) (EApp (EMethodRef "toList") (EBinOp "++" (EAnnot (EMethodRef "empty") (TyApp (TyCon "S.Seq") (TyCon "Int"))) (EVar "xs")))) (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "toList") (EVar "xs"))) (EApp (EMethodRef "toList") (EBinOp "++" (EVar "xs") (EAnnot (EMethodRef "empty") (TyApp (TyCon "S.Seq") (TyCon "Int")))))) (EApp (EVar "expectFalse") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (ELit (LInt 0))))) (EApp (EVar "expectTrue") (EApp (EMethodRef "isEmpty") (EAnnot (EMethodRef "empty") (TyApp (TyCon "S.Seq") (TyCon "Int"))))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "x")) (EApp (EVar "Some") (ETuple (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1))))))) (ELit (LInt 0))))))))))
+(DTest false "the defaulted consumers agree with the list instance" (EBlock (DoLet false false (PVar "xs") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 15))) (EApp (EDictApp "sum") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 4))))) (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "xs"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "elem") (ELit (LInt 4))) (EVar "xs"))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "elem") (ELit (LInt 9))) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 5)))) (EApp (EDictApp "maximum") (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EUnOp "-" (ELit (LInt 15)))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "-" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "::" (EVar "$sec$a") (EVar "$sec$b")))) (EListLit)) (EVar "xs"))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))) (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EVar "x")))) (EApp (EApp (EVar "S.take") (ELit (LInt 2))) (EVar "xs")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EIf (EBinOp ">" (EVar "x") (ELit (LInt 2))) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))))))))
+(DTest false "any finds a late element of an unbounded sequence" (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 7))))) (EApp (EVar "countedUp") (ELit (LInt 1000000))))))
+(DTest false "sum of a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EDictApp "sum") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "length of a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "toList of a long sequence" (EBlock (DoLet false false (PVar "values") (EApp (EVar "arrayFromList") (EApp (EMethodRef "toList") (EApp (EVar "countedUp") (EVar "bigN"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "arrayLength") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "A.get") (ELit (LInt 0))) (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EVar "A.get") (ELit (LInt 99999))) (EVar "values"))))))))
+(DTest false "any, all and elem scan a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 99999))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 0))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "elem") (EBinOp "-" (EVar "bigN") (ELit (LInt 1)))) (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "find and maximum scan a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 99999))))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EDictApp "maximum") (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "fold and foldUntil to the end visit a long sequence" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))))))
+(DTest false "foldRight over a long sequence" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTest false "foldMap over a long sequence into a Map" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "M.size") (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EApp (EApp (EVar "M.singleton") (EVar "x")) (EVar "x")))) (EApp (EVar "countedUp") (EVar "bigN"))))))
+(DTest false "foldMap over a long sequence into a list" (EBlock (DoLet false false (PVar "values") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EApp (EVar "countedUp") (EVar "bigN"))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "arrayLength") (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "A.get") (ELit (LInt 0))) (EVar "values"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 99999)))) (EApp (EApp (EVar "A.get") (ELit (LInt 99999))) (EVar "values"))))))))
+(DTest false "isEmpty of a long sequence reads one element" (EApp (EVar "expectFalse") (EApp (EMethodRef "isEmpty") (EApp (EVar "countedUp") (EVar "bigN")))))
+(DTypeSig false "countingFrom" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "S.Seq") (TyCon "Int"))))
+(DFunDef false "countingFrom" ((PVar "visited")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visited")) (EBinOp "+" (EUnOp "!" (EVar "visited")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (ELit (LInt 1))))
+(DTypeSig false "breakAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "ControlFlow") (TyCon "Int"))))))
+(DFunDef false "breakAt" ((PVar "stop") (PVar "acc") (PVar "x")) (EIf (EBinOp "==" (EVar "x") (EVar "stop")) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))
+(DTest false "foldUntil breaking on the 16th element visits 16 elements" (EBlock (DoLet false false (PVar "visited") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "breakAt") (ELit (LInt 16)))) (ELit (LInt 0))) (EApp (EVar "countingFrom") (EVar "visited")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 120))) (EVar "total")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 16))) (EUnOp "!" (EVar "visited"))))))))
+(DTest false "foldUntil breaking on the 17th element visits 17 elements" (EBlock (DoLet false false (PVar "visited") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "foldUntil") (EApp (EVar "breakAt") (ELit (LInt 17)))) (ELit (LInt 0))) (EApp (EVar "countingFrom") (EVar "visited")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 136))) (EVar "total")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 17))) (EUnOp "!" (EVar "visited"))))))))
+(DTypeSig false "foldTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EVar "acc") (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldUntilTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldUntilTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "foldUntil") (ELam ((PVar "acc") (PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EIf (EBinOp "==" (EVar "x") (ELit (LInt 3))) (EApp (EVar "Break") (EVar "acc")) (EApp (EVar "Continue") (EBinOp "+" (EVar "acc") (EVar "x")))))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldMapTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldMapTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EListLit (EVar "x") (EVar "x")))))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTypeSig false "foldRightTrace" (TyConstrained ((cstr "Foldable" (TyVar "t"))) (TyFun (TyApp (TyVar "t") (TyCon "Int")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "foldRightTrace" ((PVar "xs")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "seen")) (EBinOp "::" (EVar "x") (EUnOp "!" (EVar "seen"))))) (DoExpr (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 2))) (EVar "x")))))) (ELit (LInt 0))) (EVar "xs"))) (DoExpr (ETuple (EVar "total") (EUnOp "!" (EVar "seen"))))))
+(DTest false "fold, foldUntil, foldMap and foldRight call back in the order the list instance does" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EDictApp "foldTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EDictApp "foldTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EDictApp "foldUntilTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EDictApp "foldUntilTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EDictApp "foldMapTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EDictApp "foldMapTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))) (EApp (EApp (EVar "expectEqual") (EApp (EDictApp "foldRightTrace") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5))))) (EApp (EDictApp "foldRightTrace") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))))
+(DTest false "find through the instance visits exactly what seq.find visits" (EBlock (DoLet false false (PVar "viaInstance") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "viaModule") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "counting") (ELam ((PVar "visited")) (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "visited")) (EBinOp "::" (EVar "n") (EUnOp "!" (EVar "visited"))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EVar "counting") (EVar "viaInstance")))) (DoLet false false (PVar "foundDirect") (EApp (EApp (EVar "S.find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 3))))) (EApp (EVar "counting") (EVar "viaModule")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EVar "found")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 3)))) (EVar "foundDirect")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 3)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 0)))) (EUnOp "!" (EVar "viaInstance"))) (EApp (EApp (EVar "expectEqual") (EUnOp "!" (EVar "viaModule"))) (EUnOp "!" (EVar "viaInstance"))))))))
+(DTest false "appending steps neither sequence until the result is stepped" (EBlock (DoLet false false (PVar "leftCalls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "rightCalls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "left") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "leftCalls")) (EBinOp "+" (EUnOp "!" (EVar "leftCalls")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 0)))) (DoLet false false (PVar "right") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "rightCalls")) (EBinOp "+" (EUnOp "!" (EVar "rightCalls")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))) (ELit (LInt 100)))) (DoLet false false (PVar "both") (EBinOp "++" (EVar "left") (EVar "right"))) (DoLet false false (PVar "beforeLeft") (EUnOp "!" (EVar "leftCalls"))) (DoLet false false (PVar "beforeRight") (EUnOp "!" (EVar "rightCalls"))) (DoLet false false (PVar "first") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "S.next") (EVar "both")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "beforeLeft")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "beforeRight")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "first")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EUnOp "!" (EVar "leftCalls"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EUnOp "!" (EVar "rightCalls"))))))))
+(DProp false "the instance's fold agrees with seq.fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's find agrees with seq.find" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "S.find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 2))))) (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's toList agrees with seq.toList" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "S.toList") (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EMethodRef "toList") (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "the instance's fold agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
+(DProp false "the instance's foldRight agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
+(DProp false "the instance's foldMap agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EVar "xs"))))
