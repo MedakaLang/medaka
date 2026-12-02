@@ -386,11 +386,18 @@ runtimeChecks dir environment =
       (boundedVerb "env" (probe ++ ["--self-test"])),
   ]
 
+-- Cross a one-byte call index. Every call uses a different operand and target.
+manyUnaryCalls : String
+manyUnaryCalls =
+  let row i = "f\{i} : Int -> Int\nf\{i} n = 1 + f\{i + 1} (n + \{i})\n"
+  "f260 n = n\n" ++ join "" (map row [0..260]) ++ "main = f0 0\n"
+
 runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     opcodeSupport dir,
+    checkSource dir manyUnaryCalls 33930 261,
     runtimeChecks dir ["-u", "GC_ALL_INTERIOR_POINTERS"],
     runtimeChecks dir ["GC_ALL_INTERIOR_POINTERS=1"],
     expectEqual

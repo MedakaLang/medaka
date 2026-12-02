@@ -672,9 +672,41 @@ static int edge(uint32_t target, uint32_t height, const mdk_vm_function *f,
   return 1;
 }
 
+typedef struct {
+  mdk_vm_unary_call *rows;
+  size_t used, capacity;
+} unary_call_table;
+
+/* Only the load-slot instruction changes meaning. Its operand indexes the
+   decoded call; each interior instruction keeps its original operands. */
+static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
+                                  unsigned char *load, const unsigned char *binary,
+                                  unsigned binary_words, uint32_t target, uint32_t return_pc) {
+  if (calls->used == calls->capacity) {
+    size_t capacity = calls->capacity ? calls->capacity * 2 : 8;
+    if (capacity <= calls->capacity || capacity > SIZE_MAX / sizeof(*calls->rows) ||
+        calls->used > UINT32_MAX) return;
+    size_t bytes = capacity * sizeof(*calls->rows);
+    /* The constant is a tagged scalar. Its source, if any, belongs to p->sites. */
+    void *rows = calls->rows ? GC_realloc(calls->rows, bytes) : GC_malloc_atomic(bytes);
+    if (!rows) return;
+    calls->rows = rows;
+    calls->capacity = capacity;
+  }
+  uint32_t index = (uint32_t)calls->used++;
+  calls->rows[index] = (mdk_vm_unary_call){
+    .slot = mdk_vm_u32(load + 1), .constant = p->constants[mdk_vm_u32(load + 6)].value,
+    .opcode = *binary, .source = binary_words == 2 ? &p->sites[mdk_vm_u32(binary + 5)] : NULL,
+    .target = target, .return_pc = return_pc
+  };
+  *load = MDK_VM_SLOT_INT_CALL;
+  for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
+}
+
 /* Keep every byte offset and instruction entry point. Branches into the
    middle of a sequence still execute the original constant or binary op. */
-static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f) {
+static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
+                                     unary_call_table *calls) {
   unsigned char *code = p->image + (f->code - p->image);
   for (uint32_t at = 0; f->code_size - at >= 15;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
@@ -684,7 +716,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
           (p->constants[mdk_vm_u32(code + at + 6)].value & 1)) {
         code[at] = MDK_VM_SLOT_CONST_INT;
-        uint32_t next = at + 11 + 4 * ((f->layout[at + 10] - 1u) & 3u);
+        unsigned binary_words = (f->layout[at + 10] - 1u) & 3u;
+        uint32_t next = at + 11 + 4 * binary_words;
         if (*binary >= MDK_BC_EQ && next < f->code_size && code[next] == MDK_BC_BRANCH_FALSE)
           code[at] = MDK_VM_SLOT_INT_BRANCH;
         else if (f->code_size - next >= 9 &&
@@ -692,7 +725,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
                  mdk_vm_u32(code + next + 5) == 1) {
           const mdk_vm_reference *ref = p->references + mdk_vm_u32(code + next + 1);
           if (ref->kind == 0 && p->functions[ref->function].slots == 1)
-            code[at] = MDK_VM_SLOT_INT_CALL;
+            specialize_unary_call(p, calls, code + at, binary, binary_words, ref->function,
+                                  next + (code[next] == MDK_BC_CALL_EXACT_AT ? 13 : 9));
         }
       }
     }
@@ -936,8 +970,10 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
   for (uint32_t i = 0; i < p->function_count && !r.failed; ++i)
     if (!validate_function(p, i, &switch_budget, fault)) r.failed = 1;
   if (r.failed) { mdk_vm_program_destroy(p); return NULL; }
+  unary_call_table calls = {0};
   for (uint32_t i = 0; i < p->function_count; ++i)
-    specialize_int_sequences(p, &p->functions[i]);
+    specialize_int_sequences(p, &p->functions[i], &calls);
+  p->unary_calls = calls.rows;
   p->init_state = p->initializer == UINT32_MAX && !p->needed_count ? MDK_VM_READY : MDK_VM_LOADED;
   return p;
 }

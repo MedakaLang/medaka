@@ -474,27 +474,24 @@ load_capture:
 load_slot:
   value = stack.words[frame->base + OPERAND(0)];
   goto push;
-slot_int_call:
-  value = stack.words[frame->base + OPERAND(0)];
+slot_int_call: {
+  const mdk_vm_unary_call *call = program->unary_calls + OPERAND(0);
+  value = stack.words[frame->base + call->slot];
   if ((value & 1) && stack.word_capacity - stack.word_count >= 2 &&
       stack.frame_count < stack.frame_capacity && budget.deadline - budget.root->steps >= 3) {
-    mdk_vm_word right = program->constants[mdk_vm_u32(function->code + pc + 1)].value;
-    uint32_t binary = pc + 5;
-    unsigned words = (function->layout[binary] - 1u) & 3u;
-    value = arithmetic(function->code[binary], value, right, int_source(program, function->code + binary, words));
-    uint32_t call = binary + 1 + 4 * words;
-    uint32_t target = program->references[mdk_vm_u32(function->code + call + 1)].function;
+    value = arithmetic(call->opcode, value, call->constant, call->source);
     size_t base = stack.word_count;
-    frame->pc = call + (function->code[call] == MDK_BC_CALL_EXACT_AT ? 13 : 9);
+    frame->pc = call->return_pc;
     /* The argument and the cleared closure slot occupy the same two words
        the unfused arithmetic needed for its operands. */
     mdk_vm_stack_grow_reserved(&stack, base + 2);
     stack.words[base] = value;
-    mdk_vm_stack_frame_reserved(&stack, (mdk_vm_frame){target, 0, base, base + 2});
+    mdk_vm_stack_frame_reserved(&stack, (mdk_vm_frame){call->target, 0, base, base + 2});
     budget.root->steps += 3;
     goto next_frame;
   }
   goto push;
+}
 slot_int_branch:
   value = stack.words[frame->base + OPERAND(0)];
   if ((value & 1) && stack.word_capacity - stack.word_count >= 2 &&
