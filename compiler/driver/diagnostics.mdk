@@ -62,6 +62,7 @@ import frontend.resolve.{
   resolvedErrorsByFile,
   resolvedErrors,
   resolvedExports,
+  resolvedExportTable,
   resolvedModules,
   resolvedPreludeKey,
   resolvedRuntime,
@@ -1224,8 +1225,7 @@ drivenGraph drive served d buckets =
       outputs
       d.fdInputs.diSibling
       served
-      (resolvedRuntime d.fdResolved)
-      (resolvedCore d.fdResolved)
+      d.fdResolved
       d.fdMods
       (resolvedModules d.fdResolved)
       (map dropModSchemes r.trDiagnostics)
@@ -2054,7 +2054,6 @@ typecheckPassReport : ChainSteps ->
   List (String, List Diag) ->
   (TcReport, DriveOutputs, List (String, List Diag))
 typecheckPassReport steps inputs chainKey mods resolved buckets =
-  let runtimeP = resolvedRuntime resolved
   let coreP = resolvedCore resolved
   let preludeKey = resolvedPreludeKey resolved
   let modPairs = resolvedModules resolved
@@ -2089,8 +2088,7 @@ typecheckPassReport steps inputs chainKey mods resolved buckets =
       outputs
       inputs.diSibling
       (foldServeKey steps preludeKey chainKey)
-      runtimeP
-      coreP
+      resolved
       mods
       modPairs
       (map dropModSchemes report.trDiagnostics)
@@ -2180,25 +2178,26 @@ savedTreeKeys seeded mods resolved =
 -- graph is rendered from ONE typecheck rather than from a second, check-only one.
 -- Both drivers' diagnostics must bucket, filter and order identically, which is
 -- why there is one fold.
--- `modPairs` is passed in rather than re-derived: the keyed drive's source keys
--- need it, so the graph is desugared once.  [served] is the chain key of a caller
+-- The resolved graph supplies its desugared decls and export surfaces.
+-- [served] is the chain key of a caller
 -- whose analyze serves each module's raw-tree diagnostics from `passCacheRef`
 -- (`foldServeKey`), `None` for one that folds every module afresh.
 typecheckDiagsFold : DriveOutputs ->
   List SiblingPair ->
   Option String ->
-  List Decl ->
-  List Decl ->
+  ResolvedProgram ->
   List (String, String, List Decl) ->
   List (String, List Decl) ->
   List (String, (List TcDiag, List TcDiag)) ->
   List (String, List Diag) ->
   List (String, List Diag)
-typecheckDiagsFold outputs sibling served runtimeP coreP mods modPairs tcByMid buckets =
-  let preludeDecls = runtimeP ++ coreP
+typecheckDiagsFold outputs sibling served resolved mods modPairs tcByMid buckets =
+  let coreP = resolvedCore resolved
+  let preludeDecls = resolvedRuntime resolved ++ coreP
   let desugaredPool = omFromPairs (reverseL modPairs) omEmpty
   let passes = RawPasses {
     rpCoreExports = coreExports coreP,
+    rpExports = resolvedExportTable resolved,
     rpSubjectOf = importerSubject sibling modPairs,
     rpPool = omFromPairs (map rawPairOf mods) omEmpty,
     rpPrelude = preludeDecls,
@@ -2235,6 +2234,7 @@ typecheckDiagsFold outputs sibling served runtimeP coreP mods modPairs tcByMid b
 -- warns) by module id.
 data RawPasses = RawPasses {
   rpCoreExports : ModuleExports,
+  rpExports : OrdMap ModuleExports,
   rpSubjectOf : String -> Option (String, List Decl),
   rpPool : OrdMap (List Decl),
   rpPrelude : List Decl,
@@ -2460,10 +2460,13 @@ rawTreeDiags passes known (mid, _, prog) =
   -- declaring a constructor its imports bind, and the prelude: never every
   -- loaded module, where an unrelated module's same-spelled constructor
   -- answers for a pattern that names another (#1185).
+  let surface = omLookup mid passes.rpExports
+  let subject = passes.rpSubjectOf mid
   let (imported, exp) = importedCtorDeclsStep
+    surface
     passes.rpCoreExports
     passes.rpPool
-    (passes.rpSubjectOf mid)
+    subject
     known
     (mid, desugared)
   let guardWarns = checkedGuardWarnings (imported ++ passes.rpPrelude) prog

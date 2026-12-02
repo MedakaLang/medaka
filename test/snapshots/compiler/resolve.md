@@ -1,5 +1,5 @@
 # META
-source_lines=6685
+source_lines=6702
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -3732,8 +3732,7 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
     subjectOf = importerSubject sibling mods
     go _ [] = []
     go known [(mid, prog)] =
-      fst
-        (importedCtorDeclsStep coreExp poolM (subjectOf mid) known (mid, prog))
+      importedCtorDecls coreExp poolM (subjectOf mid) known prog
     go known ((mid, prog) :: rest) =
       go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
 
@@ -3741,19 +3740,32 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
 -- bind, and its exports, which the modules after it read through [known].  A test
 -- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
 export
-importedCtorDeclsStep : ModuleExports ->
+importedCtorDeclsStep : Option ModuleExports ->
+  ModuleExports ->
   OrdMap (List Decl) ->
   Option (String, List Decl) ->
   OrdMap ModuleExports ->
   (String, List Decl) ->
   (List Decl, ModuleExports)
-importedCtorDeclsStep coreExp pool subject known (mid, prog) =
+importedCtorDeclsStep surface coreExp pool subject known (mid, prog) =
+  let exp = match surface
+    Some resolved => resolved
+    None => importedCtorExports coreExp known mid prog
+  (importedCtorDecls coreExp pool subject known prog, exp)
+
+-- A guard oracle reads the constructors bound here against the exports of
+-- earlier modules. A sibling sees its subject's private constructors too.
+importedCtorDecls : ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  List Decl ->
+  List Decl
+importedCtorDecls coreExp pool subject known prog =
   let paths = usePathsOf prog
   let seen = withSubjectView coreExp known subject
-  let decls =
-    ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
-      ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
-  (decls, importedCtorExports coreExp known mid prog)
+  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+    ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
 -- without interface methods, which are read through `env`, and nothing a
@@ -4777,6 +4789,11 @@ knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
 knownAfter m known = match resolvedExports m
   Some exp => omInsert exp.modId exp known
   None => known
+
+export
+resolvedExportTable : ResolvedProgram -> OrdMap ModuleExports
+resolvedExportTable (ResolvedProgram _ _ _ mods) =
+  fold (flip knownAfter) omEmpty mods
 
 export
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
@@ -7614,9 +7631,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "strippedCtorKey" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "strippedCtorKey" ((PVar "p") (PVar "collisions") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "p")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EListLit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "base")) (EVar "collisions")) (arm (PCon "Some" (PVar "mods")) () (EListLit (ETuple (EVar "n") (EVar "mods")))) (arm (PCon "None") () (EListLit)))))))
 (DTypeSig true "importedCtorDeclsLast" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "importedCtorDeclsLast" ((PVar "preludeDecls") (PVar "sibling") (PVar "mods") (PVar "pool")) (ELetGroup ((lgb "coreExp" (clause () (EApp (EVar "coreExports") (EVar "preludeDecls")))) (lgb "poolM" (clause () (EApp (EApp (EVar "omFromPairs") (EVar "pool")) (EVar "omEmpty")))) (lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PList (PTuple (PVar "mid") (PVar "prog")))) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EVar "coreExp")) (EVar "poolM")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "prog"))))) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "mods"))))
-(DTypeSig true "importedCtorDeclsStep" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))))
-(DFunDef false "importedCtorDeclsStep" ((PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "withSubjectView") (EVar "coreExp")) (EVar "known")) (EVar "subject"))) (DoLet false false (PVar "decls") (EBinOp "++" (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isAliasPath") (EVar "p"))))) (EVar "paths"))) (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (EVar "isAliasPath")) (EVar "paths"))))) (DoExpr (ETuple (EVar "decls") (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))))))
+(DFunDef false "importedCtorDeclsLast" ((PVar "preludeDecls") (PVar "sibling") (PVar "mods") (PVar "pool")) (ELetGroup ((lgb "coreExp" (clause () (EApp (EVar "coreExports") (EVar "preludeDecls")))) (lgb "poolM" (clause () (EApp (EApp (EVar "omFromPairs") (EVar "pool")) (EVar "omEmpty")))) (lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PList (PTuple (PVar "mid") (PVar "prog")))) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreExp")) (EVar "poolM")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "prog"))) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig true "importedCtorDeclsStep" (TyFun (TyApp (TyCon "Option") (TyCon "ModuleExports")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports")))))))))
+(DFunDef false "importedCtorDeclsStep" ((PVar "surface") (PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "exp") (EMatch (EVar "surface") (arm (PCon "Some" (PVar "resolved")) () (EVar "resolved")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreExp")) (EVar "pool")) (EVar "subject")) (EVar "known")) (EVar "prog")) (EVar "exp")))))
+(DTypeSig false "importedCtorDecls" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "importedCtorDecls" ((PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "withSubjectView") (EVar "coreExp")) (EVar "known")) (EVar "subject"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isAliasPath") (EVar "p"))))) (EVar "paths"))) (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (EVar "isAliasPath")) (EVar "paths")))))))
 (DTypeSig false "importedCtorExports" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
 (DFunDef false "importedCtorExports" ((PVar "coreExp") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildExportsWith") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog")) (EListLit)))
 (DTypeSig false "isAliasPath" (TyFun (TyCon "UsePath") (TyCon "Bool")))
@@ -7784,6 +7803,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "restrictResolved" ((PVar "keep") (PCon "ResolvedProgram" (PVar "key") (PVar "rt") (PVar "core") (PVar "mods"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "omFromNames") (EVar "keep")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EVar "key")) (EVar "rt")) (EVar "core")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "resolvedModuleId") (EVar "m"))) (EVar "kept")))) (EVar "mods"))))))
 (DTypeSig false "knownAfter" (TyFun (TyCon "ResolvedModule") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")))))
 (DFunDef false "knownAfter" ((PVar "m") (PVar "known")) (EMatch (EApp (EVar "resolvedExports") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (arm (PCon "None") () (EVar "known"))))
+(DTypeSig true "resolvedExportTable" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "OrdMap") (TyCon "ModuleExports"))))
+(DFunDef false "resolvedExportTable" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "mods")))
 (DTypeSig true "resolvedPreludeKey" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "resolvedPreludeKey" ((PCon "ResolvedProgram" (PVar "key") PWild PWild PWild)) (EVar "key"))
 (DTypeSig true "resolvedRuntime" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -9178,9 +9199,11 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "strippedCtorKey" (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "strippedCtorKey" ((PVar "p") (PVar "collisions") (PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "p")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "base") (EVar "n")) (EListLit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "base")) (EVar "collisions")) (arm (PCon "Some" (PVar "mods")) () (EListLit (ETuple (EVar "n") (EVar "mods")))) (arm (PCon "None") () (EListLit)))))))
 (DTypeSig true "importedCtorDeclsLast" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "importedCtorDeclsLast" ((PVar "preludeDecls") (PVar "sibling") (PVar "mods") (PVar "pool")) (ELetGroup ((lgb "coreExp" (clause () (EApp (EVar "coreExports") (EVar "preludeDecls")))) (lgb "poolM" (clause () (EApp (EApp (EVar "omFromPairs") (EVar "pool")) (EVar "omEmpty")))) (lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PList (PTuple (PVar "mid") (PVar "prog")))) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDeclsStep") (EVar "coreExp")) (EVar "poolM")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (ETuple (EVar "mid") (EVar "prog"))))) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "mods"))))
-(DTypeSig true "importedCtorDeclsStep" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))))
-(DFunDef false "importedCtorDeclsStep" ((PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "withSubjectView") (EVar "coreExp")) (EVar "known")) (EVar "subject"))) (DoLet false false (PVar "decls") (EBinOp "++" (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isAliasPath") (EVar "p"))))) (EVar "paths"))) (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (EVar "isAliasPath")) (EVar "paths"))))) (DoExpr (ETuple (EVar "decls") (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))))))
+(DFunDef false "importedCtorDeclsLast" ((PVar "preludeDecls") (PVar "sibling") (PVar "mods") (PVar "pool")) (ELetGroup ((lgb "coreExp" (clause () (EApp (EVar "coreExports") (EVar "preludeDecls")))) (lgb "poolM" (clause () (EApp (EApp (EVar "omFromPairs") (EVar "pool")) (EVar "omEmpty")))) (lgb "subjectOf" (clause () (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "mods")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "known") (PList (PTuple (PVar "mid") (PVar "prog")))) (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreExp")) (EVar "poolM")) (EApp (EVar "subjectOf") (EVar "mid"))) (EVar "known")) (EVar "prog"))) (clause ((PVar "known") (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "mods"))))
+(DTypeSig true "importedCtorDeclsStep" (TyFun (TyApp (TyCon "Option") (TyCon "ModuleExports")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports")))))))))
+(DFunDef false "importedCtorDeclsStep" ((PVar "surface") (PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PTuple (PVar "mid") (PVar "prog"))) (EBlock (DoLet false false (PVar "exp") (EMatch (EVar "surface") (arm (PCon "Some" (PVar "resolved")) () (EVar "resolved")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "importedCtorExports") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "importedCtorDecls") (EVar "coreExp")) (EVar "pool")) (EVar "subject")) (EVar "known")) (EVar "prog")) (EVar "exp")))))
+(DTypeSig false "importedCtorDecls" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DFunDef false "importedCtorDecls" ((PVar "coreExp") (PVar "pool") (PVar "subject") (PVar "known") (PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "usePathsOf") (EVar "prog"))) (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "withSubjectView") (EVar "coreExp")) (EVar "known")) (EVar "subject"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isAliasPath") (EVar "p"))))) (EVar "paths"))) (EApp (EApp (EApp (EVar "ctorDeclsBoundBy") (EVar "pool")) (EVar "seen")) (EApp (EApp (EVar "filterList") (EVar "isAliasPath")) (EVar "paths")))))))
 (DTypeSig false "importedCtorExports" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
 (DFunDef false "importedCtorExports" ((PVar "coreExp") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildExportsWith") (EVar "coreExp")) (EVar "known")) (EVar "mid")) (EVar "prog")) (EListLit)))
 (DTypeSig false "isAliasPath" (TyFun (TyCon "UsePath") (TyCon "Bool")))
@@ -9348,6 +9371,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "restrictResolved" ((PVar "keep") (PCon "ResolvedProgram" (PVar "key") (PVar "rt") (PVar "core") (PVar "mods"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "omFromNames") (EVar "keep")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ResolvedProgram") (EVar "key")) (EVar "rt")) (EVar "core")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "resolvedModuleId") (EVar "m"))) (EVar "kept")))) (EVar "mods"))))))
 (DTypeSig false "knownAfter" (TyFun (TyCon "ResolvedModule") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")))))
 (DFunDef false "knownAfter" ((PVar "m") (PVar "known")) (EMatch (EApp (EVar "resolvedExports") (EVar "m")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known"))) (arm (PCon "None") () (EVar "known"))))
+(DTypeSig true "resolvedExportTable" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "OrdMap") (TyCon "ModuleExports"))))
+(DFunDef false "resolvedExportTable" ((PCon "ResolvedProgram" PWild PWild PWild (PVar "mods"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "mods")))
 (DTypeSig true "resolvedPreludeKey" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "resolvedPreludeKey" ((PCon "ResolvedProgram" (PVar "key") PWild PWild PWild)) (EVar "key"))
 (DTypeSig true "resolvedRuntime" (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl"))))

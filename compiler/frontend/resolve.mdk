@@ -3728,8 +3728,7 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
     subjectOf = importerSubject sibling mods
     go _ [] = []
     go known [(mid, prog)] =
-      fst
-        (importedCtorDeclsStep coreExp poolM (subjectOf mid) known (mid, prog))
+      importedCtorDecls coreExp poolM (subjectOf mid) known prog
     go known ((mid, prog) :: rest) =
       go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
 
@@ -3737,19 +3736,32 @@ importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
 -- bind, and its exports, which the modules after it read through [known].  A test
 -- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
 export
-importedCtorDeclsStep : ModuleExports ->
+importedCtorDeclsStep : Option ModuleExports ->
+  ModuleExports ->
   OrdMap (List Decl) ->
   Option (String, List Decl) ->
   OrdMap ModuleExports ->
   (String, List Decl) ->
   (List Decl, ModuleExports)
-importedCtorDeclsStep coreExp pool subject known (mid, prog) =
+importedCtorDeclsStep surface coreExp pool subject known (mid, prog) =
+  let exp = match surface
+    Some resolved => resolved
+    None => importedCtorExports coreExp known mid prog
+  (importedCtorDecls coreExp pool subject known prog, exp)
+
+-- A guard oracle reads the constructors bound here against the exports of
+-- earlier modules. A sibling sees its subject's private constructors too.
+importedCtorDecls : ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  List Decl ->
+  List Decl
+importedCtorDecls coreExp pool subject known prog =
   let paths = usePathsOf prog
   let seen = withSubjectView coreExp known subject
-  let decls =
-    ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
-      ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
-  (decls, importedCtorExports coreExp known mid prog)
+  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
+    ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
 -- without interface methods, which are read through `env`, and nothing a
@@ -4773,6 +4785,11 @@ knownAfter : ResolvedModule -> OrdMap ModuleExports -> OrdMap ModuleExports
 knownAfter m known = match resolvedExports m
   Some exp => omInsert exp.modId exp known
   None => known
+
+export
+resolvedExportTable : ResolvedProgram -> OrdMap ModuleExports
+resolvedExportTable (ResolvedProgram _ _ _ mods) =
+  fold (flip knownAfter) omEmpty mods
 
 export
 resolvedPreludeKey : ResolvedProgram -> Option (Int, Int)
