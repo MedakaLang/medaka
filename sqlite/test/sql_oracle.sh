@@ -23,6 +23,7 @@
 #   3. ROUND TRIP — parseSelect → renderSelect → parseSelect is the identity on
 #      `Select`, checked over the query corpus by sqlite/sql_probe.mdk.
 #
+# The linked VM also runs the parser probe and the grouped join over the same database.
 # Run from the repo root. Requires: sqlite3 on PATH, a built native `medaka`
 # (./medaka) + its emitter, MEDAKA_ROOT pointing at the repo root.
 set -u
@@ -77,6 +78,7 @@ sqlite3 "$DB" "CREATE TABLE l (k INTEGER, lv TEXT); \
 # Every query has a deterministic row order (an ORDER BY, or a single row), so a
 # byte diff is meaningful.  The corpus is a bash array of SQL strings; each is fed
 # VERBATIM to both engines.
+group_query="SELECT users.name, count(*), sum(orders.amount) FROM users INNER JOIN orders ON users.id = orders.uid GROUP BY users.name ORDER BY users.name"
 QUERIES=(
   # -- plain SELECT / WHERE ---------------------------------------------------
   "SELECT id, name, age FROM users ORDER BY id"
@@ -162,7 +164,7 @@ QUERIES=(
   "SELECT city, count(*) FROM users GROUP BY city ORDER BY city"
   "SELECT uid, count(*) FROM orders GROUP BY uid HAVING count(*) > 1 ORDER BY uid"
   "SELECT uid, sum(amount) FROM orders GROUP BY uid HAVING sum(amount) > 100 ORDER BY uid"
-  "SELECT users.name, count(*), sum(orders.amount) FROM users INNER JOIN orders ON users.id = orders.uid GROUP BY users.name ORDER BY users.name"
+  "$group_query"
   "SELECT sum(amount * qty) FROM orders"
   "SELECT uid, sum(amount * qty) FROM orders GROUP BY uid ORDER BY uid"
   "SELECT age, count(*) FROM users GROUP BY age HAVING count(*) > 1"
@@ -503,14 +505,35 @@ for q in "${FLOAT_QUERIES[@]}"; do
 done
 
 # ── run section 3: round trip (parseSelect → renderSelect → parseSelect) ──────
-# The probe carries the same query corpus and asserts `Select` equality, plus a
-# parse-level rejection corpus and exact-shape assertions.  Its verdict is the
-# LAST LINE of stdout, not an exit code (`exit` is unimplemented in the
-# interpreter — see sqlite/findings/sql-parser-select.md F2 — so the probe stays
-# runnable under BOTH `medaka run` and a native build).
-probe_out="$("$PROBE")"
+# The probe reports round trips, rejections and exact renderings on stdout.
+# The native run must complete and print its passing verdict. The linked VM
+# must reproduce every line, including each assertion count.
+"$PROBE" >"$TMP/native-probe" || exit 1
+probe_out="$(cat "$TMP/native-probe")"
 probe_st=1
 case "$probe_out" in *"TOTAL: PASS") probe_st=0 ;; esac
+
+check_linked_output() {
+  local expected="$1"
+  shift
+  local report="$expected.route"
+  if ! MEDAKA_VM_LINK=require MEDAKA_VM_LINK_REPORT="$report" \
+      "$MEDAKA" run --engine=vm "$@" >"$expected.actual" 2>"$expected.err" ||
+      [ -s "$expected.err" ]; then
+    cat "$expected.err" >&2
+    echo "FAIL: linked VM running $1" >&2
+    return 1
+  fi
+  if ! grep -q '^path=linked ' "$report"; then
+    echo "FAIL: missing linked VM execution for $1" >&2
+    return 1
+  fi
+  diff -u "$expected" "$expected.actual"
+}
+
+sqlite3 "$DB" "$group_query" >"$TMP/group-rows" || exit 1
+check_linked_output "$TMP/group-rows" sqlite/sql_demo.mdk "$DB" "$group_query" || exit 1
+check_linked_output "$TMP/native-probe" sqlite/sql_probe.mdk || exit 1
 
 echo
 echo "queries:    $qpass ok, $qfail diffs   (vs sqlite3, ${#QUERIES[@]} SQL strings)"
