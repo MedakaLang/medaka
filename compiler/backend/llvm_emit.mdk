@@ -197,7 +197,9 @@ import support.util.{
   u64HalvesHex,
   joinWith,
 }
-import backend.llvm_vm_bridge.{VmBridge, planVmBridges, packageVmBridges}
+import backend.llvm_vm_bridge.{
+  VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback
+}
 import backend.llvm_preamble.{
   RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
   runtimeDecls, runtimePrototype, siteTrapDecl
@@ -7720,44 +7722,24 @@ emitSharedSlotCall e iface method dictPtr i rest =
   emit e "  \{r} = \{call} ; slot \{iface}.\{method}"
   r
 
--- The method, evidence, arguments, slot index and slot of [ex] when it is an
--- application `emitMethodDispatch` calls through a dictionary slot: a method
--- occurrence whose route is rooted in a given dictionary.  None for any other
--- expression, emitting nothing.
-slotApplication : Emit ->
+-- A tail call through a given dictionary applies its slot closure to the
+-- receiver, method witnesses and value arguments, in native ABI order.
+slotTailOperands : Emit ->
+  OrdMap (String, LTy) ->
   CExpr ->
-  Option (String, MethodEvidence, List CExpr, Int, MethodSlot)
-slotApplication e ex =
+  Option (String, List String)
+slotTailOperands e env ex =
   let (hd, args, _) = appParts ex
   match hd
-    CMethod name (evidence@(MethodEvidence iface _ route _ _)) =>
-      if isGivenRooted route then
-        let slots = interfaceSlots e.methodTables iface
-        map ((i, slot) => (name, evidence, args, i, slot)) (slotOf name slots 0)
-      else
-        None
+    CMethod name (MethodEvidence iface _ dict _ methRoutes) if isGivenRooted
+      dict => do
+      (i, _) <- slotOf name (interfaceSlots e.methodTables iface) 0
+      let argOps = emitArgs e env args
+      let dictPtr = dictWordOfRoute e env dict
+      let methWords = dictWordsOf e env methRoutes
+      let clos = loadSlot e iface name dictPtr i
+      Some (clos, dictPtr :: methWords ++ argOps)
     _ => None
-
--- `emitSlotCall` in the tail position of its define: the slot's load and
--- application inline rather than through the shared helper, each branch
--- returning its own result.  Through the helper, the inlined call's result
--- reaches the `ret` through the helper's join block, which clang does not turn
--- into a jump.  `musttail` cannot be used: the slot's code takes the dictionary
--- and the method's arguments, not this define's parameters.
-emitSlotTailCall : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  MethodEvidence ->
-  List CExpr ->
-  Int ->
-  MethodSlot ->
-  Unit
-emitSlotTailCall e env name (MethodEvidence iface _ dict _ methRoutes) args i _ =
-  let argOps = emitArgs e env args
-  let dictPtr = dictWordOfRoute e env dict
-  let methWords = dictWordsOf e env methRoutes
-  let clos = loadSlot e iface name dictPtr i
-  emitApplyAnyRet e "0" clos (dictPtr :: methWords ++ argOps)
 
 -- The field of dictionary [iface]'s slot [i]: a constant past the supers, or in
 -- the prelude half of a prelude-object build, the slot index added to the
@@ -8061,9 +8043,11 @@ slotReqCount slot g =
 
 slotParamDecls : Int -> Int -> List LlvmParam
 slotParamDecls dicts values =
-  map
-    (r => LlvmParam "i64" r)
-    ("%dict" :: wordNames "%mw" dicts 0 ++ wordNames "%arg" values 0)
+  map (r => LlvmParam "i64" r) (slotParamNames dicts values)
+
+slotParamNames : Int -> Int -> List String
+slotParamNames dicts values =
+  "%dict" :: wordNames "%mw" dicts 0 ++ wordNames "%arg" values 0
 
 wordNames : String -> Int -> Int -> List String
 wordNames pre n i0 = go i0
@@ -8083,17 +8067,7 @@ emitSlotBody : Emit ->
   Int ->
   (String, LTy)
 emitSlotBody e iface slot callee g values =
-  let base =
-    superCountOf e iface + listLen (interfaceSlots e.methodTables iface)
-  let cellDicts =
-    if callee.inherited then
-      ["%dict"]
-    else
-      loadReqDicts e "%dict" (base + slotReqCount slot g) base
-  let args =
-    wordNames "%mw" slot.contextDicts 0
-      ++ cellDicts
-      ++ wordNames "%arg" values 0
+  let args = slotGroupArguments e iface slot callee g values
   if lengthS args == groupArity g then
     let r = freshReg e
     let call =
@@ -8107,6 +8081,23 @@ emitSlotBody e iface slot callee g values =
     (r, LTInt)
   else
     emitArityCall e (groupFnName g) args (groupArity g) LTInt
+
+slotGroupArguments : Emit ->
+  String ->
+  MethodSlot ->
+  SlotCallee ->
+  ImplGroup ->
+  Int ->
+  List String
+slotGroupArguments e iface slot callee g values =
+  let base =
+    superCountOf e iface + listLen (interfaceSlots e.methodTables iface)
+  let cellDicts =
+    if callee.inherited then
+      ["%dict"]
+    else
+      loadReqDicts e "%dict" (base + slotReqCount slot g) base
+  wordNames "%mw" slot.contextDicts 0 ++ cellDicts ++ wordNames "%arg" values 0
 
 -- the count of leading element-dict params a matched impl's lifted fn expects:
 -- `leadingDictParams` applied to THIS entry's own clause — a DIRECT count of the
@@ -10541,8 +10532,14 @@ emitTailArm e env0 mode body0 slot endL rty = go env0 body0
       let value _ = emitArmValue e env body slot endL rty
       match (mode, body)
         (NativeTail self, _) => emitTailLeaf e env self body value
-        (VmTransfer, CApp head arguments _) =>
-          emitVmTransfer e env body head arguments
+        (VmTransfer, CApp hd _ _) =>
+          let operands = match hd
+            CVar _ _ => closureTailOperands e env body
+            CMethod _ _ => slotTailOperands e env body
+            _ => None
+          match operands
+            Some (closure, arguments) => emitVmTransfer e body closure arguments
+            None => value ()
         _ => value ()
 
 -- emit the guard tests left-to-right: a `CGBool` tests a Bool (`True` = the word
@@ -13059,8 +13056,8 @@ emitTailClauseTree e env self arity clauses site =
 -- lowering flagged as the tail call (`isTailCall`) returns its result from the
 -- leaf: an exact call of a statically known define calls it directly
 -- (`directCallOperands`), a call of `self` through its own closure word calls
--- `self` directly (`ownClosureOperands`), a call through a dictionary slot is
--- `emitSlotTailCall`'s, and any other is computed and returned at once.
+-- `self` directly (`ownClosureOperands`), a dictionary call applies the
+-- slot closure to its receiver and arguments, and the remaining leaves return their value.
 -- Exact native calls use tailcc musttail; a dynamic closure tests its arity
 -- before taking that path. A leaf that is not flagged is `orValue`'s.
 emitTailLeaf : Emit ->
@@ -13075,9 +13072,8 @@ emitTailLeaf e env self ex orValue =
     None => match ownClosureOperands e env self ex
       Some ops =>
         emitDirectTailCall e self (tailDefineSym self) ("%clos" :: ops)
-      None => match slotApplication e ex
-        Some (name, evidence, args, i, slot) =>
-          emitSlotTailCall e env name evidence args i slot
+      None => match slotTailOperands e env ex
+        Some (clos, ops) => emitApplyAnyRet e "0" clos ops
         None => match closureTailOperands e env ex
           Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
           None => emitValueRet e env ex
@@ -14129,6 +14125,11 @@ programEmitConfig gapMode input plan groups = EmitStateConfig {
 emitVmBridges : Emit -> List VmBridge -> Unit
 emitVmBridges _ [] = ()
 emitVmBridges e bridges =
+  emitVmBridgeDecls e
+  each (emitVmBridge e) bridges
+
+emitVmBridgeDecls : Emit -> Unit
+emitVmBridgeDecls e =
   let declarations = [
     RuntimeDecl "" "void" "mdk_vm_native_value" ["ptr", "i64"] "",
     RuntimeDecl
@@ -14146,7 +14147,6 @@ emitVmBridges e bridges =
   ]
   registerL e (declareRuntime moduleOrigin declarations)
   emitLines e (map declareLine declarations)
-  each (emitVmBridge e) bridges
 
 noteStaticCell : Emit -> String -> Int -> Unit
 noteStaticCell e name words = match e.staticCells
@@ -14275,7 +14275,7 @@ emitVmBridge e bridge =
       [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
       "")
   emit e "entry:"
-  emitVmBridgeArguments e bridge.arity 0
+  emitVmBridgeArguments e (wordNames "%arg" bridge.arity 0)
   e.clauseReturn := VmTransfer
   let word =
     emitClauseResult
@@ -14290,27 +14290,20 @@ emitVmBridge e bridge =
   emit e ""
   endDefine e scope
 
-emitVmBridgeArguments : Emit -> Int -> Int -> Unit
-emitVmBridgeArguments e count = go
+emitVmBridgeArguments : Emit -> List String -> Unit
+emitVmBridgeArguments e = go 0
   where
-    go index =
-      if index < count then
-        let pointer = freshReg e
-        emit
-          e
-          "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
-        emit e "  %arg\{intToString index} = load i64, ptr \{pointer}"
-        go (index + 1)
+    go _ [] = ()
+    go index (name :: rest) =
+      let pointer = freshReg e
+      emit
+        e
+        "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
+      emit e "  \{name} = load i64, ptr \{pointer}"
+      go (index + 1) rest
 
-emitVmTransfer : Emit ->
-  OrdMap (String, LTy) ->
-  CExpr ->
-  CExpr ->
-  List CExpr ->
-  Unit
-emitVmTransfer e env app head arguments =
-  let (closure, _) = emitExpr e env head
-  let words = emitArgs e env arguments
+emitVmTransfer : Emit -> CExpr -> String -> List String -> Unit
+emitVmTransfer e app closure words =
   let count = lengthS words
   let vector = freshReg e
   emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
@@ -14589,6 +14582,7 @@ emitExportTable : Emit ->
   List VmBridge ->
   Unit
 emitExportTable e libs rows instances plan bridges =
+  if isEmptyL bridges && isNonEmptyL instances then emitVmBridgeDecls e
   let bridged = omFromNames (map (b => (b : VmBridge).name) bridges) omEmpty
   let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
   let count = lengthS rows + lengthS instances
@@ -14653,13 +14647,80 @@ emitInstanceRow : Emit -> String -> PackageInstance -> String
 emitInstanceRow e rowTy row =
   setScope e scopeProgram
   let words = slotWords e row.key
+  let raw = instanceSlotEntries e row.key
   let ty = "[\{intToString (lengthS words)} x i64]"
   let sym = generatedName e LN.GenDictCell ""
   registerGlobal e False sym ty
   emitGlobal
     e
     "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("i64 " ++ _) words)}]"
-  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr null, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (lengthS words)} }"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr \{raw}, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (lengthS words)} }"
+
+instanceSlotEntries : Emit -> String -> String
+instanceSlotEntries e key = match omLookup key e.methodTables.instances
+  None => "null"
+  Some table =>
+    let rows =
+      map
+        ((slot, fill) => match fill
+          [callee] => slotVmEntry e key table.iface slot callee
+          _ => "null")
+        (zip (interfaceSlots e.methodTables table.iface) table.fills)
+    if all (== "null") rows then
+      "null"
+    else
+      let sym = generatedName e LN.GenDictCell ""
+      let ty = "[\{intToString (lengthS rows)} x ptr]"
+      registerGlobal e False sym ty
+      emitGlobal
+        e
+        "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("ptr " ++ _) rows)}]"
+      "@" ++ symRef e sym
+
+slotVmEntry : Emit -> String -> String -> MethodSlot -> SlotCallee -> String
+slotVmEntry e key iface slot callee =
+  let g =
+    optionOrPanic
+      "llvm: a method table names no impl group"
+      (omLookup (intToString callee.group) !e.implGroupAt)
+  let (ImplGroup method tag _ _ positions arity clauses _) = g
+  let cells = if callee.inherited then 1 else slotReqCount slot g
+  let values = arity - slot.contextDicts - cells
+  if values < 0 || not (any clauseReturnsCallback clauses) then
+    "null"
+  else
+    let symbol =
+      LN.llvmName (LN.LVmBridge (LN.llvmName (LN.LSlotFunction key method)))
+    let scope = beginDefine e
+    defineHeaderAs
+      e
+      "define internal"
+      TopLevelDefine
+      symbol
+      (FuncProto
+        CCall
+        "void"
+        [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+        "")
+    emit e "entry:"
+    emitVmBridgeArguments e (slotParamNames slot.contextDicts values)
+    let args = slotGroupArguments e iface slot callee g values
+    let types = patPosTys tag positions arity 0
+    let env = omFromPairs (zip (wordNames "a" arity 0) (zip args types)) omEmpty
+    e.defaultReceiver := defaultReceiverOf e g
+    setCurImplSelfFns
+      e
+      tag
+      (selfFnParamNames clauses (selfFnParamPositions e iface method))
+    e.clauseReturn := VmTransfer
+    let word = emitClauseResult e env arity clauses "" noDeclLoc
+    emitVmBridgeValue e word
+    clearCurImplSelfFns e
+    e.defaultReceiver := None
+    closeDefine e
+    emit e ""
+    endDefine e scope
+    "@" ++ symRef e symbol
 
 emitCString : Emit -> String -> String
 emitCString e text =

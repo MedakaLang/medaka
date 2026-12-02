@@ -397,7 +397,10 @@ laws bind **all four engines** and every reflective helper (V6).
 - **S3 — Engine boundaries.** A call with pending result conversion retains its
   continuation. In the linked VM, a compiled package function with a registered
   tail-callback entry transfers control to its final callback in constant stack.
-  A callback evaluated as an argument finishes before this transfer. C-only
+  This includes calls through a compiled interface method with such an entry.
+  A forwarding function can tail-call the slot selected by its caller's
+  dictionary, including a slot implemented by user bytecode. A callback
+  evaluated as an argument finishes before this transfer. C-only
   callbacks and older native images use their ordinary
   vector entry. The tree-walker has a bounded worker stack. The cross-engine
   guarantee for these paths is tracked in MedakaLang/medaka#4789.

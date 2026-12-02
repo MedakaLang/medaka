@@ -122,7 +122,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(!program && !strcmp(fault.reason, "unsupported reference kind"), "default loader remains closed");
   CHECK(rejected_naming(bytes, length, NULL, 0, "unresolved native function: sample.", argv[3]), "missing exports");
   CHECK(rejected(bytes, length, NULL, 1, "invalid native export table"), "invalid table");
-  mdk_vm_native_export bad[6]; memcpy(bad, exports, sizeof(exports));
+  mdk_vm_native_export bad[7]; memcpy(bad, exports, sizeof(exports));
   bad[5] = bad[0]; bad[5].arity = 3;
   CHECK(rejected(bytes, length, bad, 6, "duplicate native export identity"), "duplicate identity");
   bad[0].arity = 3;
@@ -144,7 +144,19 @@ int mdk_program_main(int argc, char **argv) {
   bad[5].entry = wrong_module;
   CHECK(rejected(bytes, length, bad, 6, "conflicting native closure adapters"), "ambiguous adapter");
   bad[5].entry = add;
-  program = mdk_vm_load_with_exports(bytes, length, bad, 6, &fault);
+  const mdk_vm_word slots[] = {exports[4].closure, 1};
+  const mdk_vm_native_fn ambiguous_slots[] = {wrong_module, NULL};
+  const mdk_vm_native_fn nonclosure_slots[] = {NULL, add};
+  const mdk_vm_native_fn same_slots[] = {add, NULL};
+  bad[6] = (mdk_vm_native_export){
+    .module = "instance", .name = "alias", .slots = slots, .slot_count = 2,
+    .slot_entries = ambiguous_slots
+  };
+  CHECK(rejected(bytes, length, bad, 7, "conflicting native closure adapters"), "ambiguous slot adapter");
+  bad[6].slot_entries = nonclosure_slots;
+  CHECK(rejected(bytes, length, bad, 7, "native slot adapter requires an ordinary closure"), "invalid slot closure");
+  bad[6].slot_entries = same_slots;
+  program = mdk_vm_load_with_exports(bytes, length, bad, 7, &fault);
   CHECK(program && program->adapters, "two names with the same adapter");
   memset(bad, 0, sizeof(bad));
   GC_gcollect();
