@@ -2,6 +2,7 @@ import frontend.ast.{
   Addr(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
 import ir.core_ir.{
+  CallSite(..),
   CArm(..),
   CBind(..),
   CClause(..),
@@ -27,6 +28,7 @@ import ir.core_walk.{
   clauseBody,
   foldExpr,
   freeNames,
+  mapChildren,
   patBinders,
   renameBinders,
   rewriteExpr,
@@ -335,7 +337,7 @@ allocates _ _ = 0
 -- One node of the walk at nesting [depth]; [spent] counts the inlinings the
 -- enclosing outermost site has opened.
 visit : Inliner -> Int -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
-visit inliner depth spent scope (e@(CApp (CVar f _) args _)) =
+visit inliner depth spent scope (e@(CApp (CVar f _) args call)) =
   optionOr
     e
     (inlineAt
@@ -344,9 +346,10 @@ visit inliner depth spent scope (e@(CApp (CVar f _) args _)) =
       spent
       scope
       SitePlain
+      call
       (lookupFunction inliner scope f)
       args)
-visit inliner depth spent scope (e@(CApp (CMethod name ev) args _)) =
+visit inliner depth spent scope (e@(CApp (CMethod name ev) args call)) =
   optionOr
     e
     (inlineAt
@@ -355,6 +358,7 @@ visit inliner depth spent scope (e@(CApp (CMethod name ev) args _)) =
       spent
       scope
       SitePlain
+      call
       (lookupEntry inliner name ev)
       args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
@@ -380,12 +384,20 @@ scrutinized : Inliner ->
   List CExpr ->
   CExpr ->
   CExpr
-scrutinized inliner depth spent scope found args (e@(CDecision _ arms tree)) =
+scrutinized inliner depth spent scope found args (e@(CDecision (CApp _ _ call) arms tree)) =
   optionOr
     e
     (map
       (block => CDecision block arms tree)
-      (inlineAt inliner depth spent scope (SiteScrutinee arms tree) found args))
+      (inlineAt
+        inliner
+        depth
+        spent
+        scope
+        (SiteScrutinee arms tree)
+        call
+        found
+        args))
 scrutinized _ _ _ _ _ _ e = e
 
 -- The statements of a block with each tuple `let` of a call inlined where that
@@ -414,7 +426,7 @@ destructuresCall _ = False
 -- [rhs] of a non-recursive `let` of [pat], inlined when it is a call that a tuple
 -- of variables and wildcards takes apart.
 destructured : Inliner -> Int -> Ref Int -> OrdMap Unit -> Pat -> CExpr -> CExpr
-destructured inliner depth spent scope (PTuple pats) (rhs@(CApp (CVar f _) args _))
+destructured inliner depth spent scope (PTuple pats) (rhs@(CApp (CVar f _) args call))
   | all simpleComponent pats =
     optionOr
       rhs
@@ -424,6 +436,7 @@ destructured inliner depth spent scope (PTuple pats) (rhs@(CApp (CVar f _) args 
         spent
         scope
         (SiteTuple (length pats))
+        call
         (lookupFunction inliner scope f)
         args)
 destructured _ _ _ _ _ rhs = rhs
@@ -452,20 +465,44 @@ inlineAt : Inliner ->
   Ref Int ->
   OrdMap Unit ->
   Site ->
+  CallSite ->
   Option Callee ->
   List CExpr ->
   Option CExpr
-inlineAt inliner depth spent scope site found args =
+inlineAt inliner depth spent scope site call found args =
   if !inliner.inTrial then
-    trialCall inliner depth spent scope site found args
+    trialCall inliner depth spent scope site call found args
   else do
     callee <- admitted inliner depth spent scope found args
     if profitable inliner.inFacts scope site callee args then
-      Some (expand inliner depth spent scope callee args)
+      Some (expand inliner depth spent scope (calleeAt call callee) args)
     else if callee.ceEntry then
-      trialled inliner depth spent scope callee args
+      trialled inliner depth spent scope (calleeAt call callee) args
     else
       None
+
+-- Inlining removes the dynamic caller from which an unsited call inherits.
+-- Stamp only work evaluated by this activation. A closure gets its caller when applied.
+calleeAt : CallSite -> Callee -> Callee
+calleeAt (CallSite _ _ (Loc "" _ _ _ _)) callee = callee
+calleeAt (CallSite _ _ loc) callee =
+  { callee | ceBody = inheritCalls loc callee.ceBody }
+
+inheritCalls : Loc -> CExpr -> CExpr
+inheritCalls _ (e@(CLam _ _)) = e
+inheritCalls loc (CLetGroup binds body) =
+  CLetGroup (map (inheritValue loc) binds) (inheritCalls loc body)
+inheritCalls loc (CApp head args (CallSite mode tail (Loc "" _ _ _ _))) =
+  CApp
+    (inheritCalls loc head)
+    (map (inheritCalls loc) args)
+    (CallSite mode tail loc)
+inheritCalls loc e = mapChildren (inheritCalls loc) e
+
+inheritValue : Loc -> CBind -> CBind
+inheritValue loc (CBind name [CClause [] rhs] site id) =
+  CBind name [CClause [] (inheritCalls loc rhs)] site id
+inheritValue _ bind = bind
 
 -- [found] when the call on [args] is saturated, the callee reads no name [scope]
 -- rebinds, its body cannot fall through, and there is room for another inlining.
@@ -496,10 +533,11 @@ trialCall : Inliner ->
   Ref Int ->
   OrdMap Unit ->
   Site ->
+  CallSite ->
   Option Callee ->
   List CExpr ->
   Option CExpr
-trialCall inliner depth spent scope SitePlain found args =
+trialCall inliner depth spent scope SitePlain call found args =
   let key = "\{inliner.inPath}.\{intToString !inliner.inOrdinal}"
   inliner.inOrdinal := !inliner.inOrdinal + 1
   if omHasKey key !inliner.inRefused then
@@ -516,10 +554,10 @@ trialCall inliner depth spent scope SitePlain found args =
             spent
             scope
             (paramMark key)
-            callee
+            (calleeAt call callee)
             args))
       (admitted inliner depth spent scope found args)
-trialCall _ _ _ _ _ _ _ = None
+trialCall _ _ _ _ _ _ _ _ = None
 
 -- P5: the expansion of the call, built as `expand` builds it, when simplifying
 -- the block removes a closure or a cell: the block binds the arguments to the

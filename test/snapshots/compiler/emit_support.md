@@ -1,5 +1,5 @@
 # META
-source_lines=618
+source_lines=638
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -25,9 +25,10 @@ import ir.core_ir.{
   CImplBody(..),
   MethodEvidence(..),
   entryParts,
+  siteSentinelName,
 }
-import frontend.ast.{Lit(..), Loc(..), Pat, Route(..)}
-import backend.trmc_analysis.{bindNames, bindName}
+import frontend.ast.{Lit(..), Loc(..), noDeclLoc, Pat, Route(..)}
+import backend.trmc_analysis.{bindNames, bindName, flattenApp}
 import ir.core_walk.{patBinders}
 import support.util.{
   startsWith,
@@ -596,6 +597,25 @@ appParts (CApp hd args (CallSite mode _ _)) = (hd, args, mode)
 appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
 
+-- the site a trap-site literal names, if [x] is one.
+export
+siteLiteralLoc : CExpr -> Option Loc
+siteLiteralLoc x = match flattenApp x []
+  (CVar v _, args) =>
+    if v == siteSentinelName then siteLiteralLocOf args else None
+  _ => None
+
+export
+siteLiteralLocOf : List CExpr -> Option Loc
+siteLiteralLocOf [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  Some (Loc f line col endLine endCol)
+siteLiteralLocOf _ = None
+
+export
+appSourceLoc : CExpr -> Loc
+appSourceLoc (CApp _ _ (CallSite _ _ loc)) = loc
+appSourceLoc _ = noDeclLoc
+
 export
 isExactCall : CallMode -> Bool
 isExactCall CallExact = True
@@ -621,9 +641,9 @@ bindingOrigin : String -> Loc -> SymbolOrigin
 bindingOrigin name (Loc f 1 0 1 0) = SymbolOrigin name f 0 0
 bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 # DESUGAR
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" false) (mem "Route" true))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -816,6 +836,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
+(DTypeSig true "siteLiteralLoc" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLoc" ((PVar "x")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "x")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "v") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "v") (EVar "siteSentinelName")) (EApp (EVar "siteLiteralLocOf") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "siteLiteralLocOf" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
+(DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
+(DTypeSig true "appSourceLoc" (TyFun (TyCon "CExpr") (TyCon "Loc")))
+(DFunDef false "appSourceLoc" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild PWild (PVar "loc")))) (EVar "loc"))
+(DFunDef false "appSourceLoc" (PWild) (EVar "noDeclLoc"))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))
@@ -829,9 +857,9 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DFunDef false "bindingOrigin" ((PVar "name") (PCon "Loc" (PVar "f") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EVar "name")) (EVar "f")) (EVar "line")) (EVar "col")))
 # MARK
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" false) (mem "Route" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CallMode" true) (mem "CallSite" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "MethodEvidence" true) (mem "entryParts" false) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" false) (mem "Route" true))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindNames" false) (mem "bindName" false) (mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false) (mem "fallthroughName" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
@@ -1024,6 +1052,14 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "appParts" ((PCon "CApp" (PVar "hd") (PVar "args") (PCon "CallSite" (PVar "mode") PWild PWild))) (ETuple (EVar "hd") (EVar "args") (EVar "mode")))
 (DFunDef false "appParts" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "appParts") (EVar "e")))
 (DFunDef false "appParts" ((PVar "other")) (ETuple (EVar "other") (EListLit) (EVar "CallDynamic")))
+(DTypeSig true "siteLiteralLoc" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLoc" ((PVar "x")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "x")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "v") PWild) (PVar "args")) () (EIf (EBinOp "==" (EVar "v") (EVar "siteSentinelName")) (EApp (EVar "siteLiteralLocOf") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "siteLiteralLocOf" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "siteLiteralLocOf" ((PList (PCon "CLit" (PCon "LString" (PVar "f"))) (PCon "CLit" (PCon "LInt" (PVar "line"))) (PCon "CLit" (PCon "LInt" (PVar "col"))) (PCon "CLit" (PCon "LInt" (PVar "endLine"))) (PCon "CLit" (PCon "LInt" (PVar "endCol"))))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "line")) (EVar "col")) (EVar "endLine")) (EVar "endCol"))))
+(DFunDef false "siteLiteralLocOf" (PWild) (EVar "None"))
+(DTypeSig true "appSourceLoc" (TyFun (TyCon "CExpr") (TyCon "Loc")))
+(DFunDef false "appSourceLoc" ((PCon "CApp" PWild PWild (PCon "CallSite" PWild PWild (PVar "loc")))) (EVar "loc"))
+(DFunDef false "appSourceLoc" (PWild) (EVar "noDeclLoc"))
 (DTypeSig true "isExactCall" (TyFun (TyCon "CallMode") (TyCon "Bool")))
 (DFunDef false "isExactCall" ((PCon "CallExact")) (EVar "True"))
 (DFunDef false "isExactCall" (PWild) (EVar "False"))

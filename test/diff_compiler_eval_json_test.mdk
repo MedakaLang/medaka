@@ -233,6 +233,12 @@ trapSiteRows = [
   ("mod_zero_divisor_from_callee", "3:16", "[E-MOD-ZERO]: modulo by zero"),
   ("panic_message_from_another_line", "4:6", "[E-PANIC]: boom"),
   ("panic_inside_wrapper", "2:11", "[E-PANIC]: wrapped"),
+  ("bounds_trapping_argument", "1:19", "[E-PANIC]: inside"),
+  (
+    "bounds_wide_slice",
+    "1:7",
+    "[E-SLICE-OOB]: slice [-3..4294967299] out of bounds",
+  ),
   ("index_inside_callee", "2:7", "[E-INDEX-OOB]: index 9 out of bounds"),
   ("index_through_dictionary", "2:9", "[E-INDEX-OOB]: index 7 out of bounds"),
   (
