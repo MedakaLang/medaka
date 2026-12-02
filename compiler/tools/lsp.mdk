@@ -2161,6 +2161,29 @@ documentKey uri = match pathOfUri uri
   Some path => ledgerKey path
   None => uri
 
+-- The ledger key and URI of each open document, the one open under [own] first:
+-- a file open under two URIs is named by the first.
+openNames : String -> List (String, a) -> <FileRead> List (String, String)
+openNames own xs =
+  let names = map ((uri, _) => (documentKey uri, uri)) xs
+  filter ((_, uri) => uri == own) names ++ filter ((_, uri) => uri /= own) names
+
+openNamesOf : String -> Docs -> <FileRead> List (String, String)
+openNamesOf own (Docs xs _ _ _ _ _ _) = openNames own xs
+
+-- The URI [path] is named by: that of the open document whose file it is, as
+-- its client spelled it, else its ledger key's `file:` URI. A path that is not
+-- absolute, and a document keyed by a scheme-less string, belong to
+-- medaka_references, whose goldens pin `uriOfPath`: no publication names them.
+nameOfPath : List (String, String) -> String -> <FileRead> String
+nameOfPath opens path
+  | not (startsWith "/" path) = uriOfPath path
+  | otherwise =
+    let key = ledgerKey path
+    match docsLookup key opens
+      Some uri => if uriLocalPath uri == Some uri then uriOfPath uri else uri
+      None => fileUri key
+
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
 -- path it named each file at; [uri] is the document analysed, whose own
@@ -2196,7 +2219,7 @@ publishJudged docs uri sources judged =
       before
       located
   let (Docs xs _ _ _ _ _ _) = docs
-  let opens = map ((uri, _) => (documentKey uri, uri)) xs
+  let opens = openNames uri xs
   let (shown, published) = publications before after opens
   publishShown docs texts shown
   docsSetLedger published docs
@@ -2206,7 +2229,7 @@ publishJudged docs uri sources judged =
 handleDidClose : String -> Docs -> <IO> Docs
 handleDidClose uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
-  let opens = map ((u, _) => (documentKey u, u)) open
+  let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
   let docs = Docs open closed (docsRemove uri kept) (docsRemove
     uri
@@ -2502,6 +2525,7 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             jArray
               (locationsJson
                 (readIn updated)
+                (openNamesOf uri updated)
                 (sortBy compareUseLoc (defsOf idx key)))
         (result, updated)
 
@@ -2627,9 +2651,9 @@ handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
 -- Docs-table key for the CLICKED buffer (so unsaved edits there win, exactly
 -- like `projectEntryEnv`); every OTHER project file is read through the same
 -- `docs`-then-disk override the loader already uses elsewhere, so an unsaved
--- sibling buffer's edits are seen too. Each result entry's own `uri` is a
--- `file://` URI built from the index's recorded (loader-)path via
--- `uriOfPath`, independent of the query's own `uri` shape. F1 (locked):
+-- sibling buffer's edits are seen too. Each result entry's own `uri` is the one
+-- the publisher names that file by (`nameOfPath`), independent of the query's
+-- own `uri` shape. F1 (locked):
 -- intra-project only — `buildRefIndexProject` enumerates under the project
 -- root alone, never the separate stdlib root, so it never descends into
 -- stdlib/prelude bodies.
@@ -2678,6 +2702,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             jArray
               (referenceLocations
                 (readIn updated)
+                (openNamesOf uri updated)
                 idx
                 key
                 (includeDeclarationOf params))
@@ -2714,14 +2739,15 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
 -- runner's golden didn't match another's. The def site is sorted IN with the
 -- uses, not pinned to the front — nothing in the spec/F6 requires it first.
 referenceLocations : (String -> Option String) ->
+  List (String, String) ->
   RefIndex ->
   String ->
   Bool ->
   <IO> List Json
-referenceLocations read idx key includeDecl =
+referenceLocations read opens idx key includeDecl =
   let uses = usesOf idx key
   let all = if includeDecl then defsOf idx key ++ uses else uses
-  locationsJson read (sortBy compareUseLoc all)
+  locationsJson read opens (sortBy compareUseLoc all)
 
 -- (path, then start line, then start char) — see `referenceLocations`.
 compareUseLoc : (String, Loc) -> (String, Loc) -> Ordering
@@ -2746,33 +2772,34 @@ sourceForPath read path = match read path
 -- so [read] must answer a path the load names with the open buffer, not with
 -- the file on disk.
 locationsJson : (String -> Option String) ->
+  List (String, String) ->
   List (String, Loc) ->
   <IO> List Json
-locationsJson _ [] = []
-locationsJson read ((path, loc) :: rest) =
+locationsJson _ _ [] = []
+locationsJson read opens ((path, loc) :: rest) =
   let index = map indexSource (sourceForPath read path)
-  locationsForPath read path index ((path, loc) :: rest)
+  locationsForPath read opens path index ((path, loc) :: rest)
 
 locationsForPath : (String -> Option String) ->
+  List (String, String) ->
   String ->
   Option SourceIndex ->
   List (String, Loc) ->
   <IO> List Json
-locationsForPath read path index rows = go rows
+locationsForPath read opens path index rows = go (nameOfPath opens path) rows
   where
-    go [] = []
-    go ((next, loc) :: rest) =
+    go _ [] = []
+    go uri ((next, loc) :: rest) =
       if next /= path then
-        locationsJson read ((next, loc) :: rest)
+        locationsJson read opens ((next, loc) :: rest)
       else
-        let tail = go rest
+        let tail = go uri rest
         match index
           None => tail
           Some idx => match locToLspRange idx loc
             None => tail
             Some range =>
-              jObject [("uri", JString (uriOfPath path)), ("range", range)]
-                :: tail
+              jObject [("uri", JString uri), ("range", range)] :: tail
 
 -- `params.context.includeDeclaration` (LSP `ReferenceContext`). Missing
 -- `context`/field, or a non-bool value, defaults to `True` (F6, locked).

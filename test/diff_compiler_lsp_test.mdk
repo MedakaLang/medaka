@@ -4688,24 +4688,112 @@ referencesAcrossEdit uri =
     Ok objs => (errors, (resultTo 2 objs, resultTo 3 objs))
 
 -- The index names the file at its real path, so its locations are measured
--- against the open buffer of the link, not the file on disk.
+-- against the open buffer of the link, not the file on disk; they are named by
+-- the URI the client opened that buffer under.
 test "references on an open link into a nested package are those of its real file" = withScratchDir
   (dir => match linkedProject dir
     Err e => fail e
     Ok _ =>
       let real = "file://\{dir}/app/sub/x.mdk"
-      let (linkErrors, (linkBefore, linkAfter)) =
-        referencesAcrossEdit "file://\{dir}/app/lnk.mdk"
+      let link = "file://\{dir}/app/lnk.mdk"
+      let (linkErrors, (linkBefore, linkAfter)) = referencesAcrossEdit link
       let (realErrors, (realBefore, realAfter)) = referencesAcrossEdit real
-      let before = Some (jArray [coordLocation real 2 15 18])
-      let after =
-        Some (jArray [coordLocation real 2 16 19, coordLocation real 2 23 26])
+      let before uri = Some (jArray [coordLocation uri 2 15 18])
+      let after uri =
+        Some (jArray [coordLocation uri 2 16 19, coordLocation uri 2 23 26])
       expectEach [
         ("process", expectEqual [] (linkErrors ++ realErrors)),
-        ("real file before the edit", expectEqual before realBefore),
-        ("real file after the edit", expectEqual after realAfter),
-        ("link before the edit", expectEqual before linkBefore),
-        ("link after the edit", expectEqual after linkAfter),
+        ("real file before the edit", expectEqual (before real) realBefore),
+        ("real file after the edit", expectEqual (after real) realAfter),
+        ("link before the edit", expectEqual (before link) linkBefore),
+        ("link after the edit", expectEqual (after link) linkAfter),
+      ])
+
+-- The URIs of the `references` reply at the use of `f` in `a.mdk` of
+-- `utilProject`, with the documents of [opens] open, `a.mdk` first.
+referenceUris : List (String, String) -> <Exec, IO> (List String, List String)
+referenceUris opens =
+  let uri = match opens
+    (u, _) :: _ => u
+    [] => ""
+  let (errors, out) =
+    drive
+      ([initCaps]
+        ++ map ((u, text) => didOpenMsg u text) opens
+        ++ [rpc 2 "textDocument/references" (posParams uri 3 29), bye])
+  match decodeFrames out
+    Err e => (errors ++ [e], [])
+    Ok objs => (errors, map (strField "uri") (elems (resultTo 2 objs)))
+
+test "references name a file the client has open by the URI it opened it under" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let (errors, uris) = referenceUris [
+          ("file://\{dir}/lnk/a.mdk", utilMain),
+          ("file://\{dir}/lnk/util.mdk", goodUtil),
+        ]
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "a file open through the link keeps the link, one that is not open is at its real path",
+            expectEqual
+              [
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
+                "file://\{dir}/lnk/util.mdk",
+                "file://\{dir}/lnk/util.mdk",
+              ]
+              uris,
+          ),
+        ])
+
+test "references name a file that is not open by the path the publisher names it at" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let (errors, uris) =
+          referenceUris [("file://\{dir}/lnk/a.mdk", utilMain)]
+        expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the files that are not open are at their real paths",
+            expectEqual
+              [
+                "file://\{dir}/lnk/a.mdk",
+                "file://\{realDir dir}/real/b.mdk",
+                "file://\{realDir dir}/real/util.mdk",
+                "file://\{realDir dir}/real/util.mdk",
+              ]
+              uris,
+          ),
+        ])
+
+test "references keep the spelling of a raw client URI for the files it has open" = withScratchDir
+  (dir => match utilProject "\{dir}/sp ace" goodUtil
+    Err e => fail e
+    Ok _ =>
+      let (errors, uris) = referenceUris [
+        ("file://\{dir}/sp ace/a.mdk", utilMain),
+        ("file://\{dir}/sp ace/util.mdk", goodUtil),
+      ]
+      expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the open files as spelled, the file that is not open encoded",
+          expectEqual
+            [
+              "file://\{dir}/sp ace/a.mdk",
+              encodedUri "\{realDir dir}/sp ace/b.mdk",
+              "file://\{dir}/sp ace/util.mdk",
+              "file://\{dir}/sp ace/util.mdk",
+            ]
+            uris,
+        ),
       ])
 
 -- # An open file whose import names no module
