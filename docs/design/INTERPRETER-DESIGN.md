@@ -853,6 +853,8 @@ A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonac
 variant in 17 ms in fresh processes. These timings exclude validating a reusable source
 cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).
 
+A follow-up experiment re-resolved imports and compared source digests before replay. The combined four-import check and execution took 16–17 ms on two CPUs. The experiment leaves compiler options, diagnostic replay and cache publication for a production implementation. [Source validation measurements](../../archive/perf/2026-12-02-vm-repeat-source-validation.TCLvw8Ib/REPORT.md).
+
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
 
