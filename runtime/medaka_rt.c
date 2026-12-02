@@ -2072,8 +2072,10 @@ static noreturn void mdk_panic_located(long long w, unsigned long long site, con
   mdk_flush_run_stdout_on_abort();
   if (!mdk_active_abort_scope && byte_len > 0 && bytes[0] == '\x01')
     mdk_abort_verbatim(bytes + 1, (size_t)(byte_len - 1));
-  else
-    mdk_abort_coded_source(site, source, "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  else {
+    struct mdk_source_location inherited;
+    mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  }
   exit(1);
 }
 noreturn void mdk_panic_at(long long w, unsigned long long site) {
