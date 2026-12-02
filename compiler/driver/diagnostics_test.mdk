@@ -27,7 +27,7 @@ import driver.diagnostics.{
   cjDiagnostic, internalFrontWalk, guardedFrontWalk
 }
 import frontend.resolve.{
-  ResolvedModule, ResolveWalk(..), assembleResolved, ppResError,
+  ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
   resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules,
   resolveGraph, resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
 }
@@ -356,6 +356,7 @@ frontOfFile rsrc csrc src = frontEnd noStdlibExports (checkFrontDrive
   fiInputs = defaultDriveInputs,
   fiAllowInternal = False,
   fiTrusted = [],
+  fiClasses = noClasses,
   fiRuntimeSrc = rsrc,
   fiCoreSrc = csrc,
   fiPolicy = NeverDriveRejected,
@@ -1467,6 +1468,7 @@ siblingFoldId rsrc csrc pairs =
         fiInputs = { defaultDriveInputs | diSibling = pairs },
         fiAllowInternal = True,
         fiTrusted = [],
+        fiClasses = noClasses,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = DriveUnblocked "k" RecordSteps,
@@ -1734,6 +1736,7 @@ gateTexts rsrc csrc policy mods pairs =
     fiInputs = defaultDriveInputs,
     fiAllowInternal = True,
     fiTrusted = [],
+    fiClasses = noClasses,
     fiRuntimeSrc = rsrc,
     fiCoreSrc = csrc,
     fiPolicy = policy,
@@ -1815,7 +1818,7 @@ test "the unguarded front walk is the internal front walk" = withPrelude
     let pairs = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
     expectEqual
       (walkView (internalFrontWalk pairs rsrc csrc))
-      (walkView (guardedFrontWalk True [] pairs rsrc csrc)))
+      (walkView (guardedFrontWalk True [] noClasses pairs rsrc csrc)))
 
 -- ── the graph the project analysis hands back ──────────────────────────────
 

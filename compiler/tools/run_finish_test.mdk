@@ -1,5 +1,6 @@
 import test.{expectEqual, expectEach}
 import driver.diagnostics.{fileFront}
+import frontend.resolve.{TrustClass(..)}
 import frontend.parser.{parse}
 import types.capability_manifest.{EntryKey(..)}
 import tools.run_args.{RunEngine(..)}
@@ -126,7 +127,7 @@ test "the eval engine reads no link verdict" =
 
 test "a rejected entry cannot become an executable run program" =
   let decls = parse "main = missingBinding\n"
-  let front = fileFront (_ => []) "app" False "" "" decls
+  let front = fileFront (_ => []) "app" False TrustNoProject "" "" decls
   let program =
     checkedRunProgram
       [("app", "app.mdk")]

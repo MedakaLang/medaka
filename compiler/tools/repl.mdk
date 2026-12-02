@@ -32,11 +32,19 @@ import frontend.parser.{
   parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
 }
 import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveFile, resolvedErrors, ppResError}
+import frontend.resolve.{
+  ResolveWalk(..), TrustClass(..), ownClasses, openWalk, resolveFile,
+  resolvedErrors, ppResError
+}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes, tcMsg}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
+import driver.diagnostics.{loadErrorText}
+import driver.loader.{
+  EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
+}
+import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
@@ -49,6 +57,7 @@ import eval.eval.{
   force,
   applyValue,
 }
+import support.path.{canonicalOrSelf, joinPath}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
   split as splitString, trimAscii, replaceAll, contains as hasSubstring
@@ -62,17 +71,34 @@ accumulatedRef = Ref []
 userBindingsRef : Ref (List (String, String))
 userBindingsRef = Ref []
 
-runtimeDeclsRef : Ref (List Decl)
-runtimeDeclsRef = Ref []
+-- What the session resolves against, set once by `initSession`: the runtime and
+-- prelude declarations, and whether the session module may reference
+-- internal-only externs with the class of the directory it runs in for the
+-- remedy of a refusal.
+data Session = Session {
+  seRuntime : List Decl,
+  sePrelude : List Decl,
+  seTrust : EntryTrust,
+}
 
-preludeDeclsRef : Ref (List Decl)
-preludeDeclsRef = Ref []
+sessionRef : Ref Session
+sessionRef = Ref Session {
+  seRuntime = [],
+  sePrelude = [],
+  seTrust = EntryTrust { etTrusted = False, etClass = TrustNoProject },
+}
 
+-- The session over [runtimeDecls] and [preludeDecls], whose own module is
+-- trusted with internal-only externs when [trust] says so (`judgeReplProject`'s
+-- judgement).
 export
-initSession : List Decl -> List Decl -> Unit
-initSession runtimeDecls preludeDecls =
-  runtimeDeclsRef := runtimeDecls
-  preludeDeclsRef := preludeDecls
+initSession : List Decl -> List Decl -> EntryTrust -> Unit
+initSession runtimeDecls preludeDecls trust =
+  sessionRef := Session {
+    seRuntime = runtimeDecls,
+    sePrelude = preludeDecls,
+    seTrust = trust,
+  }
   accumulatedRef := []
   userBindingsRef := []
 
@@ -154,13 +180,53 @@ userSchemes ((n, s) :: rest) known
   | startsWithAt n = userSchemes rest known
   | otherwise = (n, s) :: userSchemes rest known
 
+sessionModuleId : String
+sessionModuleId = "__repl__"
+
+-- The walk a session line resolves under: the internal-extern guard on, the
+-- session module exempt from it when [trust] says so.
+sessionWalk : EntryTrust -> List Decl -> List Decl -> ResolveWalk
+sessionWalk trust runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
+  rwAllowInternal = False,
+  rwTrusted = if trust.etTrusted then [sessionModuleId] else [],
+  rwClasses = ownClasses trust.etClass,
+}
+
+-- The file the working directory's project is judged through: an entry there
+-- that imports nothing, spelled relative as a typed `check` argument is.
+replEntry : String
+replEntry = "./repl"
+
+-- The project holding the working directory, judged before the prompt as
+-- `check` judges an entry there that imports nothing: [Err text] is `check`'s
+-- text for the first fault of the project's packages.  Otherwise the project's
+-- target profile is selected and the trust says whether the session module may
+-- reference internal-only externs (the project grants `allow-internal`, or the
+-- directory lies under [stdlibDir]), with the directory's class.  The faults
+-- spell the entry as `replEntry`; the trust judges the same entry by its
+-- absolute path, which can lie under [stdlibDir].
+export
+judgeReplProject : String -> <IO> Result String EntryTrust
+judgeReplProject stdlibDir =
+  match packageFaultsOf replEntry (targetSearchRoots stdlibDir replEntry)
+    Some le => Err (loadErrorText (Some stdlibDir) "" replEntry le)
+    None =>
+      bestEffort
+        "the package graph judged the manifest above"
+        (carryManifestProfile stdlibDir replEntry)
+      Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
+
 runPipeline : List Decl ->
   <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
 runPipeline combined =
-  let runtimeDecls = !runtimeDeclsRef
-  let preludeDecls = !preludeDeclsRef
+  let session = !sessionRef
+  let runtimeDecls = session.seRuntime
+  let preludeDecls = session.sePrelude
   let resolved =
-    resolveFile (openWalk runtimeDecls preludeDecls) "__repl__" combined
+    resolveFile
+      (sessionWalk session.seTrust runtimeDecls preludeDecls)
+      sessionModuleId
+      combined
   let resErrs = resolvedErrors resolved
   match resErrs
     e :: _ => (map ppResError resErrs, [], [])

@@ -2078,23 +2078,47 @@ stageProject dir dirs files = do
   else
     Err "mkdir exited \{intToString code}: \{err}"
 
+-- Stage [files] under [dirs], run `medaka test` on [target], and expect exit 1
+-- with each of [needles] on stderr and every check [extra] derives from the
+-- (stdout, stderr) pair.
+faultRowWith : (String -> String -> List Expectation) ->
+  List String ->
+  List (String, String) ->
+  String ->
+  List String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+faultRowWith extra dirs files target needles dir =
+  match stageProject dir dirs files
+    Err e => fail e
+    Ok () => withSpawn (seededTest None [
+      "\{dir}/\{target}",
+    ]) ((code, out, err) =>
+      expectAll
+        ([
+            expectEqual 1 code,
+            expectTextContainsAll needles err,
+          ]
+          ++ extra out err))
+
+-- Every text in [absent] is missing from [text].
+lacking : List String -> String -> List Expectation
+lacking absent text = map (a => expectFalse (contains a text)) absent
+
 loadFaultRow : List String ->
   List (String, String) ->
   String ->
   List String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-loadFaultRow dirs files target needles dir = match stageProject dir dirs files
-  Err e => fail e
-  Ok () => withSpawn (seededTest None [
-    "\{dir}/\{target}",
-  ]) ((code, out, err) => expectAll [
-    expectEqual 1 code,
-    expectTextContainsAll needles err,
-    expectFalse (contains "[native]" (out ++ err)),
-    expectFalse (contains "medaka_build_" (out ++ err)),
-    expectFalse (contains "did you forget to pass every root" (out ++ err)),
-  ])
+loadFaultRow = faultRowWith (out err =>
+  lacking
+    [
+      "[native]",
+      "medaka_build_",
+      "did you forget to pass every root",
+    ]
+    (out ++ err))
 
 testBodyImporting : String -> String
 testBodyImporting imp =
@@ -2216,3 +2240,58 @@ test "a non-exempt target importing a nested package's file is refused with chec
       ]
       "app/cross_d_test.mdk"
       ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
+
+-- A manifest fault is judged before any engine runs, for every kind of file: the
+-- graph's fault alone, with no frame, no verdict and no runner output.
+manifestFaultRow : String ->
+  List (String, String) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+manifestFaultRow target files =
+  faultRowWith
+    (out err =>
+      [expectEqual "" out]
+        ++ lacking
+          [
+            "name error in",
+            "type error in",
+            "no doctests found",
+            "running doctests",
+            "FAILED",
+            "passed",
+          ]
+          (out ++ err))
+    ["app"]
+    ([("app/medaka.toml", "[package]\nname = \"app\"\nsite-root = 5\n")]
+      ++ files)
+    "app/\{target}"
+    ["medaka.toml:3:", "`site-root` is not a string"]
+
+test "a file with no tests on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "main.mdk" [("app/main.mdk", "main = println \"hi\"\n")])
+
+test "a test sibling on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "t_test.mdk" [
+      ("app/t_test.mdk", testBodyImporting "list.{map}"),
+    ])
+
+oneDoctestSrc : String
+oneDoctestSrc = """-- | One.
+--
+-- > one
+-- 1
+export
+one : Int
+one = 1
+"""
+
+test "a doctest file on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir (manifestFaultRow "d.mdk" [("app/d.mdk", oneDoctestSrc)])
+
+test "a prop file on a faulted manifest prints the manifest's fault alone" =
+  withScratchDir
+    (manifestFaultRow "p.mdk" [
+      ("app/p.mdk", "prop \"id\" (n : Int) = n == n\n"),
+    ])

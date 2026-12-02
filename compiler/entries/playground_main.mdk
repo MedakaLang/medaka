@@ -97,6 +97,7 @@ import frontend.desugar.{desugar}
 import frontend.resolve.{
   userModuleId,
   ResolvedProgram,
+  TrustClass(..),
   resolveFile,
   resolveGraph,
   resolvedRuntime,
@@ -410,7 +411,8 @@ analyzeSingle : Bool ->
   <IO> Unit
 analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP loaded exportsFor =
   let paths = map ((mid, path, _) => (mid, path)) loaded
-  let front = fileFront exportsFor "" True rsrc csrc (parseLocated tsrc)
+  let front =
+    fileFront exportsFor "" True TrustNoProject rsrc csrc (parseLocated tsrc)
   let diags = flatMap snd front.foDiags
   match any isDiagError diags
     True => emitDiagnostics (cjAllToJson [(entry, tsrc, diags)])

@@ -1,5 +1,5 @@
 # META
-source_lines=543
+source_lines=545
 stages=DESUGAR,MARK
 # SOURCE
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
@@ -60,7 +60,9 @@ import string.{
   unwords,
 }
 import support.char.{isHexDigit}
-import support.manifest.{ManifestLine(..), linesOfKey, readManifestAt}
+import support.manifest.{
+  ManifestLine(..), linesOfKey, manifestThere, readManifestAt
+}
 import support.path.{canonicalOrSelf, dirOf, hostText}
 import temp.{createFileIn}
 
@@ -285,7 +287,7 @@ byHand why url commit =
 unnamed : String -> String -> String -> <IO> String
 unnamed entry url commit =
   let why =
-    if fileExists "\{entry}/medaka.toml" then
+    if manifestThere entry then
       let refused = match refusedName (optionOr [] (readManifestAt entry))
         Some (n, text) =>
           " (line \{intToString n}, `\{trimAscii text}`, is not read)"
@@ -555,7 +557,7 @@ syncDir dir = match fsync dir
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
@@ -608,7 +610,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "byHand" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "byHand" ((PVar "why") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))
 (DTypeSig false "unnamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "manifestThere") (EVar "entry")) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
 (DTypeSig false "refusedName" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "refusedName" ((PVar "ls")) (EApp (EApp (EVar "findMap") (EVar "refusedLine")) (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls"))))
 (DTypeSig false "refusedLine" (TyFun (TyCon "ManifestLine") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
@@ -687,7 +689,7 @@ syncDir dir = match fsync dir
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
-(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "readManifestAt" false))))
+(DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
@@ -740,7 +742,7 @@ syncDir dir = match fsync dir
 (DTypeSig false "byHand" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "byHand" ((PVar "why") (PVar "url") (PVar "commit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))
 (DTypeSig false "unnamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "/medaka.toml")))) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
+(DFunDef false "unnamed" ((PVar "entry") (PVar "url") (PVar "commit")) (EBlock (DoLet false false (PVar "why") (EIf (EApp (EVar "manifestThere") (EVar "entry")) (EBlock (DoLet false false (PVar "refused") (EMatch (EApp (EVar "refusedName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "readManifestAt") (EVar "entry")))) (arm (PCon "Some" (PTuple (PVar "n") (PVar "text"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ", `"))) (EApp (EVar "$core.display") (EApp (EVar "trimAscii") (EVar "text")))) (ELit (LString "`, is not read)")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "its medaka.toml has no `[package] name` line the reader reads")) (EApp (EVar "$core.display") (EVar "refused"))) (ELit (LString "; a `name` line must be `name = \"<name>\"`, in double quotes"))))) (ELit (LString "it has no medaka.toml")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the package at ")) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString " cannot be named: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+"))) (EApp (EVar "$core.display") (EVar "url"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "commit"))) (ELit (LString "\""))))))
 (DTypeSig false "refusedName" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "refusedName" ((PVar "ls")) (EApp (EApp (EVar "findMap") (EVar "refusedLine")) (EApp (EApp (EApp (EVar "linesOfKey") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "package"))))) (ELit (LString "name"))) (EVar "ls"))))
 (DTypeSig false "refusedLine" (TyFun (TyCon "ManifestLine") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "String")))))

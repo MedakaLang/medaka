@@ -18,6 +18,7 @@ import frontend.parser.{
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
   ResolvedProgram,
+  TrustClasses(..),
   resolveFile,
   resolveGraph,
   resolvedErrorsByFile,
@@ -57,7 +58,7 @@ import driver.loader.{
   targetSearchRoots,
   loadProgramFilesLocatedNotesE,
   modIdToPath,
-  projectTrustedMods,
+  projectTrust,
   readSource,
 }
 import support.util.{joinNl, splitLast}
@@ -142,8 +143,9 @@ frontGateUsing parser allowInternal stdlibDir rsrc csrc entry =
     Ok (mods, notes) =>
       emitOverrideNotes notes
       let pairs = map dropPathTriple mods
-      let trusted = projectTrustedMods entry roots stdlibDir pairs
-      let resolved = gateResolve allowInternal trusted rsrc csrc roots mods
+      let (trusted, classes) = projectTrust entry roots stdlibDir pairs
+      let resolved =
+        gateResolve allowInternal trusted classes rsrc csrc roots mods
       match resolveRefusal stdlibDir entry mods resolved
         Some msg => Err msg
         None => match mainRefusal entry pairs
@@ -160,17 +162,24 @@ frontGateUsing parser allowInternal stdlibDir rsrc csrc entry =
 -- minted in that order.
 gateResolve : Bool ->
   List String ->
+  TrustClasses ->
   String ->
   String ->
   List String ->
   List (String, String, List Decl) ->
   <IO> ResolvedProgram
-gateResolve allowInternal trusted rsrc csrc _ [(mid, _, raw)] =
-  let walk = guardedFrontWalk allowInternal trusted [] rsrc csrc
+gateResolve allowInternal trusted classes rsrc csrc _ [(mid, _, raw)] =
+  let walk = guardedFrontWalk allowInternal trusted classes [] rsrc csrc
   resolveFile walk mid (desugarIn mid raw)
-gateResolve allowInternal trusted rsrc csrc roots mods =
+gateResolve allowInternal trusted classes rsrc csrc roots mods =
   let walk =
-    guardedFrontWalk allowInternal trusted (siblingPairsOf roots mods) rsrc csrc
+    guardedFrontWalk
+      allowInternal
+      trusted
+      classes
+      (siblingPairsOf roots mods)
+      rsrc
+      csrc
   resolveGraph walk (map ((mid, _, p) => (mid, desugarIn mid p)) mods)
 
 -- A failed load: the entry's own parse error if it has one, else the loader's
@@ -294,6 +303,7 @@ public export data JsonFront = JsonFront {
   jfRoots : List String,
   jfAllowInternal : Bool,
   jfTrusted : List String,
+  jfClasses : TrustClasses,
   jfNotes : List OverrideNote,
 }
 
@@ -315,7 +325,7 @@ frontGateJson allowInternal stdlibDir entry =
     Err lerr => Err (cjLoadFailure entry (readFileSafe entry) stdlibDir lerr)
     Ok (mods, notes) =>
       let pairs = map dropPathTriple mods
-      let trusted = projectTrustedMods entry roots stdlibDir pairs
+      let (trusted, classes) = projectTrust entry roots stdlibDir pairs
       Ok (
         mods,
         JsonFront {
@@ -324,6 +334,7 @@ frontGateJson allowInternal stdlibDir entry =
           jfRoots = roots,
           jfAllowInternal = allowInternal,
           jfTrusted = trusted,
+          jfClasses = classes,
           jfNotes = notes,
         },
       )

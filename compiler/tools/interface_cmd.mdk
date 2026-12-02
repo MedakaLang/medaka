@@ -42,8 +42,7 @@ import driver.diagnostics.{
   FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf
 }
 import driver.loader.{
-  loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrustedMods,
-  dropPathTriple
+  loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust, dropPathTriple
 }
 import driver.front_gate.{cliStdlibExports}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -473,6 +472,7 @@ probeDiagnostics inputs probe =
             chain
             (Recording (graphIdOf d.fdMods).giSteps)
             d.fdResolved
+      let (trusted, classes) = projectTrust entry roots inputs.pnStdlibDir pairs
       let result = frontEnd exports record FrontInput {
         fiInputs =
           preludeDriveInputs
@@ -483,7 +483,8 @@ probeDiagnostics inputs probe =
             owned
             (siblingPairsOf roots mods),
         fiAllowInternal = False,
-        fiTrusted = projectTrustedMods entry roots inputs.pnStdlibDir pairs,
+        fiTrusted = trusted,
+        fiClasses = classes,
         fiRuntimeSrc = rt,
         fiCoreSrc = core,
         fiPolicy = DriveUnblocked chain RecordSteps,
