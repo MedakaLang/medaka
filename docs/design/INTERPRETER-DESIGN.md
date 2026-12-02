@@ -813,9 +813,9 @@ V4 is met when, on the build box:
 | engines differential | eval, vm, native, wasm agree on every corpus |
 | [Performance report](../../archive/perf/README.md) | an independent dated report with the method and results, as #4758's historical measurement |
 
-The November 30 linked VM met both survey-port targets and completed both large
-inputs. Four-import startup took 217 ms and `fib 25` took 35.6 times native.
-[Measurements and reproduction commands](../../archive/perf/2026-11-30-linked-vm-acceptance.Ik3BNp/REPORT.md).
+The December 2 linked VM met both survey-port targets and completed both large
+inputs. Four-import startup took 230 ms and `fib 25` took 27 times native.
+[Measurements and reproduction commands](../../archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.

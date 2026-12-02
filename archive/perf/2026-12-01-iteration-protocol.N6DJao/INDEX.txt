@@ -1,0 +1,22 @@
+Measured at GitLab main 0247a1cc71 (worktree fast-forwarded to it), binary from make medaka.
+
+pipeline/t_*.mdk        map-filter-sum probes, @N@ substituted by run_one.sh
+lockstep/l_*.mdk        two-map comparison probes, @N@ and @B@ substituted
+facts/f_*.mdk           early exit, effect rows, Foldable instances, interface soundness
+facts/rows/             row-placement variants of an effectful source (gen_rows.sh writes and checks them)
+stubs/option_*.mdk      the options' signatures, each checked
+run_one.sh              build + perf stat on native, vm, run for one probe and size
+measure_all.sh          every probe at 10^4, 10^5, 10^6
+measure_diff.sh         re-run of the "first key differs" rows (first attempt used a name map does not export)
+measure_run20k.sh       2*10^4 rows for the run column
+wasm_all.sh             wasm builds and runs (needs test/bin/wasm_emit_modules_main)
+check_all.sh            medaka check over stubs and facts
+summarize.sh            per-element table
+precedent_sources.md    the primary sources read and the lines quoted
+
+out/results.tsv         one line per probe x size x engine: tag N engine exit instructions:u stdout alloc error
+out/per_element.tsv     native and vm per element (10^5..10^6)
+out/run_per_element.tsv run per element (10^4..2*10^4)
+out/wasm/results.tsv    wasm completion and node instructions:u
+out/check_*.txt         check outputs; out/facts/ run outputs; out/gen/ generated sources, binaries, raw perf files
+build.log               the make medaka log

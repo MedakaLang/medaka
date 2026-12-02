@@ -524,30 +524,24 @@ test "variant updates test the receiver before evaluating replacements" = withOb
         Instruction 2 [1],
         Instruction 1 [1],
         Instruction 21 [0],
-        Instruction 20 [104],
+        Instruction 20 [74],
         Instruction 1 [1],
-        Instruction 16 [0],
         Instruction 2 [2],
-        Instruction 1 [1],
-        Instruction 2 [3],
-        Instruction 1 [3],
+        Instruction 1 [2],
         Instruction 21 [0],
-        Instruction 20 [173],
-        Instruction 1 [3],
-        Instruction 16 [0],
-        Instruction 2 [4],
-        Instruction 19 [114],
+        Instruction 20 [143],
+        Instruction 19 [84],
         Instruction 0 [3],
         Instruction 108 [0],
         Instruction 1 [0],
-        Instruction 2 [5],
+        Instruction 2 [3],
         Instruction 0 [4],
         Instruction 29 [0, 1],
-        Instruction 2 [6],
-        Instruction 1 [5],
+        Instruction 2 [4],
+        Instruction 1 [3],
         Instruction 18 [0, 0],
         Instruction 3 [],
-        Instruction 1 [6],
+        Instruction 1 [4],
         Instruction 11 [0, 1],
         Instruction 35 [],
         Instruction 27 [0],
@@ -653,8 +647,11 @@ test "tuple parameter patterns check shape before reading fields" = withObject
   "first (x, _) = x\nmain = first (1, 2)\n"
   (object => expectAll [
     expectEqual
-      [1, 23, 20, 1, 16, 2, 1, 2, 1, 16, 2, 1, 35, 27]
+      [1, 23, 20, 1, 16, 2, 1, 2, 1, 35, 27]
       (map ((Instruction opcode _) => opcode) (instructions object 0)),
+    expectEqual
+      [Instruction 16 [0]]
+      (filter ((Instruction opcode _) => opcode == 16) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 

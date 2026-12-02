@@ -19,7 +19,7 @@ import driver.interface_files.{
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
-  seedSessionFacts
+  seedSessionFacts, seedCheckedLibraries
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
@@ -542,10 +542,15 @@ test "a warm server drops both an unreadable interface and its importer, then se
         _ <- writeFile "\{lib}/a.mdki" "torn"
         let torn = seeded ()
         _ <- writeFile "\{lib}/a.mdki" valid
-        Ok [fresh, torn, seeded ()]
+        let repaired = seeded ()
+        let checked =
+          () => seedCheckedLibraries (_ => ()) inputs ["a", "b"] mods
+        let present = checked ()
+        _ <- removeFile "\{lib}/a.mdki"
+        Ok ([fresh, torn, repaired], present, checked ())
       match run
         Err e => fail e
-        Ok rows =>
+        Ok (rows, present, missing) => expectAll [
           expectEqual
             [
               (None, ["a", "b"]),
@@ -556,7 +561,10 @@ test "a warm server drops both an unreadable interface and its importer, then se
               ),
               (None, ["a", "b"]),
             ]
-            rows)
+            rows,
+          expectEqual ["a", "b"] present,
+          expectEqual [] missing,
+        ])
 
 test "a session keeps valid interface identities and forgets files with unreadable dependencies" = withScratchDir
   (root => match shipped ()

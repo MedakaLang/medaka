@@ -1,0 +1,45 @@
+l_build_diff	native	-	-	-	
+l_build_diff	vm	-	-	-	
+l_build_eq	native	100000-1000000	2654.9	0.0	
+l_build_eq	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+l_build_eq	vm	100000-1000000	11484.4	0.0	
+l_entries_diff	native	-	-	-	
+l_entries_diff	vm	-	-	-	
+l_entries_eq	native	100000-1000000	4586.0	128.0	
+l_entries_eq	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+l_entries_eq	vm	100000-1000000	14203.9	128.0	
+l_enum_diff	native	-	-	-	
+l_enum_diff	vm	-	-	-	
+l_enum_eq	native	100000-1000000	2937.5	96.0	
+l_enum_eq	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+l_enum_eq	vm	100000-1000000	42133.5	240.0	
+l_seq_diff	native	-	-	-	
+l_seq_diff	vm	-	-	-	
+l_seq_eq	native	100000-1000000	4100.2	480.0	
+l_seq_eq	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+l_seq_eq	vm	100000-1000000	67789.4	1808.0	
+t_v0_hand	native	100000-1000000	4.0	0.0	
+t_v0_hand	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_v0_hand	vm	100000-1000000	1059.5	0.0	
+t_va_fold	native	100000-1000000	163.4	32.0	
+t_va_fold	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_va_fold	vm	100000-1000000	4521.7	544.0	
+t_va_list	native	100000-1000000	397.3	80.0	
+t_va_list	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_va_list	vm	100000-1000000	8058.9	1104.0	
+t_vb_iface	native	100000-1000000	612.3	200.0	
+t_vb_iface	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_vb_iface	vm	100000-1000000	32850.7	312.0	
+t_vb_step	native	100000-1000000	428.1	120.0	
+t_vb_step	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_vb_step	vm	100000-1000000	18603.6	168.0	
+t_vc_seq	native	100000-1000000	1136.2	409.0	
+t_vc_seq	run	100000-1000000	189622.8	33621.5	
+t_vc_seq	vm	100000-1000000	14264.0	2273.0	
+t_vd_foldUntil	native	100000-1000000	275.3	48.0	
+t_vd_foldUntil	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_vd_foldUntil	vm	100000-1000000	8755.9	600.0	
+t_vd_reduce	native	100000-1000000	138.6	16.0	
+t_vd_reduce	run	-	-	-	1e5:E-STACK-OVERFLOW 1e6:E-STACK-OVERFLOW
+t_vd_reduce	vm	100000-1000000	8411.2	40.0	
+variant	engine	sizes	instr_per_elem	bytes_per_elem	failures

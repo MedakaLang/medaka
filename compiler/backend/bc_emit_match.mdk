@@ -64,8 +64,8 @@ headTest env (HCon name arity) = match constructorInfo env.state name
     (Some RuntimeCons, 2) => Ok (24, [], 2)
     _ => failure env.output "decision constructor has no supported identity"
 
-fields : MatchEmit -> Int -> Int -> List Int
-fields env input arity = go 0
+fields : MatchEmit -> Int -> Int -> Int -> List Int
+fields env input arity = go
   where
     go ordinal =
       if ordinal >= arity then
@@ -167,10 +167,19 @@ emitBranches emitValue env input rest = go
       let _ = instruction env.output 1 [input]
       let _ = instruction env.output opcode operands
       let _ = write env.output (Emit 20 [LabelTarget next])
-      let leading = fields env input arity
-      emitTree emitValue env (leading ++ rest) subtree
+      enterFields 0 arity subtree
       let _ = label env next
       go branches
+    -- A leaf binds from the saved subject. Only a later test needs the
+    -- columns introduced by this head.
+    enterFields ordinal arity tree
+      | ordinal >= arity = emitTree emitValue env rest tree
+    enterFields ordinal arity (CTDrop subtree) =
+      enterFields (ordinal + 1) arity subtree
+    enterFields _ _ (tree@(CTFail _ | CTLeaf _)) =
+      emitTree emitValue env [] tree
+    enterFields ordinal arity tree =
+      emitTree emitValue env (fields env input arity ordinal ++ rest) tree
 
 indexBindings : FramedNode -> M.Map (Int, Int) (List SlotBinding)
 indexBindings node = fold add empty node.bindings

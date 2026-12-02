@@ -1071,7 +1071,12 @@ noCandidateMatched vs
 
 isClauseGroup : List (Value e) -> Bool
 isClauseGroup [] = False
-isClauseGroup vs = allList hasFunSite vs
+isClauseGroup vs = allList isClosureClause vs
+
+isClosureClause : Value e -> Bool
+isClosureClause (VClosure _ _ _ _) = True
+isClosureClause (VClosureF _ _ _) = True
+isClosureClause _ = False
 
 hasFunSite : Value e -> Bool
 hasFunSite (VClosure _ _ _ site) = not (isNoLoc site)
@@ -1081,9 +1086,8 @@ hasFunSite _ = False
 -- refused an argument, in the file the function was defined in (a cross-module
 -- callee's body has already restored the caller's file).
 markFunSite : Value e -> <e> Unit
-markFunSite (VClosure env _ _ site)
-  | isNoLoc site = ()
-  | otherwise =
+markFunSite (v@(VClosure env _ _ site))
+  | hasFunSite v =
     stampDefiningFile env
     currentEvalLoc := site
 markFunSite (VMulti (v :: _)) = markFunSite v
@@ -1267,7 +1271,20 @@ narrowMethod _ _ v _ = v
 pickByKey : List (Value e) -> String -> <e> Value e
 pickByKey vs key = match filterList (hasKey key) vs
   [] => VMulti vs
+  (VTypedImpl tag word positions seen body) :: rest@(_ :: _) =>
+    VTypedImpl
+      tag
+      word
+      positions
+      seen
+      (VMulti (body :: map selectedImplBody rest))
   matched => oneOrMultiV matched vs
+
+-- A selected instance owns the dispatch key across partial applications. Its
+-- clauses need only match their parameters after that choice.
+selectedImplBody : Value e -> Value e
+selectedImplBody (VTypedImpl _ _ _ _ body) = body
+selectedImplBody other = other
 
 -- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
 -- is a terminal value (a nullary return-position method like `empty`/`minBound`
@@ -1443,27 +1460,18 @@ matchesTag : String -> Value e -> Bool
 matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
 matchesTag _ _ = True
 
--- #1542: stamp `currentEvalFile` from the CALLEE closure's own module for the
--- duration of running its body, restoring the caller's file on ordinary
--- return — the missing push/pop that let a cross-module call inherit
--- whichever file happened to be executing before it.  `env` is the closure's
--- OWN captured env (tagged at buildModInfos with `evalFileTagName`), never
--- the caller's, so this always names the module the body actually LIVES in.
--- A miss (no tag — e.g. a prelude/builtin closure, whose env was never
--- tagged) leaves currentEvalFile untouched, matching today's behavior. Body
--- evaluation is passed as a thunk so the stamp is in effect BEFORE it runs;
--- on a panic (noreturn) the restore below never executes, which is exactly
--- right — the raising file must still be `!currentEvalFile` when
--- `runtimePanic` reads it.
+-- An unlocated library call inherits the caller's site. Returning from a
+-- callback must restore its coordinates along with its file, so a later
+-- pattern failure cannot inherit the previous callback's last expression.
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
-withCallFile env thunk = match lookupEnvOpt env evalFileTagName
-  Some (VString f) =>
-    let saved = !currentEvalFile
-    currentEvalFile := f
-    let r = thunk ()
-    currentEvalFile := saved
-    r
-  _ => thunk ()
+withCallFile env thunk =
+  let file = !currentEvalFile
+  let loc = !currentEvalLoc
+  stampDefiningFile env
+  let value = thunk ()
+  currentEvalFile := file
+  currentEvalLoc := loc
+  value
 
 applyClosure : EvalEnv (Value e) ->
   List Pat ->

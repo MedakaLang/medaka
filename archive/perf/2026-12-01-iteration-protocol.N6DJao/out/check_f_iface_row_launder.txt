@@ -1,0 +1,5 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/out/chk_f_iface_row_launder.mdk:19:14: `toSeq` performs <Stdout> on a caller-chosen row <a>; declare it, `<Stdout | a>`, or perform it through an argument
+  |
+19 |       println "side effect inside a pure sequence"
+  |               ^
+exit 1

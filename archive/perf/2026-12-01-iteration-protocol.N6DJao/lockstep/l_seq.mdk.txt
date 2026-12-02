@@ -1,0 +1,37 @@
+-- The same enumeration exposed as a `seq.Seq (k, v)` (what a `map.toSeq`
+-- would return), and two sequences compared in lockstep through `S.next`.
+
+import map as M
+import map.{Map(..)}
+import seq as S
+
+n : Int
+n = @N@
+
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+stepEnum : Enum k v -> Option ((k, v), Enum k v)
+stepEnum End = None
+stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+
+toSeq : Map k v -> S.Seq (k, v)
+toSeq m = S.unfold stepEnum (consEnum m End)
+
+eqSeq : Eq a => S.Seq a -> S.Seq a -> Bool
+eqSeq xs ys = match (S.next xs, S.next ys)
+  (None, None) => True
+  (Some (x, xs1), Some (y, ys1)) => if x == y then eqSeq xs1 ys1 else False
+  _ => False
+
+main =
+  let a = M.fromList (map (i => (i, i)) [1..=n])
+  let b = @B@
+  let before = allocBytes ()
+  let r = M.size a == M.size b && eqSeq (toSeq a) (toSeq b)
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

@@ -1,0 +1,41 @@
+-- Control for f_seq_foldable*.mdk: the pure sequence type (today's
+-- `seq.Seq a` shape) as a `Foldable`, so `sum`, `any`, `find`, `elem` and
+-- `length` apply to it unchanged.
+import list.{reverse}
+
+data PSeq a = PSeq (Unit -> Option (a, PSeq a))
+
+next : PSeq a -> Option (a, PSeq a)
+next (PSeq step) = step ()
+
+fromList : List a -> PSeq a
+fromList [] = PSeq (_ => None)
+fromList (x :: rest) = PSeq (_ => Some (x, fromList rest))
+
+foldGo : (b -> a -> <e> b) -> b -> PSeq a -> <e> b
+foldGo f acc s = match next s
+  None => acc
+  Some (x, rest) => foldGo f (f acc x) rest
+
+foldUntilGo : (b -> a -> <e> ControlFlow b) -> b -> PSeq a -> <e> b
+foldUntilGo f acc s = match next s
+  None => acc
+  Some (x, rest) => match f acc x
+    Continue acc1 => foldUntilGo f acc1 rest
+    Break r => r
+
+impl Foldable PSeq where
+  fold f acc s = foldGo f acc s
+  foldUntil f acc s = foldUntilGo f acc s
+  foldRight f acc s = foldRight f acc (toList s)
+  toList s = reverse (foldGo (acc x => x :: acc) [] s)
+
+naturals : PSeq Int
+naturals = from 0
+  where
+    from i = PSeq (_ => Some (i, from (i + 1)))
+
+main =
+  println (debug (sum (fromList [1, 2, 3])))
+  println (debug (find (x => x > 10) naturals))
+  println (debug (any (x => x == 5) naturals))

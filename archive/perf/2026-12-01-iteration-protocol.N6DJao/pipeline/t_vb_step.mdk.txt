@@ -1,0 +1,40 @@
+-- Option B, step-and-state shape (stream fusion's `Stream s a`, with the state
+-- type visible because Medaka has no existential types): an iterator is a step
+-- function and a state.  Adaptors wrap the step; the consumer is one loop.
+
+n : Int
+n = @N@
+
+data Iter s a = Iter (s -> Option (a, s)) s
+
+rangeIt : Int -> Int -> Iter Int Int
+rangeIt lo hi = Iter (i => if i > hi then None else Some (i, i + 1)) lo
+
+mapIt : (a -> b) -> Iter s a -> Iter s b
+mapIt f (Iter step s0) =
+  Iter
+    (s => match step s
+      None => None
+      Some (x, s1) => Some (f x, s1))
+    s0
+
+filterIt : (a -> Bool) -> Iter s a -> Iter s a
+filterIt p (Iter step s0) = Iter go s0
+  where
+    go s = match step s
+      None => None
+      Some (x, s1) => if p x then Some (x, s1) else go s1
+
+sumIt : Iter s Int -> Int
+sumIt (Iter step s0) = loop s0 0
+  where
+    loop s acc = match step s
+      None => acc
+      Some (x, s1) => loop s1 (acc + x)
+
+main =
+  let before = allocBytes ()
+  let r = sumIt (filterIt (x => x % 2 == 0) (mapIt (x => x * 3) (rangeIt 1 n)))
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

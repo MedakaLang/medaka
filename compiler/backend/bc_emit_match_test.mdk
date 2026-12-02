@@ -45,6 +45,17 @@ test "decision trees reject exhausted columns and missing arm indices" =
     expectErrContains "out of range" armMiss,
   ]
 
+test "a decision switch projects the tested field after a dropped column" =
+  let stop = CTFail (NoArm noDeclLoc)
+  let right = CTSwitch [CTBranch (HLit (LInt 4)) stop] stop
+  let tree = CTSwitch [CTBranch (HTuple 2) (CTDrop right)] stop
+  let (result, code, _) = probe tree
+  expectAll [
+    expectEqual (Ok ()) result,
+    expectEqual 0 (count (== Emit 16 [Immediate 0]) code),
+    expectEqual 1 (count (== Emit 16 [Immediate 1]) code),
+  ]
+
 test "decision constructor heads require a supported identity" =
   let tree =
     CTSwitch

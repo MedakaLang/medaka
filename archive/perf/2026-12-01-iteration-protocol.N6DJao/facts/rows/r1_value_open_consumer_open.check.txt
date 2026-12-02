@@ -1,0 +1,5 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/rows/r1_value_open_consumer_open.mdk:34:15: `countLines` runs the caller-chosen row <Stdin | a> where only <Stdin | b> is allowed; declare it on the arrow that runs it, `-> <Stdin | a> ...`
+  |
+34 | countLines _ = fold (acc _ => acc + 1) 0 (zip (fromList [1, 2]) stdinLines)
+  |                ^
+exit 1

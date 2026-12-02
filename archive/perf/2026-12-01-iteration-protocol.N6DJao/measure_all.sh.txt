@@ -1,0 +1,18 @@
+#!/bin/sh
+# Every pipeline and lockstep probe at three sizes on native, vm and run.
+D=/var/tmp/medaka-sprints/design-d2-iteration-protocol/raw
+rm -f "$D/out/results.tsv"
+for v in t_v0_hand t_va_list t_va_fold t_vb_step t_vb_iface t_vc_seq t_vd_reduce t_vd_foldUntil; do
+  for n in 10000 100000 1000000; do
+    sh "$D/run_one.sh" "$D/pipeline/$v.mdk" $n - "$v"
+  done
+done
+EQB='M.fromList (map (i => (i, i)) [1..=n])'
+DIFFB='M.set 0 0 (M.delete 1 a)'
+for v in l_build l_entries l_enum l_seq; do
+  for n in 10000 100000 1000000; do
+    sh "$D/run_one.sh" "$D/lockstep/$v.mdk" $n "$EQB" "${v}_eq"
+    SKIP_RUN=1 sh "$D/run_one.sh" "$D/lockstep/$v.mdk" $n "$DIFFB" "${v}_diff"
+  done
+done
+echo done
