@@ -14,15 +14,18 @@ cycleChain : String -> List String -> List String
 declaresText : String -> List String -> String
 depSpelling : String -> (String, String) -> <IO> List (List String)
 dependencyDecls : List (String, String) -> <IO> List (String, String)
+deriveProject : String -> String -> <IO> DerivedProject
 directImports : List Decl -> List String
 dropPathTriple : (String, String, List Decl) -> (String, List Decl)
 dropPrefix : Int -> String -> String
+entryFileFrom : String -> List String -> String -> <IO> String
 entryFileOf : List String -> String -> <IO> String
 entryHome : MintScope -> List String -> String -> <IO> ModuleHome
 entryModIdOf : List (String, List Decl) -> String
 entryModuleIds : List String -> String -> String -> List String -> <IO> List String
 entrySearchRoots : String -> <IO> List String
 entryTrust : String -> String -> <IO> EntryTrust
+entryTrustFrom : (String -> <IO> Option String) -> String -> String -> <IO> EntryTrust
 entryUnder : String -> String -> Bool
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
 faultManifest : List PackageError -> Option String
@@ -55,6 +58,7 @@ isImportSegment : String -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
+judgeGraphFrom : String -> (String -> <IO> Option String) -> List String -> String -> <IO> GraphJudged
 judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
 judgedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List ModuleJudgement
 keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
@@ -132,6 +136,8 @@ parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError
 parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
 parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
+projectDirOf : DerivedProject -> String
+projectRootFrom : DerivedProject -> String -> <IO> Option String
 projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 readDeps : String -> <IO> List (String, String)
 readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> Option String) -> String -> <IO> Result LoadError (List Decl)
@@ -151,6 +157,7 @@ rewrittenPath : ImportEdge -> UsePath -> UsePath
 rootHome : String -> (ModuleHome, String)
 rootPackageOf : PackageNotes -> String -> String
 rootSpelling : String -> String -> <IO> List (List String)
+searchRootsAt : String -> String -> List String
 segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
 settleLoad : List (String, String, List Decl) -> List String
@@ -176,6 +183,7 @@ stdlibTrustedMods : List (String, String) -> List String -> String -> List (Stri
 takeTo : String -> List String -> List String
 targetEntryRoots : String -> String -> <IO> List String
 targetSearchRoots : String -> String -> <IO> List String
+targetSearchRootsOf : DerivedProject -> String -> List String
 testImportViolation : String -> ImportEdge -> <IO> Option LoadError
 trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
 trustedNames : List ModuleJudgement -> List String
