@@ -376,7 +376,7 @@ opcodeSupport dir = match boundedVerb (dir ++ "/probe") ["--supported-opcodes"]
   Err e => fail e
 
 -- Conservative roots from earlier tests can retain a later allocation at the
--- same address. Observe the result's weak pointer in a fresh process.
+-- same address. Each ownership check observes weak pointers in its own process.
 runtimeChecks : String -> List String -> <Exec, IO> Expectation
 runtimeChecks dir environment =
   let probe = environment ++ [dir ++ "/probe"]
@@ -384,6 +384,9 @@ runtimeChecks dir environment =
     expectEqual
       (Ok (0, "", ""))
       (boundedVerb "env" (probe ++ ["--result-ownership"])),
+    expectEqual
+      (Ok (0, "", ""))
+      (boundedVerb "env" (probe ++ ["--global-ownership"])),
     expectEqual
       (Ok (0, "VM runtime self-tests passed\n", ""))
       (boundedVerb "env" (probe ++ ["--self-test"])),
