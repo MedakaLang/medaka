@@ -769,10 +769,11 @@ runStampCtx saved ctx =
 
 -- The module's initialisation step, after its stamp steps: each I2 and I3 diagnostic
 -- becomes a verdict of the module's, never a live one; the module's order row is
--- placed.  The flag that arms `hadTypeErrors` is set at once, so the drain's later
--- stamping sees it as the module's check left it; the diagnostics enter the sticky list
--- at the drain's end (`armInitVerdicts`).  [stamp] is the record the drain entered for
--- [ctx].  The step reads each dispatch site's routes as the stamp steps left them.
+-- placed.  The module's check arms nothing for these verdicts; a verdict sets the flag
+-- that arms `hadTypeErrors` here, at once, because the drain's later stamping and
+-- `requiresRouteWalkCut` read it.  The diagnostics enter the sticky list at the drain's
+-- end (`armInitVerdicts`).  [stamp] is the record the drain entered for [ctx].  The
+-- step reads each dispatch site's routes as the stamp steps left them.
 runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
 runInitStep stamp ctx = match ctx.scInit
   None => []
@@ -791,13 +792,15 @@ runInitStep stamp ctx = match ctx.scInit
 -- The routes the stamp steps wrote for the dispatch site [ev] of the module whose goals
 -- are [goals]: a method occurrence's dispatch, `requires` and method dictionaries (its
 -- `evCells` cell), an operator's or literal's route (its `siteCells` cell; a literal
--- defaulted to `Float` and an operator left `RNone` take no dictionary), and a
--- constrained call's dictionaries (its `GKDictApp` goal).  `None` for a site no cell or
--- goal of this graph answers under [ev]'s module and ordinal.
+-- defaulted to `Float` takes no dictionary, an operator left `RNone` as
+-- `siteDictionaries` says), and a constrained call's dictionaries (its `GKDictApp`
+-- goal).  `None` for a site no cell or goal of this graph answers under [ev]'s module
+-- and ordinal.
 export
 solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 solvedRoutesOf gctx goals =
   let calls = dictAppRoutes goals
+  let unrouted = unroutedOperator goals
   let g = gctx.graphRun
   ev => match ev
     EvId _ n =>
@@ -805,7 +808,7 @@ solvedRoutesOf gctx goals =
       if n < 0 || i < 0 then
         None
       else
-        let inSites = _ => siteRoutes g.siteCells.value i ev
+        let inSites = _ => siteRoutes unrouted g.siteCells.value i ev
         let inCalls = _ => callRoutes calls ev
         orElseWith (cellRoutes g.evCells.value i ev) (_ =>
           orElseWith (inSites ()) inCalls)
@@ -825,29 +828,45 @@ cellRoutes cells i ev
         Some (c.ecTag.value :: c.ecImpl.value ++ c.ecMeth.value)
       _ => None
 
-siteRoutes : Array (Option (EvId, SiteCell)) ->
+siteRoutes : List Route ->
+  Array (Option (EvId, SiteCell)) ->
   Int ->
   EvId ->
   Option (List Route)
-siteRoutes sites i ev
+siteRoutes unrouted sites i ev
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
     Some (siteId, cell) if sameEvId siteId ev => match cell
-      OpSite r => Some (siteDictionaries r.value)
+      OpSite r => Some (siteDictionaries unrouted r.value)
       LitSite f r => match f.value
         Some _ => Some []
         None => Some [r.value]
       HeadSite _ => None
     _ => None
 
--- The dictionaries an operator site passes.  An operator site keeps its `RNone` seed
--- when it is a primitive operation, or when its operand has no instance, which is a
--- type error; either way it passes no dictionary (`evidence_complete` takes `RNone` as
--- an operator site's final answer).  A literal site's `RNone` is read as unsolved:
--- with no prelude the drain solves no literal, so there it is also the unsolved seed.
-siteDictionaries : Route -> List Route
-siteDictionaries RNone = []
-siteDictionaries route = [route]
+-- The dictionaries an `OpSite` (an operator's cell, or a wide literal's) passes, with
+-- [unrouted] for one the stamp steps left `RNone`.  The contract of that `RNone` is no
+-- dictionary at run time, the final answer `evidence_complete` reads too: a primitive
+-- operation, an operand with no instance (a type error), an operand with no grounded
+-- head and no assumption (`entailFallback`), an `++` on an impl's abstract `requires`
+-- variable, and a wide literal, admitted only at the builtin `U64`.  An arithmetic
+-- operator checked without the prelude's `Num` breaks it: `recordBinopGoals` gives it a
+-- `GKArithSite` goal, whose stamp step leaves a non-scalar operand's `RNone` as the
+-- unsolved seed (`unroutedOperator`).
+siteDictionaries : List Route -> Route -> List Route
+siteDictionaries unrouted RNone = unrouted
+siteDictionaries _ route = [route]
+
+-- What an `OpSite` left `RNone` passes in the module whose goals are [goals]: no
+-- dictionary, or the unsolved `RNone` itself in a module with a `GKArithSite` goal.  A
+-- cell does not record the goal that wrote it, so there every `RNone` operator counts
+-- as unsolved and keeps its edges.
+unroutedOperator : List Obligation -> List Route
+unroutedOperator goals =
+  if anyList (o => goalKindTag o.oKind == goalKindTag GKArithSite) goals then
+    [RNone]
+  else
+    []
 
 callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
 callRoutes calls (EvId mod n) = match IdMap.get n calls

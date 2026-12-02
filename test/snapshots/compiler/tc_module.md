@@ -3334,9 +3334,9 @@ placeOrderRow older row rows =
 --
 -- The sticky type-error cells are saved before the drain and restored after it, so
 -- a recorded interface never carries a drain's diagnostics; the I2 and I3 verdicts
--- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The drain's evidence holes are
--- returned, not recorded: a per-module diagnostics list is closed before any drain,
--- so the caller attaches them to it (`attachDrainFindings`).
+-- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The
+-- drain's evidence holes are returned, not recorded: a per-module diagnostics list is
+-- closed before any drain, so the caller attaches them to it (`attachDrainFindings`).
 export
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkGraphFinish mctx =

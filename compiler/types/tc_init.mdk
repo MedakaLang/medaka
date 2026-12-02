@@ -44,6 +44,7 @@ import frontend.ast.{
   Ty(..),
   UsePath(..),
   ifaceIdentity,
+  isUnminted,
   patBoundNames,
 }
 import list.{last, span}
@@ -807,8 +808,8 @@ narrowMentions solved words ms0 = go ms0 []
         go after (fold (a x => x :: a) acc (narrowRun solved words ev run))
 
 -- Whether [m] is an edge of site [ev].  `EvId` has no `Eq`; `tc_stamp.sameEvId` is the
--- other comparison of two of them, which this module cannot import (the layer table
--- puts `tc_stamp` below it).
+-- other comparison of two of them.  The layer table lets this module import `tc_stamp`,
+-- but that import would pull `tc_stamp`'s whole closure into this one's.
 madeAt : EvId -> InitMention -> Bool
 madeAt (EvId mod n) m = match m.mentionSite
   Some (EvId mod2 n2) => n == n2 && mod == mod2
@@ -976,14 +977,14 @@ walk w ctx bound (EBinOp op l r ev) acc =
     operatorRef
       w
       ctx
-      (Some ev)
+      (siteOf ev)
       (w.iwInputs.iiBinopMethod op)
       (walk w (evalCtx ctx) bound r (walk w (evalCtx ctx) bound l acc))
 walk w ctx bound (EUnOp op x ev) acc =
   operatorRef
     w
     ctx
-    (Some ev)
+    (siteOf ev)
     (w.iwInputs.iiUnopMethod op)
     (walk w (evalCtx ctx) bound x acc)
 walk w ctx bound (EInfix op l r) acc =
@@ -1069,14 +1070,19 @@ walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n None acc
 walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n None acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (ERef n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EMethodAt m _ ev) acc = methodRef w ctx bound m (Some ev) acc
-walk w ctx bound (EDictAt n _ ev) acc = dictRef w ctx bound n (Some ev) acc
+walk w ctx bound (EMethodAt m _ ev) acc =
+  methodRef w ctx bound m (siteOf ev) acc
+walk w ctx bound (EDictAt n _ ev) acc = dictRef w ctx bound n (siteOf ev) acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
 walk w ctx bound (EDoOrigin _ e0) acc = walk w ctx bound e0 acc
 walk w ctx _ (ENumLit _ ev _) acc =
-  operatorRef w ctx (Some ev) (Some "fromInt") acc
+  operatorRef w ctx (siteOf ev) (Some "fromInt") acc
 walk w ctx _ (EWideLit _ _ ev _) acc =
-  operatorRef w ctx (Some ev) (Some "fromInt") acc
+  operatorRef w ctx (siteOf ev) (Some "fromInt") acc
+
+-- The dispatch site an occurrence's id names: none for an unminted id.
+siteOf : EvId -> Option EvId
+siteOf ev = if isUnminted ev then None else Some ev
 
 walkAll : InitWalk ->
   WalkCtx ->

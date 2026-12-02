@@ -49,13 +49,14 @@ runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampSteps : ModuleCtx -> StampCtx -> List StampStep -> Unit
 sameEvId : EvId -> EvId -> Bool
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
-siteDictionaries : Route -> List Route
-siteRoutes : Array (Option (EvId, SiteCell)) -> Int -> EvId -> Option (List Route)
+siteDictionaries : List Route -> Route -> List Route
+siteRoutes : List Route -> Array (Option (EvId, SiteCell)) -> Int -> EvId -> Option (List Route)
 solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 spanKeys : List (Option Loc) -> List String
 stampCtxOf : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))) -> List Obligation -> List (Mono, Ref (Option Float), Int, Ref Route) -> StampCtx
 stampEach : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> GoalKind -> StampCtx -> Unit
 stampNoting : ModuleCtx -> (SiteCtx -> Obligation -> Unit) -> Obligation -> Unit
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
+unroutedOperator : List Obligation -> List Route
 verdictFinding : String -> Bool -> TcDiag -> DrainFinding
 withoutLiveBeside : List DrainFinding -> List DrainFinding -> List DrainFinding

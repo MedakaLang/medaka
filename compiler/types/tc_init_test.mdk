@@ -1405,7 +1405,8 @@ test "an operator reaching its impl is rejected" =
         total = if Box == Box then 1 else 0
         """)
 
--- A user `Num` on a local type: the site is solved to the local impl, not to a primitive.
+-- A user `Num` with methods stands for the prelude's in a drive without one, so the site
+-- is solved to the local impl, not to a primitive.
 test "a user arithmetic operator on a local type reaching its impl is rejected" =
   let numBox body =
     """
@@ -1429,6 +1430,30 @@ test "a user arithmetic operator on a local type reaching its impl is rejected" 
     expectEqual
       ["total: total -> impl Num Box -> total"]
       (cyclesOne (numBox "- Box")),
+  ]
+
+-- An interface not spelled `Num` leaves the prelude's `Num` absent, so `+` takes the
+-- arithmetic arm, which leaves a non-scalar operand's route unsolved: the site keeps
+-- the local impls of `add`'s interface.
+test "an arithmetic operator unsolved without the prelude's Num keeps its local impl" =
+  let src =
+    """
+    interface Addable a where
+      add : a -> a -> a
+
+    data Box = Box
+
+    impl Addable Box where
+      add _ _ = total
+
+    total : Box
+    total = Box + Box
+    """
+  expectAll [
+    expectEqual
+      ["impl#0:Addable operator deref"]
+      (edgesOf (graphOne src) "total"),
+    expectEqual ["total: total -> impl Addable Box -> total"] (cyclesOne src),
   ]
 
 test "a literal reaching fromInt's impl is rejected" =

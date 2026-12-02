@@ -71,6 +71,7 @@ routeReadLimit : Int
 rulesOver : InitInputs -> InitGraph -> List InitNode -> Map String Unit -> Option MayReach -> List InitViolation
 searchBack : MayReach -> Option Int -> String -> List String -> Map String (Option String) -> List String
 sectionOp : InitWalk -> WalkCtx -> Map String Unit -> String -> List InitMention -> List InitMention
+siteOf : EvId -> Option EvId
 solvedRouteWords : List Route -> Option (List String)
 spine : Expr -> List Expr -> (Expr, List Expr)
 sugarMethodRef : InitWalk -> WalkCtx -> String -> List InitMention -> List InitMention

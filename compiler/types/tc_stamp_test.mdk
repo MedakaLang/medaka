@@ -172,7 +172,7 @@ test "an initialisation verdict is not an error of the module's check, so the ch
     ([Checked [("x", "Int")] [] []], (False, []))
     (checked, stickyOf m.mcGraph)
 
-test "a drain arms the sticky state with an initialisation verdict, as the check did before" =
+test "a drain reports an initialisation verdict and arms the sticky state with it" =
   let (m, decls) = prepared [("m", selfReading)]
   let _ = checkEach m.mcGraph [] decls
   let found = findingsOf (drainStampQueue m)
