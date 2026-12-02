@@ -744,42 +744,42 @@ firstPieceCol [] = 0
 -- follows this sequence in the declaration — otherwise the enclosing
 -- sequence's next unit takes it as its leading comment.
 pieceDocsGo : (Bool -> Doc) -> Int -> Int -> List Piece -> List PieceOut
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-pieceDocsGo _ _ _ [] = []
-pieceDocsGo sepAfter dangCol prevEnd ((Piece s _sc en ec mk) :: rest) =
-  let isLast = isEmptyL rest
-  let bound = !commentBoundRef
-  let nextStart = match rest
-    (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
-    [] => bound
-  let claim = not !noClaimRef
-  let leading = if claim && s > 0 then popBefore s else []
-  let firstLine = match leading
-    c :: _ => pcLine c
-    [] => s
-  let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
-  let leadDoc = leadingCommentsDoc leading s
-  -- The trailing comment is claimed BEFORE the piece's own sub-documents are
-  -- built, so the OUTERMOST unit ending on that line owns it (an inner
-  -- operand would otherwise put it inside a closing bracket) — and only when
-  -- nothing else starts on that line after the piece, so the LAST unit on the
-  -- line owns it (a condition never takes its `then` branch's comment).
-  let trailing =
-    if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
-  commentBoundRef := nextStart
-  let d = mk ()
-  commentBoundRef := bound
-  let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
-  let dangling =
-    if claim && isLast && s > 0 && nextStart == !declBoundRef then
-      popDanglingBefore nextStart dangCol
-    else
-      []
-  let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
-  let out = Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
-  PieceOut blankBefore out
-    :: pieceDocsGo sepAfter dangCol (if en > 0 then en else prevEnd) rest
+pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
+  where
+    go _ [] = []
+    go prevEnd ((Piece s _sc en ec mk) :: rest) =
+      let isLast = isEmptyL rest
+      let bound = !commentBoundRef
+      let nextStart = match rest
+        (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
+        [] => bound
+      let claim = not !noClaimRef
+      let leading = if claim && s > 0 then popBefore s else []
+      let firstLine = match leading
+        c :: _ => pcLine c
+        [] => s
+      let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
+      let leadDoc = leadingCommentsDoc leading s
+      -- The trailing comment is claimed BEFORE the piece's own sub-documents are
+      -- built, so the OUTERMOST unit ending on that line owns it (an inner
+      -- operand would otherwise put it inside a closing bracket) — and only when
+      -- nothing else starts on that line after the piece, so the LAST unit on the
+      -- line owns it (a condition never takes its `then` branch's comment).
+      let trailing =
+        if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
+      commentBoundRef := nextStart
+      let d = mk ()
+      commentBoundRef := bound
+      let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
+      let dangling =
+        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+          popDanglingBefore nextStart dangCol
+        else
+          []
+      let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
+      let out =
+        Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
+      PieceOut blankBefore out :: go (if en > 0 then en else prevEnd) rest
 
 -- Leading comments, one per line, each followed by a preserved blank line when
 -- the source had one between it and what follows.
@@ -3329,8 +3329,7 @@ effAxesDoc axes =
 (DFunDef false "firstPieceCol" ((PCons (PCon "Piece" PWild (PVar "sc") PWild PWild PWild) PWild)) (EVar "sc"))
 (DFunDef false "firstPieceCol" ((PList)) (ELit (LInt 0)))
 (DTypeSig false "pieceDocsGo" (TyFun (TyFun (TyCon "Bool") (TyCon "Doc")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Piece")) (TyApp (TyCon "List") (TyCon "PieceOut")))))))
-(DFunDef false "pieceDocsGo" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "pieceDocsGo" ((PVar "sepAfter") (PVar "dangCol") (PVar "prevEnd") (PCons (PCon "Piece" (PVar "s") (PVar "_sc") (PVar "en") (PVar "ec") (PVar "mk")) (PVar "rest"))) (EBlock (DoLet false false (PVar "isLast") (EApp (EVar "isEmptyL") (EVar "rest"))) (DoLet false false (PVar "bound") (EUnOp "!" (EVar "commentBoundRef"))) (DoLet false false (PVar "nextStart") (EMatch (EVar "rest") (arm (PCons (PCon "Piece" (PVar "s2") PWild PWild PWild PWild) PWild) () (EIf (EBinOp ">" (EVar "s2") (ELit (LInt 0))) (EVar "s2") (EVar "bound"))) (arm (PList) () (EVar "bound")))) (DoLet false false (PVar "claim") (EApp (EVar "not") (EUnOp "!" (EVar "noClaimRef")))) (DoLet false false (PVar "leading") (EIf (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoLet false false (PVar "firstLine") (EMatch (EVar "leading") (arm (PCons (PVar "c") PWild) () (EApp (EVar "pcLine") (EVar "c"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "blankBefore") (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "prevEnd") (ELit (LInt 0))) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp ">=" (EBinOp "-" (EVar "firstLine") (EVar "prevEnd")) (ELit (LInt 2))))) (DoLet false false (PVar "leadDoc") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (DoLet false false (PVar "trailing") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "en") (ELit (LInt 0)))) (EBinOp ">" (EVar "nextStart") (EVar "en"))) (EApp (EApp (EVar "popTrailingAt") (EVar "en")) (EVar "ec")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "nextStart"))) (DoLet false false (PVar "d") (EApp (EVar "mk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "bound"))) (DoLet false false (PVar "trailDoc") (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "LineComment") (EApp (EVar "pcText") (EVar "c"))))) (EVar "trailing")))) (DoLet false false (PVar "dangling") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EVar "isLast")) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp "==" (EVar "nextStart") (EUnOp "!" (EVar "declBoundRef")))) (EApp (EApp (EVar "popDanglingBefore") (EVar "nextStart")) (EVar "dangCol")) (EListLit))) (DoLet false false (PVar "dangDoc") (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))))) (EVar "dangling")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "Cat") (EVar "leadDoc")) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "sepAfter") (EVar "isLast"))) (EApp (EApp (EVar "Cat") (EVar "trailDoc")) (EVar "dangDoc")))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "PieceOut") (EVar "blankBefore")) (EVar "out")) (EApp (EApp (EApp (EApp (EVar "pieceDocsGo") (EVar "sepAfter")) (EVar "dangCol")) (EIf (EBinOp ">" (EVar "en") (ELit (LInt 0))) (EVar "en") (EVar "prevEnd"))) (EVar "rest"))))))
+(DFunDef false "pieceDocsGo" ((PVar "sepAfter") (PVar "dangCol") (PVar "prevEnd0") (PVar "pieces")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "prevEnd") (PCons (PCon "Piece" (PVar "s") (PVar "_sc") (PVar "en") (PVar "ec") (PVar "mk")) (PVar "rest"))) (EBlock (DoLet false false (PVar "isLast") (EApp (EVar "isEmptyL") (EVar "rest"))) (DoLet false false (PVar "bound") (EUnOp "!" (EVar "commentBoundRef"))) (DoLet false false (PVar "nextStart") (EMatch (EVar "rest") (arm (PCons (PCon "Piece" (PVar "s2") PWild PWild PWild PWild) PWild) () (EIf (EBinOp ">" (EVar "s2") (ELit (LInt 0))) (EVar "s2") (EVar "bound"))) (arm (PList) () (EVar "bound")))) (DoLet false false (PVar "claim") (EApp (EVar "not") (EUnOp "!" (EVar "noClaimRef")))) (DoLet false false (PVar "leading") (EIf (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoLet false false (PVar "firstLine") (EMatch (EVar "leading") (arm (PCons (PVar "c") PWild) () (EApp (EVar "pcLine") (EVar "c"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "blankBefore") (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "prevEnd") (ELit (LInt 0))) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp ">=" (EBinOp "-" (EVar "firstLine") (EVar "prevEnd")) (ELit (LInt 2))))) (DoLet false false (PVar "leadDoc") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (DoLet false false (PVar "trailing") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "en") (ELit (LInt 0)))) (EBinOp ">" (EVar "nextStart") (EVar "en"))) (EApp (EApp (EVar "popTrailingAt") (EVar "en")) (EVar "ec")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "nextStart"))) (DoLet false false (PVar "d") (EApp (EVar "mk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "bound"))) (DoLet false false (PVar "trailDoc") (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "LineComment") (EApp (EVar "pcText") (EVar "c"))))) (EVar "trailing")))) (DoLet false false (PVar "dangling") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EVar "isLast")) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp "==" (EVar "nextStart") (EUnOp "!" (EVar "declBoundRef")))) (EApp (EApp (EVar "popDanglingBefore") (EVar "nextStart")) (EVar "dangCol")) (EListLit))) (DoLet false false (PVar "dangDoc") (EApp (EVar "concatD") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))))) (EVar "dangling")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "Cat") (EVar "leadDoc")) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "sepAfter") (EVar "isLast"))) (EApp (EApp (EVar "Cat") (EVar "trailDoc")) (EVar "dangDoc")))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "PieceOut") (EVar "blankBefore")) (EVar "out")) (EApp (EApp (EVar "go") (EIf (EBinOp ">" (EVar "en") (ELit (LInt 0))) (EVar "en") (EVar "prevEnd"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "prevEnd0")) (EVar "pieces"))))
 (DTypeSig false "leadingCommentsDoc" (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyFun (TyCon "Int") (TyCon "Doc"))))
 (DFunDef false "leadingCommentsDoc" ((PList) PWild) (EVar "Nil"))
 (DFunDef false "leadingCommentsDoc" ((PCons (PVar "c") (PVar "rest")) (PVar "s")) (EBlock (DoLet false false (PVar "nextLine") (EMatch (EVar "rest") (arm (PCons (PVar "c2") PWild) () (EApp (EVar "pcLine") (EVar "c2"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "gap") (EIf (EBinOp ">=" (EBinOp "-" (EVar "nextLine") (EApp (EVar "pcEndLine") (EVar "c"))) (ELit (LInt 2))) (EVar "BlankLine") (EVar "Nil"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))) (EApp (EApp (EVar "Cat") (EVar "gap")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "leadingCommentsDoc") (EVar "rest")) (EVar "s"))))))))
@@ -4360,8 +4359,7 @@ effAxesDoc axes =
 (DFunDef false "firstPieceCol" ((PCons (PCon "Piece" PWild (PVar "sc") PWild PWild PWild) PWild)) (EVar "sc"))
 (DFunDef false "firstPieceCol" ((PList)) (ELit (LInt 0)))
 (DTypeSig false "pieceDocsGo" (TyFun (TyFun (TyCon "Bool") (TyCon "Doc")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Piece")) (TyApp (TyCon "List") (TyCon "PieceOut")))))))
-(DFunDef false "pieceDocsGo" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "pieceDocsGo" ((PVar "sepAfter") (PVar "dangCol") (PVar "prevEnd") (PCons (PCon "Piece" (PVar "s") (PVar "_sc") (PVar "en") (PVar "ec") (PVar "mk")) (PVar "rest"))) (EBlock (DoLet false false (PVar "isLast") (EApp (EVar "isEmptyL") (EVar "rest"))) (DoLet false false (PVar "bound") (EUnOp "!" (EVar "commentBoundRef"))) (DoLet false false (PVar "nextStart") (EMatch (EVar "rest") (arm (PCons (PCon "Piece" (PVar "s2") PWild PWild PWild PWild) PWild) () (EIf (EBinOp ">" (EVar "s2") (ELit (LInt 0))) (EVar "s2") (EVar "bound"))) (arm (PList) () (EVar "bound")))) (DoLet false false (PVar "claim") (EApp (EVar "not") (EUnOp "!" (EVar "noClaimRef")))) (DoLet false false (PVar "leading") (EIf (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoLet false false (PVar "firstLine") (EMatch (EVar "leading") (arm (PCons (PVar "c") PWild) () (EApp (EVar "pcLine") (EVar "c"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "blankBefore") (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "prevEnd") (ELit (LInt 0))) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp ">=" (EBinOp "-" (EVar "firstLine") (EVar "prevEnd")) (ELit (LInt 2))))) (DoLet false false (PVar "leadDoc") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (DoLet false false (PVar "trailing") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "en") (ELit (LInt 0)))) (EBinOp ">" (EVar "nextStart") (EVar "en"))) (EApp (EApp (EVar "popTrailingAt") (EVar "en")) (EVar "ec")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "nextStart"))) (DoLet false false (PVar "d") (EApp (EVar "mk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "bound"))) (DoLet false false (PVar "trailDoc") (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "LineComment") (EApp (EVar "pcText") (EVar "c"))))) (EVar "trailing")))) (DoLet false false (PVar "dangling") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EVar "isLast")) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp "==" (EVar "nextStart") (EUnOp "!" (EVar "declBoundRef")))) (EApp (EApp (EVar "popDanglingBefore") (EVar "nextStart")) (EVar "dangCol")) (EListLit))) (DoLet false false (PVar "dangDoc") (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))))) (EVar "dangling")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "Cat") (EVar "leadDoc")) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "sepAfter") (EVar "isLast"))) (EApp (EApp (EVar "Cat") (EVar "trailDoc")) (EVar "dangDoc")))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "PieceOut") (EVar "blankBefore")) (EVar "out")) (EApp (EApp (EApp (EApp (EVar "pieceDocsGo") (EVar "sepAfter")) (EVar "dangCol")) (EIf (EBinOp ">" (EVar "en") (ELit (LInt 0))) (EVar "en") (EVar "prevEnd"))) (EVar "rest"))))))
+(DFunDef false "pieceDocsGo" ((PVar "sepAfter") (PVar "dangCol") (PVar "prevEnd0") (PVar "pieces")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "prevEnd") (PCons (PCon "Piece" (PVar "s") (PVar "_sc") (PVar "en") (PVar "ec") (PVar "mk")) (PVar "rest"))) (EBlock (DoLet false false (PVar "isLast") (EApp (EVar "isEmptyL") (EVar "rest"))) (DoLet false false (PVar "bound") (EUnOp "!" (EVar "commentBoundRef"))) (DoLet false false (PVar "nextStart") (EMatch (EVar "rest") (arm (PCons (PCon "Piece" (PVar "s2") PWild PWild PWild PWild) PWild) () (EIf (EBinOp ">" (EVar "s2") (ELit (LInt 0))) (EVar "s2") (EVar "bound"))) (arm (PList) () (EVar "bound")))) (DoLet false false (PVar "claim") (EApp (EVar "not") (EUnOp "!" (EVar "noClaimRef")))) (DoLet false false (PVar "leading") (EIf (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EApp (EVar "popBefore") (EVar "s")) (EListLit))) (DoLet false false (PVar "firstLine") (EMatch (EVar "leading") (arm (PCons (PVar "c") PWild) () (EApp (EVar "pcLine") (EVar "c"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "blankBefore") (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "prevEnd") (ELit (LInt 0))) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp ">=" (EBinOp "-" (EVar "firstLine") (EVar "prevEnd")) (ELit (LInt 2))))) (DoLet false false (PVar "leadDoc") (EApp (EApp (EVar "leadingCommentsDoc") (EVar "leading")) (EVar "s"))) (DoLet false false (PVar "trailing") (EIf (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EBinOp ">" (EVar "en") (ELit (LInt 0)))) (EBinOp ">" (EVar "nextStart") (EVar "en"))) (EApp (EApp (EVar "popTrailingAt") (EVar "en")) (EVar "ec")) (EListLit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "nextStart"))) (DoLet false false (PVar "d") (EApp (EVar "mk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "commentBoundRef")) (EVar "bound"))) (DoLet false false (PVar "trailDoc") (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "LineComment") (EApp (EVar "pcText") (EVar "c"))))) (EVar "trailing")))) (DoLet false false (PVar "dangling") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EVar "claim") (EVar "isLast")) (EBinOp ">" (EVar "s") (ELit (LInt 0)))) (EBinOp "==" (EVar "nextStart") (EUnOp "!" (EVar "declBoundRef")))) (EApp (EApp (EVar "popDanglingBefore") (EVar "nextStart")) (EVar "dangCol")) (EListLit))) (DoLet false false (PVar "dangDoc") (EApp (EVar "concatD") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))))) (EVar "dangling")))) (DoLet false false (PVar "out") (EApp (EApp (EVar "Cat") (EVar "leadDoc")) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EApp (EVar "Cat") (EApp (EVar "sepAfter") (EVar "isLast"))) (EApp (EApp (EVar "Cat") (EVar "trailDoc")) (EVar "dangDoc")))))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "PieceOut") (EVar "blankBefore")) (EVar "out")) (EApp (EApp (EVar "go") (EIf (EBinOp ">" (EVar "en") (ELit (LInt 0))) (EVar "en") (EVar "prevEnd"))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "prevEnd0")) (EVar "pieces"))))
 (DTypeSig false "leadingCommentsDoc" (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyFun (TyCon "Int") (TyCon "Doc"))))
 (DFunDef false "leadingCommentsDoc" ((PList) PWild) (EVar "Nil"))
 (DFunDef false "leadingCommentsDoc" ((PCons (PVar "c") (PVar "rest")) (PVar "s")) (EBlock (DoLet false false (PVar "nextLine") (EMatch (EVar "rest") (arm (PCons (PVar "c2") PWild) () (EApp (EVar "pcLine") (EVar "c2"))) (arm (PList) () (EVar "s")))) (DoLet false false (PVar "gap") (EIf (EBinOp ">=" (EBinOp "-" (EVar "nextLine") (EApp (EVar "pcEndLine") (EVar "c"))) (ELit (LInt 2))) (EVar "BlankLine") (EVar "Nil"))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EApp (EVar "pcText") (EVar "c")))) (EApp (EApp (EVar "Cat") (EVar "gap")) (EApp (EApp (EVar "Cat") (EVar "Hardline")) (EApp (EApp (EVar "leadingCommentsDoc") (EVar "rest")) (EVar "s"))))))))

@@ -1857,17 +1857,16 @@ implEntryMethodName (CImplEntry m _ _ _) = m
 -- dictionary or through no route, an application's result.
 export
 definedArityOf : ArityEnv -> CallScope -> CExpr -> Option Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-definedArityOf env scope (CVar x _) = match omLookup x scope
-  Some local => local
-  None => globalArityOf env x
-definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
-  omLookup (entryArityKey name key) entries
-definedArityOf env scope (CDict name routes) =
-  lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
-definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
-  None
+definedArityOf (env@(ArityEnv _ _ entries _)) scope expr = go expr
+  where
+    go (CVar x _) = match omLookup x scope
+      Some local => local
+      None => globalArityOf env x
+    go (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
+      omLookup (entryArityKey name key) entries
+    go (CDict name routes) = lessDicts (listLen routes) (go (CVar name AGlobal))
+    go (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
+      None
 
 lessDicts : Int -> Option Int -> Option Int
 lessDicts n (Some k) = Some (k - n)

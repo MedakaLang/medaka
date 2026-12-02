@@ -1855,20 +1855,21 @@ scopeImplMethods : ModuleCtx ->
   ScopeId ->
   List ImplMethod ->
   List ScopedImplMethod
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scopeImplMethods _mctx _ [] = []
-scopeImplMethods mctx parent (method :: rest) =
-  let name = implMethodName method
-  let scope =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (BindingOwner name)
-  ScopedImplMethod { simMethod = method, simScope = scope }
-    :: scopeImplMethods mctx parent rest
+scopeImplMethods mctx parent methods = go methods
+  where
+    go [] = []
+    go (method :: rest) =
+      let name = implMethodName method
+      let scope =
+        Scopes.freshScope
+          (currentScopeStore mctx.mcGraph ())
+          (Some parent)
+          mctx.mcCells.currentLevel.value
+          (Scopes.scopeFrame
+            (currentScopeStore mctx.mcGraph ())
+            parent).sfModuleId
+          (BindingOwner name)
+      ScopedImplMethod { simMethod = method, simScope = scope } :: go rest
 
 inferImplMethods : TcEnv ->
   ClassEnv ->

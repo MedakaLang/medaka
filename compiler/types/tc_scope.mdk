@@ -1032,12 +1032,11 @@ aliasMethodKeyRows : String ->
   Loc ->
   List (String, Ident) ->
   List (String, String, String, Ident, Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-aliasMethodKeyRows _ _ _ [] = []
-aliasMethodKeyRows a mid loc ((mname, ident) :: rest) =
-  (qualifiedLocal a mname, mname, mid, ident, loc)
-    :: aliasMethodKeyRows a mid loc rest
+aliasMethodKeyRows a mid loc rows = go rows
+  where
+    go [] = []
+    go ((mname, ident) :: rest) =
+      (qualifiedLocal a mname, mname, mid, ident, loc) :: go rest
 
 -- Group the candidate rows BY KEY.  An OrdMap rather than a per-key `filterList` over
 -- the whole row list: aliases × exported methods is small but the pairwise shape is the

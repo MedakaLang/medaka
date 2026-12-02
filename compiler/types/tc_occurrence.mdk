@@ -797,13 +797,12 @@ instantiateMethodPredicateSlots : GraphCtx ->
   List MethodPredicateSlot ->
   List (Int, Mono) ->
   List PredicateSlot
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-instantiateMethodPredicateSlots _gctx [] _ = []
-instantiateMethodPredicateSlots gctx (slot :: rest) subst =
-  match instantiateMethodPredicateSlot gctx slot subst
-    Some pred => pred :: instantiateMethodPredicateSlots gctx rest subst
-    None => instantiateMethodPredicateSlots gctx rest subst
+instantiateMethodPredicateSlots gctx slots subst = go slots
+  where
+    go [] = []
+    go (slot :: rest) = match instantiateMethodPredicateSlot gctx slot subst
+      Some pred => pred :: go rest
+      None => go rest
 
 instantiateMethodPredicateSlot : GraphCtx ->
   MethodPredicateSlot ->
@@ -1657,14 +1656,14 @@ anyRootMatch id ((v, _) :: rest) = sameRootId id v || anyRootMatch id rest
 -- Taint every worklist literal sharing the root [id] (record its loc as
 -- operator-tainted) and DROP it from the worklist; keep the others.
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-taintAndDrop _mctx _ [] = []
-taintAndDrop mctx id ((v, l) :: rest)
-  | sameRootId id v =
-    mctx.mcCells.numlitOpLocs := l :: mctx.mcCells.numlitOpLocs.value
-    taintAndDrop mctx id rest
-  | otherwise = (v, l) :: taintAndDrop mctx id rest
+taintAndDrop mctx id worklist = go worklist
+  where
+    go [] = []
+    go ((v, l) :: rest)
+      | sameRootId id v =
+        mctx.mcCells.numlitOpLocs := l :: mctx.mcCells.numlitOpLocs.value
+        go rest
+      | otherwise = (v, l) :: go rest
 
 -- #11 soundness (native obligation hole, plain check path): a constrained binding used
 -- as a plain EVar (`g = f "hello"`) instantiates its DEFERRED obligations at the call.

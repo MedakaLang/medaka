@@ -243,12 +243,12 @@ shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
   List (String, String, Option Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-shadowedMethodsOf _ _ [] = []
-shadowedMethodsOf pool iface ((IfaceMethod n _ _ mloc) :: rest)
-  | omHasKey n pool = (iface, n, mloc) :: shadowedMethodsOf pool iface rest
-  | otherwise = shadowedMethodsOf pool iface rest
+shadowedMethodsOf pool iface methods = go methods
+  where
+    go [] = []
+    go ((IfaceMethod n _ _ mloc) :: rest)
+      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
 -- (dropping one the prelude uses internally — e.g. `clamp`, used in a core prop —
@@ -732,8 +732,7 @@ markerFor preludeProg =
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
 (DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" (PWild PWild (PList)) (EListLit))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1048,8 +1047,7 @@ markerFor preludeProg =
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
 (DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" (PWild PWild (PList)) (EListLit))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))

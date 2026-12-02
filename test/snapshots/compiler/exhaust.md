@@ -564,12 +564,12 @@ findRecField fn ((RecPatField f _ _ mPat) :: rest)
 -- recursion makes the inner call a statically-known one: same rows, same order,
 -- no allocation per row visited.
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-specializeCon _ _ [] = []
-specializeCon c arity (row :: rest) = match specConRow c arity row
-  Some r => r :: specializeCon c arity rest
-  None => specializeCon c arity rest
+specializeCon c arity rows = go rows
+  where
+    go [] = []
+    go (row :: rest) = match specConRow c arity row
+      Some r => r :: go rest
+      None => go rest
 
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specConRow _ _ [] = None
@@ -1516,8 +1516,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "findRecField" (PWild (PList)) (EVar "None"))
 (DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "specializeCon" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "specializeCon" (PWild PWild (PList)) (EListLit))
-(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))))
+(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "specConRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "specConRow" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") PWild (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -1966,8 +1965,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "findRecField" (PWild (PList)) (EVar "None"))
 (DFunDef false "findRecField" ((PVar "fn") (PCons (PCon "RecPatField" (PVar "f") PWild PWild (PVar "mPat")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "f") (EVar "fn")) (EApp (EVar "Some") (EVar "mPat")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findRecField") (EVar "fn")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "specializeCon" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat")))))))
-(DFunDef false "specializeCon" (PWild PWild (PList)) (EListLit))
-(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EVar "arity")) (EVar "rest")))))
+(DFunDef false "specializeCon" ((PVar "c") (PVar "arity") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "row") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "specConRow") (EVar "c")) (EVar "arity")) (EVar "row")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "specConRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Pat")))))))
 (DFunDef false "specConRow" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "specConRow" ((PVar "c") PWild (PCons (PCon "PCon" (PVar "c2") PWild (PVar "args")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "c2") (EVar "c")) (EApp (EVar "Some") (EBinOp "++" (EVar "args") (EVar "rest"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))

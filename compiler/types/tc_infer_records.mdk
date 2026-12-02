@@ -868,15 +868,15 @@ ownerDeclOfReceiver mctx te fname owners = do
 -- Every owner key whose companion rows hold the declaration `ident` names, with
 -- that row's `RecordInfo`.
 ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ownerDeclMatches _gctx _ [] = []
-ownerDeclMatches gctx ident (k :: rest) =
-  match omLookup k (spRows gctx.crossRun.universeRecordPop.value)
-    None => ownerDeclMatches gctx ident rest
-    Some cs => match recordCandForType ident cs
-      None => ownerDeclMatches gctx ident rest
-      Some ri => (k, ri) :: ownerDeclMatches gctx ident rest
+ownerDeclMatches gctx ident owners = go owners
+  where
+    go [] = []
+    go (k :: rest) =
+      match omLookup k (spRows gctx.crossRun.universeRecordPop.value)
+        None => go rest
+        Some cs => match recordCandForType ident cs
+          None => go rest
+          Some ri => (k, ri) :: go rest
 
 -- A concrete receiver that is not itself a known record: one owner is that owner;
 -- several are narrowed by the receiver's own declaration identity, and only if that

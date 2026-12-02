@@ -1392,16 +1392,16 @@ constraintVarArgMonos : ModuleCtx ->
   List (List Ty) ->
   List (String, Mono) ->
   List (List Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-constraintVarArgMonos _mctx [] _ _ = []
-constraintVarArgMonos _mctx _ [] _ = []
-constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
-  match constraintNameMonos names tvMap
-    [] => constraintVarArgMonos mctx rest argsRest tvMap
-    _ =>
-      map (fromAstType mctx tvMap) args
-        :: constraintVarArgMonos mctx rest argsRest tvMap
+constraintVarArgMonos mctx reqs argLists tvMap = go reqs argLists
+  where
+    go [] _ = []
+    go _ [] = []
+    go ((_, names) :: rest) (args :: argsRest) =
+      match constraintNameMonos names tvMap
+        [] => go rest argsRest
+        _ =>
+          let tys : List Ty = args
+          map (fromAstType mctx tvMap) tys :: go rest argsRest
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
 -- already unified into the placeholder by preunifySigs, so generalizing the
@@ -1423,7 +1423,7 @@ constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
 --     if G2 says so — write `maximum xs = fold step None xs`, not
 --     `maximum = fold step None`.
 -- A non-function expansive binding (`r = Ref []`) is value-restricted and stays
--- monomorphic whether or not it is signed.  The `isLetrec` argument is retained
+-- monomorphic whether or not it is signed.  The letrec flag argument is retained
 -- for the caller signature; it does not influence the decision.
 export
 sccSchemes : TcEnv ->
@@ -1434,23 +1434,23 @@ sccSchemes : TcEnv ->
   Int ->
   List ScopedMember ->
   List (String, Scheme)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sccSchemes _env _ _ _ _ _ [] = []
-sccSchemes env sigs grouped isLetrec residuals index (member :: rest) =
-  let m = member.smName
-  let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
-  (
-      m,
-      genBindingRestricted
-        env.teDyn
-        member.smDeclaredAuths.value
-        (residualsOf index residuals)
-        isVal
-        (memberForce member)
-        member.smMono,
-    )
-    :: sccSchemes env sigs grouped isLetrec residuals (index + 1) rest
+sccSchemes env _sigs grouped _isLetrec residuals index0 members = go index0 members
+  where
+    go _ [] = []
+    go index (member :: rest) =
+      let m = member.smName
+      let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
+      (
+          m,
+          genBindingRestricted
+            env.teDyn
+            member.smDeclaredAuths.value
+            (residualsOf index residuals)
+            isVal
+            (memberForce member)
+            member.smMono,
+        )
+        :: go (index + 1) rest
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value
@@ -2626,12 +2626,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "constraintVarIfaceMonos" ((PList) PWild) (EListLit))
 (DFunDef false "constraintVarIfaceMonos" ((PCons (PTuple (PVar "iface") (PVar "names")) (PVar "rest")) (PVar "tvMap")) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EVar "constraintVarIfaceMonos") (EVar "rest")) (EVar "tvMap"))) (arm (PVar "monos") () (EBinOp "::" (ETuple (EVar "iface") (EVar "monos")) (EApp (EApp (EVar "constraintVarIfaceMonos") (EVar "rest")) (EVar "tvMap"))))))
 (DTypeSig true "constraintVarArgMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "constraintVarArgMonos" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
-(DFunDef false "constraintVarArgMonos" ((PVar "_mctx") PWild (PList) PWild) (EListLit))
-(DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PCons (PTuple PWild (PVar "names")) (PVar "rest")) (PCons (PVar "args") (PVar "argsRest")) (PVar "tvMap")) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EVar "rest")) (EVar "argsRest")) (EVar "tvMap"))) (arm PWild () (EBinOp "::" (EApp (EApp (EVar "map") (EApp (EApp (EVar "fromAstType") (EVar "mctx")) (EVar "tvMap"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EVar "rest")) (EVar "argsRest")) (EVar "tvMap"))))))
+(DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PVar "reqs") (PVar "argLists") (PVar "tvMap")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PTuple PWild (PVar "names")) (PVar "rest")) (PCons (PVar "args") (PVar "argsRest"))) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "argsRest"))) (arm PWild () (EBlock (DoLet false false (PVar "tys") (EAnnot (EVar "args") (TyApp (TyCon "List") (TyCon "Ty")))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "map") (EApp (EApp (EVar "fromAstType") (EVar "mctx")) (EVar "tvMap"))) (EVar "tys")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "argsRest")))))))))) (EApp (EApp (EVar "go") (EVar "reqs")) (EVar "argLists"))))
 (DTypeSig true "sccSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))))
-(DFunDef false "sccSchemes" ((PVar "_env") PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "sccSchemes" ((PVar "env") (PVar "sigs") (PVar "grouped") (PVar "isLetrec") (PVar "residuals") (PVar "index") (PCons (PVar "member") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped")))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EVar "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sccSchemes") (EVar "env")) (EVar "sigs")) (EVar "grouped")) (EVar "isLetrec")) (EVar "residuals")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest"))))))
+(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "grouped") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PVar "member") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped")))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EVar "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))
 (DTypeSig true "quantifiableAuthorities" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyCon "ScopeRoles")))))
 (DFunDef false "quantifiableAuthorities" ((PVar "env") (PVar "grouped") (PVar "members")) (EApp (EVar "scopeRolesOf") (EApp (EApp (EVar "map") (ELam ((PVar "member")) (ETuple (EApp (EApp (EVar "memberRole") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "member") "smName")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "sigNameSetRef") "value"))) (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EFieldAccess (EVar "member") "smName")) (EVar "grouped")))) (EFieldAccess (EVar "member") "smMono")))) (EVar "members"))))
 (DTypeSig false "memberRole" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "BindingRole"))))
@@ -3157,12 +3154,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "constraintVarIfaceMonos" ((PList) PWild) (EListLit))
 (DFunDef false "constraintVarIfaceMonos" ((PCons (PTuple (PVar "iface") (PVar "names")) (PVar "rest")) (PVar "tvMap")) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EVar "constraintVarIfaceMonos") (EVar "rest")) (EVar "tvMap"))) (arm (PVar "monos") () (EBinOp "::" (ETuple (EVar "iface") (EVar "monos")) (EApp (EApp (EVar "constraintVarIfaceMonos") (EVar "rest")) (EVar "tvMap"))))))
 (DTypeSig true "constraintVarArgMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "constraintVarArgMonos" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
-(DFunDef false "constraintVarArgMonos" ((PVar "_mctx") PWild (PList) PWild) (EListLit))
-(DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PCons (PTuple PWild (PVar "names")) (PVar "rest")) (PCons (PVar "args") (PVar "argsRest")) (PVar "tvMap")) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EVar "rest")) (EVar "argsRest")) (EVar "tvMap"))) (arm PWild () (EBinOp "::" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "fromAstType") (EVar "mctx")) (EVar "tvMap"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EVar "rest")) (EVar "argsRest")) (EVar "tvMap"))))))
+(DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PVar "reqs") (PVar "argLists") (PVar "tvMap")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PTuple PWild (PVar "names")) (PVar "rest")) (PCons (PVar "args") (PVar "argsRest"))) (EMatch (EApp (EApp (EVar "constraintNameMonos") (EVar "names")) (EVar "tvMap")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "argsRest"))) (arm PWild () (EBlock (DoLet false false (PVar "tys") (EAnnot (EVar "args") (TyApp (TyCon "List") (TyCon "Ty")))) (DoExpr (EBinOp "::" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "fromAstType") (EVar "mctx")) (EVar "tvMap"))) (EVar "tys")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "argsRest")))))))))) (EApp (EApp (EVar "go") (EVar "reqs")) (EVar "argLists"))))
 (DTypeSig true "sccSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))))
-(DFunDef false "sccSchemes" ((PVar "_env") PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "sccSchemes" ((PVar "env") (PVar "sigs") (PVar "grouped") (PVar "isLetrec") (PVar "residuals") (PVar "index") (PCons (PVar "member") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped")))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EMethodRef "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sccSchemes") (EVar "env")) (EVar "sigs")) (EVar "grouped")) (EVar "isLetrec")) (EVar "residuals")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest"))))))
+(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "grouped") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PVar "member") (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped")))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EMethodRef "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))
 (DTypeSig true "quantifiableAuthorities" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyCon "ScopeRoles")))))
 (DFunDef false "quantifiableAuthorities" ((PVar "env") (PVar "grouped") (PVar "members")) (EApp (EVar "scopeRolesOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "member")) (ETuple (EApp (EApp (EVar "memberRole") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "member") "smName")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "sigNameSetRef") "value"))) (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EFieldAccess (EVar "member") "smName")) (EVar "grouped")))) (EFieldAccess (EVar "member") "smMono")))) (EVar "members"))))
 (DTypeSig false "memberRole" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "BindingRole"))))

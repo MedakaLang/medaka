@@ -1049,11 +1049,11 @@ genVars : String -> Int -> List String
 genVars prefix n = genVarsGo prefix 0 n
 
 genVarsGo : String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genVarsGo prefix i n
-  | i >= n = []
-  | otherwise = prefix ++ intToString i :: genVarsGo prefix (i + 1) n
+genVarsGo prefix i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = prefix ++ intToString i :: go (i + 1)
 
 -- Bind a variant's fields to the positional binder vars the derived body uses.
 -- A positional (ConPos) variant yields `PCon C [PVar v0, …]`. A named-field
@@ -2133,7 +2133,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "genVars" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "genVars" ((PVar "prefix") (PVar "n")) (EApp (EApp (EApp (EVar "genVarsGo") (EVar "prefix")) (ELit (LInt 0))) (EVar "n")))
 (DTypeSig false "genVarsGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "genVarsGo" ((PVar "prefix") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EVar "prefix") (EApp (EVar "intToString") (EVar "i"))) (EApp (EApp (EApp (EVar "genVarsGo") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "genVarsGo" ((PVar "prefix") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EVar "prefix") (EApp (EVar "intToString") (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "conBindPat" (TyFun (TyCon "Variant") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Pat"))))
 (DFunDef false "conBindPat" ((PCon "Variant" (PVar "cname") (PCon "ConPos" PWild)) (PVar "vars")) (EApp (EApp (EApp (EVar "PCon") (EVar "cname")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "genPVar")) (EVar "vars"))))
 (DFunDef false "conBindPat" ((PCon "Variant" (PVar "cname") (PCon "ConNamed" (PVar "fs") PWild)) (PVar "vars")) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "cname")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "recPatFields") (EVar "fs")) (EVar "vars"))) (EVar "False")))
@@ -2784,7 +2784,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "genVars" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "genVars" ((PVar "prefix") (PVar "n")) (EApp (EApp (EApp (EVar "genVarsGo") (EVar "prefix")) (ELit (LInt 0))) (EVar "n")))
 (DTypeSig false "genVarsGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "genVarsGo" ((PVar "prefix") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EVar "prefix") (EApp (EVar "intToString") (EVar "i"))) (EApp (EApp (EApp (EVar "genVarsGo") (EVar "prefix")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "genVarsGo" ((PVar "prefix") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EVar "prefix") (EApp (EVar "intToString") (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "conBindPat" (TyFun (TyCon "Variant") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Pat"))))
 (DFunDef false "conBindPat" ((PCon "Variant" (PVar "cname") (PCon "ConPos" PWild)) (PVar "vars")) (EApp (EApp (EApp (EVar "PCon") (EVar "cname")) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "genPVar")) (EVar "vars"))))
 (DFunDef false "conBindPat" ((PCon "Variant" (PVar "cname") (PCon "ConNamed" (PVar "fs") PWild)) (PVar "vars")) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "cname")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "recPatFields") (EVar "fs")) (EVar "vars"))) (EVar "False")))

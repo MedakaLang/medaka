@@ -1,5 +1,5 @@
 # META
-source_lines=1835
+source_lines=1827
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -337,25 +337,23 @@ genInputs : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputs _ _ [] = []
-genInputs genEnv evalEnv ((PropParam x _ _ ty) :: rest) =
-  (x, genParam genEnv evalEnv ty) :: genInputs genEnv evalEnv rest
+genInputs genEnv evalEnv params = go params
+  where
+    go [] = []
+    go ((PropParam x _ _ ty) :: rest) =
+      (x, genParam genEnv evalEnv ty) :: go rest
 
 genInputsPlanned : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   List GenPlan ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputsPlanned _ _ [] [] = []
-genInputsPlanned genEnv evalEnv ((PropParam x _ _ _) :: rest) (plan :: plans) =
-  (x, genFromPlan genEnv evalEnv 0 plan)
-    :: genInputsPlanned genEnv evalEnv rest plans
-genInputsPlanned _ _ _ _ =
-  panic "property runner: prepared parameter plan mismatch"
+genInputsPlanned genEnv evalEnv params0 plans0 = go params0 plans0
+  where
+    go [] [] = []
+    go ((PropParam x _ _ _) :: rest) (plan :: plans) =
+      (x, genFromPlan genEnv evalEnv 0 plan) :: go rest plans
+    go _ _ = panic "property runner: prepared parameter plan mismatch"
 
 genParam : GenEnv -> EvalEnv (Value e) -> Ty -> <e> Value e
 genParam (ge@(GenEnv planEnv _)) evalEnv ty =
@@ -513,11 +511,10 @@ genPlanList : GenEnv ->
   GenPlan ->
   Int ->
   <e> List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlanList _ _ _ _ 0 = []
-genPlanList ge env depth plan n =
-  genFromPlan ge env depth plan :: genPlanList ge env depth plan (n - 1)
+genPlanList ge env depth plan n0 = go n0
+  where
+    go 0 = []
+    go n = genFromPlan ge env depth plan :: go (n - 1)
 
 chooseOption : GenEnv ->
   EvalEnv (Value e) ->
@@ -600,11 +597,10 @@ genPlannedFields : GenEnv ->
   Int ->
   List (Option String, GenPlan) ->
   <e> List (Option String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlannedFields _ _ _ [] = []
-genPlannedFields ge env depth ((name, plan) :: rest) =
-  (name, genFromPlan ge env depth plan) :: genPlannedFields ge env depth rest
+genPlannedFields ge env depth fields = go fields
+  where
+    go [] = []
+    go ((name, plan) :: rest) = (name, genFromPlan ge env depth plan) :: go rest
 
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
@@ -996,12 +992,12 @@ replaceVal : String ->
   Value e ->
   List (String, Value e) ->
   List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceVal _ _ [] = []
-replaceVal x sv ((k, v) :: rest)
-  | k == x = (k, sv) :: replaceVal x sv rest
-  | otherwise = (k, v) :: replaceVal x sv rest
+replaceVal x sv vals = go vals
+  where
+    go [] = []
+    go ((k, v) :: rest)
+      | k == x = (k, sv) :: go rest
+      | otherwise = (k, v) :: go rest
 
 -- ── run all props in a program ───────────────────────────────────────────────
 
@@ -1069,12 +1065,11 @@ runEach : ProgramFacts ->
   List (String, Value e) ->
   List Decl ->
   <IO | e> List Bool
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEach _ _ _ _ _ _ [] = []
-runEach facts cases target propLines genEnv evalEnv (p :: rest) =
-  runProp facts genEnv evalEnv p cases target propLines
-    :: runEach facts cases target propLines genEnv evalEnv rest
+runEach facts cases target propLines genEnv evalEnv props = go props
+  where
+    go [] = []
+    go (p :: rest) =
+      runProp facts genEnv evalEnv p cases target propLines :: go rest
 
 countTrue : List Bool -> Int
 countTrue [] = 0
@@ -1254,39 +1249,39 @@ prepareRequests : PlanEnv ->
   List PropRequest ->
   List Decl ->
   List PreparedPropRequest
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-prepareRequests _ _ [] _ = []
-prepareRequests env all ((request@(PropRequest name seed cases)) :: rest) props =
-  let row =
-    if requestNameRepeated name all then
-      PreparedResult (duplicateRequest name seed cases)
-    else if cases <= 0 then
-      PreparedResult
-        (PropResult
-          "eval"
-          name
-          PropErroredResult
-          (Some PropProtocolError)
-          "property request has a non-positive case count"
-          seed
-          cases)
-    else match propsNamed name props
-      [decl@(DProp _ _ params _)] => match planPropParams env name params
-        Ok plans => PreparedRun request decl plans
-        Err e => PreparedResult (capabilityResult name seed cases e)
-      [] => PreparedResult (missingRequest request)
-      _ =>
-        PreparedResult
-          (PropResult
-            "eval"
-            name
-            PropErroredResult
-            (Some PropProtocolError)
-            "property request is ambiguous: the root module declares '\{name}' more than once"
-            seed
-            cases)
-  row :: prepareRequests env all rest props
+prepareRequests env all requests0 props = go requests0
+  where
+    go [] = []
+    go ((request@(PropRequest name seed cases)) :: rest) =
+      let row =
+        if requestNameRepeated name all then
+          PreparedResult (duplicateRequest name seed cases)
+        else if cases <= 0 then
+          PreparedResult
+            (PropResult
+              "eval"
+              name
+              PropErroredResult
+              (Some PropProtocolError)
+              "property request has a non-positive case count"
+              seed
+              cases)
+        else match propsNamed name props
+          [decl@(DProp _ _ params _)] => match planPropParams env name params
+            Ok plans => PreparedRun request decl plans
+            Err e => PreparedResult (capabilityResult name seed cases e)
+          [] => PreparedResult (missingRequest request)
+          _ =>
+            PreparedResult
+              (PropResult
+                "eval"
+                name
+                PropErroredResult
+                (Some PropProtocolError)
+                "property request is ambiguous: the root module declares '\{name}' more than once"
+                seed
+                cases)
+      row :: go rest
 
 export
 runPreparedPropRequestsResults : PlanEnv ->
@@ -1334,27 +1329,26 @@ runPreparedRows : GenEnv ->
   EvalEnv (Value e) ->
   (Int -> PropResult -> <e> Unit) ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runPreparedRows _ _ [] _ _ _ = []
-runPreparedRows genEnv i ((PreparedResult result) :: rest) propLines evalEnv onRow =
-  onRow i result
-  result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
-runPreparedRows genEnv i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) propLines evalEnv onRow =
-  seedPropRng seed
-  let result = runPlannedProp
-    genEnv
-    evalEnv
-    plans
-    name
-    seed
-    cases
-    propLines
-    (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
-  onRow i result
-  result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
-runPreparedRows genEnv i (_ :: rest) propLines evalEnv onRow =
-  runPreparedRows genEnv i rest propLines evalEnv onRow
+runPreparedRows genEnv i0 rows propLines evalEnv onRow = go i0 rows
+  where
+    go _ [] = []
+    go i ((PreparedResult result) :: rest) =
+      onRow i result
+      result :: go (i + 1) rest
+    go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) =
+      seedPropRng seed
+      let result = runPlannedProp
+        genEnv
+        evalEnv
+        plans
+        name
+        seed
+        cases
+        propLines
+        (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
+      onRow i result
+      result :: go (i + 1) rest
+    go i (_ :: rest) = go i rest
 
 export
 runAllPlannedPropRequestsWithHelpersResults : String ->
@@ -1420,7 +1414,7 @@ runPropRequestsChecked : List PropRequest ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 runPropRequestsChecked _ [] _ _ _ _ _ = []
 runPropRequestsChecked all ((request@(PropRequest name seed cases)) :: rest) propLines genEnv evalEnv rootEnv props =
@@ -1522,25 +1516,24 @@ runEachResult : Int ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEachResult _ _ _ _ _ [] = []
-runEachResult cases propLines genEnv evalEnv rootEnv ((DProp _ name params body) :: rest) =
-  let seedAtStart = !propRngStateRef
-  (match planPropParams (genEnvPlan genEnv) name params
-      Err e => capabilityResult name seedAtStart cases e
-      Ok plans => runPlannedProp
-        genEnv
-        rootEnv
-        plans
-        name
-        seedAtStart
-        cases
-        propLines
-        (_ => findFailure genEnv rootEnv params body cases 1))
-    :: runEachResult cases propLines genEnv evalEnv rootEnv rest
-runEachResult cases propLines genEnv evalEnv rootEnv (_ :: rest) =
-  runEachResult cases propLines genEnv evalEnv rootEnv rest
+runEachResult cases propLines genEnv _evalEnv rootEnv decls = go decls
+  where
+    go [] = []
+    go ((DProp _ name params body) :: rest) =
+      let seedAtStart = !propRngStateRef
+      (match planPropParams (genEnvPlan genEnv) name params
+          Err e => capabilityResult name seedAtStart cases e
+          Ok plans => runPlannedProp
+            genEnv
+            rootEnv
+            plans
+            name
+            seedAtStart
+            cases
+            propLines
+            (_ => findFailure genEnv rootEnv params body cases 1))
+        :: go rest
+    go (_ :: rest) = go rest
 
 planPropParams : PlanEnv ->
   String ->
@@ -1709,12 +1702,11 @@ arrayValues : Array a -> List a
 arrayValues values = arrayValuesGo values 0 (arrayLength values)
 
 arrayValuesGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayValuesGo _ index size
-  | index >= size = []
-arrayValuesGo values index size =
-  arrayGetUnsafe index values :: arrayValuesGo values (index + 1) size
+arrayValuesGo values index0 size = go index0
+  where
+    go index
+      | index >= size = []
+      | otherwise = arrayGetUnsafe index values :: go (index + 1)
 
 renderPlanValuePairs : PlanEnv -> List GenPlan -> List (Value e) -> String
 renderPlanValuePairs _ [] [] = ""
@@ -1915,12 +1907,9 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "findFailureStep" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "maxTests") (PVar "run") PWild (PCon "True")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "maxTests")) (EBinOp "+" (EVar "run") (ELit (LInt 1)))))
 (DFunDef false "findFailureStep" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") PWild (PVar "run") (PVar "inputs") (PCon "False")) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EVar "PropFailed") (EVar "run")) (EVar "shrunk")) (EVar "fuelExhausted")))))
 (DTypeSig false "genInputs" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "genInputs" (PWild PWild (PList)) (EListLit))
-(DFunDef false "genInputs" ((PVar "genEnv") (PVar "evalEnv") (PCons (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty"))) (EApp (EApp (EApp (EVar "genInputs") (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest"))))
+(DFunDef false "genInputs" ((PVar "genEnv") (PVar "evalEnv") (PVar "params")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "params"))))
 (DTypeSig false "genInputsPlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genInputsPlanned" (PWild PWild (PList) (PList)) (EListLit))
-(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest")) (EVar "plans"))))
-(DFunDef false "genInputsPlanned" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch"))))
+(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
 (DTypeSig false "genParam" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Ty") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "genParam" ((PAs "ge" (PCon "GenEnv" (PVar "planEnv") PWild)) (PVar "evalEnv") (PVar "ty")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EVar "planEnv")) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
 (DTypeSig false "genFromPlan" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
@@ -1968,8 +1957,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "u64Pair" ((PCon "VU64" (PVar "hi") (PVar "lo"))) (ETuple (EVar "hi") (EVar "lo")))
 (DFunDef false "u64Pair" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: randomState returned a non-U64 value"))))
 (DTypeSig false "genPlanList" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlanList" (PWild PWild PWild PWild (PLit (LInt 0))) (EListLit))
-(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))
+(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
 (DTypeSig false "chooseOption" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "chooseOption" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))))))
 (DTypeSig false "chooseResult" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
@@ -1995,8 +1983,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "genPlannedCtor" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
 (DTypeSig false "genPlannedFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlannedFields" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "rest"))))
+(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
@@ -2098,8 +2085,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "assocVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "assocVal" ((PVar "x") (PVar "kvs")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "kvs")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "prop shrink: missing binding ")) (EVar "x"))))))
 (DTypeSig false "replaceVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "replaceVal" (PWild PWild (PList)) (EListLit))
-(DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PVar "vals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "vals"))))
 (DTypeSig false "isProp" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isProp" ((PCon "DProp" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isProp" (PWild) (EVar "False"))
@@ -2117,8 +2103,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig true "runAllProps" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") (Some "e") (TyCon "Bool")))))))))))
 (DFunDef false "runAllProps" ((PVar "facts") (PVar "cases") (PVar "filterOpt") (PVar "target") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EBlock (DoLet false false (PVar "props") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "program")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "props")) (EVar "True") (EBlock (DoLet false false (PVar "genEnv") (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (DoLet false false (PVar "results") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEach") (EVar "facts")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "props"))) (DoLet false false (PVar "nPass") (EApp (EVar "countTrue") (EVar "results"))) (DoLet false false (PVar "nFail") (EBinOp "-" (EApp (EVar "listLen") (EVar "results")) (EVar "nPass"))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nPass")))) (ELit (LString " passed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nFail")))) (ELit (LString " failed"))))) (DoExpr (EBinOp "==" (EVar "nFail") (ELit (LInt 0)))))))))
 (DTypeSig false "runEach" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") (Some "e") (TyApp (TyCon "List") (TyCon "Bool")))))))))))
-(DFunDef false "runEach" (PWild PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "runEach" ((PVar "facts") (PVar "cases") (PVar "target") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PCons (PVar "p") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProp") (EVar "facts")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "p")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEach") (EVar "facts")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest"))))
+(DFunDef false "runEach" ((PVar "facts") (PVar "cases") (PVar "target") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "p") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProp") (EVar "facts")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "p")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "props"))))
 (DTypeSig false "countTrue" (TyFun (TyApp (TyCon "List") (TyCon "Bool")) (TyCon "Int")))
 (DFunDef false "countTrue" ((PList)) (ELit (LInt 0)))
 (DFunDef false "countTrue" ((PCons (PCon "True") (PVar "rest"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countTrue") (EVar "rest"))))
@@ -2160,17 +2145,13 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig true "preparePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "preparePlannedPropRequests" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "rootProps")) (EApp (EApp (EVar "map") (ELam ((PVar "env")) (ETuple (EVar "env") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EVar "requests")) (EVar "requests")) (EApp (EVar "filterProps") (EVar "rootProps")))))) (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules"))))
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
-(DFunDef false "prepareRequests" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest")) (PVar "props")) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EVar "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EVar "all")) (EVar "rest")) (EVar "props"))))))
+(DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PVar "requests0") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EVar "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "requests0"))))
 (DTypeSig true "runPreparedPropRequestsResults" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "propLines")) (EVar "evalEnv")) (ELam (PWild PWild) (ELit LUnit))))
 (DTypeSig true "streamPreparedPropRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyCon "Unit"))))))))))
 (DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "runPreparedRows" (TyFun (TyCon "GenEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runPreparedRows" (PWild PWild (PList) PWild PWild PWild) (EListLit))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") (PVar "body")) (PVar "plans")) (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons PWild (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EVar "i")) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow")))
+(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
 (DTypeSig true "runAllPlannedPropRequestsWithHelpersResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
 (DFunDef false "runAllPlannedPropRequestsWithHelpersResults" ((PVar "root") (PVar "modules") (PVar "helpers") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program")) (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules")) (arm (PCon "Ok" (PVar "planEnv")) () (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequestsInEnv") (EVar "requests")) (EVar "propLines")) (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EApp (EVar "runtimeModuleDecls") (EVar "modules"))) (EVar "planEnv")) (EVar "helpers"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program")))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "map") (EApp (EVar "requestPlanError") (EVar "err"))) (EVar "requests")))))
 (DTypeSig false "runtimeModuleDecls" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -2201,9 +2182,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "missingRequest" (TyFun (TyCon "PropRequest") (TyCon "PropResult")))
 (DFunDef false "missingRequest" ((PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request names no root declaration '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "runEachResult" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEachResult" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "rootEnv") (PCons (PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seedAtStart") (EUnOp "!" (EVar "propRngStateRef"))) (DoExpr (EBinOp "::" (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "name")) (EVar "params")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "e"))) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "rootEnv")) (EVar "plans")) (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "rootEnv")) (EVar "params")) (EVar "body")) (EVar "cases")) (ELit (LInt 1))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "rest"))))))
-(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "rootEnv") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "rest")))
+(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "_evalEnv") (PVar "rootEnv") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seedAtStart") (EUnOp "!" (EVar "propRngStateRef"))) (DoExpr (EBinOp "::" (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "name")) (EVar "params")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "e"))) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "rootEnv")) (EVar "plans")) (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "rootEnv")) (EVar "params")) (EVar "body")) (EVar "cases")) (ELit (LInt 1))))))) (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
 (DTypeSig false "planPropParams" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyApp (TyCon "List") (TyCon "GenPlan")))))))
 (DFunDef false "planPropParams" ((PVar "planEnv") (PVar "propName") (PVar "params0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PCon "PropParam" (PVar "param") PWild PWild (PVar "ty")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "planFor") (EVar "planEnv")) (EVar "propName")) (EVar "param")) (EVar "ty")) (EApp (EVar "go") (EVar "rest"))) (arm (PTuple (PCon "Ok" (PVar "plan")) (PCon "Ok" (PVar "plans"))) () (EApp (EVar "Ok") (EBinOp "::" (EVar "plan") (EVar "plans")))) (arm (PTuple (PCon "Err" (PVar "e")) PWild) () (EApp (EVar "Err") (EVar "e"))) (arm (PTuple PWild (PCon "Err" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))))) (EApp (EVar "go") (EVar "params0"))))
 (DTypeSig false "capabilityResult" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "PlanError") (TyCon "PropResult"))))))
@@ -2248,8 +2227,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "arrayValues" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "arrayValues" ((PVar "values")) (EApp (EApp (EApp (EVar "arrayValuesGo") (EVar "values")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "values"))))
 (DTypeSig false "arrayValuesGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "arrayValuesGo" (PWild (PVar "index") (PVar "size")) (EIf (EBinOp ">=" (EVar "index") (EVar "size")) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "arrayValuesGo" ((PVar "values") (PVar "index") (PVar "size")) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "index")) (EVar "values")) (EApp (EApp (EApp (EVar "arrayValuesGo") (EVar "values")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "size"))))
+(DFunDef false "arrayValuesGo" ((PVar "values") (PVar "index0") (PVar "size")) (ELetGroup ((lgb "go" (clause ((PVar "index")) (EIf (EBinOp ">=" (EVar "index") (EVar "size")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "index")) (EVar "values")) (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "index0"))))
 (DTypeSig false "renderPlanValuePairs" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
 (DFunDef false "renderPlanValuePairs" (PWild (PList) (PList)) (ELit (LString "")))
 (DFunDef false "renderPlanValuePairs" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))
@@ -2370,12 +2348,9 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "findFailureStep" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "maxTests") (PVar "run") PWild (PCon "True")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "maxTests")) (EBinOp "+" (EVar "run") (ELit (LInt 1)))))
 (DFunDef false "findFailureStep" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") PWild (PVar "run") (PVar "inputs") (PCon "False")) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EVar "PropFailed") (EVar "run")) (EVar "shrunk")) (EVar "fuelExhausted")))))
 (DTypeSig false "genInputs" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "genInputs" (PWild PWild (PList)) (EListLit))
-(DFunDef false "genInputs" ((PVar "genEnv") (PVar "evalEnv") (PCons (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty"))) (EApp (EApp (EApp (EVar "genInputs") (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest"))))
+(DFunDef false "genInputs" ((PVar "genEnv") (PVar "evalEnv") (PVar "params")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "params"))))
 (DTypeSig false "genInputsPlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genInputsPlanned" (PWild PWild (PList) (PList)) (EListLit))
-(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest")) (EVar "plans"))))
-(DFunDef false "genInputsPlanned" (PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch"))))
+(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
 (DTypeSig false "genParam" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Ty") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "genParam" ((PAs "ge" (PCon "GenEnv" (PVar "planEnv") PWild)) (PVar "evalEnv") (PVar "ty")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EVar "planEnv")) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
 (DTypeSig false "genFromPlan" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
@@ -2423,8 +2398,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "u64Pair" ((PCon "VU64" (PVar "hi") (PVar "lo"))) (ETuple (EVar "hi") (EVar "lo")))
 (DFunDef false "u64Pair" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: randomState returned a non-U64 value"))))
 (DTypeSig false "genPlanList" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlanList" (PWild PWild PWild PWild (PLit (LInt 0))) (EListLit))
-(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EBinOp "-" (EVar "n") (ELit (LInt 1))))))
+(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
 (DTypeSig false "chooseOption" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "chooseOption" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))))))
 (DTypeSig false "chooseResult" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
@@ -2450,8 +2424,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "genPlannedCtor" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
 (DTypeSig false "genPlannedFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlannedFields" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "rest"))))
+(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
@@ -2553,8 +2526,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "assocVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "assocVal" ((PVar "x") (PVar "kvs")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "x")) (EVar "kvs")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "prop shrink: missing binding ")) (EVar "x"))))))
 (DTypeSig false "replaceVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "replaceVal" (PWild PWild (PList)) (EListLit))
-(DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PVar "vals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "vals"))))
 (DTypeSig false "isProp" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isProp" ((PCon "DProp" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isProp" (PWild) (EVar "False"))
@@ -2572,8 +2544,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig true "runAllProps" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") (Some "e") (TyCon "Bool")))))))))))
 (DFunDef false "runAllProps" ((PVar "facts") (PVar "cases") (PVar "filterOpt") (PVar "target") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EBlock (DoLet false false (PVar "props") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "program")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "props")) (EVar "True") (EBlock (DoLet false false (PVar "genEnv") (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (DoLet false false (PVar "results") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEach") (EVar "facts")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "props"))) (DoLet false false (PVar "nPass") (EApp (EVar "countTrue") (EVar "results"))) (DoLet false false (PVar "nFail") (EBinOp "-" (EApp (EVar "listLen") (EVar "results")) (EVar "nPass"))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\n")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nPass")))) (ELit (LString " passed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nFail")))) (ELit (LString " failed"))))) (DoExpr (EBinOp "==" (EVar "nFail") (ELit (LInt 0)))))))))
 (DTypeSig false "runEach" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") (Some "e") (TyApp (TyCon "List") (TyCon "Bool")))))))))))
-(DFunDef false "runEach" (PWild PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "runEach" ((PVar "facts") (PVar "cases") (PVar "target") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PCons (PVar "p") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProp") (EVar "facts")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "p")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEach") (EVar "facts")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rest"))))
+(DFunDef false "runEach" ((PVar "facts") (PVar "cases") (PVar "target") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "p") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProp") (EVar "facts")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "p")) (EVar "cases")) (EVar "target")) (EVar "propLines")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "props"))))
 (DTypeSig false "countTrue" (TyFun (TyApp (TyCon "List") (TyCon "Bool")) (TyCon "Int")))
 (DFunDef false "countTrue" ((PList)) (ELit (LInt 0)))
 (DFunDef false "countTrue" ((PCons (PCon "True") (PVar "rest"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countTrue") (EVar "rest"))))
@@ -2615,17 +2586,13 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig true "preparePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "preparePlannedPropRequests" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "rootProps")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "env")) (ETuple (EVar "env") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EVar "requests")) (EVar "requests")) (EApp (EVar "filterProps") (EVar "rootProps")))))) (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules"))))
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
-(DFunDef false "prepareRequests" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest")) (PVar "props")) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EDictApp "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EDictApp "all")) (EVar "rest")) (EVar "props"))))))
+(DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PVar "requests0") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EDictApp "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "requests0"))))
 (DTypeSig true "runPreparedPropRequestsResults" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "propLines")) (EVar "evalEnv")) (ELam (PWild PWild) (ELit LUnit))))
 (DTypeSig true "streamPreparedPropRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyCon "Unit"))))))))))
 (DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "runPreparedRows" (TyFun (TyCon "GenEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runPreparedRows" (PWild PWild (PList) PWild PWild PWild) (EListLit))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") (PVar "body")) (PVar "plans")) (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow"))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i") (PCons PWild (PVar "rest")) (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EVar "genEnv")) (EVar "i")) (EVar "rest")) (EVar "propLines")) (EVar "evalEnv")) (EVar "onRow")))
+(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "propLines") (PVar "evalEnv") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
 (DTypeSig true "runAllPlannedPropRequestsWithHelpersResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))))
 (DFunDef false "runAllPlannedPropRequestsWithHelpersResults" ((PVar "root") (PVar "modules") (PVar "helpers") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program")) (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules")) (arm (PCon "Ok" (PVar "planEnv")) () (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequestsInEnv") (EVar "requests")) (EVar "propLines")) (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EApp (EVar "runtimeModuleDecls") (EVar "modules"))) (EVar "planEnv")) (EVar "helpers"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program")))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "requestPlanError") (EVar "err"))) (EVar "requests")))))
 (DTypeSig false "runtimeModuleDecls" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -2656,9 +2623,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "missingRequest" (TyFun (TyCon "PropRequest") (TyCon "PropResult")))
 (DFunDef false "missingRequest" ((PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request names no root declaration '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "runEachResult" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runEachResult" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "rootEnv") (PCons (PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seedAtStart") (EUnOp "!" (EVar "propRngStateRef"))) (DoExpr (EBinOp "::" (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "name")) (EVar "params")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "e"))) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "rootEnv")) (EVar "plans")) (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "rootEnv")) (EVar "params")) (EVar "body")) (EVar "cases")) (ELit (LInt 1))))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "rest"))))))
-(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "evalEnv") (PVar "rootEnv") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EVar "genEnv")) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "rest")))
+(DFunDef false "runEachResult" ((PVar "cases") (PVar "propLines") (PVar "genEnv") (PVar "_evalEnv") (PVar "rootEnv") (PVar "decls")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seedAtStart") (EUnOp "!" (EVar "propRngStateRef"))) (DoExpr (EBinOp "::" (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "name")) (EVar "params")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "e"))) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "rootEnv")) (EVar "plans")) (EVar "name")) (EVar "seedAtStart")) (EVar "cases")) (EVar "propLines")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailure") (EVar "genEnv")) (EVar "rootEnv")) (EVar "params")) (EVar "body")) (EVar "cases")) (ELit (LInt 1))))))) (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "decls"))))
 (DTypeSig false "planPropParams" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyApp (TyCon "List") (TyCon "GenPlan")))))))
 (DFunDef false "planPropParams" ((PVar "planEnv") (PVar "propName") (PVar "params0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Ok") (EListLit))) (clause ((PCons (PCon "PropParam" (PVar "param") PWild PWild (PVar "ty")) (PVar "rest"))) (EMatch (ETuple (EApp (EApp (EApp (EApp (EVar "planFor") (EVar "planEnv")) (EVar "propName")) (EVar "param")) (EVar "ty")) (EApp (EVar "go") (EVar "rest"))) (arm (PTuple (PCon "Ok" (PVar "plan")) (PCon "Ok" (PVar "plans"))) () (EApp (EVar "Ok") (EBinOp "::" (EVar "plan") (EVar "plans")))) (arm (PTuple (PCon "Err" (PVar "e")) PWild) () (EApp (EVar "Err") (EVar "e"))) (arm (PTuple PWild (PCon "Err" (PVar "e"))) () (EApp (EVar "Err") (EVar "e"))))))) (EApp (EVar "go") (EVar "params0"))))
 (DTypeSig false "capabilityResult" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "PlanError") (TyCon "PropResult"))))))
@@ -2703,8 +2668,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DTypeSig false "arrayValues" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
 (DFunDef false "arrayValues" ((PVar "values")) (EApp (EApp (EApp (EVar "arrayValuesGo") (EVar "values")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "values"))))
 (DTypeSig false "arrayValuesGo" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "arrayValuesGo" (PWild (PVar "index") (PVar "size")) (EIf (EBinOp ">=" (EMethodRef "index") (EVar "size")) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "arrayValuesGo" ((PVar "values") (PVar "index") (PVar "size")) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EMethodRef "index")) (EVar "values")) (EApp (EApp (EApp (EVar "arrayValuesGo") (EVar "values")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "size"))))
+(DFunDef false "arrayValuesGo" ((PVar "values") (PVar "index0") (PVar "size")) (ELetGroup ((lgb "go" (clause ((PVar "index")) (EIf (EBinOp ">=" (EMethodRef "index") (EVar "size")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EMethodRef "index")) (EVar "values")) (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "index0"))))
 (DTypeSig false "renderPlanValuePairs" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "String")))))
 (DFunDef false "renderPlanValuePairs" (PWild (PList) (PList)) (ELit (LString "")))
 (DFunDef false "renderPlanValuePairs" ((PVar "env") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EVar "renderPlanValue") (EVar "env")) (EVar "plan")) (EVar "value"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "plans")) (EApp (EVar "isEmptyL") (EVar "values"))) (EVar "rendered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rendered"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "renderPlanValuePairs") (EVar "env")) (EVar "plans")) (EVar "values")))) (ELit (LString "")))))))

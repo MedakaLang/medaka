@@ -1037,7 +1037,7 @@ methodDefs : Ctx ->
   List IfaceMethod ->
   List (Option Loc) ->
   List DefEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 methodDefs _ _ _ _ _ [] _ = []
 methodDefs ctx mid uri loc pub (m :: ms) [] =

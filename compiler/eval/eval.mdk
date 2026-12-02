@@ -320,11 +320,11 @@ arrayToListG : Array a -> List a
 arrayToListG arr = arrayToListGo arr 0 (arrayLength arr)
 
 arrayToListGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayToListGo arr i n
-  | i >= n = []
-  | otherwise = arrayGetUnsafe i arr :: arrayToListGo arr (i + 1) n
+arrayToListGo arr i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = arrayGetUnsafe i arr :: go (i + 1)
 
 intSeq : Int -> Int -> List Int
 intSeq lo end
@@ -1858,12 +1858,12 @@ recordCreateVals : String ->
   List String ->
   List (String, Value e) ->
   List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-recordCreateVals _ [] _ = []
-recordCreateVals con (f :: fs) assigns = match lookupAssoc f assigns
-  Some v => v :: recordCreateVals con fs assigns
-  None => panic ("missing field: " ++ f)
+recordCreateVals _ fields assigns = go fields
+  where
+    go [] = []
+    go (f :: fs) = match lookupAssoc f assigns
+      Some v => v :: go fs
+      None => panic ("missing field: " ++ f)
 
 export
 evalRecordUpdate : Value e -> List (String, Value e) -> Value e
@@ -2149,19 +2149,19 @@ isNullary _ = False
 -- arms' patterns and guards move the evaluator's location, so a fall-through
 -- re-points it before raising.
 evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-evalMatch site _ _ [] =
-  updateEvalLoc site
-  runtimePanic ENonexhaustiveMatch "non-exhaustive match"
-evalMatch site env sv ((Arm pat guards body) :: rest)
-  | isNonEmptyL guards && armHasOr pat guards =
-    evalOrArm site env sv (armCandidates pat guards) body rest
-evalMatch site env sv ((Arm pat guards body) :: rest) = match matchPat pat sv
-  None => evalMatch site env sv rest
-  Some binds => match runGuards (extendEnv env binds) guards
-    Some env2 => eval env2 body
-    None => evalMatch site env sv rest
+evalMatch site env sv arms0 = go arms0
+  where
+    go [] =
+      updateEvalLoc site
+      runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+    go ((Arm pat guards body) :: rest)
+      | isNonEmptyL guards && armHasOr pat guards =
+        evalOrArm site env sv (armCandidates pat guards) body rest
+    go ((Arm pat guards body) :: rest) = match matchPat pat sv
+      None => go rest
+      Some binds => match runGuards (extendEnv env binds) guards
+        Some env2 => eval env2 body
+        None => go rest
 
 -- A guarded or-pattern arm, one candidate at a time: a guard that fails under
 -- one alternative re-tries the next with its own bindings, and only after the

@@ -740,42 +740,42 @@ firstPieceCol [] = 0
 -- follows this sequence in the declaration — otherwise the enclosing
 -- sequence's next unit takes it as its leading comment.
 pieceDocsGo : (Bool -> Doc) -> Int -> Int -> List Piece -> List PieceOut
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-pieceDocsGo _ _ _ [] = []
-pieceDocsGo sepAfter dangCol prevEnd ((Piece s _sc en ec mk) :: rest) =
-  let isLast = isEmptyL rest
-  let bound = !commentBoundRef
-  let nextStart = match rest
-    (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
-    [] => bound
-  let claim = not !noClaimRef
-  let leading = if claim && s > 0 then popBefore s else []
-  let firstLine = match leading
-    c :: _ => pcLine c
-    [] => s
-  let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
-  let leadDoc = leadingCommentsDoc leading s
-  -- The trailing comment is claimed BEFORE the piece's own sub-documents are
-  -- built, so the OUTERMOST unit ending on that line owns it (an inner
-  -- operand would otherwise put it inside a closing bracket) — and only when
-  -- nothing else starts on that line after the piece, so the LAST unit on the
-  -- line owns it (a condition never takes its `then` branch's comment).
-  let trailing =
-    if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
-  commentBoundRef := nextStart
-  let d = mk ()
-  commentBoundRef := bound
-  let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
-  let dangling =
-    if claim && isLast && s > 0 && nextStart == !declBoundRef then
-      popDanglingBefore nextStart dangCol
-    else
-      []
-  let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
-  let out = Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
-  PieceOut blankBefore out
-    :: pieceDocsGo sepAfter dangCol (if en > 0 then en else prevEnd) rest
+pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
+  where
+    go _ [] = []
+    go prevEnd ((Piece s _sc en ec mk) :: rest) =
+      let isLast = isEmptyL rest
+      let bound = !commentBoundRef
+      let nextStart = match rest
+        (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
+        [] => bound
+      let claim = not !noClaimRef
+      let leading = if claim && s > 0 then popBefore s else []
+      let firstLine = match leading
+        c :: _ => pcLine c
+        [] => s
+      let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
+      let leadDoc = leadingCommentsDoc leading s
+      -- The trailing comment is claimed BEFORE the piece's own sub-documents are
+      -- built, so the OUTERMOST unit ending on that line owns it (an inner
+      -- operand would otherwise put it inside a closing bracket) — and only when
+      -- nothing else starts on that line after the piece, so the LAST unit on the
+      -- line owns it (a condition never takes its `then` branch's comment).
+      let trailing =
+        if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
+      commentBoundRef := nextStart
+      let d = mk ()
+      commentBoundRef := bound
+      let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
+      let dangling =
+        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+          popDanglingBefore nextStart dangCol
+        else
+          []
+      let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
+      let out =
+        Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
+      PieceOut blankBefore out :: go (if en > 0 then en else prevEnd) rest
 
 -- Leading comments, one per line, each followed by a preserved blank line when
 -- the source had one between it and what follows.

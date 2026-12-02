@@ -560,12 +560,12 @@ findRecField fn ((RecPatField f _ _ mPat) :: rest)
 -- recursion makes the inner call a statically-known one: same rows, same order,
 -- no allocation per row visited.
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-specializeCon _ _ [] = []
-specializeCon c arity (row :: rest) = match specConRow c arity row
-  Some r => r :: specializeCon c arity rest
-  None => specializeCon c arity rest
+specializeCon c arity rows = go rows
+  where
+    go [] = []
+    go (row :: rest) = match specConRow c arity row
+      Some r => r :: go rest
+      None => go rest
 
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specConRow _ _ [] = None

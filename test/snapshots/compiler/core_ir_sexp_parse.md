@@ -82,11 +82,11 @@ buildSlice : Array Char -> Int -> Int -> String
 buildSlice cs i end = stringConcat (sliceChars cs i end)
 
 sliceChars : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sliceChars cs i end
-  | i >= end = []
-  | otherwise = charToStr (arrayGetUnsafe i cs) :: sliceChars cs (i + 1) end
+sliceChars cs i0 end = go i0
+  where
+    go i
+      | i >= end = []
+      | otherwise = charToStr (arrayGetUnsafe i cs) :: go (i + 1)
 
 isSpaceChar : Char -> Bool
 isSpaceChar ' ' = True
@@ -187,17 +187,17 @@ unquote s =
   if n < 2 then s else stringConcat (unqFrom cs 1 (n - 1))
 
 unqFrom : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-unqFrom cs i lim
-  | i >= lim = []
-  | otherwise =
-    let c = arrayGetUnsafe i cs
-    if c == '\\' && i + 1 < lim then
-      let next = arrayGetUnsafe (i + 1) cs
-      unescOne next :: unqFrom cs (i + 2) lim
-    else
-      charToStr c :: unqFrom cs (i + 1) lim
+unqFrom cs i0 lim = go i0
+  where
+    go i
+      | i >= lim = []
+      | otherwise =
+        let c = arrayGetUnsafe i cs
+        if c == '\\' && i + 1 < lim then
+          let next = arrayGetUnsafe (i + 1) cs
+          unescOne next :: go (i + 2)
+        else
+          charToStr c :: go (i + 1)
 
 unescOne : Char -> String
 unescOne 'n' = "\n"
@@ -889,7 +889,7 @@ toManifestString other =
 (DTypeSig false "buildSlice" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "buildSlice" ((PVar "cs") (PVar "i") (PVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EVar "i")) (EVar "end"))))
 (DTypeSig false "sliceChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "sliceChars" ((PVar "cs") (PVar "i") (PVar "end")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "sliceChars" ((PVar "cs") (PVar "i0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isSpaceChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpaceChar" ((PLit (LChar " "))) (EVar "True"))
 (DFunDef false "isSpaceChar" ((PLit (LChar "\n"))) (EVar "True"))
@@ -923,7 +923,7 @@ toManifestString other =
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))
 (DTypeSig false "unqFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unqFrom" ((PVar "cs") (PVar "i0") (PVar "lim")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2))))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "unescOne" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "unescOne" ((PLit (LChar "n"))) (ELit (LString "\n")))
 (DFunDef false "unescOne" ((PLit (LChar "t"))) (ELit (LString "\t")))
@@ -1205,7 +1205,7 @@ toManifestString other =
 (DTypeSig false "buildSlice" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "buildSlice" ((PVar "cs") (PVar "i") (PVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EVar "i")) (EVar "end"))))
 (DTypeSig false "sliceChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "sliceChars" ((PVar "cs") (PVar "i") (PVar "end")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "end"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "sliceChars" ((PVar "cs") (PVar "i0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isSpaceChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpaceChar" ((PLit (LChar " "))) (EVar "True"))
 (DFunDef false "isSpaceChar" ((PLit (LChar "\n"))) (EVar "True"))
@@ -1239,7 +1239,7 @@ toManifestString other =
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))
 (DTypeSig false "unqFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unqFrom" ((PVar "cs") (PVar "i0") (PVar "lim")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2))))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "unescOne" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "unescOne" ((PLit (LChar "n"))) (ELit (LString "\n")))
 (DFunDef false "unescOne" ((PLit (LChar "t"))) (ELit (LString "\t")))

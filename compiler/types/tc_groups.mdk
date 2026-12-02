@@ -1388,16 +1388,16 @@ constraintVarArgMonos : ModuleCtx ->
   List (List Ty) ->
   List (String, Mono) ->
   List (List Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-constraintVarArgMonos _mctx [] _ _ = []
-constraintVarArgMonos _mctx _ [] _ = []
-constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
-  match constraintNameMonos names tvMap
-    [] => constraintVarArgMonos mctx rest argsRest tvMap
-    _ =>
-      map (fromAstType mctx tvMap) args
-        :: constraintVarArgMonos mctx rest argsRest tvMap
+constraintVarArgMonos mctx reqs argLists tvMap = go reqs argLists
+  where
+    go [] _ = []
+    go _ [] = []
+    go ((_, names) :: rest) (args :: argsRest) =
+      match constraintNameMonos names tvMap
+        [] => go rest argsRest
+        _ =>
+          let tys : List Ty = args
+          map (fromAstType mctx tvMap) tys :: go rest argsRest
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
 -- already unified into the placeholder by preunifySigs, so generalizing the
@@ -1419,7 +1419,7 @@ constraintVarArgMonos mctx ((_, names) :: rest) (args :: argsRest) tvMap =
 --     if G2 says so — write `maximum xs = fold step None xs`, not
 --     `maximum = fold step None`.
 -- A non-function expansive binding (`r = Ref []`) is value-restricted and stays
--- monomorphic whether or not it is signed.  The `isLetrec` argument is retained
+-- monomorphic whether or not it is signed.  The letrec flag argument is retained
 -- for the caller signature; it does not influence the decision.
 export
 sccSchemes : TcEnv ->
@@ -1430,23 +1430,23 @@ sccSchemes : TcEnv ->
   Int ->
   List ScopedMember ->
   List (String, Scheme)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sccSchemes _env _ _ _ _ _ [] = []
-sccSchemes env sigs grouped isLetrec residuals index (member :: rest) =
-  let m = member.smName
-  let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
-  (
-      m,
-      genBindingRestricted
-        env.teDyn
-        member.smDeclaredAuths.value
-        (residualsOf index residuals)
-        isVal
-        (memberForce member)
-        member.smMono,
-    )
-    :: sccSchemes env sigs grouped isLetrec residuals (index + 1) rest
+sccSchemes env _sigs grouped _isLetrec residuals index0 members = go index0 members
+  where
+    go _ [] = []
+    go index (member :: rest) =
+      let m = member.smName
+      let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
+      (
+          m,
+          genBindingRestricted
+            env.teDyn
+            member.smDeclaredAuths.value
+            (residualsOf index residuals)
+            isVal
+            (memberForce member)
+            member.smMono,
+        )
+        :: go (index + 1) rest
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value

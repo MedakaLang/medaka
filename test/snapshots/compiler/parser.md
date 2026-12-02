@@ -516,11 +516,11 @@ parseOr = ParserE (binLevel orLevel)
 -- up as the very `PR` its level returned, so a descent through all nine levels
 -- allocates nothing of its own.
 binLevel : Int -> ParseContext -> Int -> PR Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-binLevel lvl ctx pos
-  | lvl > mulLevel = runPWith ctx parseUnary pos
-  | otherwise = binLevelRest lvl ctx (binLevel (lvl + 1) ctx pos)
+binLevel lvl0 ctx pos = go lvl0
+  where
+    go lvl
+      | lvl > mulLevel = runPWith ctx parseUnary pos
+      | otherwise = binLevelRest lvl ctx (go (lvl + 1))
 
 binLevelRest : Int -> ParseContext -> PR Expr -> PR Expr
 binLevelRest lvl ctx (r@(POk x pos)) =
@@ -5531,7 +5531,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseOr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseOr" () (EApp (EVar "ParserE") (EApp (EVar "binLevel") (EVar "orLevel"))))
 (DTypeSig false "binLevel" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr"))))))
-(DFunDef false "binLevel" ((PVar "lvl") (PVar "ctx") (PVar "pos")) (EIf (EBinOp ">" (EVar "lvl") (EVar "mulLevel")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseUnary")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EApp (EApp (EApp (EVar "binLevel") (EBinOp "+" (EVar "lvl") (ELit (LInt 1)))) (EVar "ctx")) (EVar "pos"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "binLevel" ((PVar "lvl0") (PVar "ctx") (PVar "pos")) (ELetGroup ((lgb "go" (clause ((PVar "lvl")) (EIf (EBinOp ">" (EVar "lvl") (EVar "mulLevel")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseUnary")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EApp (EVar "go") (EBinOp "+" (EVar "lvl") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "lvl0"))))
 (DTypeSig false "binLevelRest" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))
 (DFunDef false "binLevelRest" ((PVar "lvl") (PVar "ctx") (PAs "r" (PCon "POk" (PVar "x") (PVar "pos")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binTry") (EVar "lvl")) (EVar "ctx")) (EVar "r")) (EVar "x")) (EVar "pos")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))))
 (DFunDef false "binLevelRest" (PWild PWild (PVar "r")) (EVar "r"))
@@ -7055,7 +7055,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "parseOr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseOr" () (EApp (EVar "ParserE") (EApp (EVar "binLevel") (EVar "orLevel"))))
 (DTypeSig false "binLevel" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyApp (TyCon "PR") (TyCon "Expr"))))))
-(DFunDef false "binLevel" ((PVar "lvl") (PVar "ctx") (PVar "pos")) (EIf (EBinOp ">" (EVar "lvl") (EVar "mulLevel")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseUnary")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EApp (EApp (EApp (EVar "binLevel") (EBinOp "+" (EVar "lvl") (ELit (LInt 1)))) (EVar "ctx")) (EVar "pos"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "binLevel" ((PVar "lvl0") (PVar "ctx") (PVar "pos")) (ELetGroup ((lgb "go" (clause ((PVar "lvl")) (EIf (EBinOp ">" (EVar "lvl") (EVar "mulLevel")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseUnary")) (EVar "pos")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "binLevelRest") (EVar "lvl")) (EVar "ctx")) (EApp (EVar "go") (EBinOp "+" (EVar "lvl") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "lvl0"))))
 (DTypeSig false "binLevelRest" (TyFun (TyCon "Int") (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "PR") (TyCon "Expr")) (TyApp (TyCon "PR") (TyCon "Expr"))))))
 (DFunDef false "binLevelRest" ((PVar "lvl") (PVar "ctx") (PAs "r" (PCon "POk" (PVar "x") (PVar "pos")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "binTry") (EVar "lvl")) (EVar "ctx")) (EVar "r")) (EVar "x")) (EVar "pos")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))))
 (DFunDef false "binLevelRest" (PWild PWild (PVar "r")) (EVar "r"))

@@ -239,12 +239,12 @@ shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
   List (String, String, Option Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-shadowedMethodsOf _ _ [] = []
-shadowedMethodsOf pool iface ((IfaceMethod n _ _ mloc) :: rest)
-  | omHasKey n pool = (iface, n, mloc) :: shadowedMethodsOf pool iface rest
-  | otherwise = shadowedMethodsOf pool iface rest
+shadowedMethodsOf pool iface methods = go methods
+  where
+    go [] = []
+    go ((IfaceMethod n _ _ mloc) :: rest)
+      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
 -- (dropping one the prelude uses internally — e.g. `clamp`, used in a core prop —

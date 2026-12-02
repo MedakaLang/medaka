@@ -512,11 +512,11 @@ parseOr = ParserE (binLevel orLevel)
 -- up as the very `PR` its level returned, so a descent through all nine levels
 -- allocates nothing of its own.
 binLevel : Int -> ParseContext -> Int -> PR Expr
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-binLevel lvl ctx pos
-  | lvl > mulLevel = runPWith ctx parseUnary pos
-  | otherwise = binLevelRest lvl ctx (binLevel (lvl + 1) ctx pos)
+binLevel lvl0 ctx pos = go lvl0
+  where
+    go lvl
+      | lvl > mulLevel = runPWith ctx parseUnary pos
+      | otherwise = binLevelRest lvl ctx (go (lvl + 1))
 
 binLevelRest : Int -> ParseContext -> PR Expr -> PR Expr
 binLevelRest lvl ctx (r@(POk x pos)) =

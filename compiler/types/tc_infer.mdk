@@ -2579,12 +2579,12 @@ nonGuardedRows mctx ((Arm pat [] _) :: rest) =
 nonGuardedRows mctx ((Arm _ _ _) :: rest) = nonGuardedRows mctx rest
 
 inferArms : TcEnv -> Mono -> List Arm -> List (Option Loc, Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-inferArms _env _ [] = []
-inferArms env scrutTy ((Arm pat gs body) :: rest) =
-  let value = inferArm env scrutTy pat gs body
-  (exprLoc body, value) :: inferArms env scrutTy rest
+inferArms env scrutTy arms = go arms
+  where
+    go [] = []
+    go ((Arm pat gs body) :: rest) =
+      let value = inferArm env scrutTy pat gs body
+      (exprLoc body, value) :: go rest
 
 inferArm : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArm env scrutTy pat gs body

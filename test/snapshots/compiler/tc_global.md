@@ -1,5 +1,5 @@
 # META
-source_lines=3095
+source_lines=3096
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -1859,20 +1859,21 @@ scopeImplMethods : ModuleCtx ->
   ScopeId ->
   List ImplMethod ->
   List ScopedImplMethod
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scopeImplMethods _mctx _ [] = []
-scopeImplMethods mctx parent (method :: rest) =
-  let name = implMethodName method
-  let scope =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (BindingOwner name)
-  ScopedImplMethod { simMethod = method, simScope = scope }
-    :: scopeImplMethods mctx parent rest
+scopeImplMethods mctx parent methods = go methods
+  where
+    go [] = []
+    go (method :: rest) =
+      let name = implMethodName method
+      let scope =
+        Scopes.freshScope
+          (currentScopeStore mctx.mcGraph ())
+          (Some parent)
+          mctx.mcCells.currentLevel.value
+          (Scopes.scopeFrame
+            (currentScopeStore mctx.mcGraph ())
+            parent).sfModuleId
+          (BindingOwner name)
+      ScopedImplMethod { simMethod = method, simScope = scope } :: go rest
 
 inferImplMethods : TcEnv ->
   ClassEnv ->
@@ -3348,8 +3349,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "inferRequiresImpl" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "Unit"))))))))))
 (DFunDef false "inferRequiresImpl" ((PVar "env") (PVar "rpNames") (PVar "ce") (PVar "cur") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "implTvMap") (PVar "headSig") (PVar "headMonos")) (EApp (EApp (EVar "implHeadMonos") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "tys"))) (DoLet false false (PVar "scopedMethods") (EApp (EApp (EApp (EVar "scopeImplMethods") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EApp (EVar "captureScope") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "methods"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inferImplMethods") (EVar "env")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "implTvMap")) (EVar "headSig")) (EVar "headMonos")) (EVar "reqs")) (EVar "scopedMethods"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "registerImplRequires") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "headSig")) (EVar "implTvMap")) (EVar "rpNames")) (EVar "reqs")) (EVar "scopedMethods")))))
 (DTypeSig false "scopeImplMethods" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ScopedImplMethod"))))))
-(DFunDef false "scopeImplMethods" ((PVar "_mctx") PWild (PList)) (EListLit))
-(DFunDef false "scopeImplMethods" ((PVar "mctx") (PVar "parent") (PCons (PVar "method") (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "implMethodName") (EVar "method"))) (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "parent")) "sfModuleId")) (EApp (EVar "BindingOwner") (EVar "name")))) (DoExpr (EBinOp "::" (ERecordCreate "ScopedImplMethod" ((fa "simMethod" (EVar "method")) (fa "simScope" (EVar "scope")))) (EApp (EApp (EApp (EVar "scopeImplMethods") (EVar "mctx")) (EVar "parent")) (EVar "rest"))))))
+(DFunDef false "scopeImplMethods" ((PVar "mctx") (PVar "parent") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "method") (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "implMethodName") (EVar "method"))) (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "parent")) "sfModuleId")) (EApp (EVar "BindingOwner") (EVar "name")))) (DoExpr (EBinOp "::" (ERecordCreate "ScopedImplMethod" ((fa "simMethod" (EVar "method")) (fa "simScope" (EVar "scope")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "inferImplMethods" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ScopedImplMethod")) (TyCon "Unit")))))))))))
 (DFunDef false "inferImplMethods" ((PVar "env") (PVar "ce") (PVar "cur") (PVar "iface") (PVar "implTvMap") (PVar "headSig") (PVar "headMonos") (PVar "reqs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inferImplMethod") (EVar "env")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "implTvMap")) (EVar "headSig")) (EVar "headMonos")) (EVar "reqs")) (EVar "m"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "inferImplMethod" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ScopedImplMethod") (TyCon "Unit")))))))))))
@@ -3690,8 +3690,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "inferRequiresImpl" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "Unit"))))))))))
 (DFunDef false "inferRequiresImpl" ((PVar "env") (PVar "rpNames") (PVar "ce") (PVar "cur") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "implTvMap") (PVar "headSig") (PVar "headMonos")) (EApp (EApp (EVar "implHeadMonos") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "tys"))) (DoLet false false (PVar "scopedMethods") (EApp (EApp (EApp (EVar "scopeImplMethods") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EApp (EVar "captureScope") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (EVar "methods"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inferImplMethods") (EVar "env")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "implTvMap")) (EVar "headSig")) (EVar "headMonos")) (EVar "reqs")) (EVar "scopedMethods"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "registerImplRequires") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "headSig")) (EVar "implTvMap")) (EVar "rpNames")) (EVar "reqs")) (EVar "scopedMethods")))))
 (DTypeSig false "scopeImplMethods" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ScopedImplMethod"))))))
-(DFunDef false "scopeImplMethods" ((PVar "_mctx") PWild (PList)) (EListLit))
-(DFunDef false "scopeImplMethods" ((PVar "mctx") (PVar "parent") (PCons (PVar "method") (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "implMethodName") (EVar "method"))) (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "parent")) "sfModuleId")) (EApp (EVar "BindingOwner") (EVar "name")))) (DoExpr (EBinOp "::" (ERecordCreate "ScopedImplMethod" ((fa "simMethod" (EVar "method")) (fa "simScope" (EVar "scope")))) (EApp (EApp (EApp (EVar "scopeImplMethods") (EVar "mctx")) (EVar "parent")) (EVar "rest"))))))
+(DFunDef false "scopeImplMethods" ((PVar "mctx") (PVar "parent") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "method") (PVar "rest"))) (EBlock (DoLet false false (PVar "name") (EApp (EVar "implMethodName") (EVar "method"))) (DoLet false false (PVar "scope") (EApp (EApp (EApp (EApp (EApp (EVar "Scopes.freshScope") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EApp (EVar "Some") (EVar "parent"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "parent")) "sfModuleId")) (EApp (EVar "BindingOwner") (EVar "name")))) (DoExpr (EBinOp "::" (ERecordCreate "ScopedImplMethod" ((fa "simMethod" (EVar "method")) (fa "simScope" (EVar "scope")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "inferImplMethods" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "ScopedImplMethod")) (TyCon "Unit")))))))))))
 (DFunDef false "inferImplMethods" ((PVar "env") (PVar "ce") (PVar "cur") (PVar "iface") (PVar "implTvMap") (PVar "headSig") (PVar "headMonos") (PVar "reqs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "inferImplMethod") (EVar "env")) (EVar "ce")) (EVar "cur")) (EVar "iface")) (EVar "implTvMap")) (EVar "headSig")) (EVar "headMonos")) (EVar "reqs")) (EVar "m"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "inferImplMethod" (TyFun (TyCon "TcEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ScopedImplMethod") (TyCon "Unit")))))))))))

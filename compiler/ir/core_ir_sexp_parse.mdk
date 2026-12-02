@@ -78,11 +78,11 @@ buildSlice : Array Char -> Int -> Int -> String
 buildSlice cs i end = stringConcat (sliceChars cs i end)
 
 sliceChars : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sliceChars cs i end
-  | i >= end = []
-  | otherwise = charToStr (arrayGetUnsafe i cs) :: sliceChars cs (i + 1) end
+sliceChars cs i0 end = go i0
+  where
+    go i
+      | i >= end = []
+      | otherwise = charToStr (arrayGetUnsafe i cs) :: go (i + 1)
 
 isSpaceChar : Char -> Bool
 isSpaceChar ' ' = True
@@ -183,17 +183,17 @@ unquote s =
   if n < 2 then s else stringConcat (unqFrom cs 1 (n - 1))
 
 unqFrom : Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-unqFrom cs i lim
-  | i >= lim = []
-  | otherwise =
-    let c = arrayGetUnsafe i cs
-    if c == '\\' && i + 1 < lim then
-      let next = arrayGetUnsafe (i + 1) cs
-      unescOne next :: unqFrom cs (i + 2) lim
-    else
-      charToStr c :: unqFrom cs (i + 1) lim
+unqFrom cs i0 lim = go i0
+  where
+    go i
+      | i >= lim = []
+      | otherwise =
+        let c = arrayGetUnsafe i cs
+        if c == '\\' && i + 1 < lim then
+          let next = arrayGetUnsafe (i + 1) cs
+          unescOne next :: go (i + 2)
+        else
+          charToStr c :: go (i + 1)
 
 unescOne : Char -> String
 unescOne 'n' = "\n"

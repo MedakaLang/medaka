@@ -1062,17 +1062,15 @@ routesOfMonosTopV : SiteCtx ->
   List (List Mono) ->
   List Route
 -- no vectors at all (a caller with nothing to offer) ⇒ the scalar router, unchanged.
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-routesOfMonosTopV sx encl useScope monos ifaces [] =
-  routesOfMonosTop sx encl useScope monos ifaces
-routesOfMonosTopV _sx _ _ [] _ _ = []
-routesOfMonosTopV sx encl useScope (m :: rest) [] (_ :: vs) =
-  routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
-    :: routesOfMonosTopV sx encl useScope rest [] vs
-routesOfMonosTopV sx encl useScope (m :: rest) (iface :: ifacesRest) (v :: vs) =
-  topRouteV sx encl useScope iface m v
-    :: routesOfMonosTopV sx encl useScope rest ifacesRest vs
+routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 vectors0
+  where
+    go monos ifaces [] = routesOfMonosTop sx encl useScope monos ifaces
+    go [] _ _ = []
+    go (m :: rest) [] (_ :: vs) =
+      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
+        :: go rest [] vs
+    go (m :: rest) (iface :: ifacesRest) (v :: vs) =
+      topRouteV sx encl useScope iface m v :: go rest ifacesRest vs
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
@@ -1117,15 +1115,14 @@ routesOfMonosTop : SiteCtx ->
   List Mono ->
   List IfaceRef ->
   List Route
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-routesOfMonosTop _sx _ _ [] _ = []
-routesOfMonosTop sx encl useScope (m :: rest) [] =
-  routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
-    :: routesOfMonosTop sx encl useScope rest []
-routesOfMonosTop sx encl useScope (m :: rest) (iface :: ifacesRest) =
-  routeOf sx iface encl useScope (CountImpls iface) m
-    :: routesOfMonosTop sx encl useScope rest ifacesRest
+routesOfMonosTop sx encl useScope monos0 ifaces0 = go monos0 ifaces0
+  where
+    go [] _ = []
+    go (m :: rest) [] =
+      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
+        :: go rest []
+    go (m :: rest) (iface :: ifacesRest) =
+      routeOf sx iface encl useScope (CountImpls iface) m :: go rest ifacesRest
 
 export
 methodPredicateRoutes : SiteCtx ->
