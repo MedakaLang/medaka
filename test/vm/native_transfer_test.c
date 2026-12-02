@@ -42,6 +42,10 @@ static void invalid(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_res
   (void)self;
   *out = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER, 1, 1, (mdk_vm_word *)args};
 }
+static void missing_site(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
+  (void)self; (void)args;
+  *out = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER_AT, 1, 0, NULL};
+}
 static void transfer_capture(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   mdk_vm_word *cell = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1);
   mdk_vm_native_transfer(out, cell[MDK_VM_NATIVE_CAPTURE_START], 1, args);
@@ -52,7 +56,8 @@ static void zero_cycle(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_
 static void transfer_zero(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   (void)args;
   mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
-  mdk_vm_native_transfer(out, target, 0, NULL);
+  /* A located transfer owns its site word even when it has no arguments. */
+  mdk_vm_native_transfer_at(out, target, 0, NULL, 1);
 }
 static void nested(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   mdk_vm_word target = mdk_vm_cell(self, MDK_VM_NATIVE_CAPTURE_START + 1)[MDK_VM_NATIVE_CAPTURE_START];
@@ -156,6 +161,8 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(tuple(__mdk_apply(f, 1, args + 2), 3, 5), "public draining vector");
   f = mdk_vm_native_new(program, 1, invalid, 0, NULL);
   CHECK(refuses(f, args, 1, limits, "invalid native VM transfer"), "borrowed transfer rejected");
+  f = mdk_vm_native_new(program, 0, missing_site, 0, NULL);
+  CHECK(refuses(f, NULL, 0, limits, "invalid native VM transfer"), "located transfer requires its site word");
   f = mdk_vm_native_new(unrelated, 1, first, 0, NULL);
   f = mdk_vm_native_new(program, 1, transfer_capture, 1, &f);
   CHECK(refuses(f, args, 1, limits, "local VM callable"), "unrelated session rejected");

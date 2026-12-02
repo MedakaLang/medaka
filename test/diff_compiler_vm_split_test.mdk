@@ -1488,3 +1488,75 @@ packageArmVerdict dir = match (
 
 test "every program runs against one package, is ledgered, or is refused as pinned" =
   withScratchDir packageArmVerdict
+
+test "linked package tail callbacks preserve constant stack and partial applications" = withScratchDir
+  (dir =>
+    let source =
+      """
+viaOption : Int -> Int
+viaOption n = if n == 0 then 42 else option 0 viaThunk (Some (n - 1))
+viaThunk : Int -> Int
+viaThunk n = if n == 0 then 23 else optionOrElse (_ => viaOption (n - 1)) None
+viaCompose : Int -> Int
+viaCompose n = if n == 0 then 11 else compose viaCompose (x => x - 1) n
+digits : Int -> Int -> Int
+digits a b = a * 10 + b
+main =
+  println (viaOption 1000000)
+  println (viaOption 1000001)
+  println (viaCompose 1000000)
+  let tally = Ref 0
+  let tick = x =>
+    setRef tally (!tally * 10 + x)
+    x + 1
+  println (compose tick tick 3)
+  println (!tally)
+  let remaining = option (digits 1) digits (Some 4)
+  println (remaining 2)
+  println (optionOrElse (_ => panic "unused callback") (Some 17))
+"""
+    let entry = dir ++ "/entry.mdk"
+    let outcome = do
+      _ <- writeFile entry source
+      run <- linkedRun (dir ++ "/tail") entry []
+      Ok (run.programStatus, run.programOutput, run.programErrors)
+    expectEqual (Ok (0, "42\n23\n11\n5\n34\n42\n17\n", "")) outcome)
+
+test "linked package tail callbacks preserve the nearest fault site" = withScratchDir
+  (dir =>
+    let entry = dir ++ "/entry.mdk"
+    let outcome = do
+      _ <- writeFile
+        entry
+        "main = println (option 0 (n => option 0 panic (Some \"callback\")) (Some 1))\n"
+      run <- linkedRun (dir ++ "/fault") entry []
+      Ok (run.programStatus, run.programOutput, run.programErrors)
+    expectEqual
+      (Ok (1, "", entry ++ ":1:31: runtime error [E-PANIC]: callback\n"))
+      outcome)
+
+test "linked package tail callbacks retain the native callback range through composition" = withScratchDir
+  (dir =>
+    let entry = dir ++ "/entry.mdk"
+    let source =
+      """
+import json_decode.{DecoderE(..), decode}
+import json.{Json(..)}
+main = println (isOk (decode (DecoderE (compose (optionOrPanic "bad") (_ => None))) JNull))
+"""
+    let outcome = do
+      _ <- writeFile entry source
+      closed <- runCaptured [] "closed" (dir ++ "/closed.report") entry []
+      linked <- linkedRun (dir ++ "/linked") entry []
+      Ok (closed, linked)
+    match outcome
+      Err err => fail err
+      Ok (closed, linked) => expectAll [
+        expectEqual (1, "") (closed.runCode, closed.runOut),
+        expectTextContainsAll
+          [underRoot "stdlib/json_decode.mdk", "runtime error [E-PANIC]: bad"]
+          closed.runErr,
+        expectEqual
+          (closed.runCode, closed.runOut, closed.runErr)
+          (linked.programStatus, linked.programOutput, linked.programErrors),
+      ])

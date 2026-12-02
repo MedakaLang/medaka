@@ -14,7 +14,7 @@ static const struct mdk_source_location *call_source(const struct mdk_call_scope
   const mdk_vm_program *program = scope->current_program;
   const program_return *boundary = scope->boundary;
   for (size_t depth = scope->stack->frame_count; depth > 1; --depth) {
-    if (located && located->depth == depth) return &located->table[located->index];
+    if (located && located->depth == depth) return &located->source;
     const mdk_vm_frame *caller = &scope->stack->frames[depth - 2];
     uint32_t owner = caller->function;
     if (owner == MDK_VM_RESUME_FRAME) {
@@ -35,19 +35,12 @@ static const struct mdk_source_location *call_source(const struct mdk_call_scope
       if (site->file) return site;
     }
   }
-  return located ? &located->table[located->index] : NULL;
+  return located ? &located->source : NULL;
 }
 
-int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
-                         const struct mdk_source_location *table, uint32_t index) {
-  scope->last_tail = NULL;
-  if (!table[index].file) return 1;
-  if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth) {
-    mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
-    site->index = index;
-    site->table = table;
-    return 1;
-  }
+static mdk_vm_call_site *call_site(mdk_vm_budget *scope, size_t depth) {
+  if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth)
+    return &scope->sites[scope->site_count - 1];
   if (scope->site_count == scope->site_capacity) {
     size_t capacity = scope->site_capacity ? scope->site_capacity * 2 : 8;
     if (capacity < scope->site_capacity || capacity > SIZE_MAX / sizeof(*scope->sites)) return 0;
@@ -62,9 +55,31 @@ int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
     caller = parent->function;
     parent->function = MDK_VM_CALL_SITE_FRAME;
   }
-  /* The collector needs the table base even after a tail call leaves its program. */
-  scope->sites[scope->site_count++] = (mdk_vm_call_site){depth, caller, index, table};
+  mdk_vm_call_site *site = &scope->sites[scope->site_count++];
+  site->depth = depth;
+  site->caller = caller;
+  return site;
+}
+
+static int save_site(mdk_vm_budget *scope, size_t depth, const struct mdk_source_location *source) {
+  mdk_vm_call_site *site = call_site(scope, depth);
+  if (!site) return 0;
+  /* A counted file path may point inside the calling program's byte image. */
+  site->owner = scope->current_program;
+  site->source = *source;
   return 1;
+}
+
+int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
+                         const struct mdk_source_location *table, uint32_t index) {
+  scope->last_tail = NULL;
+  return !table[index].file || save_site(scope, depth, &table[index]);
+}
+
+int mdk_vm_budget_locate_package(mdk_vm_budget *scope, size_t depth, uint64_t packed) {
+  struct mdk_source_location source;
+  scope->last_tail = NULL;
+  return !mdk_packed_site_source(packed, &source) || save_site(scope, depth, &source);
 }
 
 int mdk_vm_budget_resume(mdk_vm_budget *scope, mdk_vm_frame *frame) {
@@ -73,7 +88,8 @@ int mdk_vm_budget_resume(mdk_vm_budget *scope, mdk_vm_frame *frame) {
   if (site->depth != scope->stack->frame_count + 1) return 0;
   scope->last_tail = NULL;
   frame->function = site->caller;
-  site->table = NULL;
+  site->owner = NULL;
+  site->source.file = NULL;
   --scope->site_count;
   return 1;
 }

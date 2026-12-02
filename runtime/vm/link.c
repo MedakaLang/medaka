@@ -901,6 +901,7 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
   memset(p, 0, sizeof(*p));
   p->initializer = UINT32_MAX;
   p->identity = &mdk_vm_program_identity;
+  p->adapters = exports ? exports->adapters : NULL;
   p->root = GC_malloc_uncollectable(sizeof(*p->root));
   if (!p->root) {
     mdk_vm_error(fault, UINT32_MAX, 0, "out of memory rooting program"); return NULL;
