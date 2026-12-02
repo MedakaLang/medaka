@@ -182,10 +182,7 @@ void mdk_register_static_cells(const void *rows, long long count) {
           segment, memory_order_release, memory_order_relaxed)) {}
 }
 
-long long mdk_static_cell_bytes(const void *address) {
-  uintptr_t key = (uintptr_t)address;
-  const struct mdk_static_segment *segment =
-      atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+static long long mdk_find_static_cell(const struct mdk_static_segment *segment, uintptr_t key) {
   for (; segment; segment = segment->next) {
     size_t low = 0, high = segment->count;
     while (low < high) {
@@ -197,6 +194,24 @@ long long mdk_static_cell_bytes(const void *address) {
     }
   }
   return 0;
+}
+
+/* A new segment can register a previous miss. Its published head identifies
+   the complete set searched. Hide the address so misses never root heap cells. */
+long long mdk_static_cell_bytes(const void *address) {
+  static _Thread_local struct static_cell_lookup {
+    const struct mdk_static_segment *head;
+    GC_hidden_pointer key;
+    long long bytes;
+  } recent[16];
+  uintptr_t key = (uintptr_t)address;
+  struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 7)) & 15];
+  const struct mdk_static_segment *head =
+      atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+  if (row->head == head && row->key == GC_HIDE_POINTER(address)) return row->bytes;
+  long long bytes = mdk_find_static_cell(head, key);
+  *row = (struct static_cell_lookup){head, GC_HIDE_POINTER(address), bytes};
+  return bytes;
 }
 
 /* Initial heap to pre-expand, in bytes, for the COMPILER/CLI only: the stage-B

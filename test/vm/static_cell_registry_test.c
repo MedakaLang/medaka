@@ -1,6 +1,7 @@
 #include "medaka_abi.h"
 #include "medaka_runtime.h"
 #include "vm/value.h"
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +31,11 @@ static mdk_vm_word word(const void *p) { return (mdk_vm_word)(uintptr_t)p; }
   if (!(condition)) { fprintf(stderr, "static cell registry: %s\n", message); return 1; } \
 } while (0)
 
+static void *register_many(void *rows) {
+  mdk_register_static_cells(rows, 522);
+  return NULL;
+}
+
 int mdk_program_main(int argc, char **argv) {
   (void)argc; (void)argv;
   struct mdk_static_cell rows[] = {
@@ -51,7 +57,11 @@ int mdk_program_main(int argc, char **argv) {
     many[i] = (struct mdk_static_cell){many_cells[index], (long long)(1 + index % 3)};
   }
   many[521] = many[0];
-  mdk_register_static_cells(many, 522);
+  CHECK(mdk_static_cell_bytes(many_cells[0]) == 0, "future descriptor");
+  pthread_t registrar;
+  CHECK(pthread_create(&registrar, NULL, register_many, many) == 0, "start registration");
+  CHECK(pthread_join(registrar, NULL) == 0, "finish registration");
+  CHECK(mdk_static_cell_bytes(many_cells[0]) == 8, "descriptor published after a miss");
   for (size_t i = 0; i < 521; ++i) {
     CHECK(mdk_static_cell_bytes(many_cells[i]) == (long long)(8 * (1 + i % 3)),
           "large shuffled segment size");
