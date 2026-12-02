@@ -1,0 +1,97 @@
+diff --git a/compiler/backend/package_identity_sexp.mdk b/compiler/backend/package_identity_sexp.mdk
+index 2a696e1fa..9f9282fdc 100644
+--- a/compiler/backend/package_identity_sexp.mdk
++++ b/compiler/backend/package_identity_sexp.mdk
+@@ -6 +6,3 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey}
+-import support.sexp_value.{SExp(..), parseSExp, renderSExp, atomInt}
++import support.sexp_value.{
++  SExp(..), parseSExp, renderSExp, canonicalEnvelopeBody, atomInt
++}
+@@ -145 +147,5 @@ readEnvelope expected text = do
+-      if digest /= hash (renderSExp body) then
++      let canonical =
++        match canonicalEnvelopeBody "medaka-package-abi" digest text
++          Some bytes => bytes
++          None => renderSExp body
++      if digest /= hash canonical then
+diff --git a/compiler/backend/package_interface.mdk b/compiler/backend/package_interface.mdk
+index 2f95711e0..375cb8d66 100644
+--- a/compiler/backend/package_interface.mdk
++++ b/compiler/backend/package_interface.mdk
+@@ -23 +23,2 @@ import support.sexp_value.{
+-  SExp(..), SexpError, parseSExp, renderSExp, expectAtom, atomInt
++  SExp(..), SexpError, parseSExp, renderSExp, canonicalEnvelopeBody, expectAtom,
++  atomInt
+@@ -349 +350,5 @@ decodeInterfaceWithDigest text = do
+-      if digest /= hash (renderSExp b) then
++      let canonical =
++        match canonicalEnvelopeBody "medaka-package-interface" digest text
++          Some bytes => bytes
++          None => renderSExp b
++      if digest /= hash canonical then
+diff --git a/compiler/support/sexp_value.mdk b/compiler/support/sexp_value.mdk
+index e20f5d265..3dc12f583 100644
+--- a/compiler/support/sexp_value.mdk
++++ b/compiler/support/sexp_value.mdk
+@@ -92,0 +93,61 @@ renderSExp (SList items) = "(" ++ stringJoin " " (map renderSExp items) ++ ")"
++-- Return the body bytes when the parsed envelope has the writer's exact
++-- spelling. A differently spaced or quoted body needs ordinary rendering.
++export
++canonicalEnvelopeBody : String -> String -> String -> Option String
++canonicalEnvelopeBody tag digest text =
++  let prefix = "(\{tag} \{digest} "
++  if stringStartsWith prefix text && stringEndsWith ")" text then
++    let start = stringByteLength prefix
++    let end = stringByteLength text - 1
++    let bytes = byteBlockFromString text
++    if canonicalTokens bytes end start False then
++      Some (stringSliceBytes start end text)
++    else
++      None
++  else
++    None
++
++-- The tree reader has already checked balance and escapes. Siblings have one
++-- space between them, and quotes are present only when the atom needs them.
++canonicalTokens : ByteBlock -> Int -> Int -> Bool -> Bool
++canonicalTokens bytes end = go
++  where
++    go p afterValue =
++      if p >= end then
++        afterValue
++      else
++        let c = byteBlockGetUnsafe p bytes
++        if isCloseByte c then
++          go (p + 1) True
++        else if afterValue then
++          c == 32
++            && p + 1 < end
++            && not (isCloseByte (byteBlockGetUnsafe (p + 1) bytes))
++            && go (p + 1) False
++        else if isOpenByte c then
++          go (p + 1) False
++        else if isQuoteByte c then
++          let next = canonicalQuoteEnd bytes end (p + 1)
++          next >= 0 && go next True
++        else
++          not (isSpecialByte c) && go (bareEnd bytes end p) True
++
++canonicalQuoteEnd : ByteBlock -> Int -> Int -> Int
++canonicalQuoteEnd bytes end first = go first False
++  where
++    go p needed =
++      if p >= end then
++        -1
++      else
++        let c = byteBlockGetUnsafe p bytes
++        if isQuoteByte c then
++          if needed || p == first then p + 1 else -1
++        else if isBackslashByte c then
++          go (p + 2) True
++        else if c == 9 || c == 10 || c == 13 then
++          -1
++        else
++          go
++            (p + 1)
++            (needed || c == 32 || isOpenByte c || isCloseByte c || isSemiByte c)
++
