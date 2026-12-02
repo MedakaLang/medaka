@@ -1245,10 +1245,7 @@ committedExpr msg p = ParserE (ctx pos => match runPWith ctx p pos
 committedErrorPos : ParseContext -> Int -> Int
 committedErrorPos ctx q =
   let toks = contextTokens ctx
-  let offs = contextOffsets ctx
-  if q > 0
-    && q < arrayLength offs
-    && fst (arrayGetUnsafe q offs) == 0
+  if q + 1 < arrayLength toks
     && peekTok toks q == TNewline
     && peekTok toks (q + 1) == TEof then
     q + 1

@@ -82,18 +82,17 @@ and diagnostic/recovery callers retain their lazy index provider.
   string is read synchronously in a hole; an actual nested interpolation opener
   is a terminal local error at its two-character span. Sequential outer holes
   remain supported. Triple interpolation opener metadata survives dedent.
-  One invocation-owned ScanCursor holds four refs for position, delimiter depth,
-  frame and readiness, plus immutable source length. A single-match `scan` loop
-  owns the output spine and receives one token from `scanOne`; helpers update the
-  cursor and never call `scan`. Stage-1 tail-modulo-cons makes this loop bounded
-  in native and Wasm. The ready flag controls EOF; an ignored placeholder is not
-  a token sentinel. The cursor never escapes into tokens or retained context.
+  Each scan owns a cursor with the source length and three refs for position,
+  delimiter depth and frame. The `scan` loop takes one raw token from `scanOne`
+  per iteration. Tail-modulo-cons bounds its stack use in native and Wasm.
+  The terminal `REnd` carries the source length in characters, including trailing
+  whitespace and comments.
 - **lex_layout** owns extern-clause breaks, layout and the final filter. Its
   exports are `applyLayoutTokens : List RawTok -> List Token`,
   `applyLayoutStarts : List RawTok -> List (Token, Int)`, and
   `applyLayoutRanges : List RawTok -> List (Token, Int, Int)`. One private
   engine emits only the requested projection, without allocating unused
-  coordinates. It preserves existing synthetic offsets and layout decisions.
+  coordinates. Layout closes each remaining block at the offset carried by `REnd`.
 
 The facade retains these current public functions:
 
