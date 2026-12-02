@@ -204,7 +204,7 @@ import frontend.resolve.{
   externTyOriginScope, firstExprLoc, stampDeclWith, stampTopScope,
   stampTyOrigins
 }
-import list.{drop, findMap, take}
+import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
 import types.tc_elab.{selfDeclArities, selfDeclMask}
@@ -2974,7 +2974,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
     seedVars
     accAll
     prog
-    (b m c => Some (initStepOf True mid seedVars b m c declEnvsHere))
+    (b m c => Some (initStepOf CheckRules mid seedVars b m c declEnvsHere))
   -- The whole-graph `CE`, read at THIS module's ordinal (`declEnvsOrdOf mid`, the key the
   -- oracle overlays above read at).  ONE env for both members; they differ only in which
   -- population they take from it (`ceRowsOwnedBy` vs `ceRowsVisibleAt`).
@@ -3242,7 +3242,7 @@ preludeStepOf mid seed bindings marked mctx =
   if isPreludeMid mid then
     Some
       (initStepOf
-        False
+        OrderOnly
         "core"
         seed
         bindings
@@ -3252,15 +3252,19 @@ preludeStepOf mid seed bindings marked mctx =
   else
     None
 
+-- What an initialisation step decides: the rules I2 and I3 with the order, or the order
+-- alone.
+data InitRules = CheckRules | OrderOnly
+
 -- The initialisation step of the module [key] whose check left [bindings], [marked] and
 -- [mctx] (`StampCtx.scInit`): the graph is built now, and the order, with the rules
--- I2 and I3 when [rules] holds, is decided in the drain over the graph narrowed by the
+-- I2 and I3 under `CheckRules`, is decided in the drain over the graph narrowed by the
 -- routes the drain solved (`narrowSolvedSites`).  The step holds the graph, the
 -- schemes the purity rule reads and the slot of the module's order row, not the marked
 -- tree.  The slot is taken now, so the rows stay in the order the drive closed its
 -- modules whichever drain fills them.  A violation with no location is reported where
 -- the module's check ended.
-initStepOf : Bool ->
+initStepOf : InitRules ->
   String ->
   ModuleSeed ->
   ModuleBindings ->
@@ -3294,25 +3298,19 @@ initStepOf rules key seed bindings marked mctx envs =
   cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
   solved =>
     let narrowed = narrowSolvedSites solved graph
-    let (violations, order) =
-      if rules then
-        initRulesAndOrder purity narrowed
-      else
-        ([], initOrder narrowed)
+    let (violations, order) = match rules
+      CheckRules => initRulesAndOrder purity narrowed
+      OrderOnly => ([], initOrder narrowed)
     (map (initViolationDiag at) violations, placeOrderRow older (key, order))
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
-initViolationDiag at (ImpureValue name row loc) =
-  TcDiag
-    TToplevelEffect
-    1
-    (orElseLoc loc at)
-    (topLevelEffectMsg name row)
-    None
-    None
-initViolationDiag at (CyclicValue name path loc) =
-  TcDiag TCyclicValue 1 (orElseLoc loc at) (cyclicValueMsg name path) None None
+initViolationDiag at violation =
+  let (code, loc, msg) = match violation
+    ImpureValue name row loc =>
+      (TToplevelEffect, loc, topLevelEffectMsg name row)
+    CyclicValue name path loc => (TCyclicValue, loc, cyclicValueMsg name path)
+  TcDiag code 1 (orElseLoc loc at) msg None None
 
 -- [rows], newest first, with the row [older] rows above the oldest replaced by [row].
 placeOrderRow : Int ->
@@ -3324,7 +3322,7 @@ placeOrderRow older row rows =
   if newer < 0 then
     panic "internal error: an initialisation order row with no slot"
   else
-    take newer rows ++ (row :: drop (newer + 1) rows)
+    updateAt newer row rows
 
 -- #2705: the drain at the core pass's freeze (`checkCoreMemoized`), at a recording
 -- module's end and at a keyed drive's graph end (`diagsServe`).  Nothing is

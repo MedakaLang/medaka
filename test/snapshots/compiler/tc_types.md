@@ -1,5 +1,5 @@
 # META
-source_lines=3827
+source_lines=3828
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3635,7 +3635,8 @@ public export data StampCtx = StampCtx {
   scLiveLocs : List String,
   -- the module's initialisation rules and order (`types/tc_init`), run after its
   -- stamp steps: given each evidence site's solved routes (`None` while unsolved), the
-  -- I2 and I3 diagnostics and the placing of the module's `CrossRun.initOrdersRef` row
+  -- I2 and I3 diagnostics and the placing of the module's `CrossRun.initOrdersRef` row;
+  -- the same type as `tc_stamp.InitStep` (which this module cannot import): keep in step
   scInit : Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))),
 }
 

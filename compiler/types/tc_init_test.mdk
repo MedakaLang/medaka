@@ -3,9 +3,9 @@
 -- `checkModuleFullDiags` ends a module's check, the graph is drained as a drive's end
 -- drains it (`drainStampQueue`), and the last module's marked tree is projected with
 -- `initInputsAt` exactly as `tc_module` projects it, its graph narrowed by the routes
--- the drain solved (`solvedRoutesOf`).  A program uses no
--- prelude interface: it declares what it dispatches on, and a prelude function it calls
--- is unbound here, which the graph treats as any other foreign value.
+-- the drain solved (`solvedRoutesOf`).  A program uses no prelude interface: it declares
+-- what it dispatches on, and a prelude function it calls is unbound here, which the
+-- graph treats as any other foreign value.
 --
 -- Expected edges come from the L1 clauses (`docs/spec/language-design.md`, "Top-level
 -- initialisation") and the position rule the cycle rule reads: an application head or
@@ -714,81 +714,130 @@ solvedLib =
   viaG x = give x
   """
 
+-- The two modules of a solved-site cell: [solvedLib], then `main` over [body]; and the
+-- dispatching names the graph is built for.
+solvedModules : String -> List (String, String)
+solvedModules body = [("lib", solvedLib), ("main", solvedMain ++ body)]
+
+solvedNames : List String
+solvedNames = ["give", "viaG", "fromInt"]
+
 -- [body] after a module that imports [solvedLib] and declares `Box`, checked after it.
 solvedCycles : String -> List String
-solvedCycles body =
-  cyclesOf
-    [("lib", solvedLib), ("main", solvedMain ++ body)]
-    ["give", "viaG", "fromInt"]
+solvedCycles body = cyclesOf (solvedModules body) solvedNames
 
 solvedEdges : String -> String -> List String
-solvedEdges body n =
-  edgesOf
-    (graphOf
-      [("lib", solvedLib), ("main", solvedMain ++ body)]
-      ["give", "viaG", "fromInt"])
-    n
+solvedEdges body n = edgesOf (graphOf (solvedModules body) solvedNames) n
 
 solvedMain : String
 solvedMain =
-  "import lib.{Gives, Eq, Num, Meter(..), give, viaG, fromInt}\n\ndata Box = Box\n\n"
+  """
+  import lib.{Gives, Eq, Num, Meter(..), give, viaG, fromInt}
+
+  data Box = Box
+
+  """
 
 givesReads : String
-givesReads = "impl Gives Box where\n  give _ = total\n\n"
+givesReads = """
+  impl Gives Box where
+    give _ = total
+
+  """
 
 test "a method solved to a local impl reaches it" =
+  let body = """
+    total : Int
+    total = give Box
+    """
   expectEqual
     ["total: total -> impl Gives Box -> total"]
-    (solvedCycles (givesReads ++ "total : Int\ntotal = give Box\n"))
+    (solvedCycles (givesReads ++ body))
 
 test "a method solved to an imported impl reaches no local impl" =
-  expectEqual
-    []
-    (solvedEdges (givesReads ++ "total : Int\ntotal = give 7\n") "total")
+  let body = """
+    total : Int
+    total = give 7
+    """
+  expectEqual [] (solvedEdges (givesReads ++ body) "total")
 
 test "a method whose dictionary is a parameter reaches every local impl" =
+  let body =
+    """
+    pass : Gives a => a -> Int
+    pass x = give x
+
+    total : Int
+    total = pass 7
+    """
   expectEqual
     ["total: total -> pass -> impl Gives Box -> total"]
-    (solvedCycles
-      (givesReads
-        ++ "pass : Gives a => a -> Int\npass x = give x\n\ntotal : Int\ntotal = pass 7\n"))
+    (solvedCycles (givesReads ++ body))
 
 test "a constrained call solved to a local impl reaches it" =
+  let body = """
+    total : Int
+    total = viaG Box
+    """
   expectEqual
     ["total: total -> impl Gives Box -> total"]
-    (solvedCycles (givesReads ++ "total : Int\ntotal = viaG Box\n"))
+    (solvedCycles (givesReads ++ body))
 
 test "a constrained call solved to an imported impl reaches no local impl" =
-  expectEqual
-    []
-    (solvedEdges (givesReads ++ "total : Int\ntotal = viaG 7\n") "total")
+  let body = """
+    total : Int
+    total = viaG 7
+    """
+  expectEqual [] (solvedEdges (givesReads ++ body) "total")
 
 test "a constrained call whose dictionary is a parameter reaches every local impl" =
+  let body =
+    """
+    pass : Gives a => a -> Int
+    pass x = viaG x
+
+    total : Int
+    total = pass 7
+    """
   expectEqual
     ["total: total -> pass -> impl Gives Box -> total"]
-    (solvedCycles
-      (givesReads
-        ++ "pass : Gives a => a -> Int\npass x = viaG x\n\ntotal : Int\ntotal = pass 7\n"))
+    (solvedCycles (givesReads ++ body))
 
 eqReads : String
-eqReads = "impl Eq Box where\n  eq _ _ = flag\n\n"
+eqReads = """
+  impl Eq Box where
+    eq _ _ = flag
+
+  """
 
 test "an operator solved to a local impl reaches it" =
+  let body = """
+    flag : Bool
+    flag = Box == Box
+    """
   expectEqual
     ["flag: flag -> impl Eq Box -> flag"]
-    (solvedCycles (eqReads ++ "flag : Bool\nflag = Box == Box\n"))
+    (solvedCycles (eqReads ++ body))
 
 test "an operator solved to an imported impl reaches no local impl" =
-  expectEqual
-    []
-    (solvedEdges (eqReads ++ "flag : Bool\nflag = 1 == 2\n") "flag")
+  let body = """
+    flag : Bool
+    flag = 1 == 2
+    """
+  expectEqual [] (solvedEdges (eqReads ++ body) "flag")
 
 test "an operator whose dictionary is a parameter reaches every local impl" =
+  let body =
+    """
+    same : Eq a => a -> a -> Bool
+    same x y = x == y
+
+    flag : Bool
+    flag = same 1 2
+    """
   expectEqual
     ["flag: flag -> same -> impl Eq Box -> flag"]
-    (solvedCycles
-      (eqReads
-        ++ "same : Eq a => a -> a -> Bool\nsame x y = x == y\n\nflag : Bool\nflag = same 1 2\n"))
+    (solvedCycles (eqReads ++ body))
 
 -- Negation at `Int` is the primitive operation, which passes no dictionary.
 test "an operator solved to a primitive operation reaches no local impl" =
@@ -809,22 +858,29 @@ minus k = - k
   expectEqual [] (edgesOf g "minus")
 
 numReads : String
-numReads = "impl Num Box where\n  fromInt _ = seen\n\n"
+numReads = """
+  impl Num Box where
+    fromInt _ = seen
+
+  """
+
+-- A module over [solvedLib] with a local `Num Box` reading `seen`, and a `Meter` literal.
+numLiteralModules : List (String, String)
+numLiteralModules =
+  solvedModules
+    (numReads ++ """
+      seen : Box
+      seen = Box
+
+      count : Meter
+      count = 3
+      """)
 
 -- With no prelude a literal's `Num` is not the builtin class and the drain solves no
 -- literal, so this cell hands the narrowing the routes: the imported impl's word, then
 -- the local impl's.
 test "a literal solved to an imported impl reaches no local impl, to a local one it" =
-  let g =
-    graphOf
-      [
-        ("lib", solvedLib),
-        (
-          "main",
-          "\{solvedMain}\{numReads}seen : Box\nseen = Box\n\ncount : Meter\ncount = 3\n",
-        ),
-      ]
-      ["fromInt"]
+  let g = graphOf numLiteralModules ["fromInt"]
   let imported = _ => Some [RKey "lib::Num|Meter|" [] []]
   let local = _ => Some (map (w => RKey w [] []) (omKeys g.igraphImplWords))
   expectAll [
@@ -843,16 +899,7 @@ branchingRoute depth =
   RKey "lib::Num|Meter|" [sub, sub] []
 
 test "a site whose dictionaries nest past the read bound keeps every local impl" =
-  let g =
-    graphOf
-      [
-        ("lib", solvedLib),
-        (
-          "main",
-          "\{solvedMain}\{numReads}seen : Box\nseen = Box\n\ncount : Meter\ncount = 3\n",
-        ),
-      ]
-      ["fromInt"]
+  let g = graphOf numLiteralModules ["fromInt"]
   let narrowed depth =
     edgesOf (narrowSolvedSites (_ => Some [branchingRoute depth]) g) "count"
   expectAll [
@@ -861,11 +908,17 @@ test "a site whose dictionaries nest past the read bound keeps every local impl"
   ]
 
 test "a literal whose dictionary is a parameter reaches every local impl" =
+  let body =
+    """
+    wrap : Num a => Unit -> a
+    wrap _ = 5
+
+    seen : Box
+    seen = wrap ()
+    """
   expectEqual
     ["seen: seen -> wrap -> impl Num Box -> seen"]
-    (solvedCycles
-      (numReads
-        ++ "wrap : Num a => Unit -> a\nwrap _ = 5\n\nseen : Box\nseen = wrap ()\n"))
+    (solvedCycles (numReads ++ body))
 
 test "a solved site reaches the local impl its requires dictionary selects" =
   let lib =
@@ -883,13 +936,27 @@ test "a solved site reaches the local impl its requires dictionary selects" =
         give _ = 0
       """
   let main =
-    "import lib.{Gives, Describe, give}\n\ndata Box = Box\n\nimpl Describe Box where\n  describe _ = total\n\n"
+    """
+    import lib.{Gives, Describe, give}
+
+    data Box = Box
+
+    impl Describe Box where
+      describe _ = total
+
+    """
   let g body = graphOf [("lib", lib), ("main", main ++ body)] ["give"]
+  let boxed = """
+    total : Int
+    total = give [Box]
+    """
+  let plain = """
+    total : Int
+    total = give [7]
+    """
   expectAll [
-    expectEqual
-      ["impl#0:Describe closure deref"]
-      (edgesOf (g "total : Int\ntotal = give [Box]\n") "total"),
-    expectEqual [] (edgesOf (g "total : Int\ntotal = give [7]\n") "total"),
+    expectEqual ["impl#0:Describe closure deref"] (edgesOf (g boxed) "total"),
+    expectEqual [] (edgesOf (g plain) "total"),
   ]
 
 test "a solved site reaches the local impls of the supers its dictionary carries" =
@@ -1341,7 +1408,20 @@ test "an operator reaching its impl is rejected" =
 -- A user `Num` on a local type: the site is solved to the local impl, not to a primitive.
 test "a user arithmetic operator on a local type reaching its impl is rejected" =
   let numBox body =
-    "interface Num a where\n  add : a -> a -> a\n  negate : a -> a\n\ndata Box = Box\n\nimpl Num Box where\n  add _ _ = total\n  negate _ = total\n\ntotal : Box\ntotal = \{body}\n"
+    """
+    interface Num a where
+      add : a -> a -> a
+      negate : a -> a
+
+    data Box = Box
+
+    impl Num Box where
+      add _ _ = total
+      negate _ = total
+
+    total : Box
+    total = \{body}
+    """
   expectAll [
     expectEqual
       ["total: total -> impl Num Box -> total"]

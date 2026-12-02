@@ -360,7 +360,8 @@ numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
 numlitSince gctx mark =
   moduleWindow gctx.graphRun.numlitN.value mark gctx.graphRun.numlitRefs.value
 
--- A module's initialisation step (`StampCtx.scInit`).
+-- A module's initialisation step (`StampCtx.scInit`, whose field repeats this type: keep
+-- the two in step).
 export type InitStep = (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 
 -- The stamp context of the module [mid] whose record is [mctx]: the module's run
@@ -520,10 +521,10 @@ captureTypeErrors mctx act =
 -- Runs every queued stamping context, then judges the evidence they finished.
 -- Returns the verdicts the drain decides (each module's I2 and I3, held live-root
 -- goals, admitted-set occurrences) and one `T-UNROUTED-DISPATCH` per hole, each under
--- its module.  The I2 and I3 verdicts come first: a module's check reported them
--- before any finding of the drain's.  [saved] is the record the drain begins with;
--- each stamp context's walk runs in the record the drain enters for it
--- (`enterStampCtx`).
+-- its module.  A module's I2 and I3 verdicts precede every other finding of the drain,
+-- as a module's own errors precede its drain findings in its report.  [saved] is the
+-- record the drain begins with; each stamp context's walk runs in the record the drain
+-- enters for it (`enterStampCtx`).
 export
 drainStampQueue : ModuleCtx -> List DrainFinding
 drainStampQueue saved =
@@ -601,8 +602,8 @@ enterBelow later mine = go
 -- error of its module, and a live finding is dropped beside any module's error
 -- (`attachDrainFindings`, which sees only the errors a module's check reported).
 withoutLiveBeside : List DrainFinding -> List DrainFinding -> List DrainFinding
-withoutLiveBeside [] found = found
-withoutLiveBeside _ found = filterList (f => not f.dfLive) found
+withoutLiveBeside inits found =
+  if isEmptyL inits then found else filterList (f => not f.dfLive) found
 
 -- The completeness judgment (`types/evidence_complete.mdk`) over the evidence this
 -- drain finished: every method cell minted since the last drain, and the goals of
@@ -767,12 +768,11 @@ runStampCtx saved ctx =
   )
 
 -- The module's initialisation step, after its stamp steps: each I2 and I3 diagnostic
--- a verdict of the module's, never a live one, and its order row placed.  The flag
--- that arms `hadTypeErrors` is set at once, so the drain's later stamping sees it as
--- the module's check left it; the diagnostics enter the sticky list at the drain's
--- end (`armInitVerdicts`).  [stamp] is
--- the record the drain entered for [ctx].  The step reads each dispatch site's
--- routes as the stamp steps left them.
+-- becomes a verdict of the module's, never a live one; the module's order row is
+-- placed.  The flag that arms `hadTypeErrors` is set at once, so the drain's later
+-- stamping sees it as the module's check left it; the diagnostics enter the sticky list
+-- at the drain's end (`armInitVerdicts`).  [stamp] is the record the drain entered for
+-- [ctx].  The step reads each dispatch site's routes as the stamp steps left them.
 runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
 runInitStep stamp ctx = match ctx.scInit
   None => []
@@ -780,9 +780,10 @@ runInitStep stamp ctx = match ctx.scInit
     let (diags, place) = step (solvedRoutesOf stamp.mcGraph ctx.scGoals)
     let cross = stamp.mcGraph.crossRun
     cross.initOrdersRef := place cross.initOrdersRef.value
+    let notLive = False
     let found =
       map
-        (verdictFinding ctx.scModule False)
+        (verdictFinding ctx.scModule notLive)
         (captureTypeErrors stamp (_ => each (recordTypeError stamp) diags))
     if isEmptyL found then () else stamp.mcGraph.typeErrorsSticky := True
     found
@@ -809,13 +810,18 @@ solvedRoutesOf gctx goals =
         orElseWith (cellRoutes g.evCells.value i ev) (_ =>
           orElseWith (inSites ()) inCalls)
 
+-- `EvId` has no `Eq`; `tc_init.madeAt` is the other comparison of two of them, which this
+-- module cannot import (the layer table puts `tc_init` above it).
+sameEvId : EvId -> EvId -> Bool
+sameEvId (EvId mod n) (EvId mod2 n2) = n == n2 && mod == mod2
+
 cellRoutes : Array (Option EvCell) -> Int -> EvId -> Option (List Route)
-cellRoutes cells i (EvId mod n)
+cellRoutes cells i ev
   | i >= arrayLength cells = None
   | otherwise = do
     c <- arrayGetUnsafe i cells
     match c.ecId
-      EvId mod2 n2 if n2 == n && mod2 == mod =>
+      cellId if sameEvId cellId ev =>
         Some (c.ecTag.value :: c.ecImpl.value ++ c.ecMeth.value)
       _ => None
 
@@ -823,10 +829,10 @@ siteRoutes : Array (Option (EvId, SiteCell)) ->
   Int ->
   EvId ->
   Option (List Route)
-siteRoutes sites i (EvId mod n)
+siteRoutes sites i ev
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
-    Some (EvId mod2 n2, cell) if n2 == n && mod2 == mod => match cell
+    Some (siteId, cell) if sameEvId siteId ev => match cell
       OpSite r => Some (siteDictionaries r.value)
       LitSite f r => match f.value
         Some _ => Some []
