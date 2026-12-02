@@ -18,7 +18,7 @@ binMethod : String -> String -> String -> Expr -> ImplMethod
 binOp : String -> Expr -> Expr -> Expr
 bindMethodName : Bool -> String
 binderOrdinalRef : Ref Int
-callAndThen : Bool -> Expr -> Expr -> Expr
+callAndThen : Bool -> Expr -> Pat -> Expr -> Expr
 callBin : String -> Expr -> Expr -> Expr
 callPrelude : String -> Expr -> Expr -> Expr
 cannotDeriveMsg : String -> List String -> String -> String
@@ -50,7 +50,7 @@ deriveShowData : String -> String -> String -> List Variant -> Decl
 derivedImpl : String -> String -> List ImplMethod -> Decl
 desugar : List Decl -> List Decl
 desugarIn : String -> List Decl -> List Decl
-doCont : Pat -> Expr -> Expr
+doCont : Option Loc -> Pat -> Expr -> Expr
 doResultLoc : List DoStmt -> Option Loc
 doStmtLoc : DoStmt -> Option Loc
 doX : String

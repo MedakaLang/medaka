@@ -607,8 +607,8 @@ expectCallRange : String ->
   Int ->
   <Exec, IO, FileRead, FileWrite> Expectation
 expectCallRange fixture line start end = withScratchDir (scratch =>
+  let path = underRoot fixture
   let dir = underRoot ownFixtures
-  let path = "\{dir}/\{fixture}"
   let grade engine = match spawnRun runSeconds dir scratch [] [
     "--engine=" ++ engine,
     "--json",
@@ -637,13 +637,27 @@ expectCallRange fixture line start end = withScratchDir (scratch =>
   expectAll [grade "eval", grade "vm"])
 
 test "eval and the VM report a selected method's unmatched clauses at the call in JSON" =
-  expectCallRange "vmp_impl_fallthrough.mdk" 9 16 20
+  expectCallRange (ownFixtures ++ "/vmp_impl_fallthrough.mdk") 9 16 20
 
 test "eval and the VM report a prelude callback failure at the direct application in JSON" =
-  expectCallRange "vmp_apply_callback.mdk" 2 11 16
+  expectCallRange (ownFixtures ++ "/vmp_apply_callback.mdk") 2 11 16
 
 test "a forwarding function preserves its own application range when inlined" =
-  expectCallRange "vmp_named_forward_callback.mdk" 1 11 16
+  expectCallRange (ownFixtures ++ "/vmp_named_forward_callback.mdk") 1 11 16
+
+test "a refuted do bind reports the range of its input in both interpreters" = expectAll
+  [
+    expectCallRange
+      "test/trap_site_fixtures/do_bind_pattern_refuted.mdk"
+      2
+      12
+      13,
+    expectCallRange
+      "test/index_oob_fixtures/nonexhaustive_empty_record_pattern.mdk"
+      9
+      10
+      26,
+  ]
 
 -- # The comparison is live
 
