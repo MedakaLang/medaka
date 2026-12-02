@@ -15,9 +15,9 @@ import test.{
   expectTrue,
   fail,
 }
-import test_process.{makeSymlink, withScratchDir}
+import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
 import fs.{mkdirAll}
-import list.{get, last, nub, nubBy, sort, take}
+import list.{get, last, lookup, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
   DerivedProject(..),
@@ -51,10 +51,13 @@ import driver.loader.{
   judgeGraphFrom,
   judgeGraphOfTyped,
   projectRootFrom,
+  projectTrust,
+  stdlibOwnership,
   targetSearchRoots,
   targetSearchRootsOf,
+  textEntry,
 }
-import frontend.resolve.{TrustClass(..)}
+import frontend.resolve.{TrustClass(..), moduleClass}
 import driver.loader.{PackageNotes(..), packageErrorText}
 import driver.package_graph.{
   DepLine(..),
@@ -67,7 +70,7 @@ import driver.package_graph.{
   packageGraphOf,
   resolveImport,
 }
-import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import frontend.ast.{Decl, Loc(..), ModuleId(..), moduleKey}
 import frontend.parser.{parseLocatedResult}
 import support.ordmap.{omEmpty}
 import support.manifest.{Opener(..)}
@@ -1252,3 +1255,99 @@ test "the variants over a derived project answer what their originals answer" = 
       ("a project-less directory", same "loose/z.mdk"),
       ("a linked entry", same "a/src/ln.mdk"),
     ])
+
+-- The entry with no directory (`textEntry`): a program text loaded over the
+-- stdlib root alone, its text served by the `read` override.
+
+-- Each module's key and file in the load of the program [text] as the entry
+-- with no directory over [stdlib], or the load's message.
+textLoad : String ->
+  String ->
+  <IO> Result String (List (String, String, List Decl))
+textLoad stdlib text =
+  mapErr
+    loadErrorMessage
+    (loadProgramFilesE
+      (p => if p == textEntry then Some text else None)
+      textEntry
+      [stdlib])
+
+test "a text with no directory loads a stdlib import, keyed as spelled" =
+  let stdlib = canonicalOrSelf "stdlib"
+  let keyed =
+    map
+      (map ((key, path, _) => (key, path)))
+      (textLoad stdlib "import list.{sum}\n\nmain = sum 1 + \"x\"\n")
+  expectEach [
+    (
+      "the stdlib module",
+      expectEqual (Ok (Some "\{stdlib}/list.mdk")) (map (lookup "list") keyed),
+    ),
+    (
+      "the entry",
+      expectEqual (Ok (Some (textEntry, textEntry))) (map last keyed),
+    ),
+  ]
+
+-- What the load of [text] judges of the entry with no directory: whether it
+-- may reference an internal-only extern, the class whose remedy a refusal
+-- prints, and whether the stdlib owns it.
+textTrust : String -> <IO> Result String (Bool, String, Bool)
+textTrust text = do
+  let stdlib = canonicalOrSelf "stdlib"
+  mods <- textLoad stdlib text
+  let pairs = map ((key, _, decls) => (key, decls)) mods
+  let (trusted, classes) = projectTrust textEntry [stdlib] stdlib pairs
+  let (owned, _) = stdlibOwnership textEntry [stdlib] stdlib pairs
+  Ok (
+    contains textEntry trusted,
+    classText (moduleClass classes textEntry),
+    owned,
+  )
+
+test "an internal primitive in a text with no directory is refused as no project's" =
+  expectEqual
+    (Ok (False, "none", False))
+    (textTrust "main = println (arrayGetUnsafe 0 (arrayFromList [1]))\n")
+
+-- The output of `module_closure_probe` loading [text] as the entry with no
+-- directory over the stdlib root, run from the directory [dir] that holds a
+-- `util.mdk` and a `medaka.toml` with a line the reader refuses.  The probe
+-- takes no `read` override, so a file named `textEntry` in [dir] serves the
+-- text.
+textLoadIn : String ->
+  String ->
+  <Exec, IO, FileWrite> Result String (Int, String, String)
+textLoadIn dir text = do
+  _ <- writeFile "\{dir}/util.mdk" "export\nf : Int\nf = 1\n"
+  _ <- writeFile "\{dir}/medaka.toml" "x = junk\n"
+  _ <- writeFile "\{dir}/\{textEntry}" text
+  boundedVerb "sh" [
+    "-c",
+    "cd \"$1\" && shift && exec \"$@\"",
+    "sh",
+    dir,
+    medakaBin (),
+    "run",
+    canonicalOrSelf "compiler/entries/module_closure_probe.mdk",
+    textEntry,
+    canonicalOrSelf "stdlib",
+  ]
+
+-- Whether the probe's load of [text] (`textLoadIn`) exits 0 and prints only
+-- the load's message [message].
+textLoadInSays : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+textLoadInSays text message = withScratchDir (dir =>
+  expectEqual (Ok (0, "", "\{message}\n")) (textLoadIn dir text))
+
+test "a text with no directory reads neither the working directory's module nor its manifest" = expectEach
+  [
+    (
+      "an unknown module",
+      textLoadInSays "import nosuch\n" "unknown module: nosuch",
+    ),
+    (
+      "a module only the working directory holds",
+      textLoadInSays "import util.{f}\n\nmain = f\n" "unknown module: util",
+    ),
+  ]
