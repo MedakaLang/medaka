@@ -1,5 +1,5 @@
 # META
-source_lines=15168
+source_lines=15187
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -12543,12 +12543,7 @@ rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
   if row.brSigned then
     let arity = lengthS pats
     let ret = optionOr RTValue row.brReturns
-    let declaredRk = rawKindOfStamp ret
-    let rk =
-      if refine && not (rawRetOk e name arity declaredRk body) then
-        RawWord
-      else
-        declaredRk
+    let rk = rawKindOfStamp ret
     let paramStamps = map (patStamp e) pats
     let declared = map rawKindOfStamp paramStamps
     let ks =
@@ -12563,7 +12558,8 @@ rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
       && not (any (== RTFloat) paramStamps)
       && ret /= RTFloat
       && isNone (dispGroupOf !e.gDispGroups name)
-      && not (isTrmcFn e.trmc name) then
+      && not (isTrmcFn e.trmc name)
+      && (not refine || isRawWord rk || rawRetOk e name pats rk body) then
       Some (RawWorker arity ks rk)
     else
       None
@@ -12619,48 +12615,71 @@ rawKindKey RawI32 = "s"
 -- of the same kind.  Any other tail call would box its result before
 -- returning, which is no longer a tail call, so a deep recursion through it
 -- (a `match` arm, a mutual recursion through an ordinary function) would grow
--- the stack where the uniform define loops.  Such a function returns a word.
-rawRetOk : Emit -> String -> Int -> RawKind -> CExpr -> Bool
-rawRetOk e self n k ex0 = go ex0
+-- the stack where the uniform define loops. Such a function keeps its boxed entry.
+rawRetOk : Emit -> String -> List Pat -> RawKind -> CExpr -> Bool
+rawRetOk e self pats k ex0 = go (omFromNames (flatMap patBinders pats) omEmpty) ex0
   where
-    go (CIf _ t f) = go t && go f
-    go (CDecision scrut arms tree) = match decisionToIf scrut arms
-      Some cif => go cif
-      None => not (tailCalls e (CDecision scrut arms tree))
-    go (CBlock stmts) = match reverseL stmts
-      (CSExpr ex) :: _ => go ex
-      _ => True
-    go (CLet False (PVar x a bid) e1 e2) = match e1
-      CLam _ _ => not (tailCalls e (CLet False (PVar x a bid) e1 e2))
-      _ => go e2
-    go ex = match flattenApp ex []
-      (CVar f _, args) =>
-        let name = canonFnName e f
-        if name == self then
-          lengthS args == n
-        else if isKnownFn e name then
-          isSome (rawWorkerReturning e f (lengthS args) k)
-        else
-          True
-      _ => not (tailCalls e ex)
+    arity = lengthS pats
+    go scope (CIf _ t f) = go scope t && go scope f
+    go scope (CDecision scrut arms tree) = match decisionToIf scrut arms
+      Some cif => go scope cif
+      None => not (tailCalls (CDecision scrut arms tree))
+    go scope (CBlock stmts) = goStmts scope stmts
+    go scope (CLet False (PVar x _ _) e1 e2) = match e1
+      CLam _ _ => not (tailCalls e2)
+      _ => go (omInsert x () scope) e2
+    go scope (CApp (CVar f _) args _) =
+      let name = canonFnName e f
+      let n = lengthS args
+      if omHasKey f scope then
+        False
+      else if name == self then
+        n == arity
+      else if isKnownFn e name then
+        isSome (rawWorkerReturning e f n k)
+      else
+        let key = runtimeName e f
+        isW64RawKernel key n || n == 1 && isTruncate32 key
+    go _ ex = not (tailCalls ex)
+    goStmts scope [CSExpr ex] = go scope ex
+    goStmts scope ((CSLet _ pat _) :: rest) =
+      goStmts (omFromNames (patBinders pat) scope) rest
+    goStmts scope (_ :: rest) = goStmts scope rest
+    goStmts _ [] = True
 
--- does a call of a top-level function sit in a tail position of `ex`?
-tailCalls : Emit -> CExpr -> Bool
-tailCalls e (CIf _ t f) = tailCalls e t || tailCalls e f
-tailCalls e (CDecision _ arms _) = armsTailCall e arms
-tailCalls e (CBlock stmts) = match reverseL stmts
-  (CSExpr ex) :: _ => tailCalls e ex
+-- In a body emitted by the general value path, a final call returns a word.
+tailCalls : CExpr -> Bool
+tailCalls (CApp _ _ _) = True
+tailCalls (CIf _ t f) = tailCalls t || tailCalls f
+tailCalls (CDecision _ arms _) = armsTailCall arms
+tailCalls (CMatch _ arms) = armsTailCall arms
+tailCalls (CBlock stmts) = match reverseL stmts
+  (CSExpr ex) :: _ => tailCalls ex
   _ => False
-tailCalls e (CLet _ _ _ e2) = tailCalls e e2
-tailCalls e ex = match flattenApp ex []
-  (CVar f _, _ :: _) => isKnownFn e (canonFnName e f)
-  _ => False
+tailCalls (CLet _ _ _ body) = tailCalls body
+tailCalls (CLetGroup _ body) = tailCalls body
+tailCalls (CStatic body) = tailCalls body
+tailCalls (CLit _) = False
+tailCalls (CVar _ _) = False
+tailCalls (CLam _ _) = False
+tailCalls (CBinPrim _ _ _ _ _) = False
+tailCalls (CUnOp _ _ _) = False
+tailCalls (CTuple _) = False
+tailCalls (CList _) = False
+tailCalls (CRecord _ _) = False
+tailCalls (CFieldAccess _ _ _ _) = False
+tailCalls (CRecordUpdate _ _ _) = False
+tailCalls (CVariantUpdate _ _ _) = False
+tailCalls (CArray _) = False
+tailCalls (CRangeList _ _ _) = False
+tailCalls (CRangeArray _ _ _) = False
+tailCalls (CMethod _ _) = False
+tailCalls (CDict _ _) = False
 
-armsTailCall : Emit -> List CArm -> Bool
-armsTailCall _ [] = False
-armsTailCall e ((CArm _ _ body) :: rest) =
-  tailCalls e body || armsTailCall e rest
-armsTailCall e ((CArmAlt _ _ _) :: rest) = armsTailCall e rest
+armsTailCall : List CArm -> Bool
+armsTailCall [] = False
+armsTailCall ((CArm _ _ body) :: rest) = tailCalls body || armsTailCall rest
+armsTailCall ((CArmAlt _ _ _) :: rest) = armsTailCall rest
 
 collectRawWorkersPass : Emit -> Bool -> List CBind -> OrdMap RawWorker
 collectRawWorkersPass e refine xs0 = go xs0
@@ -17208,7 +17227,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFloatWorkerFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Unit")))))))
 (DFunDef false "emitFloatWorkerFn" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "fp") (EApp (EApp (EVar "floatPositions") (EVar "ptys")) (ELit (LInt 0)))) (DoLet false false (PVar "worker") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LFloatWorker") (EVar "name")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitFloatFwOnly") (EVar "e")) (EVar "name")) (EVar "pats")) (EVar "ptys")) (EVar "body"))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserFunction") (EVar "name")))) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (ELit (LString "i64"))) (EApp (EApp (EVar "paramDecls") (EVar "pats")) (ELit (LInt 0)))) (EApp (EApp (EVar "fnAttrs") (EVar "e")) (EVar "name"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "callArgs") (EApp (EApp (EApp (EApp (EVar "wrapperCallArgs") (EVar "e")) (EVar "fp")) (ELit (LInt 0))) (EVar "pats"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "NoTailCall")) (EApp (EVar "Generated") (EVar "worker"))) (ELit (LString "double"))) (EVar "callArgs"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "b")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString ""))))))
 (DTypeSig false "rawWorkerOf" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "RawWorker"))))))
-(DFunDef false "rawWorkerOf" ((PVar "e") (PVar "refine") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoExpr (EIf (EFieldAccess (EVar "row") "brSigned") (EBlock (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoLet false false (PVar "ret") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns"))) (DoLet false false (PVar "declaredRk") (EApp (EVar "rawKindOfStamp") (EVar "ret"))) (DoLet false false (PVar "rk") (EIf (EBinOp "&&" (EVar "refine") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "rawRetOk") (EVar "e")) (EVar "name")) (EVar "arity")) (EVar "declaredRk")) (EVar "body")))) (EVar "RawWord") (EVar "declaredRk"))) (DoLet false false (PVar "paramStamps") (EApp (EApp (EVar "map") (EApp (EVar "patStamp") (EVar "e"))) (EVar "pats"))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "map") (EVar "rawKindOfStamp")) (EVar "paramStamps"))) (DoLet false false (PVar "ks") (EIf (EVar "refine") (EApp (EApp (EApp (EApp (EApp (EVar "refineU64Params") (EVar "e")) (EApp (EApp (EVar "sameRawKind") (EVar "rk")) (EVar "RawU64"))) (EVar "body")) (EVar "pats")) (EVar "declared")) (EVar "declared"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "k"))))) (EVar "ks")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "rk"))))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "RTFloat")))) (EVar "paramStamps")))) (EBinOp "/=" (EVar "ret") (EVar "RTFloat"))) (EApp (EVar "isNone") (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "isTrmcFn") (EFieldAccess (EVar "e") "trmc")) (EVar "name")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "RawWorker") (EVar "arity")) (EVar "ks")) (EVar "rk"))) (EVar "None")))) (EVar "None")))))
+(DFunDef false "rawWorkerOf" ((PVar "e") (PVar "refine") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoExpr (EIf (EFieldAccess (EVar "row") "brSigned") (EBlock (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoLet false false (PVar "ret") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns"))) (DoLet false false (PVar "rk") (EApp (EVar "rawKindOfStamp") (EVar "ret"))) (DoLet false false (PVar "paramStamps") (EApp (EApp (EVar "map") (EApp (EVar "patStamp") (EVar "e"))) (EVar "pats"))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "map") (EVar "rawKindOfStamp")) (EVar "paramStamps"))) (DoLet false false (PVar "ks") (EIf (EVar "refine") (EApp (EApp (EApp (EApp (EApp (EVar "refineU64Params") (EVar "e")) (EApp (EApp (EVar "sameRawKind") (EVar "rk")) (EVar "RawU64"))) (EVar "body")) (EVar "pats")) (EVar "declared")) (EVar "declared"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "k"))))) (EVar "ks")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "rk"))))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "RTFloat")))) (EVar "paramStamps")))) (EBinOp "/=" (EVar "ret") (EVar "RTFloat"))) (EApp (EVar "isNone") (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "isTrmcFn") (EFieldAccess (EVar "e") "trmc")) (EVar "name")))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EVar "refine")) (EApp (EVar "isRawWord") (EVar "rk"))) (EApp (EApp (EApp (EApp (EApp (EVar "rawRetOk") (EVar "e")) (EVar "name")) (EVar "pats")) (EVar "rk")) (EVar "body")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "RawWorker") (EVar "arity")) (EVar "ks")) (EVar "rk"))) (EVar "None")))) (EVar "None")))))
 (DFunDef false "rawWorkerOf" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "collectRawWorkers" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "RawWorker")))))
 (DFunDef false "collectRawWorkers" ((PVar "e") (PVar "binds")) (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "collectRawWorkersPass") (EVar "e")) (EVar "False")) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "rawWorkers")) (EVar "first"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refineRawWorkers") (EVar "e")) (EVar "binds")) (EApp (EVar "rawWorkerKey") (EVar "first"))) (ELit (LInt 20))))))
@@ -17224,18 +17243,37 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "rawKindKey" ((PCon "RawU64")) (ELit (LString "u")))
 (DFunDef false "rawKindKey" ((PCon "RawU32")) (ELit (LString "i")))
 (DFunDef false "rawKindKey" ((PCon "RawI32")) (ELit (LString "s")))
-(DTypeSig false "rawRetOk" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "RawKind") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "rawRetOk" ((PVar "e") (PVar "self") (PVar "n") (PVar "k") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "&&" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EMatch (EApp (EApp (EVar "decisionToIf") (EVar "scrut")) (EVar "arms")) (arm (PCon "Some" (PVar "cif")) () (EApp (EVar "go") (EVar "cif"))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))))))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EVar "go") (EVar "ex"))) (arm PWild () (EVar "True")))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" (PVar "x") (PVar "a") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "a")) (EVar "bid"))) (EVar "e1")) (EVar "e2"))))) (arm PWild () (EApp (EVar "go") (EVar "e2"))))) (clause ((PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (EVar "self")) (EBinOp "==" (EApp (EVar "lengthS") (EVar "args")) (EVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "lengthS") (EVar "args"))) (EVar "k"))) (EVar "True")))))) (arm PWild () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "ex")))))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig false "tailCalls" (TyFun (TyCon "Emit") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "t")) (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "f"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "arms")))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "ex"))) (arm PWild () (EVar "False"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CLet" PWild PWild PWild (PVar "e2"))) (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "e2")))
-(DFunDef false "tailCalls" ((PVar "e") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PCons PWild PWild)) () (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f")))) (arm PWild () (EVar "False"))))
-(DTypeSig false "armsTailCall" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
-(DFunDef false "armsTailCall" (PWild (PList)) (EVar "False"))
-(DFunDef false "armsTailCall" ((PVar "e") (PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "body")) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "rest"))))
-(DFunDef false "armsTailCall" ((PVar "e") (PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "rest")))
+(DTypeSig false "rawRetOk" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "RawKind") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
+(DFunDef false "rawRetOk" ((PVar "e") (PVar "self") (PVar "pats") (PVar "k") (PVar "ex0")) (ELetGroup ((lgb "arity" (clause () (EApp (EVar "lengthS") (EVar "pats")))) (lgb "go" (clause ((PVar "scope") (PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "&&" (EApp (EApp (EVar "go") (EVar "scope")) (EVar "t")) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "f")))) (clause ((PVar "scope") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EMatch (EApp (EApp (EVar "decisionToIf") (EVar "scrut")) (EVar "arms")) (arm (PCon "Some" (PVar "cif")) () (EApp (EApp (EVar "go") (EVar "scope")) (EVar "cif"))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EVar "tailCalls") (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))))))) (clause ((PVar "scope") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "goStmts") (EVar "scope")) (EVar "stmts"))) (clause ((PVar "scope") (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EVar "not") (EApp (EVar "tailCalls") (EVar "e2")))) (arm PWild () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope"))) (EVar "e2"))))) (clause ((PVar "scope") (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild)) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoLet false false (PVar "n") (EApp (EVar "lengthS") (EVar "args"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "False") (EIf (EBinOp "==" (EVar "name") (EVar "self")) (EBinOp "==" (EVar "n") (EVar "arity")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EVar "n")) (EVar "k"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "f"))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "isW64RawKernel") (EVar "key")) (EVar "n")) (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EApp (EVar "isTruncate32") (EVar "key")))))))))))) (clause (PWild (PVar "ex")) (EApp (EVar "not") (EApp (EVar "tailCalls") (EVar "ex"))))) (lgb "goStmts" (clause ((PVar "scope") (PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "ex"))) (clause ((PVar "scope") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EVar "goStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "scope"))) (EVar "rest"))) (clause ((PVar "scope") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "goStmts") (EVar "scope")) (EVar "rest"))) (clause (PWild (PList)) (EVar "True")))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "omEmpty"))) (EVar "ex0"))))
+(DTypeSig false "tailCalls" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "tailCalls" ((PCon "CApp" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "tailCalls" ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "tailCalls") (EVar "t")) (EApp (EVar "tailCalls") (EVar "f"))))
+(DFunDef false "tailCalls" ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EVar "armsTailCall") (EVar "arms")))
+(DFunDef false "tailCalls" ((PCon "CMatch" PWild (PVar "arms"))) (EApp (EVar "armsTailCall") (EVar "arms")))
+(DFunDef false "tailCalls" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EVar "tailCalls") (EVar "ex"))) (arm PWild () (EVar "False"))))
+(DFunDef false "tailCalls" ((PCon "CLet" PWild PWild PWild (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CLetGroup" PWild (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CStatic" (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CLit" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CVar" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CLam" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CBinPrim" PWild PWild PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CUnOp" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CTuple" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CList" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRecord" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CFieldAccess" PWild PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRecordUpdate" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CVariantUpdate" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CArray" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRangeList" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRangeArray" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CMethod" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CDict" PWild PWild)) (EVar "False"))
+(DTypeSig false "armsTailCall" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))
+(DFunDef false "armsTailCall" ((PList)) (EVar "False"))
+(DFunDef false "armsTailCall" ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "tailCalls") (EVar "body")) (EApp (EVar "armsTailCall") (EVar "rest"))))
+(DFunDef false "armsTailCall" ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "armsTailCall") (EVar "rest")))
 (DTypeSig false "collectRawWorkersPass" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "RawWorker"))))))
 (DFunDef false "collectRawWorkersPass" ((PVar "e") (PVar "refine") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "omEmpty")) (clause ((PCons (PVar "b") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "rawWorkerOf") (EVar "e")) (EVar "refine")) (EVar "b")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "w")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "refineU64Params" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "RawKind")) (TyApp (TyCon "List") (TyCon "RawKind"))))))))
@@ -19764,7 +19802,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFloatWorkerFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Unit")))))))
 (DFunDef false "emitFloatWorkerFn" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "fp") (EApp (EApp (EVar "floatPositions") (EVar "ptys")) (ELit (LInt 0)))) (DoLet false false (PVar "worker") (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LFloatWorker") (EVar "name")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitFloatFwOnly") (EVar "e")) (EVar "name")) (EVar "pats")) (EVar "ptys")) (EVar "body"))) (DoLet false false PWild (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "TopLevelDefine")) (EApp (EVar "LN.llvmName") (EApp (EVar "LN.LUserFunction") (EVar "name")))) (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "TailCC")) (ELit (LString "i64"))) (EApp (EApp (EVar "paramDecls") (EVar "pats")) (ELit (LInt 0)))) (EApp (EApp (EVar "fnAttrs") (EVar "e")) (EVar "name"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "callArgs") (EApp (EApp (EApp (EApp (EVar "wrapperCallArgs") (EVar "e")) (EVar "fp")) (ELit (LInt 0))) (EVar "pats"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "NoTailCall")) (EApp (EVar "Generated") (EVar "worker"))) (ELit (LString "double"))) (EVar "callArgs"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "r"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "b")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString ""))))))
 (DTypeSig false "rawWorkerOf" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "RawWorker"))))))
-(DFunDef false "rawWorkerOf" ((PVar "e") (PVar "refine") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoExpr (EIf (EFieldAccess (EVar "row") "brSigned") (EBlock (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoLet false false (PVar "ret") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns"))) (DoLet false false (PVar "declaredRk") (EApp (EVar "rawKindOfStamp") (EVar "ret"))) (DoLet false false (PVar "rk") (EIf (EBinOp "&&" (EVar "refine") (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EVar "rawRetOk") (EVar "e")) (EVar "name")) (EVar "arity")) (EVar "declaredRk")) (EVar "body")))) (EVar "RawWord") (EVar "declaredRk"))) (DoLet false false (PVar "paramStamps") (EApp (EApp (EMethodRef "map") (EApp (EVar "patStamp") (EVar "e"))) (EVar "pats"))) (DoLet false false (PVar "declared") (EApp (EApp (EMethodRef "map") (EVar "rawKindOfStamp")) (EVar "paramStamps"))) (DoLet false false (PVar "ks") (EIf (EVar "refine") (EApp (EApp (EApp (EApp (EApp (EVar "refineU64Params") (EVar "e")) (EApp (EApp (EVar "sameRawKind") (EVar "rk")) (EVar "RawU64"))) (EVar "body")) (EVar "pats")) (EVar "declared")) (EVar "declared"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "k"))))) (EVar "ks")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "rk"))))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "RTFloat")))) (EVar "paramStamps")))) (EBinOp "/=" (EVar "ret") (EVar "RTFloat"))) (EApp (EVar "isNone") (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "isTrmcFn") (EFieldAccess (EVar "e") "trmc")) (EVar "name")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "RawWorker") (EVar "arity")) (EVar "ks")) (EVar "rk"))) (EVar "None")))) (EVar "None")))))
+(DFunDef false "rawWorkerOf" ((PVar "e") (PVar "refine") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) PWild (PVar "bid"))) (EBlock (DoLet false false (PVar "row") (EApp (EApp (EVar "stampRow") (EVar "e")) (EVar "bid"))) (DoExpr (EIf (EFieldAccess (EVar "row") "brSigned") (EBlock (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoLet false false (PVar "ret") (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EFieldAccess (EVar "row") "brReturns"))) (DoLet false false (PVar "rk") (EApp (EVar "rawKindOfStamp") (EVar "ret"))) (DoLet false false (PVar "paramStamps") (EApp (EApp (EMethodRef "map") (EApp (EVar "patStamp") (EVar "e"))) (EVar "pats"))) (DoLet false false (PVar "declared") (EApp (EApp (EMethodRef "map") (EVar "rawKindOfStamp")) (EVar "paramStamps"))) (DoLet false false (PVar "ks") (EIf (EVar "refine") (EApp (EApp (EApp (EApp (EApp (EVar "refineU64Params") (EVar "e")) (EApp (EApp (EVar "sameRawKind") (EVar "rk")) (EVar "RawU64"))) (EVar "body")) (EVar "pats")) (EVar "declared")) (EVar "declared"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "arity") (ELit (LInt 0))) (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "k"))))) (EVar "ks")) (EApp (EVar "not") (EApp (EVar "isRawWord") (EVar "rk"))))) (EApp (EVar "allPVar") (EVar "pats"))) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "RTFloat")))) (EVar "paramStamps")))) (EBinOp "/=" (EVar "ret") (EVar "RTFloat"))) (EApp (EVar "isNone") (EApp (EApp (EVar "dispGroupOf") (EUnOp "!" (EFieldAccess (EVar "e") "gDispGroups"))) (EVar "name")))) (EApp (EVar "not") (EApp (EApp (EVar "isTrmcFn") (EFieldAccess (EVar "e") "trmc")) (EVar "name")))) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EVar "refine")) (EApp (EVar "isRawWord") (EVar "rk"))) (EApp (EApp (EApp (EApp (EApp (EVar "rawRetOk") (EVar "e")) (EVar "name")) (EVar "pats")) (EVar "rk")) (EVar "body")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "RawWorker") (EVar "arity")) (EVar "ks")) (EVar "rk"))) (EVar "None")))) (EVar "None")))))
 (DFunDef false "rawWorkerOf" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "collectRawWorkers" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "RawWorker")))))
 (DFunDef false "collectRawWorkers" ((PVar "e") (PVar "binds")) (EBlock (DoLet false false (PVar "first") (EApp (EApp (EApp (EVar "collectRawWorkersPass") (EVar "e")) (EVar "False")) (EVar "binds"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "e") "rawWorkers")) (EVar "first"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refineRawWorkers") (EVar "e")) (EVar "binds")) (EApp (EVar "rawWorkerKey") (EVar "first"))) (ELit (LInt 20))))))
@@ -19780,18 +19818,37 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "rawKindKey" ((PCon "RawU64")) (ELit (LString "u")))
 (DFunDef false "rawKindKey" ((PCon "RawU32")) (ELit (LString "i")))
 (DFunDef false "rawKindKey" ((PCon "RawI32")) (ELit (LString "s")))
-(DTypeSig false "rawRetOk" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "RawKind") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "rawRetOk" ((PVar "e") (PVar "self") (PVar "n") (PVar "k") (PVar "ex0")) (ELetGroup ((lgb "go" (clause ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "&&" (EApp (EVar "go") (EVar "t")) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EMatch (EApp (EApp (EVar "decisionToIf") (EVar "scrut")) (EVar "arms")) (arm (PCon "Some" (PVar "cif")) () (EApp (EVar "go") (EVar "cif"))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))))))) (clause ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EVar "go") (EVar "ex"))) (arm PWild () (EVar "True")))) (clause ((PCon "CLet" (PCon "False") (PCon "PVar" (PVar "x") (PVar "a") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "a")) (EVar "bid"))) (EVar "e1")) (EVar "e2"))))) (arm PWild () (EApp (EVar "go") (EVar "e2"))))) (clause ((PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args")) () (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (EVar "self")) (EBinOp "==" (EApp (EVar "lengthS") (EVar "args")) (EVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "lengthS") (EVar "args"))) (EVar "k"))) (EVar "True")))))) (arm PWild () (EApp (EVar "not") (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "ex")))))))) (EApp (EVar "go") (EVar "ex0"))))
-(DTypeSig false "tailCalls" (TyFun (TyCon "Emit") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "t")) (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "f"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "arms")))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "ex"))) (arm PWild () (EVar "False"))))
-(DFunDef false "tailCalls" ((PVar "e") (PCon "CLet" PWild PWild PWild (PVar "e2"))) (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "e2")))
-(DFunDef false "tailCalls" ((PVar "e") (PVar "ex")) (EMatch (EApp (EApp (EVar "flattenApp") (EVar "ex")) (EListLit)) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PCons PWild PWild)) () (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f")))) (arm PWild () (EVar "False"))))
-(DTypeSig false "armsTailCall" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
-(DFunDef false "armsTailCall" (PWild (PList)) (EVar "False"))
-(DFunDef false "armsTailCall" ((PVar "e") (PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "tailCalls") (EVar "e")) (EVar "body")) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "rest"))))
-(DFunDef false "armsTailCall" ((PVar "e") (PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "armsTailCall") (EVar "e")) (EVar "rest")))
+(DTypeSig false "rawRetOk" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "RawKind") (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
+(DFunDef false "rawRetOk" ((PVar "e") (PVar "self") (PVar "pats") (PVar "k") (PVar "ex0")) (ELetGroup ((lgb "arity" (clause () (EApp (EVar "lengthS") (EVar "pats")))) (lgb "go" (clause ((PVar "scope") (PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "&&" (EApp (EApp (EVar "go") (EVar "scope")) (EVar "t")) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "f")))) (clause ((PVar "scope") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EMatch (EApp (EApp (EVar "decisionToIf") (EVar "scrut")) (EVar "arms")) (arm (PCon "Some" (PVar "cif")) () (EApp (EApp (EVar "go") (EVar "scope")) (EVar "cif"))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EVar "tailCalls") (EApp (EApp (EApp (EVar "CDecision") (EVar "scrut")) (EVar "arms")) (EVar "tree"))))))) (clause ((PVar "scope") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "goStmts") (EVar "scope")) (EVar "stmts"))) (clause ((PVar "scope") (PCon "CLet" (PCon "False") (PCon "PVar" (PVar "x") PWild PWild) (PVar "e1") (PVar "e2"))) (EMatch (EVar "e1") (arm (PCon "CLam" PWild PWild) () (EApp (EVar "not") (EApp (EVar "tailCalls") (EVar "e2")))) (arm PWild () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope"))) (EVar "e2"))))) (clause ((PVar "scope") (PCon "CApp" (PCon "CVar" (PVar "f") PWild) (PVar "args") PWild)) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "canonFnName") (EVar "e")) (EVar "f"))) (DoLet false false (PVar "n") (EApp (EVar "lengthS") (EVar "args"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "scope")) (EVar "False") (EIf (EBinOp "==" (EVar "name") (EVar "self")) (EBinOp "==" (EVar "n") (EVar "arity")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "name")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EVar "n")) (EVar "k"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "f"))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "isW64RawKernel") (EVar "key")) (EVar "n")) (EBinOp "&&" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EApp (EVar "isTruncate32") (EVar "key")))))))))))) (clause (PWild (PVar "ex")) (EApp (EVar "not") (EApp (EVar "tailCalls") (EVar "ex"))))) (lgb "goStmts" (clause ((PVar "scope") (PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EVar "go") (EVar "scope")) (EVar "ex"))) (clause ((PVar "scope") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EVar "goStmts") (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "scope"))) (EVar "rest"))) (clause ((PVar "scope") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "goStmts") (EVar "scope")) (EVar "rest"))) (clause (PWild (PList)) (EVar "True")))) (EApp (EApp (EVar "go") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "omEmpty"))) (EVar "ex0"))))
+(DTypeSig false "tailCalls" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "tailCalls" ((PCon "CApp" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "tailCalls" ((PCon "CIf" PWild (PVar "t") (PVar "f"))) (EBinOp "||" (EApp (EVar "tailCalls") (EVar "t")) (EApp (EVar "tailCalls") (EVar "f"))))
+(DFunDef false "tailCalls" ((PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EVar "armsTailCall") (EVar "arms")))
+(DFunDef false "tailCalls" ((PCon "CMatch" PWild (PVar "arms"))) (EApp (EVar "armsTailCall") (EVar "arms")))
+(DFunDef false "tailCalls" ((PCon "CBlock" (PVar "stmts"))) (EMatch (EApp (EVar "reverseL") (EVar "stmts")) (arm (PCons (PCon "CSExpr" (PVar "ex")) PWild) () (EApp (EVar "tailCalls") (EVar "ex"))) (arm PWild () (EVar "False"))))
+(DFunDef false "tailCalls" ((PCon "CLet" PWild PWild PWild (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CLetGroup" PWild (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CStatic" (PVar "body"))) (EApp (EVar "tailCalls") (EVar "body")))
+(DFunDef false "tailCalls" ((PCon "CLit" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CVar" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CLam" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CBinPrim" PWild PWild PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CUnOp" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CTuple" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CList" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRecord" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CFieldAccess" PWild PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRecordUpdate" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CVariantUpdate" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CArray" PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRangeList" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CRangeArray" PWild PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CMethod" PWild PWild)) (EVar "False"))
+(DFunDef false "tailCalls" ((PCon "CDict" PWild PWild)) (EVar "False"))
+(DTypeSig false "armsTailCall" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))
+(DFunDef false "armsTailCall" ((PList)) (EVar "False"))
+(DFunDef false "armsTailCall" ((PCons (PCon "CArm" PWild PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "tailCalls") (EVar "body")) (EApp (EVar "armsTailCall") (EVar "rest"))))
+(DFunDef false "armsTailCall" ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "armsTailCall") (EVar "rest")))
 (DTypeSig false "collectRawWorkersPass" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "RawWorker"))))))
 (DFunDef false "collectRawWorkersPass" ((PVar "e") (PVar "refine") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "omEmpty")) (clause ((PCons (PVar "b") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "rawWorkerOf") (EVar "e")) (EVar "refine")) (EVar "b")) (arm (PCon "Some" (PVar "w")) () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "w")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "refineU64Params" (TyFun (TyCon "Emit") (TyFun (TyCon "Bool") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "RawKind")) (TyApp (TyCon "List") (TyCon "RawKind"))))))))

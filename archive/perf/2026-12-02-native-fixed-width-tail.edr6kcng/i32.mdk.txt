@@ -1,0 +1,15 @@
+import i32 as N
+again : Int -> I32 -> I32
+again n x =
+  let f = if n < 0 then done else loop
+  f n x
+
+done : Int -> I32 -> I32
+done _ x = x
+
+loop : Int -> I32 -> I32
+loop n x = if n == 0 then x else if n == 1 then loop 0 x else again (n - 1) (x + 1)
+
+main = match args ()
+  [n] => println (N.toInt (loop (optionOr 0 (stringToInt n)) 0))
+  _ => panic "expected depth"
