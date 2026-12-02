@@ -17,7 +17,7 @@ run = Path(tempfile.mkdtemp(dir=scratch, prefix='vm-native-frame-execution-'))
 print(run, flush=True)
 for module in ('sqlite', 'parsec'):
     shutil.copytree(checkout / module, run / module, ignore=shutil.ignore_patterns('.medaka'))
-program = run / 'sqlite/cost.mdk'
+program = run / 'sqlite' / 'cost.mdk'
 shutil.copyfile(fixture, program)
 database = run / 'input.db'
 with sqlite3.connect(database) as db:
