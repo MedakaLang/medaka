@@ -14266,7 +14266,7 @@ emitVmBridge e bridge =
   let scope = beginDefine e
   defineHeaderAs
     e
-    "define"
+    (if packageMode e.input then "define internal" else "define")
     TopLevelDefine
     (LN.llvmName (LN.LVmBridge bridge.name))
     (FuncProto
