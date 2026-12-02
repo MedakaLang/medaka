@@ -2024,6 +2024,86 @@ test "an import fault in a package nested in a dependency is published on the en
         Err e => fail e
         Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
 
+-- `upwardProject` with `alpha` vendored under the project directory.
+vendoredUpwardProject : String -> <FileWrite, IO> Result String Unit
+vendoredUpwardProject dir = do
+  _ <- layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"./vendor/alpha\"\n",
+    ),
+    ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
+    ("main.mdk", aliasedMain),
+  ]
+  layOut "\{dir}/app/vendor/alpha" [
+    ("medaka.toml", "[package]\nname = \"alpha\"\n"),
+    ("api.mdk", apponlyApi),
+  ]
+
+test "an import fault in a dependency's module under the project directory is published on the open buffer too" = withScratchDir
+  (dir => match vendoredUpwardProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/app/vendor/alpha/api.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri aliasedMain,
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
+
+-- The entry imports `helper`, a module of its own package, and `helper`
+-- imports a module the dependency `dep` does not have.
+ownModuleFaultProject : String -> <FileWrite, IO> Result String Unit
+ownModuleFaultProject dir = do
+  _ <- layOut "\{dir}/dep" [
+    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("m.mdk", "export\ng : Int\ng = 1\n"),
+  ]
+  layOut "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    (
+      "helper.mdk",
+      "import dep.nothere.{h}\n\nexport\nh2 : Int\nh2 = h\n",
+    ),
+    (
+      "main.mdk",
+      "import helper as H\n\nmain = println (intToString H.h2)\n",
+    ),
+  ]
+
+test "an import fault in another module of the entry's own package is published on that module only" = withScratchDir
+  (dir => match ownModuleFaultProject dir
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://\{dir}/app/main.mdk"
+      let moduleUri = "file://\{realDir dir}/app/helper.mdk"
+      let (errors, out) = drive [
+        didOpenMsg
+          uri
+          "import helper as H\n\nmain = println (intToString H.h2)\n",
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("the module's fault", expectEqual 1 (length (onUri objs moduleUri))),
+          (
+            "no module-load fault on the buffer",
+            expectEqual
+              []
+              (filter
+                (d => get "code" d == Some (JString "R-MODULE-LOAD"))
+                (onUri objs uri)),
+          ),
+        ])
+
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
 packageFaultProject dir = match mkdirAll (dir ++ "/app")

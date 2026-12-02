@@ -97,7 +97,8 @@ import driver.loader.{
   projectDirOf, projectRootFrom, textEntry
 }
 import driver.package_graph.{
-  PackageError, faultSites, faultManifests, rootDependent
+  PackageError, faultSites, faultManifests, rootDependent, graphPackages,
+  rootPackageDir
 }
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
@@ -150,7 +151,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, zipWith}
+import list.{sortBy, take, zipWith, maximumBy}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -1883,9 +1884,10 @@ projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs =
   let (project, files) = match placement
     OnDisk _ derived =>
       let projectDir = projectDirOf derived
+      let dependency = dependencyPlacement analysed.saJudged
       (
         graphStatements (canonicalOrSelf projectDir) analysed.saJudged,
-        withEntryFault rootFile projectDir named,
+        withEntryFault rootFile dependency named,
       )
     NoFile _ => ([], named)
   -- A resolve-blocked entry is not the last module the drive checked, so its
@@ -1913,24 +1915,27 @@ notStatedBy project files =
 -- A package fault, and an import fault raised in a module of a dependency, are
 -- published on the file they belong to; the document whose load they failed
 -- gets them too, at the start of its first line, because that is the buffer an
--- editor shows.  A dependency's module is a file outside [projectDir].
+-- editor shows.  [dependency] says whether a file is a dependency's module.
 withEntryFault : String ->
-  String ->
+  (String -> <IO> Bool) ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
-withEntryFault entry projectDir results =
-  match packageFaults entry projectDir results
+withEntryFault entry dependency results =
+  match packageFaults entry dependency results
     [] => results
     faults => results ++ [(entry, faults)]
 
-packageFaults : String -> String -> List (String, List Diag) -> <IO> List Diag
-packageFaults entry projectDir results =
+packageFaults : String ->
+  (String -> <IO> Bool) ->
+  List (String, List Diag) ->
+  <IO> List Diag
+packageFaults entry dependency results =
   flatMap
     (b =>
       if fst b == entry then
         []
       else
-        flatMap (atEntry entry (outsideProject projectDir (fst b))) (snd b))
+        flatMap (atEntry entry (dependency (fst b))) (snd b))
     results
 
 atEntry : String -> Bool -> Diag -> List Diag
@@ -1940,10 +1945,22 @@ atEntry entry True (Diag _ (Coded RModuleLoad) msg _ _ _) =
   [mkDiag SevError RModuleLoad msg (Some (Loc entry 1 0 1 0))]
 atEntry _ _ _ = []
 
--- Whether [file] lies outside the project directory [projectDir].
-outsideProject : String -> String -> <IO> Bool
-outsideProject projectDir file =
-  not (startsWith "\{canonicalOrSelf projectDir}/" (canonicalOrSelf file))
+-- Whether a file is a module of a dependency of the load [judged] made: the
+-- deepest package directory of its graph holding the file is not the root
+-- package's.  A graph that failed has no packages and walked no module; a
+-- file no package directory holds (a stdlib module) is no dependency's.
+dependencyPlacement : GraphJudged -> <IO> (String -> <IO> Bool)
+dependencyPlacement judged = match judged.gjResult
+  Err _ => _ => False
+  Ok (_, graph) =>
+    let root = canonicalOrSelf (rootPackageDir graph)
+    let dirs = map canonicalOrSelf (graphPackages graph)
+    file =>
+      let canon = canonicalOrSelf file
+      let holding = filter (dir => startsWith "\{dir}/" canon) dirs
+      match maximumBy (a b => compare (stringLength a) (stringLength b)) holding
+        Some dir => dir /= root
+        None => False
 
 -- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
