@@ -826,6 +826,17 @@ tail_call:
     uint32_t arity = OPERAND(1);
     size_t source = stack.word_count - arity, base = frame->base;
     if (source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
+    if (callee->slots == function->slots) {
+      /* The next activation has the same layout. Its outgoing arguments
+         start above all frame slots and can be copied without overlap. */
+      memcpy(stack.words + base, stack.words + source, arity * sizeof(*stack.words));
+      memset(stack.words + base + arity, 0, (source - base) * sizeof(*stack.words));
+      stack.word_count = source;
+      frame->function = owner = target;
+      function = callee;
+      frame->pc = pc = 0;
+      goto next_instruction;
+    }
     size_t words = (size_t)callee->slots + 1;
     if (words > stack.word_limit - base) goto stack_limited;
     size_t end = base + words;
