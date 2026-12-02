@@ -230,7 +230,7 @@ import string.{
   take,
   drop,
   toInt,
-  toUpper,
+  toUpperAscii,
 }
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
@@ -314,7 +314,8 @@ diagNamesOf secs = map secName (filterList secIsDiag secs)
 export
 parseStages : String -> Result String (List String)
 parseStages spec =
-  let names = filterList (/= "") (map (s => toUpper (trim s)) (split "," spec))
+  let names =
+    filterList (/= "") (map (s => toUpperAscii (trim s)) (split "," spec))
   match filterList (n => not (anyList (== n) snapSections)) names
     [] => Ok names
     bad =>
@@ -1282,7 +1283,9 @@ metaDiagsIn : List String -> List String
 metaDiagsIn [] = []
 metaDiagsIn (l :: rest) =
   if startsWith "diagnostics=" l then
-    filterList (/= "") (map (s => toUpper (trim s)) (split "," (drop 12 l)))
+    filterList
+      (/= "")
+      (map (s => toUpperAscii (trim s)) (split "," (drop 12 l)))
   else
     metaDiagsIn rest
 

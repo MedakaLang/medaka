@@ -1399,7 +1399,7 @@ test "equalsIgnoreCaseAscii gives a non-ASCII character only itself" = expectAll
   ]
 
 prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : String) (b : String) =
-  eq (equalsIgnoreCaseAscii a b) (eq (toLower a) (toLower b))
+  eq (equalsIgnoreCaseAscii a b) (eq (toLowerAscii a) (toLowerAscii b))
 
 -- # The ASCII case forms
 
