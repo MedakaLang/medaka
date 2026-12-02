@@ -559,13 +559,13 @@ clausesRefs clauses =
     clauses
 
 patRefs : Pat -> List String
-patRefs (PCon name ps) = name :: flatMap patRefs ps
+patRefs (PCon name _ ps) = name :: flatMap patRefs ps
 patRefs (PCons a b) = patRefs a ++ patRefs b
 patRefs (PTuple ps) = flatMap patRefs ps
 patRefs (PList ps) = flatMap patRefs ps
 patRefs (PAs _ _ _ p) = patRefs p
 patRefs (POr ps) = flatMap patRefs ps
-patRefs (PRec name fields _) = name :: flatMap fieldRefs fields
+patRefs (PRec name _ fields _) = name :: flatMap fieldRefs fields
 patRefs (PAnn p _) = patRefs p
 patRefs (PVar _ _ _) = []
 patRefs PWild = []
@@ -714,13 +714,13 @@ stmtRefs _ = []
 (DTypeSig false "clausesRefs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EVar "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeRefs") (EVar "e"))))) (EListLit)) (EVar "body"))))) (EVar "clauses")))
 (DTypeSig false "patRefs" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patRefs" ((PCon "PCon" (PVar "name") (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps"))))
+(DFunDef false "patRefs" ((PCon "PCon" (PVar "name") PWild (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps"))))
 (DFunDef false "patRefs" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patRefs") (EVar "a")) (EApp (EVar "patRefs") (EVar "b"))))
 (DFunDef false "patRefs" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps")))
-(DFunDef false "patRefs" ((PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
+(DFunDef false "patRefs" ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
 (DFunDef false "patRefs" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "PVar" PWild PWild PWild)) (EListLit))
 (DFunDef false "patRefs" ((PCon "PWild")) (EListLit))
@@ -857,13 +857,13 @@ stmtRefs _ = []
 (DTypeSig false "clausesRefs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeRefs") (EVar "e"))))) (EListLit)) (EVar "body"))))) (EVar "clauses")))
 (DTypeSig false "patRefs" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "patRefs" ((PCon "PCon" (PVar "name") (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps"))))
+(DFunDef false "patRefs" ((PCon "PCon" (PVar "name") PWild (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps"))))
 (DFunDef false "patRefs" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patRefs") (EVar "a")) (EApp (EVar "patRefs") (EVar "b"))))
 (DFunDef false "patRefs" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps")))
 (DFunDef false "patRefs" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps")))
-(DFunDef false "patRefs" ((PCon "PRec" (PVar "name") (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
+(DFunDef false "patRefs" ((PCon "PRec" (PVar "name") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "fieldRefs")) (EVar "fields"))))
 (DFunDef false "patRefs" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patRefs") (EVar "p")))
 (DFunDef false "patRefs" ((PCon "PVar" PWild PWild PWild)) (EListLit))
 (DFunDef false "patRefs" ((PCon "PWild")) (EListLit))

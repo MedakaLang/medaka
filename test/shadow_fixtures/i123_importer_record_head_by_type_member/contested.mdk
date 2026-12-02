@@ -1,0 +1,6 @@
+-- The head `R` names a's type while `b.*` binds the constructor `R`: contested,
+-- an ambiguity at the head on every verb
+import a.{R, getV}
+import b.*
+
+main = println (getV (R { v = 4 }) + unS (R 30))

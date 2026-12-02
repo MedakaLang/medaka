@@ -1,0 +1,10 @@
+import a as A
+import d.{showD}
+
+get : A.Cell -> Int
+get c = match c
+  A.Foo n => n
+
+main =
+  println (get (A.Foo 3))
+  println (showD 0)

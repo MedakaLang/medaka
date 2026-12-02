@@ -631,10 +631,10 @@ exprSpan (EBlock stmts) = spansOf stmtSpan stmts
 exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
 exprSpan (EStringInterp parts) = spansOf interpSpan parts
 exprSpan (EGuards arms) = spansOf guardArmSpan arms
-exprSpan (ERecordCreate _ fs) = spansOf fieldAssignSpan fs
+exprSpan (ERecordCreate _ _ fs) = spansOf fieldAssignSpan fs
 exprSpan (ERecordUpdate e fs _) =
   mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EVariantUpdate _ e fs) =
+exprSpan (EVariantUpdate _ _ e fs) =
   mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
 exprSpan (EMapLit _ kvs) = spansOf kvSpan kvs
 exprSpan (ESetLit _ es) = spansOf exprSpan es
@@ -662,11 +662,11 @@ clauseSpan (FunClause pats body) =
 patSpan : Pat -> (Int, Int, Int, Int)
 patSpan (PVar _ l _) = locSpan l
 patSpan (PAs _ l _ p) = mergeSpan (locSpan l) (patSpan p)
-patSpan (PCon _ ps) = spansOf patSpan ps
+patSpan (PCon _ _ ps) = spansOf patSpan ps
 patSpan (PCons a b) = mergeSpan (patSpan a) (patSpan b)
 patSpan (PTuple ps) = spansOf patSpan ps
 patSpan (PList ps) = spansOf patSpan ps
-patSpan (PRec _ fs _) = spansOf recPatFieldSpan fs
+patSpan (PRec _ _ fs _) = spansOf recPatFieldSpan fs
 patSpan (POr ps) = spansOf patSpan ps
 patSpan (PAnn p t) = match firstTyLoc t
   Some l => mergeSpan (patSpan p) (locSpan l)
@@ -740,42 +740,42 @@ firstPieceCol [] = 0
 -- follows this sequence in the declaration — otherwise the enclosing
 -- sequence's next unit takes it as its leading comment.
 pieceDocsGo : (Bool -> Doc) -> Int -> Int -> List Piece -> List PieceOut
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-pieceDocsGo _ _ _ [] = []
-pieceDocsGo sepAfter dangCol prevEnd ((Piece s _sc en ec mk) :: rest) =
-  let isLast = isEmptyL rest
-  let bound = !commentBoundRef
-  let nextStart = match rest
-    (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
-    [] => bound
-  let claim = not !noClaimRef
-  let leading = if claim && s > 0 then popBefore s else []
-  let firstLine = match leading
-    c :: _ => pcLine c
-    [] => s
-  let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
-  let leadDoc = leadingCommentsDoc leading s
-  -- The trailing comment is claimed BEFORE the piece's own sub-documents are
-  -- built, so the OUTERMOST unit ending on that line owns it (an inner
-  -- operand would otherwise put it inside a closing bracket) — and only when
-  -- nothing else starts on that line after the piece, so the LAST unit on the
-  -- line owns it (a condition never takes its `then` branch's comment).
-  let trailing =
-    if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
-  commentBoundRef := nextStart
-  let d = mk ()
-  commentBoundRef := bound
-  let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
-  let dangling =
-    if claim && isLast && s > 0 && nextStart == !declBoundRef then
-      popDanglingBefore nextStart dangCol
-    else
-      []
-  let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
-  let out = Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
-  PieceOut blankBefore out
-    :: pieceDocsGo sepAfter dangCol (if en > 0 then en else prevEnd) rest
+pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
+  where
+    go _ [] = []
+    go prevEnd ((Piece s _sc en ec mk) :: rest) =
+      let isLast = isEmptyL rest
+      let bound = !commentBoundRef
+      let nextStart = match rest
+        (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
+        [] => bound
+      let claim = not !noClaimRef
+      let leading = if claim && s > 0 then popBefore s else []
+      let firstLine = match leading
+        c :: _ => pcLine c
+        [] => s
+      let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
+      let leadDoc = leadingCommentsDoc leading s
+      -- The trailing comment is claimed BEFORE the piece's own sub-documents are
+      -- built, so the OUTERMOST unit ending on that line owns it (an inner
+      -- operand would otherwise put it inside a closing bracket) — and only when
+      -- nothing else starts on that line after the piece, so the LAST unit on the
+      -- line owns it (a condition never takes its `then` branch's comment).
+      let trailing =
+        if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
+      commentBoundRef := nextStart
+      let d = mk ()
+      commentBoundRef := bound
+      let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
+      let dangling =
+        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+          popDanglingBefore nextStart dangCol
+        else
+          []
+      let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
+      let out =
+        Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
+      PieceOut blankBefore out :: go (if en > 0 then en else prevEnd) rest
 
 -- Leading comments, one per line, each followed by a preserved blank line when
 -- the source had one between it and what follows.
@@ -1139,8 +1139,8 @@ printPat : Pat -> Doc
 printPat (PVar x _ _) = text x
 printPat PWild = text "_"
 printPat (PLit l) = printLit l
-printPat (PCon c []) = text c
-printPat (PCon c pats) =
+printPat (PCon c _ []) = text c
+printPat (PCon c _ pats) =
   Cat
     (text "(")
     (Cat
@@ -1156,8 +1156,8 @@ printPat (PList ps) =
   Cat (text "[") (Cat (sepBy (text ", ") (map printPatListElem ps)) (text "]"))
 printPat (POr ps) = sepBy (text " | ") (map printPatArm ps)
 printPat (PAs x _ _ inner) = Cat (text x) (Cat (text "@") (printPatAtom inner))
-printPat (PRec name [] False) = text (name ++ " {}")
-printPat (PRec name fields rest) =
+printPat (PRec name _ [] False) = text (name ++ " {}")
+printPat (PRec name _ fields rest) =
   let fieldDocs = map recPatFieldDoc fields
   let all = if rest then fieldDocs ++ [text "..."] else fieldDocs
   Cat (text name) (Cat (text " { ") (Cat (sepBy (text ", ") all) (text " }")))
@@ -1182,11 +1182,11 @@ printPatAtom : Pat -> Doc
 printPatAtom (PVar x l bid) = printPat (PVar x l bid)
 printPatAtom PWild = printPat PWild
 printPatAtom (PLit l) = printPat (PLit l)
-printPatAtom (PCon c ps) = printPat (PCon c ps)
+printPatAtom (PCon c org ps) = printPat (PCon c org ps)
 printPatAtom (PTuple ps) = printPat (PTuple ps)
 printPatAtom (PList ps) = printPat (PList ps)
-printPatAtom (PRec n fs r) =
-  Cat (text "(") (Cat (printPat (PRec n fs r)) (text ")"))
+printPatAtom (PRec n org fs r) =
+  Cat (text "(") (Cat (printPat (PRec n org fs r)) (text ")"))
 printPatAtom (PRng lo hi incl) = printPat (PRng lo hi incl)
 printPatAtom (PAnn p t) = printPat (PAnn p t)
 printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
@@ -1205,7 +1205,7 @@ printPatListElem p = printPatArm p
 -- Top-of-a-match-arm pattern: an outer constructor application stands alone, so
 -- `Some i =>` needs no parens; nested args still route through printPatAtom.
 printPatArm : Pat -> Doc
-printPatArm (PCon c (p :: ps)) =
+printPatArm (PCon c _ (p :: ps)) =
   Cat (text c) (concatD (map (q => Cat (text " ") (printPatAtom q)) (p :: ps)))
 printPatArm p = printPat p
 
@@ -1286,9 +1286,9 @@ exprPrec (EListLit _) = precAtom
 exprPrec (EMapLit _ _) = precAtom
 exprPrec (ESetLit _ _) = precAtom
 exprPrec (EStringInterp _) = precAtom
-exprPrec (ERecordCreate _ _) = precAtom
+exprPrec (ERecordCreate _ _ _) = precAtom
 exprPrec (ERecordUpdate _ _ _) = precAtom
-exprPrec (EVariantUpdate _ _ _) = precAtom
+exprPrec (EVariantUpdate _ _ _ _) = precAtom
 exprPrec (ERangeList _ _ _) = precAtom
 exprPrec (ERangeArray _ _ _) = precAtom
 exprPrec (ESlice _ _ _ _) = precAtom
@@ -1352,9 +1352,9 @@ isDelimitedBody e = match stripLocE e
   EListLit (_ :: _) => True
   EArrayLit (_ :: _) => True
   ETuple (_ :: _) => True
-  ERecordCreate _ (_ :: _) => True
+  ERecordCreate _ _ (_ :: _) => True
   ERecordUpdate _ _ _ => True
-  EVariantUpdate _ _ _ => True
+  EVariantUpdate _ _ _ _ => True
   EMapLit _ (_ :: _) => True
   ESetLit _ (_ :: _) => True
   _ => False
@@ -1371,9 +1371,9 @@ isHuggableArg e = match stripLocE e
   EListLit (_ :: _) => True
   EArrayLit (_ :: _) => True
   ETuple (_ :: _) => True
-  ERecordCreate _ (_ :: _) => True
+  ERecordCreate _ _ (_ :: _) => True
   ERecordUpdate _ _ _ => True
-  EVariantUpdate _ _ _ => True
+  EVariantUpdate _ _ _ _ => True
   EMapLit _ (_ :: _) => True
   ESetLit _ (_ :: _) => True
   _ => False
@@ -1409,7 +1409,7 @@ isFillAtom e = match stripLocE e
   EMethodRef _ => True
   EDictApp _ => True
   EUnOp op inner _ => op == "-" && isFillAtom inner
-  EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ =>
+  EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ =>
     False
 
 isFillable : List Expr -> Bool
@@ -1472,7 +1472,7 @@ printExprRaw _ (EUnOp op e _) =
     Cat (text op) (printExpr precUnary e)
 printExprRaw _ (EFieldAccess e f _) =
   Cat (printExpr precPostfix e) (Cat (text ".") (text f))
-printExprRaw loc (ERecordCreate n fs) =
+printExprRaw loc (ERecordCreate n _ fs) =
   Cat
     (text n)
     (Cat
@@ -1482,7 +1482,7 @@ printExprRaw loc (ERecordUpdate e fs _) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text "{ ") (Cat baseD (text " |"))
   bracedPieces (renderFlat headD) (fieldForced loc fs) (map fieldAssignPiece fs)
-printExprRaw loc (EVariantUpdate c e fs) =
+printExprRaw loc (EVariantUpdate c _ e fs) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text c) (Cat (text " { ") (Cat baseD (text " |")))
   bracedPieces (renderFlat headD) (fieldForced loc fs) (map fieldAssignPiece fs)
@@ -2030,7 +2030,7 @@ endsInLayoutBlock e = match stripLocE e
   EAnnot body _ => endsInLayoutBlock body
   EHeadAnnot body _ => endsInLayoutBlock body
   EBinOp ":=" _ r _ => endsInLayoutBlock r
-  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
+  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
     False
 
 isMultiBindGroup : List LetBind -> Bool

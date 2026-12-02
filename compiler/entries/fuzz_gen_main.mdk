@@ -42,6 +42,7 @@
 --   (30/30 seeds build crash-free).
 
 import frontend.ast.{
+  TyConOrigin(..),
   noBinderId,
   unminted,
   Lit(..),
@@ -72,9 +73,9 @@ nthL n (x :: xs) = if n <= 0 then x else nthL (n - 1) xs
 
 -- build [f 0, f 1, …, f (n-1)]  (effectful f: each call may draw from the RNG)
 listInitGo : Int -> Int -> (Int -> <e> a) -> <e> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-listInitGo i n f = if i >= n then [] else f i :: listInitGo (i + 1) n f
+listInitGo i0 n f = go i0
+  where
+    go i = if i >= n then [] else f i :: go (i + 1)
 
 listInit : Int -> (Int -> <e> a) -> <e> List a
 listInit n f = listInitGo 0 n f
@@ -178,10 +179,9 @@ randGty ctx depth =
 
 -- k random element types (named recursion, not an inline ctx-closure)
 randGtyList : Ctx -> Int -> Int -> <Rand> List Gty
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-randGtyList ctx depth k =
-  if k <= 0 then [] else randGty ctx depth :: randGtyList ctx depth (k - 1)
+randGtyList ctx depth k = go 0
+  where
+    go i = if i >= k then [] else randGty ctx depth :: go (i + 1)
 
 listEmpty : List a -> Bool
 listEmpty [] = True
@@ -248,11 +248,10 @@ findAdt ctx name = findAdtGo name (ctxAdts ctx)
 -- native codegen gap mis-lowers at nested-tuple depth — interpreter is fine, but
 -- the LLVM backend faults on the captured-ctx map closure inside ETuple).
 genTupElems : Ctx -> List Gty -> Int -> <Rand> List Expr
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genTupElems _ [] _ = []
-genTupElems ctx (ti :: rest) depth =
-  genExpr ctx ti (depth - 1) :: genTupElems ctx rest depth
+genTupElems ctx tys depth = go tys
+  where
+    go [] = []
+    go (ti :: rest) = genExpr ctx ti (depth - 1) :: go rest
 
 genLeafElems : Ctx -> List Gty -> <Rand> List Expr
 genLeafElems ctx ts = map (genLeaf ctx) ts
@@ -426,7 +425,7 @@ freshPVars ctx (_ :: rest) = freshName ctx "p" :: freshPVars ctx rest
 genArm : Ctx -> Gty -> Int -> (String, List Gty) -> <Rand> Arm
 genArm ctx t depth (con, ftys) =
   let vars = freshPVars ctx ftys
-  let pat = PCon con (map pvarOf vars)
+  let pat = PCon con OriginUnresolved (map pvarOf vars)
   let saved = ctxScope ctx
   setScope ctx (zipScope vars ftys ++ saved)
   let body = genExpr ctx t (depth - 1)

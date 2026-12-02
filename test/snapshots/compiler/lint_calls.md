@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
 -- a plain name all abstain.  No `types.*` import: the index holds signatures as
 -- written.
 
-import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc, Pat(..), Ty(..)}
+import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc(..), Pat(..), Ty(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
 import list.{last}
@@ -325,7 +325,7 @@ resultAfter n t
   | otherwise = Err OverApplied
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
@@ -417,7 +417,7 @@ resultAfter n t
 (DFunDef false "resultAfter" ((PVar "n") (PVar "t")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "t")) (EIf (EVar "otherwise") (EApp (EVar "Err") (EVar "OverApplied")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" false) (mem "Pat" true) (mem "Ty" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))

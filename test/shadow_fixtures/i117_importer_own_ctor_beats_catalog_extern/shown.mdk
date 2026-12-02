@@ -1,0 +1,5 @@
+-- L2 rung 2 over rung 5: the own constructor `Ref` builds the `Cell`, which
+-- shows as `Ref 3`; the catalog's `Ref a` has no `Debug`.
+data Cell = Ref Int deriving (Debug)
+
+main = println (debug (Ref 3))

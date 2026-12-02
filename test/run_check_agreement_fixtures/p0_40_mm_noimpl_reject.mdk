@@ -16,7 +16,7 @@
 -- ⚠️ EXIT CODE ALONE CANNOT SEE THIS BUG: `run` exited 1 either way, just for
 -- the wrong reason.  The `println` below is the real assertion — if it ever
 -- appears in `run`'s stdout, the ill-typed program EXECUTED.
-import lib.p0_40_t.{Foo}
+import lib.p0_40_t.{Foo(..)}
 
 main : <IO> Unit
 main =

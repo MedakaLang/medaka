@@ -269,8 +269,8 @@ propParamNames (PropParam _ _ _ ty) = tyNames ty
 leafNames : Expr -> List String
 leafNames (EAnnot _ ty) = tyNames ty
 leafNames (EHeadAnnot _ ty) = tyNames ty
-leafNames (ERecordCreate n _) = [n]
-leafNames (EVariantUpdate n _ _) = [n]
+leafNames (ERecordCreate n _ _) = [n]
+leafNames (EVariantUpdate n _ _ _) = [n]
 leafNames (EMapLit n _) = [n]
 leafNames (ESetLit n _) = [n]
 leafNames (EBinOp op _ _ _) = [op]
@@ -285,13 +285,13 @@ sectionNames (SecRight op _) = [op]
 sectionNames (SecLeft _ op) = [op]
 
 patNames : Pat -> List String
-patNames (PCon n ps) = n :: flatMap patNames ps
+patNames (PCon n _ ps) = n :: flatMap patNames ps
 patNames (PCons a b) = patNames a ++ patNames b
 patNames (PTuple ps) = flatMap patNames ps
 patNames (PList ps) = flatMap patNames ps
 patNames (PAs _ _ _ p) = patNames p
 patNames (POr ps) = flatMap patNames ps
-patNames (PRec n fields _) = n :: flatMap recFieldNames fields
+patNames (PRec n _ fields _) = n :: flatMap recFieldNames fields
 patNames (PAnn p ty) = patNames p ++ tyNames ty
 patNames (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
@@ -397,14 +397,14 @@ patNameSites : Pat -> List NameSite
 patNameSites (PVar x l _) = [NameSite x l SitePlain]
 patNameSites PWild = []
 patNameSites (PLit _) = []
-patNameSites (PCon _ ps) = flatMap patNameSites ps
+patNameSites (PCon _ _ ps) = flatMap patNameSites ps
 patNameSites (PCons a b) = patNameSites a ++ patNameSites b
 patNameSites (PTuple ps) = flatMap patNameSites ps
 patNameSites (PList ps) = flatMap patNameSites ps
 patNameSites (PAs x l _ p) = NameSite x l SiteAs :: patNameSites p
 patNameSites (POr ps) = flatMap patNameSites ps
 patNameSites (PRng _ _ _) = []
-patNameSites (PRec _ fields _) = flatMap recFieldNameSites fields
+patNameSites (PRec _ _ fields _) = flatMap recFieldNameSites fields
 patNameSites (PAnn p _) = patNameSites p
 
 recFieldNameSites : RecPatField -> List NameSite

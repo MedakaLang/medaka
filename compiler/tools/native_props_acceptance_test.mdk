@@ -1148,7 +1148,6 @@ test "an expected native abort pin preserves later ordinary test execution" =
           "export",
           "isFailure : Verdict -> Bool",
           "isFailure (Fail _ _ _) = True",
-          "isFailure (Pass _ _) = False",
         ],
       ),
       (
@@ -1156,7 +1155,7 @@ test "an expected native abort pin preserves later ordinary test execution" =
         unlines [
           "import test as TestAlias",
           "import verdict.{Verdict(..), isFailure}",
-          "test \"known native abort\" = TestAlias.expectTrue (isFailure (Fail \"detail\" \"left\" \"right\"))",
+          "test \"known native abort\" = TestAlias.expectTrue (isFailure (Pass \"left\" \"right\"))",
           "test \"later ordinary test\" = TestAlias.expectEqual 1 1",
         ],
       ),
@@ -1175,17 +1174,15 @@ test "an expected native abort pin preserves later ordinary test execution" =
         ],
       ),
     ]
-    (target => match runReportIn ["--engines", "eval,native"] target
+    (target => match runReportIn ["--engines", "native"] target
       Err message => fail message
       Ok (code, report) => expectAll [
         expectEqual 0 code,
         expectEqual (Some 1) (knownRedCount report),
-        expectEqual (Some 3) (summaryCount "passed" report),
+        expectEqual (Some 1) (summaryCount "passed" report),
         expectEqual (Some 0) (summaryCount "failed" report),
         expectEqual
           [
-            (Some "eval", Some "known native abort", Some "pass", Some "pass"),
-            (Some "eval", Some "later ordinary test", Some "pass", Some "pass"),
             (
               Some "native",
               Some "known native abort",

@@ -1,0 +1,7 @@
+import c.{T, W(..)}
+
+-- NS1: the own constructor `T` collides with the one `W(..)` brings, at that
+-- member; the plain `T` names c's type
+data X = T String
+
+main = println 1

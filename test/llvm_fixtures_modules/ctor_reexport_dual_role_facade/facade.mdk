@@ -1,1 +1,1 @@
-export import m.{Tq, sumS}
+export import m.{Tq, Sq(..), sumS}

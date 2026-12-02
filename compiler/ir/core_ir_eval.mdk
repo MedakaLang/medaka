@@ -27,8 +27,8 @@
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..), Ident(..), Ns(..),
-  Loc(..), noBinderId, identModule
+  TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
+  Ident(..), Ns(..), Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -375,7 +375,7 @@ cevalSwitchOn env root arms v rest branches0 dft = go branches0
 -- matches.  Reuses matchPat (with fresh binders) for BOTH the test and the
 -- field extraction, so list/tuple/bool/unit value shapes need no special code.
 headExtract : CHead -> Value e -> Option (List (Value e))
-headExtract (HCon c a) v = extractWith (PCon c (cBinders a)) v
+headExtract (HCon c a) v = extractWith (PCon c OriginUnresolved (cBinders a)) v
 headExtract (HTuple n) v = extractWith (PTuple (cBinders n)) v
 headExtract HCons v =
   extractWith

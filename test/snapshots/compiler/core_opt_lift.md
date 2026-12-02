@@ -554,13 +554,13 @@ withBinders pats s = omFromPairs (flatMap binderParams pats) s
 binderParams : Pat -> List (String, Pat)
 binderParams (p@(PVar x _ _)) = [(x, p)]
 binderParams (PAs x site bid p) = (x, PVar x site bid) :: binderParams p
-binderParams (PCon _ ps) = flatMap binderParams ps
+binderParams (PCon _ _ ps) = flatMap binderParams ps
 binderParams (PCons a b) = binderParams a ++ binderParams b
 binderParams (PTuple ps) = flatMap binderParams ps
 binderParams (PList ps) = flatMap binderParams ps
 binderParams (POr (p :: _)) = binderParams p
 binderParams (POr []) = []
-binderParams (PRec _ fields _) = flatMap fieldParams fields
+binderParams (PRec _ _ fields _) = flatMap fieldParams fields
 binderParams (PAnn p _) = binderParams p
 binderParams PWild = []
 binderParams (PLit _) = []
@@ -782,13 +782,13 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "binderParams" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Pat")))))
 (DFunDef false "binderParams" ((PAs "p" (PCon "PVar" (PVar "x") PWild PWild))) (EListLit (ETuple (EVar "x") (EVar "p"))))
 (DFunDef false "binderParams" ((PCon "PAs" (PVar "x") (PVar "site") (PVar "bid") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "site")) (EVar "bid"))) (EApp (EVar "binderParams") (EVar "p"))))
-(DFunDef false "binderParams" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "binderParams")) (EVar "ps")))
+(DFunDef false "binderParams" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "binderParams") (EVar "a")) (EApp (EVar "binderParams") (EVar "b"))))
 (DFunDef false "binderParams" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "binderParams" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldParams")) (EVar "fields")))
+(DFunDef false "binderParams" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldParams")) (EVar "fields")))
 (DFunDef false "binderParams" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "PWild")) (EListLit))
 (DFunDef false "binderParams" ((PCon "PLit" PWild)) (EListLit))
@@ -976,13 +976,13 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "binderParams" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Pat")))))
 (DFunDef false "binderParams" ((PAs "p" (PCon "PVar" (PVar "x") PWild PWild))) (EListLit (ETuple (EVar "x") (EVar "p"))))
 (DFunDef false "binderParams" ((PCon "PAs" (PVar "x") (PVar "site") (PVar "bid") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "site")) (EVar "bid"))) (EApp (EVar "binderParams") (EVar "p"))))
-(DFunDef false "binderParams" ((PCon "PCon" PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "binderParams")) (EVar "ps")))
+(DFunDef false "binderParams" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "binderParams") (EVar "a")) (EApp (EVar "binderParams") (EVar "b"))))
 (DFunDef false "binderParams" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "binderParams")) (EVar "ps")))
 (DFunDef false "binderParams" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "POr" (PList))) (EListLit))
-(DFunDef false "binderParams" ((PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldParams")) (EVar "fields")))
+(DFunDef false "binderParams" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldParams")) (EVar "fields")))
 (DFunDef false "binderParams" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "PWild")) (EListLit))
 (DFunDef false "binderParams" ((PCon "PLit" PWild)) (EListLit))

@@ -17,7 +17,7 @@ import types.tc_types.{
   GraphCtx(..),
   MarkSets(..),
   SiteCell(..),
-  ArgRw,
+  ArgRw(..),
   MarkCtx(..),
   ModuleCtx(..),
   ModuleMarking(..),
@@ -125,6 +125,7 @@ import frontend.name_scope.{
   declaredValueSets,
   namespaceBinding,
   occurrenceBinding,
+  recordHeadBinding,
   spellingNs,
 }
 import types.tc_foreign.{
@@ -313,12 +314,12 @@ localAbsCandidate (ELam _ _) = True
 localAbsCandidate (ETuple es) = allList localAbsCandidate es
 localAbsCandidate (EListLit es) = allList localAbsCandidate es
 localAbsCandidate (app@(EApp _ _)) = localAbsCtorSpine app
-localAbsCandidate (ERecordCreate _ fs) =
+localAbsCandidate (ERecordCreate _ _ fs) =
   allList
     (fa => match fa
       FieldAssign _ e => localAbsCandidate e)
     fs
-localAbsCandidate (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localAbsCandidate (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 localAbsCtorSpine : Expr -> Bool
@@ -327,7 +328,7 @@ localAbsCtorSpine (EDoOrigin _ e) = localAbsCtorSpine e
 localAbsCtorSpine (EApp f x) = localAbsCtorSpine f && localAbsCandidate x
 localAbsCtorSpine (EVar name) = ctorHeadShaped name
 localAbsCtorSpine (ERef name _) = ctorHeadShaped name
-localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 localAbsCandidateBind : LetBind -> Bool
@@ -485,16 +486,17 @@ rewriteArgScoped mctx rw bound (EAnnot e0 t) =
   EAnnot (rewriteArgScoped mctx rw bound e0) t
 rewriteArgScoped mctx rw bound (EHeadAnnot e0 t) =
   EHeadAnnot (rewriteArgScoped mctx rw bound e0) t
-rewriteArgScoped mctx rw bound (ERecordCreate n fs) =
-  ERecordCreate n (map (rewriteArgField mctx rw bound) fs)
+rewriteArgScoped mctx rw bound (ERecordCreate n org fs) =
+  ERecordCreate n org (map (rewriteArgField mctx rw bound) fs)
 rewriteArgScoped mctx rw bound (ERecordUpdate e0 fs ev) =
   ERecordUpdate
     (rewriteArgScoped mctx rw bound e0)
     (map (rewriteArgField mctx rw bound) fs)
     (mintedOr (mintHeadSite mctx) ev)
-rewriteArgScoped mctx rw bound (EVariantUpdate c e0 fs) =
+rewriteArgScoped mctx rw bound (EVariantUpdate c o e0 fs) =
   EVariantUpdate
     c
+    o
     (rewriteArgScoped mctx rw bound e0)
     (map (rewriteArgField mctx rw bound) fs)
 rewriteArgScoped mctx rw bound (EStringInterp parts) =
@@ -685,6 +687,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
+    msHeadReference = scopes.saHeadReference,
     msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
@@ -766,8 +769,24 @@ scopeAnswersOf rp =
           n => referenceIn (coreScopeIn built scopes rp) n
         else
           referenceFrom userScopes mid,
+    saHeadReference = headReferenceOf built scopes rp,
     saRuntime = resolvedRuntime rp,
   }
+
+-- What module [mid]'s scope binds a constructor or record head to
+-- (`recordHeadBinding`), from the scope `saReference` reads for the same id.
+headReferenceOf : Ref (Option NameScope) ->
+  OrdMap NameScope ->
+  ResolvedProgram ->
+  String ->
+  String ->
+  Option NameRef
+headReferenceOf built scopes rp mid =
+  if mid == "" || mid == "core" then
+    n => referenceOf (recordHeadBinding (coreScopeIn built scopes rp) n)
+  else match omLookup mid scopes
+    Some scope => n => referenceOf (recordHeadBinding scope n)
+    None => _ => None
 
 -- Core's scope, built on the first question and kept in [built] for the drive:
 -- the program's own `core` module when it has one (core's text under test,
