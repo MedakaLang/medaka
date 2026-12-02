@@ -11,6 +11,7 @@ import frontend.desugar.{desugar}
 import frontend.resolve.{
   TrustClass(..), openWalk, resolveFile, resolvedErrors, ppResError
 }
+import driver.loader.{EntryTrust(..)}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
@@ -100,14 +101,20 @@ test "a binding whose initialiser aborts is reported with its location" = expect
   ]
 
 -- The resolve errors the session module gets for one internal-extern line,
--- under the walk a session of trust [trusted] resolves with.
-internalLineErrors : (Bool, TrustClass) -> List Decl -> List Decl -> List String
-internalLineErrors trusted rd cd =
+-- under the walk a session of trust [trust] resolves with.
+internalLineErrors : EntryTrust -> List Decl -> List Decl -> List String
+internalLineErrors trust rd cd =
   let user =
     desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
   map
     ppResError
-    (resolvedErrors (resolveFile (sessionWalk trusted rd cd) "__repl__" user))
+    (resolvedErrors (resolveFile (sessionWalk trust rd cd) "__repl__" user))
+
+trustedSession : EntryTrust
+trustedSession = EntryTrust { etTrusted = True, etClass = TrustNoProject }
+
+untrustedSession : EntryTrust
+untrustedSession = EntryTrust { etTrusted = False, etClass = TrustNoProject }
 
 test "the session module may use an internal extern only when it is trusted" =
   match (
@@ -118,29 +125,32 @@ test "the session module may use an internal extern only when it is trusted" =
       let rd = desugar (parse r)
       let cd = desugar (parse c)
       expectAll [
-        expectEqual [] (internalLineErrors (True, TrustNoProject) rd cd),
-        expectEqual
-          1
-          (length (internalLineErrors (False, TrustNoProject) rd cd)),
+        expectEqual [] (internalLineErrors trustedSession rd cd),
+        expectEqual 1 (length (internalLineErrors untrustedSession rd cd)),
         expectTextContainsAll
           ["`arrayGetUnsafe` is an internal-only primitive"]
-          (join "\n" (internalLineErrors (False, TrustNoProject) rd cd)),
+          (join "\n" (internalLineErrors untrustedSession rd cd)),
       ]
     _ => expectEqual "readable" "unreadable"
 
--- The repl run from `<dir>/app` with [source] on stdin; the binary and
+-- The repl run from [cwd] with [source] on stdin; the binary and
 -- MEDAKA_ROOT are made absolute first, since the working directory changes.
-replInApp : String ->
+replIn : String ->
   String ->
   <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
-replInApp dir source = boundedVerb "sh" [
+replIn cwd source = boundedVerb "sh" [
   "-c",
   "bin=$(realpath \"$3\") || exit 97; if [ -n \"${MEDAKA_ROOT:-}\" ]; then MEDAKA_ROOT=$(realpath \"$MEDAKA_ROOT\"); export MEDAKA_ROOT; fi; cd \"$1\" || exit 98; printf '%s' \"$2\" | \"$bin\" repl",
   "medaka-repl-test",
-  "\{dir}/app",
+  cwd,
   source,
   medakaBin (),
 ]
+
+replInApp : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replInApp dir = replIn "\{dir}/app"
 
 internalSession : String
 internalSession = "arrayGetUnsafe 0 (arrayFromList [1])\n1 + 1\n"
@@ -213,3 +223,8 @@ test "a repl outside any project refuses an internal extern" =
 test "a repl in a project with a faulted manifest stops before the prompt with the fault" =
   withScratchDir
     (sessionRow (Some faultedManifest) internalSession stoppedAtStart)
+
+test "a repl in a directory under the stdlib runs an internal extern" =
+  match replIn "stdlib/crypto" internalSession
+    Err e => fail "could not spawn medaka: \{e}"
+    Ok r => ranInternalSession r

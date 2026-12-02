@@ -568,14 +568,24 @@ public export data TrustClass =
   | TrustNoProject
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
--- of its own roots, and `TrustDependency` for each of the module ids listed.
-public export data TrustClasses = TrustClasses TrustClass (List String)
+-- of its own roots, and `TrustDependency` for each of the module ids keyed.
+public export data TrustClasses = TrustClasses TrustClass (OrdMap Unit)
+
+-- Every module of class [cls].
+export
+ownClasses : TrustClass -> TrustClasses
+ownClasses cls = TrustClasses cls omEmpty
+
+-- Every module of no project.
+export
+noClasses : TrustClasses
+noClasses = ownClasses TrustNoProject
 
 -- The class of [mid] under [classes].
 export
 moduleClass : TrustClasses -> String -> TrustClass
 moduleClass (TrustClasses own deps) mid =
-  if contains mid deps then TrustDependency else own
+  if omHasKey mid deps then TrustDependency else own
 
 -- The internal-extern guard of a module: its class and the externs it may not
 -- reference.
@@ -4654,7 +4664,7 @@ openWalk : List Decl -> List Decl -> ResolveWalk
 openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwAllowInternal = True,
   rwTrusted = [],
-  rwClasses = TrustClasses TrustNoProject [],
+  rwClasses = noClasses,
   rwSibling = [],
   rwPreludeKey = None,
   rwRuntime = runtimeDecls,

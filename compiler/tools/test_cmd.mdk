@@ -63,9 +63,10 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
   ResError,
   ResolvedProgram,
-  TrustClasses(..),
+  TrustClasses,
   internalGuardFor,
   openWalk,
+  ownClasses,
   ppResError,
   resErrorLoc,
   resolveFile,
@@ -93,8 +94,8 @@ import driver.loader.{
   findProjectRootOrSelf,
   readSource,
   projectTrust,
-  entryTrusted,
-  entryClass,
+  EntryTrust(..),
+  entryTrust,
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.package_graph.{entryDirOfRoots}
@@ -736,7 +737,7 @@ renderTestReportError (TestDiagnosticError triples) =
 -- elaboration: the gate's verdict and the trees the phases read come off the
 -- same drive.  It handles the target==prelude case (`medaka test
 -- stdlib/core.mdk`, the neq-hang canary) via the shared shadow-scoping.  Both
--- arms lift the internal-extern guard only for a target `entryTrusted` names, a
+-- arms lift the internal-extern guard only for a target `entryTrust` trusts, a
 -- file under the stdlib or in a project that grants `allow-internal`, as
 -- `medaka check` judges it.
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
@@ -757,8 +758,8 @@ singleFileGateParts : Bool ->
   List Decl ->
   <IO> (Option TestReportError, Option TestPair)
 singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
-  let guard =
-    internalGuardFor (entryTrusted target stdlibDir) (entryClass target)
+  let trust = entryTrust target stdlibDir
+  let guard = internalGuardFor trust.etTrusted trust.etClass
   match resolveProgramG2 guard runtimeDecls coreDecls (targetDesugared tsrc)
     [] => (None, None)
     errs => (
@@ -776,6 +777,7 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
     )
 singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
   let rootId = singleRootId roots target
+  let trust = entryTrust target stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       noStdlibExports
@@ -789,9 +791,9 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
           d.fdResolved)
       FrontInput {
         fiInputs = testDriveInputs [] coreDecls,
-        fiAllowInternal = entryTrusted target stdlibDir,
+        fiAllowInternal = trust.etTrusted,
         fiTrusted = [],
-        fiClasses = TrustClasses (entryClass target) [],
+        fiClasses = ownClasses trust.etClass,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
         fiPolicy = NeverDriveRejected,
@@ -1066,9 +1068,10 @@ singleExamplesResolved : List Decl ->
 singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
   let livePrelude = livePreludeOf coreDecls userDecls
   let synthResults = buildSynthResults userDecls examples
+  let trust = entryTrust target stdlibDir
   let walk = { openWalk runtimeDecls livePrelude |
-    rwAllowInternal = entryTrusted target stdlibDir,
-    rwClasses = TrustClasses (entryClass target) [],
+    rwAllowInternal = trust.etTrusted,
+    rwClasses = ownClasses trust.etClass,
   }
   examplesJudged stdlibDir examples synthResults (synthDecls =>
     resolveFile walk (singleRootId roots target) (userDecls ++ synthDecls))

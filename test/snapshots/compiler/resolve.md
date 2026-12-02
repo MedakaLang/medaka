@@ -1,5 +1,5 @@
 # META
-source_lines=6704
+source_lines=6714
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -572,14 +572,24 @@ public export data TrustClass =
   | TrustNoProject
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
--- of its own roots, and `TrustDependency` for each of the module ids listed.
-public export data TrustClasses = TrustClasses TrustClass (List String)
+-- of its own roots, and `TrustDependency` for each of the module ids keyed.
+public export data TrustClasses = TrustClasses TrustClass (OrdMap Unit)
+
+-- Every module of class [cls].
+export
+ownClasses : TrustClass -> TrustClasses
+ownClasses cls = TrustClasses cls omEmpty
+
+-- Every module of no project.
+export
+noClasses : TrustClasses
+noClasses = ownClasses TrustNoProject
 
 -- The class of [mid] under [classes].
 export
 moduleClass : TrustClasses -> String -> TrustClass
 moduleClass (TrustClasses own deps) mid =
-  if contains mid deps then TrustDependency else own
+  if omHasKey mid deps then TrustDependency else own
 
 -- The internal-extern guard of a module: its class and the externs it may not
 -- reference.
@@ -4658,7 +4668,7 @@ openWalk : List Decl -> List Decl -> ResolveWalk
 openWalk runtimeDecls preludeDecls = ResolveWalk {
   rwAllowInternal = True,
   rwTrusted = [],
-  rwClasses = TrustClasses TrustNoProject [],
+  rwClasses = noClasses,
   rwSibling = [],
   rwPreludeKey = None,
   rwRuntime = runtimeDecls,
@@ -6785,9 +6795,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
 (DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos))) ())
-(DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
+(DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
+(DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
+(DTypeSig true "noClasses" (TyCon "TrustClasses"))
+(DFunDef false "noClasses" () (EApp (EVar "ownClasses") (EVar "TrustNoProject")))
 (DTypeSig true "moduleClass" (TyFun (TyCon "TrustClasses") (TyFun (TyCon "String") (TyCon "TrustClass"))))
-(DFunDef false "moduleClass" ((PCon "TrustClasses" (PVar "own") (PVar "deps")) (PVar "mid")) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "deps")) (EVar "TrustDependency") (EVar "own")))
+(DFunDef false "moduleClass" ((PCon "TrustClasses" (PVar "own") (PVar "deps")) (PVar "mid")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "deps")) (EVar "TrustDependency") (EVar "own")))
 (DData Abstract "InternalGuard" () ((variant "InternalGuard" (ConPos (TyCon "TrustClass") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "internalGuardFor" (TyFun (TyCon "Bool") (TyFun (TyCon "TrustClass") (TyCon "InternalGuard"))))
 (DFunDef false "internalGuardFor" ((PCon "True") (PVar "cls")) (EApp (EApp (EVar "InternalGuard") (EVar "cls")) (EListLit)))
@@ -7784,7 +7798,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DData Abstract "ResolvedModule" () ((variant "ResolvedModule" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "Option") (TyCon "ModuleExports")) (TyCon "NameScope")))) ())
 (DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
 (DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
-(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwClasses" (EApp (EApp (EVar "TrustClasses") (EVar "TrustNoProject")) (EListLit))) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwClasses" (EVar "noClasses")) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
 (DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
 (DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
 (DTypeSig true "userModuleId" (TyCon "String"))
@@ -8354,9 +8368,13 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
 (DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos))) ())
-(DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "List") (TyCon "String"))))) ())
+(DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
+(DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
+(DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
+(DTypeSig true "noClasses" (TyCon "TrustClasses"))
+(DFunDef false "noClasses" () (EApp (EVar "ownClasses") (EVar "TrustNoProject")))
 (DTypeSig true "moduleClass" (TyFun (TyCon "TrustClasses") (TyFun (TyCon "String") (TyCon "TrustClass"))))
-(DFunDef false "moduleClass" ((PCon "TrustClasses" (PVar "own") (PVar "deps")) (PVar "mid")) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "deps")) (EVar "TrustDependency") (EVar "own")))
+(DFunDef false "moduleClass" ((PCon "TrustClasses" (PVar "own") (PVar "deps")) (PVar "mid")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "deps")) (EVar "TrustDependency") (EVar "own")))
 (DData Abstract "InternalGuard" () ((variant "InternalGuard" (ConPos (TyCon "TrustClass") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "internalGuardFor" (TyFun (TyCon "Bool") (TyFun (TyCon "TrustClass") (TyCon "InternalGuard"))))
 (DFunDef false "internalGuardFor" ((PCon "True") (PVar "cls")) (EApp (EApp (EVar "InternalGuard") (EVar "cls")) (EListLit)))
@@ -9353,7 +9371,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DData Abstract "ResolvedModule" () ((variant "ResolvedModule" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")) (TyApp (TyCon "Option") (TyCon "ModuleExports")) (TyCon "NameScope")))) ())
 (DData Abstract "ResolvedProgram" () ((variant "ResolvedProgram" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResolvedModule"))))) ())
 (DTypeSig true "openWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolveWalk"))))
-(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwClasses" (EApp (EApp (EVar "TrustClasses") (EVar "TrustNoProject")) (EListLit))) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
+(DFunDef false "openWalk" ((PVar "runtimeDecls") (PVar "preludeDecls")) (ERecordCreate "ResolveWalk" ((fa "rwAllowInternal" (EVar "True")) (fa "rwTrusted" (EListLit)) (fa "rwClasses" (EVar "noClasses")) (fa "rwSibling" (EListLit)) (fa "rwPreludeKey" (EVar "None")) (fa "rwRuntime" (EVar "runtimeDecls")) (fa "rwPrelude" (EVar "preludeDecls")))))
 (DTypeSig true "keyedWalk" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "ResolveWalk")))))
 (DFunDef false "keyedWalk" ((PVar "runtimeDecls") (PVar "preludeDecls") (PVar "key")) (ERecordUpdate (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EVar "preludeDecls")) ((fa "rwPreludeKey" (EApp (EVar "Some") (EVar "key"))))))
 (DTypeSig true "userModuleId" (TyCon "String"))

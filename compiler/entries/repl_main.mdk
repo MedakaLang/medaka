@@ -11,6 +11,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{TrustClass(..)}
+import driver.loader.{EntryTrust(..)}
 import tools.repl.{initSession, replLoop}
 
 export
@@ -32,7 +33,10 @@ withCore rsrc corePath = match readFile corePath
   Ok csrc =>
     let runtimeDecls = desugar (parse rsrc)
     let preludeDecls = desugar (parse csrc)
-    initSession runtimeDecls preludeDecls (False, TrustNoProject)
+    initSession runtimeDecls preludeDecls EntryTrust {
+      etTrusted = False,
+      etClass = TrustNoProject,
+    }
     replLoop ()
 
 main = oracleMain ()
