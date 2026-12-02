@@ -829,10 +829,11 @@ paired comparison `fib 0` took 64 ms and `fib 25` took 70 ms. Most elapsed
 time on the smaller Fibonacci command came before the recursive workload.
 [Dispatch measurements](../../archive/perf/2026-12-02-vm-decoded-unary-calls.1oqp4bg_/REPORT.md).
 
-In the default-switch rehearsal, bare `medaka run` selected the linked VM on all
-six programs. Four-import startup took 151 ms and `fib 25` took 55 ms (19.6×
-native). Both survey scripts and both large inputs passed.
-[Rehearsal measurements](../../archive/perf/2026-12-02-default-vm-rehearsal.1btrpm6o/REPORT.md).
+With ordinary and interface callback transfers integrated, bare `medaka run`
+selected the linked VM for all six acceptance programs. Four-import startup
+took 156 ms and `fib 25` took 70 ms (25.3× native). Both survey scripts and
+both large inputs passed.
+[Packaged rehearsal and collector controls](../../archive/perf/2026-12-02-default-run-callbacks.B5igCO/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
