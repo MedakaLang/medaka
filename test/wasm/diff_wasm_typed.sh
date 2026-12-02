@@ -259,7 +259,9 @@ for required in \
   'seedDemandW emit physical.representation' \
   'emitDivZeroGuard (progEmit prog) op (if rawProgramW prog then "\{syntheticLocalName WN.WScalarDivr 0}" else divrLocal prog d) site' \
   'wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"' \
-  'wasmTrapBytes (progEmit prog) "runtime error [\{EPanic}]: "'; do
+  'go "panic" [msg] = messageTrap EPanic (emitRefExpr prog env d msg)' \
+  'messageTrap EPanic (locatedOperand prog env d site msg)' \
+  'wasmTrapBytes (progEmit prog) "runtime error [\{code}]: "'; do
   has_wasm_pin "$required" || {
     echo "FAIL WASM-DEMAND-RENDER: missing $required"
     exit 1
