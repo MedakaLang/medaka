@@ -4,8 +4,8 @@ Status: design note, 2026-12-01. Nothing is built. It is unit D2 of
 [`STDLIB-ROADMAP.md`](STDLIB-ROADMAP.md) and answers `MedakaLang/medaka#4513`
 (iteration protocol). Val ruled its two questions on 2026-12-01 (section 10); the other
 decisions in it were adopted under decision triage and each can be overturned in one
-line. Every stdlib name in section 9 still goes through the surface review before it is
-written.
+line. The stdlib names of section 9 went through the surface review on the same day and
+were approved with three changes (section 9).
 
 Measured at GitLab `main` `0247a1cc71` on the build box. The probe programs, scripts and
 raw outputs are filed as the performance report
@@ -412,7 +412,16 @@ carried by non-importers was not checked); compile-time cost of the B2 instance 
 
 ## 9. Surface under the ruled design (D)
 
-PROPOSED, for the surface review; nothing here is approved.
+Reviewed by Val on 2026-12-01 and approved, not built. The approved tables, with every
+signature, edge case and example row, are on `MedakaLang/medaka#5535` (seq surface,
+approved tables) and supersede the table below where they differ. Three names changed in
+the review, each to match `list` or `core`: `append` is the `Semigroup` instance (`++`),
+with a `Monoid` instance beside it; `scan` is `scanLeft`; the string adapter is
+`string.toSeq`, not `chars`, because `string` already exports the strict `toChars`.
+`chunks` yields `List a` groups, as `list.chunks` does. The `deque`, `heap` and `nonempty`
+adapters and D1's `foldLines` were not part of that review.
+
+The table as proposed:
 
 | Module | Name | Signature | Note |
 |---|---|---|---|
@@ -535,7 +544,7 @@ Each can be overturned in one line.
 
 ## 11. Order of work
 
-1. Surface review of section 9.
+1. Surface review of section 9: done, 2026-12-01.
 2. Independent of it: `Map`/`Set` `Eq` and `Ord` by lockstep enumeration, measured on
    all engines first (`MedakaLang/medaka#5534` (Map/Set Eq and Ord build both entry
    lists)); `Deque.foldUntil` (`MedakaLang/medaka#5533` (Deque has no foldUntil
