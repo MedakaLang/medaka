@@ -13,13 +13,12 @@
 -- lint-disable-file rule-stdlib-reimpl
 
 import array.{fromList, get as arrGet}
-import bytes as B
 import bytes.{
-  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array, toArray
+  Bytes, encodeUtf8, fromArrayAssumeByteDomain, fromU8Array,
+  lendByteBlockUnsafe, length as byteLength, toArray
 }
 import list.{reverse}
-import string.{fromDigit, toDigit, fromUtf8, toChars}
-import u8 as U8
+import string.{fromDigit, fromUtf8, toChars}
 
 -- In-bounds indexing via the safe `Array.get`, panicking on a miss.  Every
 -- call site below only ever indexes within the array's own known length, so
@@ -30,33 +29,21 @@ charAt i arr = optionOrPanic "hex: index out of bounds" (arrGet i arr)
 
 -- # Encoding
 
-digitChar : Int -> Bool -> Char
-digitChar n upper =
-  if upper then match toDigit n
-    Some c => charToUpper c
-    None => '?'
-  else
-    optionOr '?' (toDigit n)
-
-byteToHexChars : Int -> Bool -> (Char, Char)
-byteToHexChars b upper =
-  let masked = bitAnd b 255
-  let hi = shiftRight masked 4
-  let lo = bitAnd masked 15
-  (digitChar hi upper, digitChar lo upper)
-
-encodeGo : Bytes -> Int -> Bool -> List Char -> List Char
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-encodeGo bs i upper acc
-  | i < 0 = acc
-  | otherwise =
-    let (hi, lo) = byteToHexChars (U8.toInt bs[i]) upper
-    encodeGo bs (i - 1) upper (hi :: lo :: acc)
-
 encodeAs : Bytes -> Bool -> String
 encodeAs bs upper =
-  stringFromChars (arrayFromList (encodeGo bs (B.length bs - 1) upper []))
+  let source = lendByteBlockUnsafe bs
+  let length = byteBlockLength source
+  let out = byteBlockMake (2 * length)
+  let letters = if upper then 65 else 97
+  let digit n = if n < 10 then 48 + n else letters + (n - 10)
+  let fill i =
+    if i < length then
+      let byte = byteBlockGetUnsafe i source
+      byteBlockSetUnsafe (2 * i) (digit (shiftRight byte 4)) out
+      byteBlockSetUnsafe (2 * i + 1) (digit (bitAnd byte 15)) out
+      fill (i + 1)
+  fill 0
+  byteBlockToString out
 
 {- | The bytes as lowercase hex, two digits per byte.
 
@@ -162,4 +149,4 @@ prop "hex round-trip: decode (encode b) == Ok b" (xs : List Int) =
 
 prop "hex encode length is 2x byte length" (xs : List Int) =
   let b = toBytes xs
-  stringLength (encode b) == 2 * B.length b
+  stringLength (encode b) == 2 * byteLength b
