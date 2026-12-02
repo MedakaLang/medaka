@@ -47,6 +47,7 @@ runStampCtx : ModuleCtx -> StampCtx -> (List DrainFinding, List DrainFinding)
 runStampCtxs : ModuleCtx -> List StampCtx -> (List DrainFinding, List DrainFinding)
 runStampStep : ModuleCtx -> StampCtx -> StampStep -> Unit
 runStampSteps : ModuleCtx -> StampCtx -> List StampStep -> Unit
+sameEvId : EvId -> EvId -> Bool
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
 siteDictionaries : Route -> List Route
 siteRoutes : Array (Option (EvId, SiteCell)) -> Int -> EvId -> Option (List Route)
