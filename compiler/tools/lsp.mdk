@@ -91,15 +91,17 @@ import driver.diagnostics.{
 import driver.loader.{
   LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
   findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
+  clearLoadedSourceRecords, GraphJudged, judgeGraphOfTyped, overrideNotesOf,
   targetSearchRoots, loadErrorMessage, EntryTrust(..), entryTrust
 }
-import driver.package_graph.{entryDirOf, faultSites, faultManifests}
+import driver.package_graph.{
+  PackageError, entryDirOf, faultSites, faultManifests
+}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{canonicalOrSelf, baseName, dirOf}
+import support.path.{canonicalOrSelf}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
   uriPath, uriSpellings
@@ -109,7 +111,7 @@ import support.source_index.{
   offsetToUtf16Position
 }
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
-import driver.profile_select.{carryManifestProfile, manifestPathOf}
+import driver.profile_select.{carryManifestProfile}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -145,7 +147,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{partition, sortBy, zipWith}
+import list.{sortBy, take, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -1818,9 +1820,10 @@ data Analysis =
 
 -- Run analyzeProject over the graph rooted at the edited file.  `docs` already
 -- holds the just-edited buffer; the read override maps a loader file path back
--- to the Docs buffer for that uri (unsaved buffers shadow disk).  The package
--- graph's faults on a manifest are the project's; every other diagnostic, the
--- at-entry copy included, is the document's.
+-- to the Docs buffer for that uri (unsaved buffers shadow disk).  The judgement
+-- of the package graph the load made is the project's, whether or not the
+-- module walk then failed; every other diagnostic, the at-entry copy included,
+-- is the document's.
 --
 -- Roots mirror the build/run loader (`medaka_cli` runRunCmd): the edited file's
 -- directory first (user modules shadow stdlib), then MEDAKA_ROOT/stdlib so an
@@ -1846,7 +1849,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
   -- stdlib's modules, and the entry project's own when its manifest grants
   -- `allow-internal`, are trusted; a dependency's never.  The single-document
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
-  let (keyed, results, sources, _) =
+  let (keyed, results, sources, judged) =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
@@ -1857,9 +1860,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       (map
         (b => if fst b == load.plEntry then (rootFile, snd b) else b)
         results)
-  let (unplaced, documents) =
-    partition (b => baseName (fst b) == "medaka.toml") files
-  let manifests = withFaultLines stdlibDir rootFile unplaced
+  let project = graphStatements (canonicalOrSelf projectDir) judged
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
@@ -1868,13 +1869,17 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       Some (KeptGraph text graph report.trPartial)
     else
       None
-  Analysis
-    [
-      (OwnerProject (canonicalOrSelf projectDir), manifests),
-      (OwnerDoc uri, documents),
-    ]
-    sources
-    kept
+  Analysis (project ++ [(OwnerDoc uri, notStatedBy project files)]) sources kept
+
+-- [files] less those the statements [project] name: the load reports the
+-- graph's faults and notes on the manifests the graph's judgement states.
+notStatedBy : List (Owner, List (String, List Diag)) ->
+  List (String, List Diag) ->
+  List (String, List Diag)
+notStatedBy project files =
+  let stated = omFromNames (flatMap (b => map fst (snd b)) project) omEmpty
+  filter (b => not (omHasKey (fst b) stated)) files
+
 -- A package fault, and an import fault raised in a module of a dependency, are
 -- published on the file they belong to; the document whose load they failed
 -- gets them too, at the start of its first line, because that is the buffer an
@@ -1944,39 +1949,47 @@ bufferPath rootFile entryFile path =
   if path == entryFile then rootFile else path
 
 -- Analyze a freshly-edited buffer under its project's profile and publish
--- what changed: the `[target]` judgement first, then the analysis's.
+-- what changed.  The profile is the one of the project holding the file,
+-- chosen afresh per analysis because one server serves many projects.  A
+-- manifest whose `[target]` cannot be read leaves the file under no profile;
+-- the fault is the package graph's, which the analysis states.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let (target, atDoc) = targetJudgement stdlibDir (pathOfUri uri)
-  let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
-  publishJudged
-    (docsKeep uri kept docs)
-    sources
-    (target ++ withDocFaults uri atDoc judged)
-
--- The profile this analysis typechecks under is the one of the project holding
--- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read leaves the file under no profile;
--- the fault is the package graph's, which the analysis publishes on the
--- manifest and the document, so this owner states its manifest clean.
-targetJudgement : String ->
-  String ->
-  <IO> (List (Owner, List (String, List Diag)), List Diag)
-targetJudgement stdlibDir file =
   bestEffort
     "the package graph states the fault the profile could not be read for"
-    (carryManifestProfile stdlibDir file)
-  match manifestPathOf stdlibDir file
-    None => ([], [])
-    Some path => ([(OwnerTarget (dirOf path), [])], [])
+    (carryManifestProfile stdlibDir (pathOfUri uri))
+  let (Analysis judged sources kept) =
+    analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
+  publishJudged (docsKeep uri kept docs) sources judged
 
--- Each fault of a failed load's packages as the diagnostic of the manifest it
--- is in, at the start of the line it is at (a `Loc` line counts from 1), or of
--- the manifest alone when the fault has no line.  A fault on two lines is
--- stated on both.  Empty for a load error that is no package fault.
-placedFaults : LoadError -> List (String, Diag)
-placedFaults (LoadPackages errs notes) =
+-- The statements of the package graph judgement [judged] of the project whose
+-- real root directory is [dir].  The project's owner states every manifest the
+-- graph read, `[]` when clean, with the faults of the keys every package is
+-- judged for and the notes of the requirements the root manifest replaced,
+-- each on the manifest that holds it.  The root-only owner states the root
+-- manifest with the faults of the keys only it is judged for.
+graphStatements : String ->
+  GraphJudged ->
+  <IO> List (Owner, List (String, List Diag))
+graphStatements dir judged =
+  let reading = judged.gjReading
+  let read = map (manifest => (manifest, [])) reading.grManifests
+  let rootOnly = err => elem err reading.grRootFaults
+  let (shared, ownRoot) = match judged.gjResult
+    Ok (_, graph) => (withOverrideNotes (overrideNotesOf graph) read, [])
+    Err fault => (
+      read ++ diagsByManifest (placedFaults (err => not (rootOnly err)) fault),
+      diagsByManifest (placedFaults rootOnly fault),
+    )
+  [(OwnerProject dir, shared), (OwnerRootKeys dir, take 1 read ++ ownRoot)]
+
+-- Each fault [keep] picks of a failed load's packages as the diagnostic of
+-- the manifest it is in, at the start of the line it is at (a `Loc` line
+-- counts from 1), or of the manifest alone when the fault has no line.  A
+-- fault on two lines is stated on both.  Empty for a load error that is no
+-- package fault.
+placedFaults : (PackageError -> Bool) -> LoadError -> List (String, Diag)
+placedFaults keep (LoadPackages errs notes) =
   flatMap
     (err =>
       let text = loadErrorMessage (LoadPackages [err] notes)
@@ -1996,68 +2009,12 @@ placedFaults (LoadPackages errs notes) =
                 (Some (Loc manifest line 0 line 0)),
             ))
             sites)
-    errs
-placedFaults _ = []
+    (filter keep errs)
+placedFaults _ _ = []
 
 -- [placed], each diagnostic filed under its manifest on its own.
 diagsByManifest : List (String, Diag) -> List (String, List Diag)
 diagsByManifest = map ((manifest, p) => (manifest, [p]))
-
--- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
--- [file]: its package faults on their manifests at their lines, anything else
--- as [d] on [file].
-faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
-faultFiles le file d = match placedFaults le
-  [] => [(file, [d])]
-  placed => diagsByManifest placed
-
--- A package fault the project load states on a manifest names no line; the
--- package graph of the project does.
-withFaultLines : String ->
-  String ->
-  List (String, List Diag) ->
-  <IO> List (String, List Diag)
-withFaultLines stdlibDir rootFile manifests =
-  if any (b => any isUnplacedFault (snd b)) manifests then
-    let graph =
-      packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
-    optionOr manifests (placeFaultLines manifests graph)
-  else
-    manifests
-
--- [manifests] with the unplaced package faults of a failed [graph] replaced by
--- its placed ones; `None` when [graph] gives none.
-placeFaultLines : List (String, List Diag) ->
-  Result LoadError a ->
-  Option (List (String, List Diag))
-placeFaultLines manifests (Err le) = match placedFaults le
-  [] => None
-  placed =>
-    let kept =
-      map
-        (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
-        manifests
-    Some (kept ++ diagsByManifest placed)
-placeFaultLines _ (Ok _) = None
-
-isUnplacedFault : Diag -> Bool
-isUnplacedFault (Diag _ (Coded RPackageManifest) _ None _ _) = True
-isUnplacedFault _ = False
-
--- [judged] with [faults] added to what the open document [uri] states.
-withDocFaults : String ->
-  List Diag ->
-  List (Owner, List (String, List Diag)) ->
-  <FileRead> List (Owner, List (String, List Diag))
-withDocFaults _ [] judged = judged
-withDocFaults uri faults judged =
-  map
-    ((owner, files) =>
-      if owner == OwnerDoc uri then
-        (owner, files ++ [(pathOfUri uri, faults)])
-      else
-        (owner, files))
-    judged
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
 -- buffer that does not parse is its parse error and its project's package
@@ -2102,24 +2059,23 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
 -- The judgement of the package graph of the project holding a document the
--- project path does not analyse, which is what the project path states for one
--- it does: the project's own owner holds the manifest the faults name, and the
--- document is given the same faults at the start of its first line. A valid
--- graph states the notes of the requirements its root manifest replaced, each
--- on the manifest that holds it, and every other manifest clean.
+-- project path does not analyse, stated as the project path states the one its
+-- load made (`graphStatements`), and the faults the document is given at the
+-- start of its first line.
 graphJudgement : String ->
   String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
 graphJudgement stdlibDir uri text =
   let rootFile = pathOfUri uri
-  let owner = OwnerProject (canonicalOrSelf (lspProjectDir stdlibDir rootFile))
-  match packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
-    Ok (_, graph) =>
-      ([(owner, withOverrideNotes (overrideNotesOf graph) [])], [])
+  let dir = canonicalOrSelf (lspProjectDir stdlibDir rootFile)
+  let judged = judgeGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
+  let atDoc = match judged.gjResult
+    Ok _ => []
     Err fault =>
-      let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
-      ([(owner, faultFiles fault file d)], atEntry rootFile False d)
+      let (_, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
+      atEntry rootFile False d
+  (graphStatements dir judged, atDoc)
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the

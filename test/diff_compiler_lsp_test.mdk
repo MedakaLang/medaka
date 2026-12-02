@@ -2333,8 +2333,8 @@ severalFaultsManifest : String
 severalFaultsManifest = "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n"
 
 -- A manifest with several faults publishes one diagnostic per fault, each at
--- its line and once, and the buffer carries every fault's text once in its one
--- diagnostic.
+-- its line and once, the package graph's before the root-only keys', and the
+-- buffer carries every fault's text once in its one diagnostic.
 test "two faults in one manifest are published at their own lines, once each, and joined once on the buffer" = withScratchDir
   (projectRows
     (dir => soloProject dir severalFaultsManifest)
@@ -2344,9 +2344,9 @@ test "two faults in one manifest are published at their own lines, once each, an
       let joined = unlines (map (strField "message") onBuffer)
       [
         (
-          "the manifest: two diagnostics, at lines 3 and 4",
+          "the manifest: two diagnostics, at lines 4 and 3",
           expectEqual
-            [Some (coordRange 2 0 0), Some (coordRange 3 0 0)]
+            [Some (coordRange 3 0 0), Some (coordRange 2 0 0)]
             (map (get "range") (onUri objs "file://\{realDir dir}/app/medaka.toml")),
         ),
         ("the buffer: one diagnostic", expectEqual 1 (length onBuffer)),

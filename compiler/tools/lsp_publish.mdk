@@ -4,15 +4,15 @@
    open document, which keeps the URI the client opened it under. An open
    document shows its own analysis's diagnostics. Any other file shows, for each
    question asked of it, what the most recent judgement that stated it says: a
-   module's diagnostics, its project's package graph and its project's
-   `[target]` are three questions, shown together. A document that stops
-   reading a module, or is closed, takes its statement back, and the module
-   shows the latest statement of the documents that still read it; a project
-   that stops stating a manifest states it clean, because its judgement names
-   only the manifests that carry something. A URI is published when what it
-   shows changes, `[]` once it is empty or no longer names its file, and
-   whenever an owner restates its file. Real paths are the caller's: nothing
-   here reads the file system. -}
+   module's diagnostics, its project's package graph and the keys only a
+   project's own manifest is judged for are three questions, shown together.
+   A judgement states every file it read, a clean one as `[]`. An owner that
+   stops reading a file, or a document that is closed, takes its statement
+   back, and the file shows the latest statement of the owners that still read
+   it. A URI is published when what it shows changes, `[]` once it is empty or
+   no longer names its file, and whenever a document restates its file or
+   another owner restates it with something to show. Real paths are the
+   caller's: nothing here reads the file system. -}
 
 import driver.diagnostic_value.{Diag}
 import map as M
@@ -23,23 +23,24 @@ import string.{join, split, stripPrefix}
 import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; a project's package
--- graph judgement and its `[target]` judgement by the project's real root
--- directory.
+-- graph judgement, and its judgement of the keys only its own manifest is
+-- judged for, by the project's real root directory. A graph that reads a
+-- manifest as a dependency's never asks about that manifest's root-only keys.
 public export data Owner =
   | OwnerDoc String
   | OwnerProject String
-  | OwnerTarget String
+  | OwnerRootKeys String
   deriving (Eq, Ord, Debug)
 
 -- The question an owner's judgement of a file answers. A file that is not open
 -- shows, for each question in this order, the most recent statement of it,
 -- whichever owner made that one.
-data Question = OfModule | OfGraph | OfTarget deriving (Eq, Ord, Debug)
+data Question = OfModule | OfGraph | OfRootKeys deriving (Eq, Ord, Debug)
 
 questionOf : Owner -> Question
 questionOf (OwnerDoc _) = OfModule
 questionOf (OwnerProject _) = OfGraph
-questionOf (OwnerTarget _) = OfTarget
+questionOf (OwnerRootKeys _) = OfRootKeys
 
 -- Every owner's latest judgement by real path, stamped with the turn that
 -- stated it; each file's standing statements by the owner that made each, with
@@ -62,8 +63,7 @@ emptyLedger = Ledger {
 }
 
 -- [owner]'s new diagnostics by real path, replacing everything it stated
--- before. A file it stated before and leaves is taken back by a document and
--- stated clean by a project.
+-- before. A file it stated before and leaves is taken back.
 export
 withOwned : Owner -> List (String, List Diag) -> Ledger -> Ledger
 withOwned owner files ledger =
@@ -74,9 +74,6 @@ withOwned owner files ledger =
     ownedFiles owner ledger
       |> map fst
       |> filter (path => not (S.has path statedPaths))
-  let leaving = match questionOf owner
-    OfModule => retracting owner
-    _ => path acc => stating owner turn path [] acc
   let restated =
     fold
       (acc (path, ds) => stating owner turn path ds acc)
@@ -85,7 +82,7 @@ withOwned owner files ledger =
   { ledger |
     lgTurn = turn,
     lgOwners = M.set owner (turn, stated) ledger.lgOwners,
-    lgStated = fold (acc path => leaving path acc) restated left,
+    lgStated = fold (acc path => retracting owner path acc) restated left,
   }
 
 -- [ledger] with the document open under [uri] closed, and the URIs to publish
@@ -154,8 +151,11 @@ mergePaths files =
 -- The URIs to publish, and what each shows, going from [before] to [after]
 -- with [opens] the open documents as (real path, client URI); and [after]
 -- recording what each URI then holds. The files looked at are those an owner
--- judged since [before] states or left: restated files first, in the order
--- their owners stated them.
+-- judged since [before] states or left. First come the files a document
+-- restated or another owner restated with something to show, in the order
+-- their owners stated them, each published; then the files only stated clean
+-- by a project's judgements, and the files left, each published when what it
+-- shows changed.
 export
 publications : Ledger ->
   Ledger ->
@@ -167,18 +167,23 @@ publications before after opens =
     M.entries after.lgOwners
       |> filter (entry => fst (snd entry) > before.lgTurn)
       |> sortOn (entry => fst (snd entry))
-  let restated =
-    dedupBy (s => s) (flatMap (entry => map fst (snd (snd entry))) judged)
-  let restatedSet = S.fromList restated
-  let left =
-    judged
-      |> flatMap (entry => map fst (ownedFiles (fst entry) before))
-      |> filter (path => not (S.has path restatedSet))
+  let statements =
+    flatMap (entry => map (file => (fst entry, file)) (snd (snd entry))) judged
+  let loud =
+    statements
+      |> filter ((owner, (_, ds)) =>
+        questionOf owner == OfModule || not (isEmpty ds))
+      |> map (b => fst (snd b))
+      |> dedupBy (s => s)
+  let loudSet = S.fromList loud
+  let quiet =
+    map (b => fst (snd b)) statements
+        ++ flatMap (entry => map fst (ownedFiles (fst entry) before)) judged
+      |> filter (path => not (S.has path loudSet))
       |> dedupBy (s => s)
   let looked =
-    map
-      (path => (path, publishedAt open after (S.has path restatedSet) path))
-      (restated ++ left)
+    map (path => (path, publishedAt open after True path)) loud
+      ++ map (path => (path, publishedAt open after False path)) quiet
   recorded looked after
 
 -- What each looked-at file publishes, and [ledger] recording what its URIs

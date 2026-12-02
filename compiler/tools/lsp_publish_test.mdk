@@ -90,7 +90,10 @@ test "a project's latest judgement clears its fault on the manifest" =
     [(mainUri, []), (manifestUri, [])]
     (step
       faulty
-      [(OwnerProject "/w/app", []), (OwnerDoc mainUri, [(mainPath, [])])]
+      [
+        (OwnerProject "/w/app", [(manifest, [])]),
+        (OwnerDoc mainUri, [(mainPath, [])]),
+      ]
       opensMain)
 
 test "another open document keeps its own copy of a cleared fault" =
@@ -106,29 +109,114 @@ test "another open document keeps its own copy of a cleared fault" =
     [(mainUri, []), (manifestUri, [])]
     (step
       both
-      [(OwnerProject "/w/app", []), (OwnerDoc mainUri, [(mainPath, [])])]
+      [
+        (OwnerProject "/w/app", [(manifest, [])]),
+        (OwnerDoc mainUri, [(mainPath, [])]),
+      ]
       opens)
 
+depManifest : String
+depManifest = "/w/dep/medaka.toml"
+
+depManifestUri : String
+depManifestUri = "file:///w/dep/medaka.toml"
+
+-- p1 and p2 both read dep's manifest, which has a fault.
+sharedDep : List (Owner, List (String, List Diag))
+sharedDep = [
+  (
+    OwnerProject "/w/p1",
+    [("/w/p1/medaka.toml", []), (depManifest, [graphFault "p1's copy"])],
+  ),
+  (
+    OwnerProject "/w/p2",
+    [("/w/p2/medaka.toml", []), (depManifest, [graphFault "p2's copy"])],
+  ),
+]
+
 test "a manifest two projects judge shows the latest judgement, and either clears it" =
-  let dep = "/w/dep/medaka.toml"
-  let depUri = "file:///w/dep/medaka.toml"
-  let judgements = [
-    (OwnerProject "/w/p1", [(dep, [graphFault "p1's copy"])]),
-    (OwnerProject "/w/p2", [(dep, [graphFault "p2's copy"])]),
-  ]
-  let both = published emptyLedger judgements []
+  let both = published emptyLedger sharedDep []
   expectEach [
     (
       "the latest copy",
-      expectEqual [(depUri, ["p2's copy"])] (step emptyLedger judgements []),
+      expectEqual
+        [(depManifestUri, ["p2's copy"])]
+        (step emptyLedger sharedDep []),
     ),
     (
       "the earlier project clears",
-      expectEqual [(depUri, [])] (step both [(OwnerProject "/w/p1", [])] []),
+      expectEqual
+        [(depManifestUri, [])]
+        (step both [(OwnerProject "/w/p1", [(depManifest, [])])] []),
     ),
     (
       "the later project clears",
-      expectEqual [(depUri, [])] (step both [(OwnerProject "/w/p2", [])] []),
+      expectEqual
+        [(depManifestUri, [])]
+        (step both [(OwnerProject "/w/p2", [(depManifest, [])])] []),
+    ),
+  ]
+
+test "a project that stops reading a shared manifest takes its statement back" =
+  let both = published emptyLedger sharedDep []
+  let p1Left = [(OwnerProject "/w/p1", [("/w/p1/medaka.toml", [])])]
+  expectEach [
+    ("nothing is published", expectEqual [] (step both p1Left [])),
+    (
+      "the last project to stop reading it clears it",
+      expectEqual
+        [(depManifestUri, [])]
+        (step
+          (published both p1Left [])
+          [(OwnerProject "/w/p2", [("/w/p2/medaka.toml", [])])]
+          []),
+    ),
+  ]
+
+test "a dependency's graph states nothing about the root-only keys of its manifest" =
+  let depOwn =
+    published
+      emptyLedger
+      [
+        (OwnerProject "/w/dep", [(depManifest, [])]),
+        (OwnerRootKeys "/w/dep", [(depManifest, [loadFault "unknown target"])]),
+      ]
+      []
+  let appGraph = [
+    (OwnerProject "/w/app", [(manifest, []), (depManifest, [])]),
+    (OwnerRootKeys "/w/app", [(manifest, [])]),
+  ]
+  expectEach [
+    ("nothing is published", expectEqual [] (step depOwn appGraph [])),
+    (
+      "the dependency's next judgement shows its root-only fault beside its graph's",
+      expectEqual
+        [(depManifestUri, ["bad line", "unknown target"])]
+        (step
+          (published depOwn appGraph [])
+          [(OwnerProject "/w/dep", [(depManifest, [graphFault "bad line"])])]
+          []),
+    ),
+  ]
+
+test "a manifest restated clean is published only when what it shows changed" =
+  let clean = [
+    (OwnerProject "/w/app", [(manifest, [])]),
+    (OwnerRootKeys "/w/app", [(manifest, [])]),
+    (OwnerDoc mainUri, [(mainPath, []), ("/w/app/util.mdk", [])]),
+  ]
+  expectEach [
+    (
+      "a manifest that showed nothing is not published; a module is",
+      expectEqual
+        [(mainUri, []), ("file:///w/app/util.mdk", [])]
+        (step emptyLedger clean opensMain),
+    ),
+    (
+      "a cleared fault is published after the document's files",
+      expectEqual
+        [(mainUri, []), ("file:///w/app/util.mdk", []), (manifestUri, [])]
+        (step faulty clean opensMain),
     ),
   ]
 
@@ -157,7 +245,7 @@ test "a file that is not open shows its latest statement of each question as sta
       emptyLedger
       [
         (OwnerProject "/w/p2", [(dep, [graphFault "other"])]),
-        (OwnerTarget "/w/dep", [(dep, [loadFault "unknown target"])]),
+        (OwnerRootKeys "/w/dep", [(dep, [loadFault "unknown target"])]),
         (
           OwnerProject "/w/p1",
           [(dep, [graphFault "bad line", graphFault "bad line"])],
@@ -165,7 +253,7 @@ test "a file that is not open shows its latest statement of each question as sta
       ]
       [])
 
-test "a file an owner leaves is cleared" =
+test "a file a document leaves is cleared" =
   let loaded =
     published
       emptyLedger
@@ -379,33 +467,24 @@ test "one file open under two URIs shows each URI's own analysis" =
       [(OwnerDoc encoded, [(path, [loadFault "x"])])]
       [(path, encoded), (path, raw)])
 
-test "the `[target]` judgement and the graph judgement own a manifest apart" =
-  let both =
-    published
-      emptyLedger
-      [
-        (OwnerTarget "/w/app", [(manifest, [loadFault "unknown target"])]),
-        (OwnerProject "/w/app", [(manifest, [graphFault "refused line"])]),
-      ]
-      []
+test "the root-only keys and the graph judgement own a manifest apart" =
+  let judgements = [
+    (OwnerRootKeys "/w/app", [(manifest, [loadFault "unknown target"])]),
+    (OwnerProject "/w/app", [(manifest, [graphFault "refused line"])]),
+  ]
+  let both = published emptyLedger judgements []
   expectEach [
     (
       "both, graph first",
       expectEqual
         [(manifestUri, ["refused line", "unknown target"])]
-        (step
-          emptyLedger
-          [
-            (OwnerTarget "/w/app", [(manifest, [loadFault "unknown target"])]),
-            (OwnerProject "/w/app", [(manifest, [graphFault "refused line"])]),
-          ]
-          []),
+        (step emptyLedger judgements []),
     ),
     (
       "the target fixed",
       expectEqual
         [(manifestUri, ["refused line"])]
-        (step both [(OwnerTarget "/w/app", [])] []),
+        (step both [(OwnerRootKeys "/w/app", [(manifest, [])])] []),
     ),
   ]
 
