@@ -355,9 +355,10 @@ prepareFullVm : String ->
   String ->
   RunProgram ->
   Result String (PreparedVm, LinkCounts)
-prepareFullVm digest pkg stdlibRoot checked = match lowerUserOnly pkg checked
-  Ok lowered => linkLowered digest pkg stdlibRoot lowered
-  Err reason => linkWhole reason digest pkg stdlibRoot checked
+prepareFullVm digest pkg stdlibRoot checked =
+  match lowerUserOnly stdlibRoot pkg checked
+    Ok lowered => linkLowered digest pkg stdlibRoot lowered
+    Err reason => linkWhole reason digest pkg stdlibRoot checked
 
 -- The stdlib modules of a program whose drive served them from their interface
 -- files (`tools.run_drive.runDriveFor`): the owned modules' stamped declarations
@@ -380,7 +381,7 @@ prepareServedVm : String ->
   RunProgram ->
   <IO> Result String (PreparedVm, LinkCounts)
 prepareServedVm digest pkg stdlibRoot served checked =
-  match lowerUserOnly pkg (withServedDeclarations served checked)
+  match lowerUserOnly stdlibRoot pkg (withServedDeclarations served checked)
     Ok lowered => linkLowered digest pkg stdlibRoot lowered
     Err reason => do
       full <- served.fullDrive ()
@@ -421,8 +422,11 @@ linkLowered digest pkg stdlibRoot lowered =
 
 -- [checked]'s user modules lowered alone (`lowerUserVm`), or the class
 -- `wholeLoweringClass` names when the program cannot be linked so.
-lowerUserOnly : PackageInterface -> RunProgram -> Result String UserLowered
-lowerUserOnly pkg checked =
+lowerUserOnly : String ->
+  PackageInterface ->
+  RunProgram ->
+  Result String UserLowered
+lowerUserOnly stdlibRoot pkg checked =
   let (modules, executedFacts, owner) =
     executedUnits
       checked.paths
@@ -440,7 +444,7 @@ lowerUserOnly pkg checked =
   let pins = driverPins libs units
   let program =
     lowerUserVm
-      (linkedRowsOfPackage pkg)
+      (linkedRowsOfPackage stdlibRoot pkg)
       libs
       linkedConfig
       owner
@@ -578,7 +582,7 @@ compileSessionObject root link =
         digest
         pkg
         (omFromNames pkg.modules omEmpty)
-        (linkedRowsOfPackage pkg))
+        (linkedRowsOfPackage root pkg))
   session input => do
     emit <- compiler
     emit session input

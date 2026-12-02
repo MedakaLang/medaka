@@ -9,11 +9,24 @@ typedef struct {
   const struct mdk_source_location *table;
 } mdk_vm_call_site;
 
+/* A caller suspended across an input boundary. Same-program calls use only
+   the ordinary frame stack. Tail transfers at the same depth reuse the
+   boundary, even when they alternate between inputs indefinitely. */
+typedef struct program_return {
+  struct program_return *outer;
+  const mdk_vm_program *caller;
+  uint32_t function;
+} program_return;
+
 typedef struct mdk_vm_budget {
   struct mdk_call_scope source_scope;
   struct mdk_vm_budget *parent, *root;
   mdk_vm_stack *stack;
-  const mdk_vm_program *program;
+  const mdk_vm_program *program, *current_program;
+  program_return *boundary;
+  /* A repeated tail transfer at the same depth already owns its saved site. */
+  const unsigned char *last_tail;
+  size_t tail_depth;
   uint64_t steps, start, deadline;
   size_t word_base, frame_base, word_ceiling, frame_ceiling;
   size_t peak_words, peak_frames;

@@ -1,0 +1,7 @@
+build : Int -> List Int
+build n = if n == 0 then [] else n :: build (n - 1)
+walk : List Int -> Int -> Int
+walk xs acc = match xs
+  [] => acc
+  _ :: rest => walk rest (acc + 1)
+main = walk (build 8000) 0

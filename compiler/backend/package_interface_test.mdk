@@ -8,7 +8,7 @@ import ir.core_ir.{
   LinkedUnfolding(..), MethodEvidence(..), UnfoldHead(..), UnfoldTarget(..),
   Unfolding(..), LinkedTables(..), extendLinkedBindings
 }
-import frontend.ast.{Addr(..), Lit(..), Route(..)}
+import frontend.ast.{Addr(..), Lit(..), Route(..), Loc(..), noDeclLoc}
 import backend.package_identity.{PackageIdentity(..)}
 import backend.package_identity_sexp.{encodePackageIdentity, hash}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
@@ -67,8 +67,10 @@ fixtureUnfoldings = [
   LinkedUnfolding (TopLevel "a_answer") Identity,
   LinkedUnfolding
     (TopLevel "b_answer")
-    (Forward 2 (HeadVar "a_answer" AGlobal)),
-  LinkedUnfolding (TopLevel "b_local") (Forward 1 (HeadVar "x" (ALocal 1 2))),
+    (Forward 2 (HeadVar "a_answer" AGlobal) noDeclLoc),
+  LinkedUnfolding
+    (TopLevel "b_local")
+    (Forward 1 (HeadVar "x" (ALocal 1 2)) noDeclLoc),
   LinkedUnfolding
     (ImplEntry "m" "I@A")
     (Forward
@@ -79,10 +81,14 @@ fixtureUnfoldings = [
         meDispatch = RKey "I@U" [RDict "d"] [RScalar "Int"],
         mePrereqs = [RProj (RDictFwd "e") [0, 1]],
         meContext = [RNone],
-      })),
+      })
+      noDeclLoc),
   LinkedUnfolding
     (ImplEntry "n" "I@U")
-    (Forward 1 (HeadDict "b_answer" [RKey "I@W" [] []])),
+    (Forward
+      1
+      (HeadDict "b_answer" [RKey "I@W" [] []])
+      (Loc "forward.mdk" 9 2 9 5)),
 ]
 
 fixture : PackageInterface
@@ -246,6 +252,23 @@ test "a malformed unfolding row is refused under a matching digest" = expectEach
     ),
   ]
 
+test "an unordered or unrepresentable forwarding range is refused" =
+  let invalid loc =
+    let row =
+      unfoldingRow
+        (LinkedUnfolding
+          (TopLevel "wrap")
+          (Forward 1 (HeadVar "apply" AGlobal) loc))
+    refused "invalid unfolding source range" (withFirstUnfolding row fixture)
+  expectAll
+    (map invalid [
+      Loc "app.mdk" 0 0 1 4,
+      Loc "app.mdk" 4 10 4 5,
+      Loc "app.mdk" 5 0 4 10,
+      Loc "app.mdk" 4 0 4294967296 0,
+      Loc "app.mdk" 4 0 4 (-1),
+    ])
+
 test "the fixture exercises every row kind of the plan" = expectAll [
   expectTrue (any (b => b.dicts > 0) fixture.plan.bindings),
   expectTrue
@@ -393,7 +416,7 @@ test "missingExports names each absent or mismatched row once" =
 
 test "linked rows carry each binding's arity and dictionaries, each instance's method arities and each unfolding" =
   let methods = [LinkedMethod "m" 1, LinkedMethod "n" 1]
-  let rows = linkedRowsOfPackage fixture
+  let rows = linkedRowsOfPackage "/installed" fixture
   expectAll [
     expectEqual
       [
@@ -416,8 +439,21 @@ test "linked rows carry each binding's arity and dictionaries, each instance's m
       (renderedRows rows.linkedUnfoldings),
   ]
 
+test "a linked forwarding site resolves below the installed stdlib" =
+  let forward file =
+    LinkedUnfolding
+      (TopLevel "wrap")
+      (Forward 1 (HeadVar "apply" AGlobal) (Loc file 4 5 4 10))
+  let encoded = encodeInterface (withUnfoldings [forward "<stdlib>/list.mdk"])
+  expectOkThen
+    (back =>
+      expectEqual
+        (renderedRows [forward "/installed/list.mdk"])
+        (renderedRows (linkedRowsOfPackage "/installed" back).linkedUnfoldings))
+    (decodeInterface encoded)
+
 test "extending the linked package keeps method tables and gives the latest binding its counts" =
-  let base = linkedRowsOfPackage fixture
+  let base = linkedRowsOfPackage "/installed" fixture
   let added = [
     LinkedBinding "new" "input" 1 0,
     LinkedBinding "b_answer" "input" 3 2,

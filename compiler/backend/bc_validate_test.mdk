@@ -49,6 +49,22 @@ test "located dynamic calls check the source index for calls and tail transfers"
     expectEqual bad (validateObject (tail 1)),
   ]
 
+test "located direct calls check arity and range before execution" =
+  let direct op count site =
+    let args = if count == 0 then [] else [Instruction 0 [0]]
+    let end = if op == 112 then [] else [Instruction 35 []]
+    withCode (args ++ [Instruction op [0, count, site]] ++ end)
+  expectAll
+    (flatMap
+      (op =>
+        let count = if op == 113 then 1 else 0
+        [
+          expectEqual (Ok ()) (validateObject (direct op count 0)),
+          refuses (direct op count 1),
+          refuses (direct op (1 - count) 0),
+        ])
+      [111, 112, 113])
+
 test "local type definitions require a valid owner and unreserved identity" = expectAll
   [
     expectEqual

@@ -17,7 +17,7 @@
 -- eval_typed_modules_fixtures (one program per subdirectory, entered at its
 -- first `main*.mdk`). test/vm_parity_fixtures holds the programs written for
 -- this gate: the extern probes, `main` read as a value, the clause and guard
--- fall-through sites, and the ledgered location differences. The extern probes
+-- fall-through sites, and call locations across callbacks. The extern probes
 -- write under the directory in `VMP_SCRATCH`, which the gate sets to a fresh
 -- one for each engine and program, so neither engine sees the other's files
 -- and two runs of the gate share none.
@@ -39,7 +39,7 @@ import string.{
   stripPrefix
 }
 import json as J
-import list.{sort, nub, lookup, last, init, head, indexed, oks, errs}
+import list.{sort, nub, lookup, head, indexed, oks, errs}
 
 -- The policy the VM side runs under: the linked path or nothing.
 vmLinkPolicy : String
@@ -107,7 +107,7 @@ data Capture = Capture {
 }
 
 -- How a ledgered program differs; test/eval_vm_divergence.txt names each.
-data LedgerClass = D1 | D1Unrun | J1
+data LedgerClass = D1 | D1Unrun
 
 -- A ledger row: its class, the reason it carries and, for a D1 row, the stdout
 -- the VM must print.
@@ -127,18 +127,16 @@ data Graded =
   | RowBroken String
 
 ledgerClasses : List LedgerClass
-ledgerClasses = [D1, D1Unrun, J1]
+ledgerClasses = [D1, D1Unrun]
 
 className : LedgerClass -> String
 className D1 = "D1"
 className D1Unrun = "D1-unrun"
-className J1 = "J1"
 
 -- Whether the VM may be killed at its bound on a row of [class].
 vmMayHang : LedgerClass -> Bool
 vmMayHang D1Unrun = True
 vmMayHang D1 = False
-vmMayHang J1 = False
 
 -- The text of [report] as the run wrote it, naming its path and, off the
 -- linked path, its reason.
@@ -192,36 +190,6 @@ hangProblem vmMayBeKilled eval vm =
   else
     None
 
--- None when [eval] and [vm] differ only in their last stderr line, which the
--- check [lastLineOk] accepts; else the first thing that does not hold.
-sameBut : (String -> String -> Bool) ->
-  String ->
-  Capture ->
-  Capture ->
-  Option String
-sameBut lastLineOk what eval vm =
-  let evalErr = lines (trim eval.stderr)
-  let vmErr = lines (trim vm.stderr)
-  match (streamProblem "stdout" eval.stdout vm.stdout, last evalErr, last vmErr)
-    (problem :: _, _, _) => Some problem
-    (_, Some evalLast, Some vmLast) =>
-      if eval.exitCode /= vm.exitCode then
-        Some "exit code differs: eval \{exitText eval}, vm \{exitText vm}"
-      else if init evalErr /= init vmErr then
-        Some
-          "stderr differs before its last line: \{bothStreams eval.stderr vm.stderr}"
-      else if lastLineOk evalLast vmLast then
-        None
-      else
-        Some
-          "the row says \{what}, but the last stderr lines are eval \{debug evalLast}, vm \{debug vmLast}"
-    _ => Some "a stderr line is missing: \{bothStreams eval.stderr vm.stderr}"
-
--- J1: eval puts a `<file>:<line>:<col>: ` prefix on the line the VM prints bare.
-namesLocation : String -> String -> Bool
-namesLocation evalLast vmLast =
-  evalLast /= vmLast && endsWith ": \{vmLast}" evalLast
-
 -- The problem of a D1 or D1-unrun row's eval run: it must stop at its
 -- call-depth limit, not complete and not be killed.
 depthLimitProblem : Capture -> Option String
@@ -253,7 +221,6 @@ classProblem row eval vm = match row.class
       depthLimitProblem eval
     else
       Some "D1-unrun row: the VM exits \{exitText vm}, it must run until killed"
-  J1 => sameBut namesLocation "J1: eval names a location" eval vm
 
 -- A problem of a ledgered row, with the reason its row carries.
 ledgerBroken : LedgerRow -> String -> Graded
@@ -365,7 +332,6 @@ boundsOf None = (runSeconds, runSeconds)
 boundsOf (Some row) = match row.class
   D1 => (depthLimitedEvalSeconds, runSeconds)
   D1Unrun => (depthLimitedEvalSeconds, unrunVmSeconds)
-  J1 => (runSeconds, runSeconds)
 
 -- The grade of [program], run with its report in [scratch]/[index].report.
 gradeProgram : String ->
@@ -635,39 +601,49 @@ test "bare run uses the evaluator and reaches its call-depth limit" = withScratc
       ]
       Err reason => fail reason)
 
-test "eval and the VM report a selected method's unmatched clauses at the call in JSON" = withScratchDir
-  (scratch =>
-    let dir = underRoot ownFixtures
-    let path = dir ++ "/vmp_impl_fallthrough.mdk"
-    let grade engine =
-      match (spawnRun runSeconds dir scratch [] [
-        "--engine=" ++ engine,
-        "--json",
-        path,
-      ])
-        Err why => fail why
-        Ok run => match J.parse run.stderr
-          Err why => fail (debug why)
-          Ok envelope =>
-            let field keys =
-              J.atPath (["files", "1", "diagnostics", "0"] ++ keys) envelope
-            expectAll [
-              expectEqual 1 run.exitCode,
-              expectEqual "" run.stdout,
-              expectEqual
-                (Ok (J.JString path))
-                (J.atPath ["files", "1", "file"] envelope),
-              expectEqual
-                (Ok (J.JString "E-NONEXHAUSTIVE-MATCH"))
-                (field ["code"]),
-              expectEqual (Ok (J.JInt 9)) (field ["range", "start", "line"]),
-              expectEqual
-                (Ok (J.JInt 16))
-                (field ["range", "start", "character"]),
-              expectEqual (Ok (J.JInt 9)) (field ["range", "end", "line"]),
-              expectEqual (Ok (J.JInt 20)) (field ["range", "end", "character"]),
-            ]
-    expectAll [grade "eval", grade "vm"])
+expectCallRange : String ->
+  Int ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+expectCallRange fixture line start end = withScratchDir (scratch =>
+  let dir = underRoot ownFixtures
+  let path = "\{dir}/\{fixture}"
+  let grade engine = match spawnRun runSeconds dir scratch [] [
+    "--engine=" ++ engine,
+    "--json",
+    path,
+  ]
+    Err why => fail why
+    Ok run => match J.parse run.stderr
+      Err why => fail (debug why)
+      Ok envelope =>
+        let field keys =
+          J.atPath (["files", "1", "diagnostics", "0"] ++ keys) envelope
+        expectAll [
+          expectEqual 1 run.exitCode,
+          expectEqual "" run.stdout,
+          expectEqual
+            (Ok (J.JString path))
+            (J.atPath ["files", "1", "file"] envelope),
+          expectEqual (Ok (J.JString "E-NONEXHAUSTIVE-MATCH")) (field ["code"]),
+          expectEqual (Ok (J.JInt line)) (field ["range", "start", "line"]),
+          expectEqual
+            (Ok (J.JInt start))
+            (field ["range", "start", "character"]),
+          expectEqual (Ok (J.JInt line)) (field ["range", "end", "line"]),
+          expectEqual (Ok (J.JInt end)) (field ["range", "end", "character"]),
+        ]
+  expectAll [grade "eval", grade "vm"])
+
+test "eval and the VM report a selected method's unmatched clauses at the call in JSON" =
+  expectCallRange "vmp_impl_fallthrough.mdk" 9 16 20
+
+test "eval and the VM report a prelude callback failure at the direct application in JSON" =
+  expectCallRange "vmp_apply_callback.mdk" 2 11 16
+
+test "a forwarding function preserves its own application range when inlined" =
+  expectCallRange "vmp_named_forward_callback.mdk" 1 11 16
 
 -- # The comparison is live
 
@@ -804,34 +780,16 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
   let d1 = LedgerRow D1 "a reason" (Some "done\n")
   expectEach [
     (
-      "J1 as stated",
-      expectLedgered (gradeLedgered (row J1) located bare (Some linkedReport)),
-    ),
-    (
-      "J1 now agrees",
-      expectBroken "J1" (gradeLedgered (row J1) bare bare (Some linkedReport)),
-    ),
-    (
-      "J1 stdout differs",
+      "missing call location",
       expectBroken
-        "stdout differs"
-        (gradeLedgered
-          (row J1)
-          located
-          (capture 1 "x" "w\nruntime error [E]: m\n")
-          (Some linkedReport)),
+        "stderr differs"
+        (grade None located bare (Some linkedReport)),
     ),
     (
-      "J1 closed",
-      expectBroken
-        "J1"
-        (gradeLedgered (row J1) located bare (Some closedReport)),
-    ),
-    (
-      "J1 VM killed",
+      "D1 VM killed",
       expectBroken
         "the VM was killed"
-        (gradeLedgered (row J1) located (killed "") (Some linkedReport)),
+        (gradeLedgered d1 overflow (killed "") (Some linkedReport)),
     ),
     (
       "D1 as stated",
@@ -909,7 +867,7 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
       "the row's reason is in the message",
       expectBroken
         "a reason"
-        (gradeLedgered (row J1) bare bare (Some linkedReport)),
+        (gradeLedgered d1 overflow bare (Some linkedReport)),
     ),
   ]
 
@@ -918,16 +876,16 @@ test "the ledger rejects a bad class, a missing reason or stdout, a duplicate an
     """
     # comment
     a/one D1 a reason vm-stdout: 7
-    a/one J1 again
-    a/two Z9 a reason
-    a/three J1
+    a/one D1-unrun again
+    a/two J1 a reason
+    a/three D1-unrun
     a/four D1 no stdout
-    a/five J1 stray vm-stdout: 2
-    a/gone J1 no such program
+    a/five D1-unrun stray vm-stdout: 2
+    a/gone D1-unrun no such program
     """
   expectEqual
     [
-      "a/two: the class `Z9` is not one of D1, D1-unrun, J1",
+      "a/two: the class `J1` is not one of D1, D1-unrun",
       "a/three: a row needs a reason",
       "a/four: a D1 row ends its reason with ` vm-stdout: <text>`",
       "a/five: only a D1 row carries ` vm-stdout: <text>`",
