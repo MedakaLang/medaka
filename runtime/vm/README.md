@@ -66,6 +66,13 @@ nonzero limits count bytecode instructions and synthetic frame dispatches. Loade
 a fault without exiting. Language traps use the existing runtime diagnostics and
 exit behavior. Located checked arithmetic and pattern failures report their object source site.
 
+A match or index failure without its own range inherits the nearest active
+application range. For a direct call, the saved return PC identifies the call
+instruction and its source operand. Tail calls overwrite their frame, so the VM
+saves the range at that depth and replaces it on the next located tail transfer.
+Returning exposes the enclosing call. The same lookup follows a suspended
+caller across bytecode objects and native callbacks.
+
 Language entry points use an unlimited instruction budget, retaining their word
 and frame guards. Exhausting either guard reports `E-STACK-OVERFLOW` to a language
 program. An embedding receives a fault with `stack_limit` set and can recover.

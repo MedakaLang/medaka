@@ -288,16 +288,25 @@ emitOrdinaryCall state output head args mode tail loc =
   let resolvedMode = match (direct, mode)
     (Some (_, (_, arity)), CallDynamic) if length args == arity => CallExact
     _ => mode
+  let directCall =
+    opcode located index =>
+      let site = sourceSite state loc
+      let operands = [index, length args]
+      if site == 0 then
+        instruction output opcode operands
+      else
+        instruction output located (operands ++ [site])
   match (direct, resolvedMode)
     (Some (_, (index, _)), CallExact) => do
       emitArgs output args
-      Ok (instruction output (if tail then 33 else 29) [index, length args])
+      Ok
+        (directCall (if tail then 33 else 29) (if tail then 112 else 111) index)
     (Some (_, (index, _)), CallPartial _) => do
       emitArgs output args
       Ok (instruction output 30 [index, length args])
     (Some (_, (index, _)), CallOver _) if not tail => do
       emitArgs output args
-      Ok (instruction output 31 [index, length args])
+      Ok (directCall 31 113 index)
     _ => do
       emitExpr state output head
       emitArgs { output | stackBase = output.stackBase + 1 } args

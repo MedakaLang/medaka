@@ -94,15 +94,6 @@ void mdk_vm_result_destroy(mdk_vm_result *result) {
   memset(result, 0, sizeof(*result));
 }
 
-/* A caller suspended across an input boundary. Same-program calls use only
-   the ordinary frame stack. Tail transfers at the same depth reuse the
-   boundary, even when they alternate between inputs indefinitely. */
-typedef struct program_return {
-  struct program_return *outer;
-  const mdk_vm_program *caller;
-  uint32_t function;
-} program_return;
-
 static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
                    const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
                    mdk_vm_result *result, mdk_vm_fault *fault) {
@@ -178,6 +169,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_MATCH_FAIL] = &&match_fail, [MDK_BC_LET_REFUTED] = &&let_refuted,
     [MDK_BC_VARIANT_MISS] = &&variant_miss,
     [MDK_BC_CALL_EXACT] = &&call, [MDK_BC_TAIL_EXACT] = &&tail_call,
+    [MDK_BC_CALL_EXACT_AT] = &&call, [MDK_BC_TAIL_EXACT_AT] = &&tail_call_at,
+    [MDK_BC_CALL_OVER_AT] = &&apply_known,
     [MDK_BC_RETURN] = &&return_value,
     [MDK_BC_ADD] = &&binary, [MDK_BC_ADD_CHECKED] = &&binary,
     [MDK_BC_SUB] = &&binary, [MDK_BC_SUB_CHECKED] = &&binary,
@@ -210,7 +203,6 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   mdk_vm_word value = 1;
   mdk_vm_word *result_root = NULL;
   mdk_vm_frame *frame;
-  program_return *boundary = NULL;
   const mdk_vm_function *function;
   size_t entry_words = closure ? (size_t)count + 1 : (size_t)program->functions[entry].slots + 1;
   if (!mdk_vm_stack_resize(&stack, entry_words) ||
@@ -238,9 +230,11 @@ next_frame:
     goto next_frame;
   }
   if (owner == MDK_VM_RESUME_FRAME) {
-    frame->function = boundary->function;
-    program = boundary->caller;
-    boundary = boundary->outer;
+    frame->function = budget.boundary->function;
+    program = budget.boundary->caller;
+    budget.boundary = budget.boundary->outer;
+    budget.current_program = program;
+    budget.last_tail = NULL;
     mdk_swap_site_files(&program->site_files);
     goto next_frame;
   }
@@ -470,7 +464,7 @@ slot_int_call:
     uint32_t call = binary + 1 + 4 * words;
     uint32_t target = program->references[mdk_vm_u32(function->code + call + 1)].function;
     size_t base = stack.word_count;
-    frame->pc = call + 9;
+    frame->pc = call + (function->code[call] == MDK_BC_CALL_EXACT_AT ? 13 : 9);
     /* The argument and the cleared closure slot occupy the same two words
        the unfused arithmetic needed for its operands. */
     mdk_vm_stack_grow_reserved(&stack, base + 2);
@@ -801,6 +795,13 @@ call:
       goto failed;
   }
   goto next_frame;
+tail_call_at:
+  if (budget.last_tail != operands || budget.tail_depth != stack.frame_count) {
+    if (!mdk_vm_budget_locate(&budget, stack.frame_count, program->sites, OPERAND(2))) goto failed;
+    budget.last_tail = operands;
+    budget.tail_depth = stack.frame_count;
+  }
+  opcode = MDK_BC_TAIL_EXACT;
 tail_call:
   {
     const mdk_vm_reference *ref = program->references + OPERAND(0);
@@ -924,12 +925,14 @@ dynamic_call:
         if (caller->function != MDK_VM_RESUME_FRAME) {
           program_return *next = GC_malloc(sizeof(*next));
           if (!next) goto failed;
-          *next = (program_return){boundary, program, caller->function};
-          boundary = next;
+          *next = (program_return){budget.boundary, program, caller->function};
+          budget.boundary = next;
           caller->function = MDK_VM_RESUME_FRAME;
         }
       }
       program = callee;
+      budget.current_program = callee;
+      budget.last_tail = NULL;
       mdk_swap_site_files(&program->site_files);
     }
   }

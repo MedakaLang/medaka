@@ -1452,7 +1452,7 @@ userObjects () = do
       let pins = driverPins libs units
       let program =
         lowerUserVm
-          (linkedRowsOfPackage pkg)
+          (linkedRowsOfPackage "/stdlib" pkg)
           libs
           linkedConfig
           owner
