@@ -56,6 +56,7 @@ import driver.package_graph.{
   ShadowOwner(..),
   Shadowed(..),
   Unread(..),
+  GraphReading,
   contextOf,
   declaredContext,
   declaredNamesOf,
@@ -64,8 +65,8 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
+  judgePackageGraph,
   packageCacheRoot,
-  packageGraphOf,
   readDepLines,
   readPackageName,
   resolveImport,
@@ -2455,8 +2456,29 @@ walkFromEntry : ModuleParser ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
-walkFromEntry parseFn read typed roots = do
-  (entry, graph) <- packageGraphOfTyped roots typed
+walkFromEntry parseFn read typed roots =
+  snd (walkJudged parseFn read typed roots)
+
+-- `walkFromEntry` beside the judgement of the load's package graph, which the
+-- walk's result no longer carries when the walk fails after a valid graph.
+walkJudged : ModuleParser ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> (GraphJudged, Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote))
+walkJudged parseFn read typed roots =
+  let judged = judgeGraphOfTyped roots typed
+  match judged.gjResult
+    Err e => (judged, Err e)
+    Ok (entry, graph) => (judged, walkGraph parseFn read roots entry graph)
+
+walkGraph : ModuleParser ->
+  (String -> Option String) ->
+  List String ->
+  String ->
+  PackageGraph ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+walkGraph parseFn read roots entry graph =
   let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   let scope = mintScopeOf deps roots
   let spelled = moduleIdOfPath roots entry
@@ -2494,11 +2516,27 @@ export
 packageGraphOfTyped : List String ->
   String ->
   <IO> Result LoadError (String, PackageGraph)
-packageGraphOfTyped roots typed =
+packageGraphOfTyped roots typed = (judgeGraphOfTyped roots typed).gjResult
+
+-- What the judgement of a load's package graph made: what it read, and its
+-- verdict as the load reports it.
+public export data GraphJudged = GraphJudged {
+  gjReading : GraphReading,
+  gjResult : Result LoadError (String, PackageGraph),
+}
+
+-- `packageGraphOfTyped` beside what the judgement read, on either outcome.
+export
+judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
+judgeGraphOfTyped roots typed =
   let entry = entryFileOf roots typed
-  match packageGraphOf entry roots
-    Err errs => Err (LoadPackages errs (packageNotes entry errs))
-    Ok graph => Ok (entry, graph)
+  let (reading, verdict) = judgePackageGraph entry roots
+  GraphJudged {
+    gjReading = reading,
+    gjResult = match verdict
+      Err errs => Err (LoadPackages errs (packageNotes entry errs))
+      Ok graph => Ok (entry, graph),
+  }
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.
@@ -2701,12 +2739,31 @@ loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
 loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
+  let (result, sources, _) =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      parser
+      parseCacheRef
+      read
+      entry
+      roots
+  (result, sources)
+
+-- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
+-- of the load's package graph, whatever the module walk then did.
+export
+loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String, GraphJudged)
+loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
       parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
-  let result =
-    finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)
-  (result, !sources)
+  let (judged, walked) = walkJudged parse read entry roots
+  let result = finishCachedLoad parseCacheRef walked
+  (result, !sources, judged)

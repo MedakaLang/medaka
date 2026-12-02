@@ -1,5 +1,5 @@
 # META
-source_lines=1903
+source_lines=1967
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -1048,7 +1048,9 @@ data LineFact = LineFact {
 -- refuses outside `[dependencies]`, keyed alike; `fKeyFaults` the faults of
 -- the keys each manifest states (`ManifestUnread`), in line order, or the one
 -- fault of a manifest that cannot be read; `fDirs` the directory each was read
--- from, spelled as its manifest's faults spell it.
+-- from, spelled as its manifest's faults spell it; `fHeld` the packages whose directory
+-- holds a manifest (read, whether or not it could be); `fRootOnly` the faults
+-- of the keys the entry's manifest alone is judged for.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1059,6 +1061,8 @@ data Facts = Facts {
   fUnread : OrdMap (List Unread),
   fKeyFaults : OrdMap (List PackageError),
   fDirs : OrdMap String,
+  fHeld : OrdMap Unit,
+  fRootOnly : List PackageError,
 }
 
 readFacts : String -> List String -> <IO> Facts
@@ -1079,6 +1083,8 @@ readFacts entry roots =
     fUnread = read.rpUnread,
     fKeyFaults = read.rpKeyFaults,
     fDirs = read.rpDirs,
+    fHeld = read.rpHeld,
+    fRootOnly = read.rpRootOnly,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -1091,12 +1097,15 @@ lastRoot roots = match reverseL roots
 -- What `readPackages` read, each map keyed by a package's identity: its
 -- dependency lines, the lines of its manifest the reader refuses outside
 -- `[dependencies]`, the faults of its manifest's keys, and the directory it
--- was read from.
+-- was read from, the packages whose directory holds a manifest, and the faults
+-- of the keys only the root package's manifest is judged for.
 data ReadPackages = ReadPackages {
   rpLines : OrdMap (List LineFact),
   rpUnread : OrdMap (List Unread),
   rpKeyFaults : OrdMap (List PackageError),
   rpDirs : OrdMap String,
+  rpHeld : OrdMap Unit,
+  rpRootOnly : List PackageError,
 }
 
 -- Every package reachable through any line from the root package's directory
@@ -1116,43 +1125,69 @@ readPackages cachePkg rootDir rootCanon stdlib = go [(rootCanon, rootDir)] noneR
       rpUnread = omEmpty,
       rpKeyFaults = omEmpty,
       rpDirs = omEmpty,
+      rpHeld = omEmpty,
+      rpRootOnly = [],
     }
     go [] acc = acc
     go ((c, dir) :: rest) acc =
       if omHasKey c acc.rpLines then
         go rest acc
       else
-        let judge = if c == rootCanon then rootKeyFaults else packageKeyFaults
-        let (said, keyFaults) = readPackage judge dir
-        let (deps, unreads) = partitionSaid said
+        let read = readPackage (c == rootCanon) dir
+        let (deps, unreads) = partitionSaid read.prSaid
         let roots = canonicalSet (map (l => l.dlRoot) deps ++ toList stdlib)
         let lines = map (lineFact cachePkg dir rootDir stdlib roots) deps
         go (lineTargets lines ++ rest) ReadPackages {
           rpLines = omInsert c lines acc.rpLines,
           rpUnread = omInsert c unreads acc.rpUnread,
-          rpKeyFaults = omInsert c keyFaults acc.rpKeyFaults,
+          rpKeyFaults = omInsert c read.prKeyFaults acc.rpKeyFaults,
           rpDirs = omInsert c dir acc.rpDirs,
+          rpHeld = if read.prHeld then omInsert c () acc.rpHeld else acc.rpHeld,
+          rpRootOnly = acc.rpRootOnly ++ read.prRootOnly,
         }
 
+-- What one manifest says: its dependency lines, the faults of the keys it
+-- states, those of them that only the root package's manifest is judged for,
+-- and whether the directory holds a manifest at all.
+data PackageRead = PackageRead {
+  prSaid : List Said,
+  prKeyFaults : List PackageError,
+  prRootOnly : List PackageError,
+  prHeld : Bool,
+}
+
 -- What the lines of `<dir>/medaka.toml` say, git sources placed under the
--- package cache, and the faults of the keys [judge] reads in them; nothing
--- when there is no manifest, and one fault with no line when it exists and
--- cannot be read.
-readPackage : (List ManifestLine -> List KeyFault) ->
-  String ->
-  <IO> (List Said, List PackageError)
-readPackage judge dir =
+-- package cache, and the faults of the keys [isRoot] says are read in them;
+-- nothing when there is no manifest, and one fault with no line when it exists
+-- and cannot be read.
+readPackage : Bool -> String -> <IO> PackageRead
+readPackage isRoot dir =
   let manifest = manifestPath dir
+  let faultOfKey = f => ManifestUnread manifest f.kfLine f.kfReason
   match tryReadManifestAt dir
-    Ok (Some ls) => (
-      scanDeps (packageCacheRoot ()) dir ls,
-      map (f => ManifestUnread manifest f.kfLine f.kfReason) (judge ls),
-    )
-    Ok None => ([], [])
-    Err why => (
-      [],
-      [ManifestUnread manifest None "cannot read the manifest: \{hostText why}"],
-    )
+    Ok (Some ls) =>
+      let shared = packageKeyFaults ls
+      let judged = if isRoot then rootKeyFaults ls else shared
+      PackageRead {
+        prSaid = scanDeps (packageCacheRoot ()) dir ls,
+        prKeyFaults = map faultOfKey judged,
+        prRootOnly = map faultOfKey (filter (f => not (elem f shared)) judged),
+        prHeld = True,
+      }
+    Ok None => PackageRead {
+      prSaid = [],
+      prKeyFaults = [],
+      prRootOnly = [],
+      prHeld = False,
+    }
+    Err why => PackageRead {
+      prSaid = [],
+      prKeyFaults = [
+        ManifestUnread manifest None "cannot read the manifest: \{hostText why}",
+      ],
+      prRootOnly = [],
+      prHeld = True,
+    }
 
 -- The canonical spellings of [dirs], as a set.
 canonicalSet : List String -> <IO> OrdMap Unit
@@ -1328,24 +1363,53 @@ export data PackageGraph = PackageGraph {
   pgDirs : List String,
 }
 
+-- What a graph's judgement read, whether or not it found a fault: `grManifests`
+-- the manifests it read, the root package's first and then in reach order,
+-- spelled as its faults spell them (one that cannot be read is among them, a
+-- package directory without a manifest is not), and `grRootFaults` the faults
+-- of the keys the entry project's manifest alone is judged for.
+public export data GraphReading = GraphReading {
+  grManifests : List String,
+  grRootFaults : List PackageError,
+} deriving (Eq, Debug)
+
 -- The packages of the load of [entry] over [roots] (the stdlib root last), or
 -- every fault in them.
 export
 packageGraphOf : String ->
   List String ->
   <IO> Result (List PackageError) PackageGraph
-packageGraphOf entry roots = decide (readFacts entry roots)
+packageGraphOf entry roots = snd (judgePackageGraph entry roots)
 
-decide : Facts -> Result (List PackageError) PackageGraph
+-- `packageGraphOf` beside what the judgement read, on either outcome.
+export
+judgePackageGraph : String ->
+  List String ->
+  <IO> (GraphReading, Result (List PackageError) PackageGraph)
+judgePackageGraph entry roots = decide (readFacts entry roots)
+
+decide : Facts -> (GraphReading, Result (List PackageError) PackageGraph)
 decide facts =
   let choice = rootChoice facts
   let order = reachOrder facts choice
   let byName = requirements facts choice order
   let lineErrs = lineErrors facts choice order (conflicted byName)
   let twoRoots = twoRootErrors byName
-  match lineErrs ++ twoRoots
+  let verdict = match lineErrs ++ twoRoots
     [] => Ok (graphOf facts choice order)
     errs => Err errs
+  (readingOf facts order, verdict)
+
+-- The manifests of the packages of [order] whose directory holds one, and the
+-- root-only faults.
+readingOf : Facts -> List String -> GraphReading
+readingOf facts order = GraphReading {
+  grManifests =
+    order
+      |> filter (c => omHasKey c facts.fHeld)
+      |> map (c => manifestPath (optionOr c (omLookup c facts.fDirs))),
+  grRootFaults = facts.fRootOnly,
+}
 
 -- The entry manifest's line for each name it declares; the first line wins.
 rootChoice : Facts -> OrdMap LineFact
@@ -2136,16 +2200,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfPlaced" (TyCon "Bool")) (field "lfOnDisk" (TyCon "OnDisk")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
 (DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfPlaced" (PVar "$der$b2")) (rf "lfOnDisk" (PVar "$der$b3")) (rf "lfShadows" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfPlaced = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfOnDisk = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "fUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "fKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "fDirs" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "fUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "fKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "fDirs" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fHeld" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fRootOnly" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
 (DTypeSig false "readFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Facts")))))
-(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalOrSelf") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "rootCanon")) (EVar "stdlib"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalOrSelf") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EFieldAccess (EVar "read") "rpLines")) (fa "fUnread" (EFieldAccess (EVar "read") "rpUnread")) (fa "fKeyFaults" (EFieldAccess (EVar "read") "rpKeyFaults")) (fa "fDirs" (EFieldAccess (EVar "read") "rpDirs")))))))
+(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalOrSelf") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "rootCanon")) (EVar "stdlib"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalOrSelf") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EFieldAccess (EVar "read") "rpLines")) (fa "fUnread" (EFieldAccess (EVar "read") "rpUnread")) (fa "fKeyFaults" (EFieldAccess (EVar "read") "rpKeyFaults")) (fa "fDirs" (EFieldAccess (EVar "read") "rpDirs")) (fa "fHeld" (EFieldAccess (EVar "read") "rpHeld")) (fa "fRootOnly" (EFieldAccess (EVar "read") "rpRootOnly")))))))
 (DTypeSig false "lastRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lastRoot" ((PVar "roots")) (EMatch (EApp (EVar "reverseL") (EVar "roots")) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Some") (EVar "r"))) (arm (PList) () (EVar "None"))))
-(DData Private "ReadPackages" () ((variant "ReadPackages" (ConNamed (field "rpLines" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "rpUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "rpKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "rpDirs" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "ReadPackages" () ((variant "ReadPackages" (ConNamed (field "rpLines" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "rpUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "rpKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "rpDirs" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "rpHeld" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rpRootOnly" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
 (DTypeSig false "readPackages" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "ReadPackages")))))))
-(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "rootCanon") (PVar "stdlib")) (ELetGroup ((lgb "noneRead" (clause () (ERecordCreate "ReadPackages" ((fa "rpLines" (EVar "omEmpty")) (fa "rpUnread" (EVar "omEmpty")) (fa "rpKeyFaults" (EVar "omEmpty")) (fa "rpDirs" (EVar "omEmpty")))))) (lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "acc") "rpLines")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EBlock (DoLet false false (PVar "judge") (EIf (EBinOp "==" (EVar "c") (EVar "rootCanon")) (EVar "rootKeyFaults") (EVar "packageKeyFaults"))) (DoLet false false (PTuple (PVar "said") (PVar "keyFaults")) (EApp (EApp (EVar "readPackage") (EVar "judge")) (EVar "dir"))) (DoLet false false (PTuple (PVar "deps") (PVar "unreads")) (EApp (EVar "partitionSaid") (EVar "said"))) (DoLet false false (PVar "roots") (EApp (EVar "canonicalSet") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlRoot"))) (EVar "deps")) (EApp (EVar "toList") (EVar "stdlib"))))) (DoLet false false (PVar "lines") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "roots"))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (ERecordCreate "ReadPackages" ((fa "rpLines" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EFieldAccess (EVar "acc") "rpLines"))) (fa "rpUnread" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "unreads")) (EFieldAccess (EVar "acc") "rpUnread"))) (fa "rpKeyFaults" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "keyFaults")) (EFieldAccess (EVar "acc") "rpKeyFaults"))) (fa "rpDirs" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "dir")) (EFieldAccess (EVar "acc") "rpDirs")))))))))))) (EApp (EApp (EVar "go") (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "noneRead"))))
-(DTypeSig false "readPackage" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Said")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "readPackage" ((PVar "judge") (PVar "dir")) (EBlock (DoLet false false (PVar "manifest") (EApp (EVar "manifestPath") (EVar "dir"))) (DoExpr (EMatch (EApp (EVar "tryReadManifestAt") (EVar "dir")) (arm (PCon "Ok" (PCon "Some" (PVar "ls"))) () (ETuple (EApp (EApp (EApp (EVar "scanDeps") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir")) (EVar "ls")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "judge") (EVar "ls"))))) (arm (PCon "Ok" (PCon "None")) () (ETuple (EListLit) (EListLit))) (arm (PCon "Err" (PVar "why")) () (ETuple (EListLit) (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "why")))) (ELit (LString "")))))))))))
+(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "rootCanon") (PVar "stdlib")) (ELetGroup ((lgb "noneRead" (clause () (ERecordCreate "ReadPackages" ((fa "rpLines" (EVar "omEmpty")) (fa "rpUnread" (EVar "omEmpty")) (fa "rpKeyFaults" (EVar "omEmpty")) (fa "rpDirs" (EVar "omEmpty")) (fa "rpHeld" (EVar "omEmpty")) (fa "rpRootOnly" (EListLit)))))) (lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "acc") "rpLines")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readPackage") (EBinOp "==" (EVar "c") (EVar "rootCanon"))) (EVar "dir"))) (DoLet false false (PTuple (PVar "deps") (PVar "unreads")) (EApp (EVar "partitionSaid") (EFieldAccess (EVar "read") "prSaid"))) (DoLet false false (PVar "roots") (EApp (EVar "canonicalSet") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlRoot"))) (EVar "deps")) (EApp (EVar "toList") (EVar "stdlib"))))) (DoLet false false (PVar "lines") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "roots"))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (ERecordCreate "ReadPackages" ((fa "rpLines" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EFieldAccess (EVar "acc") "rpLines"))) (fa "rpUnread" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "unreads")) (EFieldAccess (EVar "acc") "rpUnread"))) (fa "rpKeyFaults" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EFieldAccess (EVar "read") "prKeyFaults")) (EFieldAccess (EVar "acc") "rpKeyFaults"))) (fa "rpDirs" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "dir")) (EFieldAccess (EVar "acc") "rpDirs"))) (fa "rpHeld" (EIf (EFieldAccess (EVar "read") "prHeld") (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (ELit LUnit)) (EFieldAccess (EVar "acc") "rpHeld")) (EFieldAccess (EVar "acc") "rpHeld"))) (fa "rpRootOnly" (EBinOp "++" (EFieldAccess (EVar "acc") "rpRootOnly") (EFieldAccess (EVar "read") "prRootOnly")))))))))))) (EApp (EApp (EVar "go") (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "noneRead"))))
+(DData Private "PackageRead" () ((variant "PackageRead" (ConNamed (field "prSaid" (TyApp (TyCon "List") (TyCon "Said"))) (field "prKeyFaults" (TyApp (TyCon "List") (TyCon "PackageError"))) (field "prRootOnly" (TyApp (TyCon "List") (TyCon "PackageError"))) (field "prHeld" (TyCon "Bool"))))) ())
+(DTypeSig false "readPackage" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "PackageRead")))))
+(DFunDef false "readPackage" ((PVar "isRoot") (PVar "dir")) (EBlock (DoLet false false (PVar "manifest") (EApp (EVar "manifestPath") (EVar "dir"))) (DoLet false false (PVar "faultOfKey") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (DoExpr (EMatch (EApp (EVar "tryReadManifestAt") (EVar "dir")) (arm (PCon "Ok" (PCon "Some" (PVar "ls"))) () (EBlock (DoLet false false (PVar "shared") (EApp (EVar "packageKeyFaults") (EVar "ls"))) (DoLet false false (PVar "judged") (EIf (EVar "isRoot") (EApp (EVar "rootKeyFaults") (EVar "ls")) (EVar "shared"))) (DoExpr (ERecordCreate "PackageRead" ((fa "prSaid" (EApp (EApp (EApp (EVar "scanDeps") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir")) (EVar "ls"))) (fa "prKeyFaults" (EApp (EApp (EVar "map") (EVar "faultOfKey")) (EVar "judged"))) (fa "prRootOnly" (EApp (EApp (EVar "map") (EVar "faultOfKey")) (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "f")) (EVar "shared"))))) (EVar "judged")))) (fa "prHeld" (EVar "True"))))))) (arm (PCon "Ok" (PCon "None")) () (ERecordCreate "PackageRead" ((fa "prSaid" (EListLit)) (fa "prKeyFaults" (EListLit)) (fa "prRootOnly" (EListLit)) (fa "prHeld" (EVar "False"))))) (arm (PCon "Err" (PVar "why")) () (ERecordCreate "PackageRead" ((fa "prSaid" (EListLit)) (fa "prKeyFaults" (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "why")))) (ELit (LString "")))))) (fa "prRootOnly" (EListLit)) (fa "prHeld" (EVar "True")))))))))
 (DTypeSig false "canonicalSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "canonicalSet" ((PVar "dirs")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EVar "dirs"))) (EVar "omEmpty")))
 (DTypeSig false "lineFact" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact")))))))))
@@ -2174,10 +2239,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "packageRootAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "packageRootAt" ((PVar "roots") (PVar "dir") (PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "roots")) (EApp (EVar "manifestThere") (EVar "dir"))))
 (DData Abstract "PackageGraph" () ((variant "PackageGraph" (ConNamed (field "pgRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pgRootCanon" (TyCon "String")) (field "pgStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "pgStdlibCanon" (TyApp (TyCon "Option") (TyCon "String"))) (field "pgEntryCanon" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "pgPackageRoots" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "pgEntryNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "pgCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgRootNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine"))) (field "pgOverrides" (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))) (field "pgDirs" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "GraphReading" () ((variant "GraphReading" (ConNamed (field "grManifests" (TyApp (TyCon "List") (TyCon "String"))) (field "grRootFaults" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
+(DImpl true "Eq" ((TyCon "GraphReading")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) (PRec "GraphReading" ((rf "grManifests" (PVar "$der$b0")) (rf "grRootFaults" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "GraphReading")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GraphReading {")) (ELit (LString " grManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grRootFaults = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
-(DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
-(DTypeSig false "decide" (TyFun (TyCon "Facts") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))
-(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
+(DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "snd") (EApp (EApp (EVar "judgePackageGraph") (EVar "entry")) (EVar "roots"))))
+(DTypeSig true "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
+(DFunDef false "judgePackageGraph" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
+(DTypeSig false "decide" (TyFun (TyCon "Facts") (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))
+(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoLet false false (PVar "verdict") (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs"))))) (DoExpr (ETuple (EApp (EApp (EVar "readingOf") (EVar "facts")) (EVar "order")) (EVar "verdict")))))
+(DTypeSig false "readingOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "GraphReading"))))
+(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EBinOp "|>" (EBinOp "|>" (EVar "order") (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld"))))) (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "manifestPath") (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs")))))))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -2519,16 +2591,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DData Private "LineFact" () ((variant "LineFact" (ConNamed (field "lfLine" (TyCon "DepLine")) (field "lfCanon" (TyCon "String")) (field "lfPlaced" (TyCon "Bool")) (field "lfOnDisk" (TyCon "OnDisk")) (field "lfShadows" (TyApp (TyCon "Option") (TyCon "Shadowed")))))) ())
 (DImpl true "Eq" ((TyCon "LineFact")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) (PRec "LineFact" ((rf "lfLine" (PVar "$der$b0")) (rf "lfCanon" (PVar "$der$b1")) (rf "lfPlaced" (PVar "$der$b2")) (rf "lfOnDisk" (PVar "$der$b3")) (rf "lfShadows" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
 (DImpl true "Debug" ((TyCon "LineFact")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "LineFact" ((rf "lfLine" (PVar "$der$a0")) (rf "lfCanon" (PVar "$der$a1")) (rf "lfPlaced" (PVar "$der$a2")) (rf "lfOnDisk" (PVar "$der$a3")) (rf "lfShadows" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LineFact {")) (ELit (LString " lfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", lfCanon = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", lfPlaced = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", lfOnDisk = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", lfShadows = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "fUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "fKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "fDirs" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "Facts" () ((variant "Facts" (ConNamed (field "fRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "fStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "fCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fRootCanon" (TyCon "String")) (field "fCachePkg" (TyApp (TyCon "Option") (TyCon "String"))) (field "fPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "fUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "fKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "fDirs" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "fHeld" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "fRootOnly" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
 (DTypeSig false "readFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Facts")))))
-(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalOrSelf") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "rootCanon")) (EVar "stdlib"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalOrSelf") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EFieldAccess (EVar "read") "rpLines")) (fa "fUnread" (EFieldAccess (EVar "read") "rpUnread")) (fa "fKeyFaults" (EFieldAccess (EVar "read") "rpKeyFaults")) (fa "fDirs" (EFieldAccess (EVar "read") "rpDirs")))))))
+(DFunDef false "readFacts" ((PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "lastRoot") (EVar "roots"))) (DoLet false false (PVar "entryDir") (EApp (EVar "dirOf") (EVar "entry"))) (DoLet false false (PVar "rootDir") (EApp (EApp (EVar "optionOr") (EVar "entryDir")) (EApp (EVar "findManifestDir") (EVar "entryDir")))) (DoLet false false (PVar "rootCanon") (EApp (EVar "canonicalOrSelf") (EVar "rootDir"))) (DoLet false false (PVar "cachePkg") (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EApp (EVar "packageCacheRoot") (ELit LUnit)))) (DoLet false false (PVar "read") (EApp (EApp (EApp (EApp (EVar "readPackages") (EVar "cachePkg")) (EVar "rootDir")) (EVar "rootCanon")) (EVar "stdlib"))) (DoExpr (ERecordCreate "Facts" ((fa "fRoots" (EVar "roots")) (fa "fStdlib" (EVar "stdlib")) (fa "fCanon" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EVar "canonicalOrSelf") (EVar "r"))))) (EVar "roots"))) (EVar "omEmpty"))) (fa "fRootCanon" (EVar "rootCanon")) (fa "fCachePkg" (EVar "cachePkg")) (fa "fPackages" (EFieldAccess (EVar "read") "rpLines")) (fa "fUnread" (EFieldAccess (EVar "read") "rpUnread")) (fa "fKeyFaults" (EFieldAccess (EVar "read") "rpKeyFaults")) (fa "fDirs" (EFieldAccess (EVar "read") "rpDirs")) (fa "fHeld" (EFieldAccess (EVar "read") "rpHeld")) (fa "fRootOnly" (EFieldAccess (EVar "read") "rpRootOnly")))))))
 (DTypeSig false "lastRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "lastRoot" ((PVar "roots")) (EMatch (EApp (EVar "reverseL") (EVar "roots")) (arm (PCons (PVar "r") PWild) () (EApp (EVar "Some") (EVar "r"))) (arm (PList) () (EVar "None"))))
-(DData Private "ReadPackages" () ((variant "ReadPackages" (ConNamed (field "rpLines" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "rpUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "rpKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "rpDirs" (TyApp (TyCon "OrdMap") (TyCon "String")))))) ())
+(DData Private "ReadPackages" () ((variant "ReadPackages" (ConNamed (field "rpLines" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LineFact")))) (field "rpUnread" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Unread")))) (field "rpKeyFaults" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PackageError")))) (field "rpDirs" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "rpHeld" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rpRootOnly" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
 (DTypeSig false "readPackages" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "ReadPackages")))))))
-(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "rootCanon") (PVar "stdlib")) (ELetGroup ((lgb "noneRead" (clause () (ERecordCreate "ReadPackages" ((fa "rpLines" (EVar "omEmpty")) (fa "rpUnread" (EVar "omEmpty")) (fa "rpKeyFaults" (EVar "omEmpty")) (fa "rpDirs" (EVar "omEmpty")))))) (lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "acc") "rpLines")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EBlock (DoLet false false (PVar "judge") (EIf (EBinOp "==" (EVar "c") (EVar "rootCanon")) (EVar "rootKeyFaults") (EVar "packageKeyFaults"))) (DoLet false false (PTuple (PVar "said") (PVar "keyFaults")) (EApp (EApp (EVar "readPackage") (EVar "judge")) (EVar "dir"))) (DoLet false false (PTuple (PVar "deps") (PVar "unreads")) (EApp (EVar "partitionSaid") (EVar "said"))) (DoLet false false (PVar "roots") (EApp (EVar "canonicalSet") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlRoot"))) (EVar "deps")) (EApp (EMethodRef "toList") (EVar "stdlib"))))) (DoLet false false (PVar "lines") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "roots"))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (ERecordCreate "ReadPackages" ((fa "rpLines" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EFieldAccess (EVar "acc") "rpLines"))) (fa "rpUnread" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "unreads")) (EFieldAccess (EVar "acc") "rpUnread"))) (fa "rpKeyFaults" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "keyFaults")) (EFieldAccess (EVar "acc") "rpKeyFaults"))) (fa "rpDirs" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "dir")) (EFieldAccess (EVar "acc") "rpDirs")))))))))))) (EApp (EApp (EVar "go") (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "noneRead"))))
-(DTypeSig false "readPackage" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "KeyFault"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "Said")) (TyApp (TyCon "List") (TyCon "PackageError")))))))
-(DFunDef false "readPackage" ((PVar "judge") (PVar "dir")) (EBlock (DoLet false false (PVar "manifest") (EApp (EVar "manifestPath") (EVar "dir"))) (DoExpr (EMatch (EApp (EVar "tryReadManifestAt") (EVar "dir")) (arm (PCon "Ok" (PCon "Some" (PVar "ls"))) () (ETuple (EApp (EApp (EApp (EVar "scanDeps") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir")) (EVar "ls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "judge") (EVar "ls"))))) (arm (PCon "Ok" (PCon "None")) () (ETuple (EListLit) (EListLit))) (arm (PCon "Err" (PVar "why")) () (ETuple (EListLit) (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "why")))) (ELit (LString "")))))))))))
+(DFunDef false "readPackages" ((PVar "cachePkg") (PVar "rootDir") (PVar "rootCanon") (PVar "stdlib")) (ELetGroup ((lgb "noneRead" (clause () (ERecordCreate "ReadPackages" ((fa "rpLines" (EVar "omEmpty")) (fa "rpUnread" (EVar "omEmpty")) (fa "rpKeyFaults" (EVar "omEmpty")) (fa "rpDirs" (EVar "omEmpty")) (fa "rpHeld" (EVar "omEmpty")) (fa "rpRootOnly" (EListLit)))))) (lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PTuple (PVar "c") (PVar "dir")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "acc") "rpLines")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc")) (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "readPackage") (EBinOp "==" (EVar "c") (EVar "rootCanon"))) (EVar "dir"))) (DoLet false false (PTuple (PVar "deps") (PVar "unreads")) (EApp (EVar "partitionSaid") (EFieldAccess (EVar "read") "prSaid"))) (DoLet false false (PVar "roots") (EApp (EVar "canonicalSet") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlRoot"))) (EVar "deps")) (EApp (EMethodRef "toList") (EVar "stdlib"))))) (DoLet false false (PVar "lines") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "lineFact") (EVar "cachePkg")) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "roots"))) (EVar "deps"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "++" (EApp (EVar "lineTargets") (EVar "lines")) (EVar "rest"))) (ERecordCreate "ReadPackages" ((fa "rpLines" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "lines")) (EFieldAccess (EVar "acc") "rpLines"))) (fa "rpUnread" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "unreads")) (EFieldAccess (EVar "acc") "rpUnread"))) (fa "rpKeyFaults" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EFieldAccess (EVar "read") "prKeyFaults")) (EFieldAccess (EVar "acc") "rpKeyFaults"))) (fa "rpDirs" (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (EVar "dir")) (EFieldAccess (EVar "acc") "rpDirs"))) (fa "rpHeld" (EIf (EFieldAccess (EVar "read") "prHeld") (EApp (EApp (EApp (EVar "omInsert") (EVar "c")) (ELit LUnit)) (EFieldAccess (EVar "acc") "rpHeld")) (EFieldAccess (EVar "acc") "rpHeld"))) (fa "rpRootOnly" (EBinOp "++" (EFieldAccess (EVar "acc") "rpRootOnly") (EFieldAccess (EVar "read") "prRootOnly")))))))))))) (EApp (EApp (EVar "go") (EListLit (ETuple (EVar "rootCanon") (EVar "rootDir")))) (EVar "noneRead"))))
+(DData Private "PackageRead" () ((variant "PackageRead" (ConNamed (field "prSaid" (TyApp (TyCon "List") (TyCon "Said"))) (field "prKeyFaults" (TyApp (TyCon "List") (TyCon "PackageError"))) (field "prRootOnly" (TyApp (TyCon "List") (TyCon "PackageError"))) (field "prHeld" (TyCon "Bool"))))) ())
+(DTypeSig false "readPackage" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "PackageRead")))))
+(DFunDef false "readPackage" ((PVar "isRoot") (PVar "dir")) (EBlock (DoLet false false (PVar "manifest") (EApp (EVar "manifestPath") (EVar "dir"))) (DoLet false false (PVar "faultOfKey") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (DoExpr (EMatch (EApp (EVar "tryReadManifestAt") (EVar "dir")) (arm (PCon "Ok" (PCon "Some" (PVar "ls"))) () (EBlock (DoLet false false (PVar "shared") (EApp (EVar "packageKeyFaults") (EVar "ls"))) (DoLet false false (PVar "judged") (EIf (EVar "isRoot") (EApp (EVar "rootKeyFaults") (EVar "ls")) (EVar "shared"))) (DoExpr (ERecordCreate "PackageRead" ((fa "prSaid" (EApp (EApp (EApp (EVar "scanDeps") (EApp (EVar "packageCacheRoot") (ELit LUnit))) (EVar "dir")) (EVar "ls"))) (fa "prKeyFaults" (EApp (EApp (EMethodRef "map") (EVar "faultOfKey")) (EVar "judged"))) (fa "prRootOnly" (EApp (EApp (EMethodRef "map") (EVar "faultOfKey")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "f")) (EVar "shared"))))) (EVar "judged")))) (fa "prHeld" (EVar "True"))))))) (arm (PCon "Ok" (PCon "None")) () (ERecordCreate "PackageRead" ((fa "prSaid" (EListLit)) (fa "prKeyFaults" (EListLit)) (fa "prRootOnly" (EListLit)) (fa "prHeld" (EVar "False"))))) (arm (PCon "Err" (PVar "why")) () (ERecordCreate "PackageRead" ((fa "prSaid" (EListLit)) (fa "prKeyFaults" (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "manifest")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "why")))) (ELit (LString "")))))) (fa "prRootOnly" (EListLit)) (fa "prHeld" (EVar "True")))))))))
 (DTypeSig false "canonicalSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "canonicalSet" ((PVar "dirs")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EVar "dirs"))) (EVar "omEmpty")))
 (DTypeSig false "lineFact" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "LineFact")))))))))
@@ -2557,10 +2630,17 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "packageRootAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "packageRootAt" ((PVar "roots") (PVar "dir") (PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "c")) (EVar "roots")) (EApp (EVar "manifestThere") (EVar "dir"))))
 (DData Abstract "PackageGraph" () ((variant "PackageGraph" (ConNamed (field "pgRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "pgRootCanon" (TyCon "String")) (field "pgStdlib" (TyApp (TyCon "Option") (TyCon "String"))) (field "pgStdlibCanon" (TyApp (TyCon "Option") (TyCon "String"))) (field "pgEntryCanon" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "pgPackageRoots" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "pgEntryNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgPackages" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "pgCanon" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgRootNames" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "pgDeclarers" (TyApp (TyCon "OrdMap") (TyCon "DepLine"))) (field "pgOverrides" (TyApp (TyCon "List") (TyTuple (TyCon "DepLine") (TyCon "DepLine")))) (field "pgDirs" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DData Public "GraphReading" () ((variant "GraphReading" (ConNamed (field "grManifests" (TyApp (TyCon "List") (TyCon "String"))) (field "grRootFaults" (TyApp (TyCon "List") (TyCon "PackageError")))))) ())
+(DImpl true "Eq" ((TyCon "GraphReading")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) (PRec "GraphReading" ((rf "grManifests" (PVar "$der$b0")) (rf "grRootFaults" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "GraphReading")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GraphReading {")) (ELit (LString " grManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grRootFaults = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
-(DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
-(DTypeSig false "decide" (TyFun (TyCon "Facts") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))
-(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoExpr (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs")))))))
+(DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "snd") (EApp (EApp (EVar "judgePackageGraph") (EVar "entry")) (EVar "roots"))))
+(DTypeSig true "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
+(DFunDef false "judgePackageGraph" ((PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EVar "readFacts") (EVar "entry")) (EVar "roots"))))
+(DTypeSig false "decide" (TyFun (TyCon "Facts") (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))
+(DFunDef false "decide" ((PVar "facts")) (EBlock (DoLet false false (PVar "choice") (EApp (EVar "rootChoice") (EVar "facts"))) (DoLet false false (PVar "order") (EApp (EApp (EVar "reachOrder") (EVar "facts")) (EVar "choice"))) (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "requirements") (EVar "facts")) (EVar "choice")) (EVar "order"))) (DoLet false false (PVar "lineErrs") (EApp (EApp (EApp (EApp (EVar "lineErrors") (EVar "facts")) (EVar "choice")) (EVar "order")) (EApp (EVar "conflicted") (EVar "byName")))) (DoLet false false (PVar "twoRoots") (EApp (EVar "twoRootErrors") (EVar "byName"))) (DoLet false false (PVar "verdict") (EMatch (EBinOp "++" (EVar "lineErrs") (EVar "twoRoots")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "graphOf") (EVar "facts")) (EVar "choice")) (EVar "order")))) (arm (PVar "errs") () (EApp (EVar "Err") (EVar "errs"))))) (DoExpr (ETuple (EApp (EApp (EVar "readingOf") (EVar "facts")) (EVar "order")) (EVar "verdict")))))
+(DTypeSig false "readingOf" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "GraphReading"))))
+(DFunDef false "readingOf" ((PVar "facts") (PVar "order")) (ERecordCreate "GraphReading" ((fa "grManifests" (EBinOp "|>" (EBinOp "|>" (EVar "order") (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EVar "c")) (EFieldAccess (EVar "facts") "fHeld"))))) (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "manifestPath") (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fDirs")))))))) (fa "grRootFaults" (EFieldAccess (EVar "facts") "fRootOnly")))))
 (DTypeSig false "rootChoice" (TyFun (TyCon "Facts") (TyApp (TyCon "OrdMap") (TyCon "LineFact"))))
 (DFunDef false "rootChoice" ((PVar "facts")) (EApp (EVar "omFromFirst") (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName") (EVar "lf")))) (EApp (EApp (EVar "linesOf") (EVar "facts")) (EFieldAccess (EVar "facts") "fRootCanon")))))
 (DTypeSig false "omFromFirst" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))

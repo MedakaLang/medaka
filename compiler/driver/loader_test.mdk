@@ -7,13 +7,17 @@
 -- real stdlib pair.  Paths are relative to the repository root, where `medaka test`
 -- runs.
 
-import test.{Expectation(..), expectEach, expectEqual, expectTrue}
+import test.{Expectation(..), expectEach, expectEqual, expectTrue, fail}
 import test_process.{makeSymlink, withScratchDir}
 import fs.{mkdirAll}
 import list.{get, last, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
+  GraphJudged(..),
+  OverrideNote(..),
   contextRootOf,
+  loadProgramFilesLocatedCachedSourcesJudgedE,
+  overrideNotesOf,
   slashToDot,
   siblingSubjectId,
   loadErrorMessage,
@@ -44,6 +48,8 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import frontend.parser.{parseLocatedResult}
+import support.ordmap.{omEmpty}
 import support.manifest.{Opener(..)}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.content_digest.{sha256Hex}
@@ -1040,3 +1046,60 @@ test "a fault prints no control byte: the key a multi-line opener opens and a de
         (faultText (badLine "d.e" DottedName)),
     ),
   ]
+
+-- ── the graph's judgement beside a load ──────────────────────────────────────
+
+-- `app` replaces `alpha`'s requirement of `gamma`, and its entry imports a
+-- module no root holds, so the module walk fails after a valid graph.
+test "a load whose module walk fails hands back the valid graph's note" = withScratchDir
+  (dir =>
+    let files = [
+      (
+        "app/medaka.toml",
+        "[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+      ),
+      ("app/main.mdk", "import absent_module\nmain = 1\n"),
+      ("alpha/medaka.toml", "[dependencies]\ngamma = \"../gamma1\"\n"),
+      ("gamma1/medaka.toml", ""),
+      ("gamma2/medaka.toml", ""),
+    ]
+    let written =
+      forEach
+        ((path, text) => do
+          _ <- mkdirAll (dirOf "\{dir}/\{path}")
+          writeFile "\{dir}/\{path}" text)
+        files
+    match written
+      Err e => fail e
+      Ok _ =>
+        let (loaded, _, judged) =
+          loadProgramFilesLocatedCachedSourcesJudgedE
+            (_ src => parseLocatedResult src)
+            (Ref omEmpty)
+            (_ => None)
+            "\{dir}/app/main.mdk"
+            ["\{dir}/app", "stdlib"]
+        let notes = match judged.gjResult
+          Ok (_, graph) =>
+            map (n => (n.onFile, n.onLine)) (overrideNotesOf graph)
+          Err _ => []
+        expectEach [
+          (
+            "the module walk failed",
+            expectTrue (isErr loaded),
+          ),
+          (
+            "the note of the replaced requirement",
+            expectEqual [("\{dir}/app/../alpha/medaka.toml", 2)] notes,
+          ),
+          (
+            "the manifests read",
+            expectEqual
+              [
+                "\{dir}/app/medaka.toml",
+                "\{dir}/app/../alpha/medaka.toml",
+                "\{dir}/app/../gamma2/medaka.toml",
+              ]
+              judged.gjReading.grManifests,
+          ),
+        ])
