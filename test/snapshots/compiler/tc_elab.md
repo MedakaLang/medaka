@@ -1,5 +1,5 @@
 # META
-source_lines=2121
+source_lines=2122
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -36,11 +36,11 @@ import types.tc_types.{
   MethodPredicateSlot,
   MethodReturnRequest,
   ModuleCtx,
-  PassEvidence,
-  PassMethod,
-  PendingEntry,
+  PassEvidence(..),
+  PassMethod(..),
+  PendingEntry(..),
   PendingMethodDict,
-  RecDictApp,
+  RecDictApp(..),
 }
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}
@@ -1618,10 +1618,11 @@ collectDictSites pe (EIndex e i) =
   collectDictSites pe e ++ collectDictSites pe i
 collectDictSites pe (EAnnot e _) = collectDictSites pe e
 collectDictSites pe (EBlock stmts) = flatMap (doStmtDictSites pe) stmts
-collectDictSites pe (ERecordCreate _ fs) = flatMap (fieldAssignDictSites pe) fs
+collectDictSites pe (ERecordCreate _ _ fs) =
+  flatMap (fieldAssignDictSites pe) fs
 collectDictSites pe (ERecordUpdate e fs _) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
-collectDictSites pe (EVariantUpdate _ e fs) =
+collectDictSites pe (EVariantUpdate _ _ e fs) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
 collectDictSites _ (ELit _ | EVar _ | ESection _ | EDo _ _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
@@ -2125,7 +2126,7 @@ sigPredicateSlot (iface, _) =
   PredicateSlot { psIface = iface, psArgs = PSArgsUnknown, psBoundIds = [] }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AdmittedAnswer" true) (mem "BuiltinClass" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodGrantUse" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" false) (mem "PassMethod" false) (mem "PendingEntry" false) (mem "PendingMethodDict" false) (mem "RecDictApp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AdmittedAnswer" true) (mem "BuiltinClass" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodGrantUse" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassName" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodLevelConstraintVarNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
@@ -2416,9 +2417,9 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EIndex" (PVar "e") (PVar "i"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "i"))))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "doStmtDictSites") (EVar "pe"))) (EVar "stmts")))
-(DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs")))
+(DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs")))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EVar "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
-(DFunDef false "collectDictSites" ((PVar "pe") (PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EVar "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
+(DFunDef false "collectDictSites" ((PVar "pe") (PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EVar "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
 (DFunDef false "collectDictSites" (PWild (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindDictSites" (TyFun (TyCon "PassEvidence") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "letBindDictSites" ((PVar "pe") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EApp (EVar "funClauseDictSites") (EVar "pe"))) (EVar "clauses")))
@@ -2504,7 +2505,7 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "sigPredicateSlot" ((PTuple (PVar "iface") PWild)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EListLit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AdmittedAnswer" true) (mem "BuiltinClass" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodGrantUse" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" false) (mem "PassMethod" false) (mem "PendingEntry" false) (mem "PendingMethodDict" false) (mem "RecDictApp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AdmittedAnswer" true) (mem "BuiltinClass" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodGrantUse" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodPredicateSlot" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassName" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "importerReachIndex" false) (mem "methodLevelConstraintVarNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
@@ -2795,9 +2796,9 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EIndex" (PVar "e") (PVar "i"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "i"))))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "doStmtDictSites") (EVar "pe"))) (EVar "stmts")))
-(DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs")))
+(DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs")))
 (DFunDef false "collectDictSites" ((PVar "pe") (PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
-(DFunDef false "collectDictSites" ((PVar "pe") (PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
+(DFunDef false "collectDictSites" ((PVar "pe") (PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "fieldAssignDictSites") (EVar "pe"))) (EVar "fs"))))
 (DFunDef false "collectDictSites" (PWild (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindDictSites" (TyFun (TyCon "PassEvidence") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "letBindDictSites" ((PVar "pe") (PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "funClauseDictSites") (EVar "pe"))) (EVar "clauses")))

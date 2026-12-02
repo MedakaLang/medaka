@@ -1,5 +1,5 @@
 # META
-source_lines=106
+source_lines=126
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/profile_select.mdk — which target profile a verb typechecks
@@ -11,8 +11,14 @@ import support.path.{hostText, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{LoadError(..), PackageNotes(..), findProjectRoot}
-import driver.package_graph.{PackageError(..), entryDirOf}
+import driver.loader.{
+  DerivedProject(..),
+  LoadError(..),
+  PackageNotes(..),
+  findProjectRoot,
+  projectRootFrom,
+}
+import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
@@ -24,7 +30,7 @@ manifestPathOf stdlibDir entry =
   entryDirOf stdlibDir entry
     |> canonicalOrSelf
     |> findProjectRoot
-    |> map (++ "/medaka.toml")
+    |> map manifestPath
 
 -- The manifest's `[target] profile` for the project holding `entry`
 -- (`targetOf`); `Err` when a manifest exists but its `[target]` cannot be
@@ -37,15 +43,19 @@ export
 manifestProfileOf : String ->
   String ->
   <IO> Result LoadError (Option TargetProfile)
-manifestProfileOf stdlibDir entry = match manifestPathOf stdlibDir entry
-  None => Ok None
-  Some path => match readFile path
-    Err e =>
-      Err (targetFault path None "cannot read the manifest: \{hostText e}")
-    Ok text =>
-      mapErr
-        (f => targetFault path f.kfLine f.kfReason)
-        (targetOf (readManifestText text))
+manifestProfileOf stdlibDir entry =
+  profileOfManifest (manifestPathOf stdlibDir entry)
+
+-- The profile of the manifest at [found], if any.
+profileOfManifest : Option String ->
+  <IO> Result LoadError (Option TargetProfile)
+profileOfManifest None = Ok None
+profileOfManifest (Some path) = match readFile path
+  Err e => Err (targetFault path None "cannot read the manifest: \{hostText e}")
+  Ok text =>
+    mapErr
+      (f => targetFault path f.kfLine f.kfReason)
+      (targetOf (readManifestText text))
 
 -- The fault of the manifest at [path] whose `[target]` selects no profile.
 targetFault : String -> Option Int -> String -> LoadError
@@ -101,6 +111,16 @@ carryManifestProfile : String -> String -> <IO> Result LoadError Unit
 carryManifestProfile stdlibDir entry =
   carried (manifestProfileOf stdlibDir entry)
 
+-- `carryManifestProfile` for the entry whose project the analysis has derived
+-- already: the manifest of the root found from its home directory.
+export
+carryManifestProfileIn : DerivedProject -> <IO> Result LoadError Unit
+carryManifestProfileIn project =
+  carried
+    (profileOfManifest
+      (projectRootFrom project (canonicalOrSelf project.dpHome)
+        |> map manifestPath))
+
 carried : Result e (Option TargetProfile) -> <IO> Result e Unit
 carried (Ok p) =
   selectedProfile := p
@@ -114,12 +134,15 @@ carried (Err e) =
 (DUse false (UseGroup ("support" "manifest") ((mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "targetOf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false) (mem "manifestPath" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml")))))))
+(DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EVar "map") (EVar "manifestPath"))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
-(DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "mapErr") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "targetOf") (EApp (EVar "readManifestText") (EVar "text")))))))))
+(DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "profileOfManifest") (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig false "profileOfManifest" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))
+(DFunDef false "profileOfManifest" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "profileOfManifest" ((PCon "Some" (PVar "path"))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "mapErr") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "targetOf") (EApp (EVar "readManifestText") (EVar "text")))))))
 (DTypeSig false "targetFault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "LoadError")))))
 (DFunDef false "targetFault" ((PVar "path") (PVar "line") (PVar "why")) (EApp (EApp (EVar "LoadPackages") (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "path")) (EVar "line")) (EVar "why")))) (ERecordCreate "PackageNotes" ((fa "pnRootManifest" (EVar "path")) (fa "pnNames" (EListLit))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))))
@@ -131,6 +154,8 @@ carried (Err e) =
 (DFunDef false "carryVerbProfile" ((PVar "die") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "line")) () (EApp (EVar "die") (EVar "line")))))
 (DTypeSig true "carryManifestProfile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit"))))))
 (DFunDef false "carryManifestProfile" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig true "carryManifestProfileIn" (TyFun (TyCon "DerivedProject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit")))))
+(DFunDef false "carryManifestProfileIn" ((PVar "project")) (EApp (EVar "carried") (EApp (EVar "profileOfManifest") (EBinOp "|>" (EApp (EApp (EVar "projectRootFrom") (EVar "project")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "project") "dpHome"))) (EApp (EVar "map") (EVar "manifestPath"))))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
 (DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))
@@ -140,12 +165,15 @@ carried (Err e) =
 (DUse false (UseGroup ("support" "manifest") ((mem "readManifestText" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "targetOf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "LoadError" true) (mem "PackageNotes" true) (mem "findProjectRoot" false) (mem "projectRootFrom" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "PackageError" true) (mem "entryDirOf" false) (mem "manifestPath" false))))
 (DTypeSig true "manifestPathOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "$sec$s") (ELit (LString "/medaka.toml")))))))
+(DFunDef false "manifestPathOf" ((PVar "stdlibDir") (PVar "entry")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry")) (EVar "canonicalOrSelf")) (EVar "findProjectRoot")) (EApp (EMethodRef "map") (EVar "manifestPath"))))
 (DTypeSig true "manifestProfileOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile")))))))
-(DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "mapErr") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "targetOf") (EApp (EVar "readManifestText") (EVar "text")))))))))
+(DFunDef false "manifestProfileOf" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "profileOfManifest") (EApp (EApp (EVar "manifestPathOf") (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig false "profileOfManifest" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))
+(DFunDef false "profileOfManifest" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "profileOfManifest" ((PCon "Some" (PVar "path"))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the manifest: ")) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString "")))))) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EVar "mapErr") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "targetFault") (EVar "path")) (EFieldAccess (EVar "f") "kfLine")) (EFieldAccess (EVar "f") "kfReason")))) (EApp (EVar "targetOf") (EApp (EVar "readManifestText") (EVar "text")))))))
 (DTypeSig false "targetFault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "LoadError")))))
 (DFunDef false "targetFault" ((PVar "path") (PVar "line") (PVar "why")) (EApp (EApp (EVar "LoadPackages") (EListLit (EApp (EApp (EApp (EVar "ManifestUnread") (EVar "path")) (EVar "line")) (EVar "why")))) (ERecordCreate "PackageNotes" ((fa "pnRootManifest" (EVar "path")) (fa "pnNames" (EListLit))))))
 (DTypeSig true "selectProjectProfile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))))))))
@@ -157,6 +185,8 @@ carried (Err e) =
 (DFunDef false "carryVerbProfile" ((PVar "die") (PVar "flagValue") (PVar "stdlibDir") (PVar "entry")) (EMatch (EApp (EApp (EApp (EVar "carryProjectProfile") (EVar "flagValue")) (EVar "stdlibDir")) (EVar "entry")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "line")) () (EApp (EVar "die") (EVar "line")))))
 (DTypeSig true "carryManifestProfile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit"))))))
 (DFunDef false "carryManifestProfile" ((PVar "stdlibDir") (PVar "entry")) (EApp (EVar "carried") (EApp (EApp (EVar "manifestProfileOf") (EVar "stdlibDir")) (EVar "entry"))))
+(DTypeSig true "carryManifestProfileIn" (TyFun (TyCon "DerivedProject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit")))))
+(DFunDef false "carryManifestProfileIn" ((PVar "project")) (EApp (EVar "carried") (EApp (EVar "profileOfManifest") (EBinOp "|>" (EApp (EApp (EVar "projectRootFrom") (EVar "project")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "project") "dpHome"))) (EApp (EMethodRef "map") (EVar "manifestPath"))))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
 (DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))

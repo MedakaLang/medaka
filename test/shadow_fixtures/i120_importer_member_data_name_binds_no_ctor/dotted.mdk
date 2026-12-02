@@ -1,0 +1,10 @@
+-- MedakaLang/medaka#5478: the dotted `import a.N` binds a's type alone, so `N`
+-- is b's constructor on every engine: b! N "b"
+import a.N
+import b.*
+
+f : M -> String
+f (N s) = s ++ "!"
+f Z = "Z"
+
+main = println (f (N "b") ++ " " ++ debug (N "b"))

@@ -759,8 +759,12 @@ sexpPat (PVar a0 a1 a2) =
   SList [tagAtom (tagPVar ()), sexpString a0, sexpLoc a1, sexpBinderId a2]
 sexpPat PWild = tagAtom (tagPWild ())
 sexpPat (PLit a0) = SList [tagAtom (tagPLit ()), sexpLit a0]
-sexpPat (PCon a0 a1) =
-  SList [tagAtom (tagPCon ()), sexpString a0, sexpList sexpPat a1]
+sexpPat (PCon a0 a1 a2) = SList [
+  tagAtom (tagPCon ()),
+  sexpString a0,
+  sexpTyConOrigin a1,
+  sexpList sexpPat a2,
+]
 sexpPat (PCons a0 a1) = SList [tagAtom (tagPCons ()), sexpPat a0, sexpPat a1]
 sexpPat (PTuple a0) = SList [tagAtom (tagPTuple ()), sexpList sexpPat a0]
 sexpPat (PList a0) = SList [tagAtom (tagPList ()), sexpList sexpPat a0]
@@ -774,11 +778,12 @@ sexpPat (PAs a0 a1 a2 a3) = SList [
 sexpPat (POr a0) = SList [tagAtom (tagPOr ()), sexpList sexpPat a0]
 sexpPat (PRng a0 a1 a2) =
   SList [tagAtom (tagPRng ()), sexpLit a0, sexpLit a1, sexpBool a2]
-sexpPat (PRec a0 a1 a2) = SList [
+sexpPat (PRec a0 a1 a2 a3) = SList [
   tagAtom (tagPRec ()),
   sexpString a0,
-  sexpList sexpRecPatField a1,
-  sexpBool a2,
+  sexpTyConOrigin a1,
+  sexpList sexpRecPatField a2,
+  sexpBool a3,
 ]
 sexpPat (PAnn a0 a1) = SList [tagAtom (tagPAnn ()), sexpPat a0, sexpTy a1]
 
@@ -899,10 +904,11 @@ sexpExpr (EStringInterp a0) =
   SList [tagAtom (tagEStringInterp ()), sexpList sexpInterpPart a0]
 sexpExpr (EGuards a0) =
   SList [tagAtom (tagEGuards ()), sexpList sexpGuardArm a0]
-sexpExpr (ERecordCreate a0 a1) = SList [
+sexpExpr (ERecordCreate a0 a1 a2) = SList [
   tagAtom (tagERecordCreate ()),
   sexpString a0,
-  sexpList sexpFieldAssign a1,
+  sexpTyConOrigin a1,
+  sexpList sexpFieldAssign a2,
 ]
 sexpExpr (ERecordUpdate a0 a1 a2) = SList [
   tagAtom (tagERecordUpdate ()),
@@ -910,11 +916,12 @@ sexpExpr (ERecordUpdate a0 a1 a2) = SList [
   sexpList sexpFieldAssign a1,
   sexpEvId a2,
 ]
-sexpExpr (EVariantUpdate a0 a1 a2) = SList [
+sexpExpr (EVariantUpdate a0 a1 a2 a3) = SList [
   tagAtom (tagEVariantUpdate ()),
   sexpString a0,
-  sexpExpr a1,
-  sexpList sexpFieldAssign a2,
+  sexpTyConOrigin a1,
+  sexpExpr a2,
+  sexpList sexpFieldAssign a3,
 ]
 sexpExpr (EMapLit a0 a1) = SList [
   tagAtom (tagEMapLit ()),
@@ -1499,8 +1506,9 @@ readPatTagged t cur
     PLit a0
   | t == tagPCon () =
     let a0 = readString cur
-    let a1 = cursorList readPat cur
-    PCon a0 a1
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readPat cur
+    PCon a0 a1 a2
   | t == tagPCons () =
     let a0 = readPat cur
     let a1 = readPat cur
@@ -1527,9 +1535,10 @@ readPatTagged t cur
     PRng a0 a1 a2
   | t == tagPRec () =
     let a0 = readString cur
-    let a1 = cursorList readRecPatField cur
-    let a2 = readBool cur
-    PRec a0 a1 a2
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readRecPatField cur
+    let a3 = readBool cur
+    PRec a0 a1 a2 a3
   | t == tagPAnn () =
     let a0 = readPat cur
     let a1 = readTy cur
@@ -1786,8 +1795,9 @@ readExprTagged t cur
     EGuards a0
   | t == tagERecordCreate () =
     let a0 = readString cur
-    let a1 = cursorList readFieldAssign cur
-    ERecordCreate a0 a1
+    let a1 = readTyConOrigin cur
+    let a2 = cursorList readFieldAssign cur
+    ERecordCreate a0 a1 a2
   | t == tagERecordUpdate () =
     let a0 = readExpr cur
     let a1 = cursorList readFieldAssign cur
@@ -1795,9 +1805,10 @@ readExprTagged t cur
     ERecordUpdate a0 a1 a2
   | t == tagEVariantUpdate () =
     let a0 = readString cur
-    let a1 = readExpr cur
-    let a2 = cursorList readFieldAssign cur
-    EVariantUpdate a0 a1 a2
+    let a1 = readTyConOrigin cur
+    let a2 = readExpr cur
+    let a3 = cursorList readFieldAssign cur
+    EVariantUpdate a0 a1 a2 a3
   | t == tagEMapLit () =
     let a0 = readString cur
     let a1 = cursorList (readPair readExpr readExpr) cur

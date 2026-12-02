@@ -15,7 +15,7 @@
 -- The encoder (`sqVarintBytes`) is the exact inverse of the decoder
 -- (`sqVarint`): a round-trip `sqVarintBytes → sqVarint` reproduces the value.
 
-import byteparser.{ByteParser, ByteParserE, BResult(..), runByteParser}
+import byteparser.{ByteParser, ByteParserE(..), BResult(..), runByteParser}
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array}
 import u8 as U8
 import u64 as U64

@@ -1,5 +1,5 @@
 # META
-source_lines=212
+source_lines=213
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-bind-then-destructure: a do-bind immediately destructured by an irrefutable single-arm `match`. Inline the pattern into the bind.
@@ -88,8 +88,9 @@ irrefutablePat : Oracle -> Pat -> Bool
 irrefutablePat _ (PVar _ _ _) = True
 irrefutablePat _ PWild = True
 irrefutablePat orc (PTuple ps) = not (anyList (refutablePat orc) ps)
-irrefutablePat orc (PRec _ fields _) = not (anyList (refutableField orc) fields)
-irrefutablePat orc (PCon c subps) =
+irrefutablePat orc (PRec _ _ fields _) =
+  not (anyList (refutableField orc) fields)
+irrefutablePat orc (PCon c _ subps) =
   ctorIsSingle orc c && not (anyList (refutablePat orc) subps)
 irrefutablePat _ _ = False
 
@@ -230,8 +231,8 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DFunDef false "irrefutablePat" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "irrefutablePat" (PWild (PCon "PWild")) (EVar "True"))
 (DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "ps"))))
-(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutableField") (EVar "orc"))) (EVar "fields"))))
-(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PCon" (PVar "c") (PVar "subps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "subps")))))
+(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutableField") (EVar "orc"))) (EVar "fields"))))
+(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PCon" (PVar "c") PWild (PVar "subps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "subps")))))
 (DFunDef false "irrefutablePat" (PWild PWild) (EVar "False"))
 (DTypeSig false "refutablePat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "refutablePat" ((PVar "orc") (PVar "p")) (EApp (EVar "not") (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "p"))))
@@ -292,8 +293,8 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DFunDef false "irrefutablePat" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "irrefutablePat" (PWild (PCon "PWild")) (EVar "True"))
 (DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "ps"))))
-(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PRec" PWild (PVar "fields") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutableField") (EVar "orc"))) (EVar "fields"))))
-(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PCon" (PVar "c") (PVar "subps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "subps")))))
+(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutableField") (EVar "orc"))) (EVar "fields"))))
+(DFunDef false "irrefutablePat" ((PVar "orc") (PCon "PCon" (PVar "c") PWild (PVar "subps"))) (EBinOp "&&" (EApp (EApp (EVar "ctorIsSingle") (EVar "orc")) (EVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "refutablePat") (EVar "orc"))) (EVar "subps")))))
 (DFunDef false "irrefutablePat" (PWild PWild) (EVar "False"))
 (DTypeSig false "refutablePat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Bool"))))
 (DFunDef false "refutablePat" ((PVar "orc") (PVar "p")) (EApp (EVar "not") (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "p"))))

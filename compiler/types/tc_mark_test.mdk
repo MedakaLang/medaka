@@ -334,7 +334,7 @@ stampedWithRefs m mm members src =
     members
     (groupedOfDecls
       (map
-        (stampDeclWith reference omEmpty)
+        (stampDeclWith reference reference omEmpty)
         (desugar (parse src) ++ [qualified])))
 
 -- The references the method occurrences [e] holds carry.

@@ -1181,7 +1181,7 @@ scope (`import`) or forwards them across a re-export hop (`export import`):
 |---|---|---|---|---|---|---|
 | Values | yes | — | yes | yes, as `A.name` | yes | yes |
 | Types | yes | yes (the type itself) | yes | yes, as `A.Name` | yes | yes |
-| Constructors | no (rejected, #3314) | yes | yes | yes, as `A.Ctor` | yes | yes |
+| Constructors | no (rejected, #3314) | yes | yes | yes, as `A.Ctor` | only through `T(..)` | yes |
 | Type→ctor sets | — | yes (what `(..)` expands through) | — | — | yes | yes |
 | Field owners | travels with the owning type | travels with the owning type | travels with the owning type | travels with the owning type | yes | yes |
 | Interfaces | yes | — | yes | yes, as `A.Iface` | yes | yes |

@@ -1,0 +1,8 @@
+-- L2 rung 3 over rung 5: `import a.{Cell(..)}` brings the constructor `Ref`,
+-- which answers the spelling in an expression over the catalog's `extern Ref`: 4
+import a.{Cell(..)}
+
+get : Cell -> Int
+get (Ref n) = n
+
+main = println (get (Ref 4))

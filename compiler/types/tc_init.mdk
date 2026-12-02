@@ -1060,11 +1060,11 @@ walk w ctx bound (EGuards arms) acc =
       GuardArm gs body => walkGuarded w ctx bound gs body acc2)
     acc
     arms
-walk w ctx bound (ERecordCreate _ fs) acc =
+walk w ctx bound (ERecordCreate _ _ fs) acc =
   walkFields w (componentCtx ctx) bound fs acc
 walk w ctx bound (ERecordUpdate e0 fs _) acc =
   walkFields w (componentCtx ctx) bound fs (walk w (evalCtx ctx) bound e0 acc)
-walk w ctx bound (EVariantUpdate _ e0 fs) acc =
+walk w ctx bound (EVariantUpdate _ _ e0 fs) acc =
   walkFields w (componentCtx ctx) bound fs (walk w (evalCtx ctx) bound e0 acc)
 walk w ctx bound (EMapLit _ kvs) acc =
   sugarMethodRef

@@ -1,6 +1,8 @@
 import test_process.{withScratchDir, boundedVerbSeconds, underRoot}
 import test.{Expectation, fail, expectTextContainsAll}
-import frontend.ast.{noDeclLoc, Addr(..), Pat(..), BinderId(..)}
+import frontend.ast.{
+  TyConOrigin(..), noDeclLoc, Addr(..), Pat(..), BinderId(..)
+}
 import ir.core_ir.{
   CArm(..), CTree(..), CTBranch(..), CHead(..), CallSite(..), CallMode(..)
 }
@@ -231,7 +233,10 @@ physicalProgram shape outcome =
         (CVar "B" AGlobal)
         [CLit (LInt 42)]
         (CallSite CallExact False noDeclLoc))
-      [CArm (PCon "B" [PLit (LInt 42)]) [] success, CArm PWild [] failure]
+      [
+        CArm (PCon "B" OriginUnresolved [PLit (LInt 42)]) [] success,
+        CArm PWild [] failure,
+      ]
       (CTSwitch
         [
           CTBranch
@@ -242,7 +247,7 @@ physicalProgram shape outcome =
   let body =
     CDecision
       (CVar "A" AGlobal)
-      [CArm (PCon "A" []) [] payload, CArm PWild [] failure]
+      [CArm (PCon "A" OriginUnresolved []) [] payload, CArm PWild [] failure]
       (CTSwitch [CTBranch (HCon "A" 0) (CTLeaf 0)] (CTLeaf 1))
   CProgram
     [CBind "main" [CClause [] body] (Loc "a.mdk" 8 1 8 2) (BinderId "pkg" 1)]

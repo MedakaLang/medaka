@@ -6,7 +6,7 @@
    fixture's warnings are sorted and compared against its `.expected`. Does
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
-import frontend.ast.{Lit(..), Pat(..), TabKey}
+import frontend.ast.{TyConOrigin(..), Lit(..), Pat(..), TabKey}
 import frontend.exhaust.{
   Oracle,
   buildOracle,
@@ -128,14 +128,24 @@ test "the builtin oracle is shared without retaining user declarations" =
     expectNone
       (map
         (map renderWitness)
-        (usefulWitness first None [[PCon "True" []], [PCon "False" []]] 1)),
+        (usefulWitness
+          first
+          None
+          [
+            [PCon "True" OriginUnresolved []],
+            [PCon "False" OriginUnresolved []],
+          ]
+          1)),
     expectNone
       (map
         (map renderWitness)
         (usefulWitness
           again
           None
-          [[PCon "[]" []], [PCon "::" [PWild, PWild]]]
+          [
+            [PCon "[]" OriginUnresolved []],
+            [PCon "::" OriginUnresolved [PWild, PWild]],
+          ]
           1)),
   ]
 
@@ -195,10 +205,10 @@ data Box a = Empty | Full a
 """)
 
 con : String -> Pat
-con c = PCon c []
+con c = PCon c OriginUnresolved []
 
 full : Pat -> Pat
-full p = PCon "Full" [p]
+full p = PCon "Full" OriginUnresolved [p]
 
 orRows : List Pat -> List (List Pat)
 orRows pats = map (p => [desugarPat colourOracle p]) pats
@@ -232,9 +242,12 @@ test "a wide complete signature finds the missing field of its last constructor"
       (parse ("data Wide = " ++ joinWith " | " (map (++ " Bool") names)))
   let rows =
     flatMap
-        (c => [[PCon c [con "True"]], [PCon c [con "False"]]])
+        (c => [
+          [PCon c OriginUnresolved [con "True"]],
+          [PCon c OriginUnresolved [con "False"]],
+        ])
         (take 127 names)
-      ++ [[PCon "C128" [con "True"]]]
+      ++ [[PCon "C128" OriginUnresolved [con "True"]]]
   expectEqual
     (Some ["C128 False"])
     (map (map renderWitness) (usefulWitness oracle None rows 1))
@@ -248,14 +261,18 @@ test "missing constructors follow declaration order rather than bucket key order
     (Some ["Zebra _"])
     (map
       (map renderWitness)
-      (usefulWitness branchOracle None [[PCon "Mango" [PWild]]] 1))
+      (usefulWitness
+        branchOracle
+        None
+        [[PCon "Mango" OriginUnresolved [PWild]]]
+        1))
 
 test "wildcard rows contribute to every witness branch across multiple columns" =
   let rows = [
     [PWild, con "True"],
-    [PCon "Zebra" [PWild], con "False"],
-    [PCon "Apple" [con "True"], con "False"],
-    [PCon "Mango" [PWild], con "False"],
+    [PCon "Zebra" OriginUnresolved [PWild], con "False"],
+    [PCon "Apple" OriginUnresolved [con "True"], con "False"],
+    [PCon "Mango" OriginUnresolved [PWild], con "False"],
   ]
   expectAll [
     expectEqual

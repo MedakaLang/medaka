@@ -320,11 +320,11 @@ arrayToListG : Array a -> List a
 arrayToListG arr = arrayToListGo arr 0 (arrayLength arr)
 
 arrayToListGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayToListGo arr i n
-  | i >= n = []
-  | otherwise = arrayGetUnsafe i arr :: arrayToListGo arr (i + 1) n
+arrayToListGo arr i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = arrayGetUnsafe i arr :: go (i + 1)
 
 intSeq : Int -> Int -> List Int
 intSeq lo end
@@ -878,9 +878,9 @@ matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
 matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
 matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
 matchPat (PLit LUnit) VUnit = Some []
-matchPat (PCon "True" []) (VBool True) = Some []
-matchPat (PCon "False" []) (VBool False) = Some []
-matchPat (PCon name pats) (VCon name2 vals)
+matchPat (PCon "True" _ []) (VBool True) = Some []
+matchPat (PCon "False" _ []) (VBool False) = Some []
+matchPat (PCon name _ pats) (VCon name2 vals)
   | name == name2 = matchPats pats vals
   | otherwise = None
 matchPat (PCons h t) (VList (x :: xs)) = matchCons h t x xs
@@ -894,10 +894,10 @@ matchPat (PAs x _ _ p) v = matchAs x p v
 -- by label set second.  Binding the ctor to `_` here made an arm naming only
 -- labels a sibling constructor also declares fire on that sibling, diverging
 -- from the native binary (which compares the tag).
-matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
+matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
   | ctor == ctor2 = matchRecFields fields recFields
   | otherwise = None
-matchPat (PRec ctor fields _) (VCon ctor2 vals)
+matchPat (PRec ctor _ fields _) (VCon ctor2 vals)
   | ctor == ctor2 = do
     recFields <- namedCtorFields ctor vals
     matchRecFields fields recFields
@@ -1602,11 +1602,11 @@ eval env (EUnOp op e _) = evalUnop op (eval env e)
 eval env (ETuple es) = VTuple (map (eval env) es)
 eval env (EListLit es) = VList (map (eval env) es)
 eval env (EArrayLit es) = VArray (arrayFromList (map (eval env) es))
-eval env (ERecordCreate name fields) =
+eval env (ERecordCreate name _ fields) =
   recordCreateValue name (map (evalFieldAssign env) fields)
 eval env (ERecordUpdate base fields _) =
   evalRecordUpdate (eval env base) (map (evalFieldAssign env) fields)
-eval env (EVariantUpdate con base fields) =
+eval env (EVariantUpdate con _ base fields) =
   let receiver = variantReceiver (exprStartLoc base) con (eval env base)
   evalVariantUpdate con receiver (map (evalFieldAssign env) fields)
 eval env (EFieldAccess e "value" _) = evalValueField (eval env e)
@@ -1866,12 +1866,12 @@ recordCreateVals : String ->
   List String ->
   List (String, Value e) ->
   List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-recordCreateVals _ [] _ = []
-recordCreateVals con (f :: fs) assigns = match lookupAssoc f assigns
-  Some v => v :: recordCreateVals con fs assigns
-  None => panic ("missing field: " ++ f)
+recordCreateVals _ fields assigns = go fields
+  where
+    go [] = []
+    go (f :: fs) = match lookupAssoc f assigns
+      Some v => v :: go fs
+      None => panic ("missing field: " ++ f)
 
 export
 evalRecordUpdate : Value e -> List (String, Value e) -> Value e
@@ -2157,19 +2157,19 @@ isNullary _ = False
 -- arms' patterns and guards move the evaluator's location, so a fall-through
 -- re-points it before raising.
 evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-evalMatch site _ _ [] =
-  updateEvalLoc site
-  runtimePanic ENonexhaustiveMatch "non-exhaustive match"
-evalMatch site env sv ((Arm pat guards body) :: rest)
-  | isNonEmptyL guards && armHasOr pat guards =
-    evalOrArm site env sv (armCandidates pat guards) body rest
-evalMatch site env sv ((Arm pat guards body) :: rest) = match matchPat pat sv
-  None => evalMatch site env sv rest
-  Some binds => match runGuards (extendEnv env binds) guards
-    Some env2 => eval env2 body
-    None => evalMatch site env sv rest
+evalMatch site env sv arms0 = go arms0
+  where
+    go [] =
+      updateEvalLoc site
+      runtimePanic ENonexhaustiveMatch "non-exhaustive match"
+    go ((Arm pat guards body) :: rest)
+      | isNonEmptyL guards && armHasOr pat guards =
+        evalOrArm site env sv (armCandidates pat guards) body rest
+    go ((Arm pat guards body) :: rest) = match matchPat pat sv
+      None => go rest
+      Some binds => match runGuards (extendEnv env binds) guards
+        Some env2 => eval env2 body
+        None => go rest
 
 -- A guarded or-pattern arm, one candidate at a time: a guard that fails under
 -- one alternative re-tries the next with its own bindings, and only after the
@@ -5066,8 +5066,11 @@ reexport coreExports exportsMap path =
 -- The origin module's cell is shared by REFERENCE, so an alias is a second name for the
 -- very same cell — never a copy.
 resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-resolveMembers (UseName ns) (ModExports exports _) =
-  if listLen ns > 1 then bindNames [selfBind (lastOfList ns)] exports else []
+resolveMembers (UseName ns) (ModExports exports ctorsByType) =
+  if listLen ns > 1 then
+    plainBind ctorsByType (selfBind (lastOfList ns)) exports
+  else
+    []
 resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
 resolveMembers (UseWild _) (ModExports exports _) = exports
 -- `import m as A` → every export of m, under `A.name`.  This is what makes two modules
@@ -5103,7 +5106,22 @@ memberCells (ModExports exports ctorsByType) (m@(UseMember n True _ _)) =
   match lookupAssoc n ctorsByType
     Some cs => bindNames (map selfBind cs) exports
     None => bindNames [memberBind m] exports
-memberCells (ModExports exports _) m = bindNames [memberBind m] exports
+memberCells (ModExports exports ctorsByType) m =
+  plainBind ctorsByType (memberBind m) exports
+
+-- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
+-- constructor of the module's index.  Such an import binds the type alone, a
+-- self-named one's included (docs/spec/SYNTAX.md's import table); a record head
+-- `R { .. }` reads no cell (`recordCreateValue`), so a record needs none.
+plainBind : List (String, List String) ->
+  (String, String) ->
+  List (String, Ref (Value e)) ->
+  List (String, Ref (Value e))
+plainBind ctorsByType (origin, local) exports =
+  if any (t => contains origin (snd t)) ctorsByType then
+    []
+  else
+    bindNames [(origin, local)] exports
 
 qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
 qualifyCell a (n, cell) = (qualifiedLocal a n, cell)
