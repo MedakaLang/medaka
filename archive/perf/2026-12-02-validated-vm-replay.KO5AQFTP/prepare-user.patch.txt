@@ -1,0 +1,41 @@
+diff --git a/compiler/tools/run_cmd.mdk b/compiler/tools/run_cmd.mdk
+index eece0a876..200a3eff0 100644
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -201 +201 @@ data RunInvocation =
+-  | UserRun
++  | UserRun (Option String)
+@@ -214,3 +214,6 @@ runVmProbeCmd : Bool -> List String -> <IO> Unit
+-runVmProbeCmd _ ["run", path] = match executeVmProbe path
+-  Ok () => ()
+-  Err reason => runAbort ("VM test probe: " ++ reason)
++runVmProbeCmd sources ("prepare-user" :: path :: argv) =
++  runInvocation (UserRun (Some path)) sources (["--engine=vm"] ++ argv)
++runVmProbeCmd _ ("run" :: path :: arguments) =
++  match executeVmProbe arguments path
++    Ok () => ()
++    Err reason => runAbort ("VM test probe: " ++ reason)
+@@ -225 +228 @@ runRunCmd : Bool -> List String -> <IO> Unit
+-runRunCmd = runInvocation UserRun
++runRunCmd = runInvocation (UserRun None)
+@@ -261 +264 @@ runInvocation invocation sourcesMatch argv =
+-        UserRun => []
++        UserRun _ => []
+@@ -304 +307 @@ runInvocation invocation sourcesMatch argv =
+-          UserRun => siblingPairsOf roots modsWithPath
++          UserRun _ => siblingPairsOf roots modsWithPath
+@@ -356 +359 @@ runInvocation invocation sourcesMatch argv =
+-          UserRun => None
++          UserRun path => map writeVmProbe path
+diff --git a/compiler/tools/vm_test_probe.mdk b/compiler/tools/vm_test_probe.mdk
+index e07f55e76..eb718e157 100644
+--- a/compiler/tools/vm_test_probe.mdk
++++ b/compiler/tools/vm_test_probe.mdk
+@@ -16,2 +16,2 @@ export
+-executeVmProbe : String -> <IO> Result String Unit
+-executeVmProbe path = do
++executeVmProbe : List String -> String -> <IO> Result String Unit
++executeVmProbe arguments path = do
+@@ -23 +23 @@ executeVmProbe path = do
+-  program <- vmLoadObject (byteBlockFromIntArray dataBytes) []
++  program <- vmLoadObject (byteBlockFromIntArray dataBytes) arguments

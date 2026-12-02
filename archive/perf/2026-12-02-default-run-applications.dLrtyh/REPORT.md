@@ -44,3 +44,9 @@ Build `6b9c47e7ca49ce24b60c3b4ee23c7a09e709e8b5` passed the same six bare-run ch
 | Walk 100,000 files | 336.27 ms | | 100,000 entries |
 
 The startup and Fibonacci medians were 162.07 ms and 74.81 ms over seven fresh processes. The release also passed the five application checks from the preceding build. The bytecode object, validator and instruction-set test suites passed all 52 assertions on each of the VM and native test engines in the rehearsal checkout. Separate two-CPU comparisons measured the effect of resolving calls on a 256 KiB checksum. [Paired checksum measurements](../2026-12-02-prelinked-native-calls.reysi9oy/REPORT.md)
+
+## Release archive with the static-cell lookup and updated standard library
+
+The archive for `35202c6e20f3374266f37b8e30d9fd7d5f24afbb` contained 60 installed interfaces. The CLI SHA-256 was `edb83fb4b29d94b18977fb5fb992313c75a8481089277975aa44449fe4ce670e`. The five application checks passed again, and the Unicode 17 case-mapping conformance suite passed on both the VM and native test engines. It checks every Unicode scalar, including final-sigma context and identity mappings. The native-call and static-cell changes were integrated for this run. [Raw samples](static-lookup-samples.tsv)
+
+On CPU 10 the regex port took 304 ms versus Python's 36 ms (8.4×). The TOML port took 229 ms versus 62 ms (3.7×). Four-import startup took 235 ms. Fibonacci took 104 ms versus 5.2 ms natively (20.0×). The million-string reversal completed in 230 ms and the 100,000-entry file walk in 351 ms. The subset timings use the minimum of the first three runs from the seven-round sequence. Load varied during the sequence, with a seven-run median of 171 ms for startup. Both first-use budgets still failed. The paired generic-arithmetic experiment isolates the registry change separately. [Paired runtime measurements](../2026-12-02-static-cell-lookup.n1pWgAmi/REPORT.md)
