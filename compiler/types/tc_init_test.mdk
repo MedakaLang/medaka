@@ -790,6 +790,24 @@ test "an operator whose dictionary is a parameter reaches every local impl" =
       (eqReads
         ++ "same : Eq a => a -> a -> Bool\nsame x y = x == y\n\nflag : Bool\nflag = same 1 2\n"))
 
+-- Negation at `Int` is the primitive operation, which passes no dictionary.
+test "an operator solved to a primitive operation reaches no local impl" =
+  let g =
+    graphOne
+      """
+interface Num a where
+  negate : a -> a
+
+data Box = Box
+
+impl Num Box where
+  negate x = x
+
+minus : Int -> Int
+minus k = - k
+"""
+  expectEqual [] (edgesOf g "minus")
+
 numReads : String
 numReads = "impl Num Box where\n  fromInt _ = seen\n\n"
 
@@ -814,6 +832,32 @@ test "a literal solved to an imported impl reaches no local impl, to a local one
     expectEqual
       ["impl#0:Num operator deref"]
       (edgesOf (narrowSolvedSites local g) "count"),
+  ]
+
+-- A `requires` chain [depth] levels deep over the imported impl's word, each level's two
+-- branches sharing one sub-route as the solver shares them.
+branchingRoute : Int -> Route
+branchingRoute 0 = RKey "lib::Num|Meter|" [] []
+branchingRoute depth =
+  let sub = branchingRoute (depth - 1)
+  RKey "lib::Num|Meter|" [sub, sub] []
+
+test "a site whose dictionaries nest past the read bound keeps every local impl" =
+  let g =
+    graphOf
+      [
+        ("lib", solvedLib),
+        (
+          "main",
+          "\{solvedMain}\{numReads}seen : Box\nseen = Box\n\ncount : Meter\ncount = 3\n",
+        ),
+      ]
+      ["fromInt"]
+  let narrowed depth =
+    edgesOf (narrowSolvedSites (_ => Some [branchingRoute depth]) g) "count"
+  expectAll [
+    expectEqual [] (narrowed 4),
+    expectEqual ["impl#0:Num operator deref"] (narrowed 9),
   ]
 
 test "a literal whose dictionary is a parameter reaches every local impl" =
@@ -1293,6 +1337,19 @@ test "an operator reaching its impl is rejected" =
         total : Int
         total = if Box == Box then 1 else 0
         """)
+
+-- A user `Num` on a local type: the site is solved to the local impl, not to a primitive.
+test "a user arithmetic operator on a local type reaching its impl is rejected" =
+  let numBox body =
+    "interface Num a where\n  add : a -> a -> a\n  negate : a -> a\n\ndata Box = Box\n\nimpl Num Box where\n  add _ _ = total\n  negate _ = total\n\ntotal : Box\ntotal = \{body}\n"
+  expectAll [
+    expectEqual
+      ["total: total -> impl Num Box -> total"]
+      (cyclesOne (numBox "Box + Box")),
+    expectEqual
+      ["total: total -> impl Num Box -> total"]
+      (cyclesOne (numBox "- Box")),
+  ]
 
 test "a literal reaching fromInt's impl is rejected" =
   expectEqual

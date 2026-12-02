@@ -732,9 +732,9 @@ runInitStep stamp ctx = match ctx.scInit
 -- The routes the stamp steps wrote for the dispatch site [ev] of the module whose goals
 -- are [goals]: a method occurrence's dispatch, `requires` and method dictionaries (its
 -- `evCells` cell), an operator's or literal's route (its `siteCells` cell; a literal
--- defaulted to `Float` takes no dictionary), and a constrained call's dictionaries (its
--- `GKDictApp` goal).  `None` for a site no cell or goal of this graph answers under
--- [ev]'s module and ordinal.
+-- defaulted to `Float` and an operator left `RNone` take no dictionary), and a
+-- constrained call's dictionaries (its `GKDictApp` goal).  `None` for a site no cell or
+-- goal of this graph answers under [ev]'s module and ordinal.
 export
 solvedRoutesOf : GraphCtx -> List Obligation -> EvId -> Option (List Route)
 solvedRoutesOf gctx goals =
@@ -769,12 +769,21 @@ siteRoutes sites i (EvId mod n)
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
     Some (EvId mod2 n2, cell) if n2 == n && mod2 == mod => match cell
-      OpSite r => Some [r.value]
+      OpSite r => Some (siteDictionaries r.value)
       LitSite f r => match f.value
         Some _ => Some []
         None => Some [r.value]
       HeadSite _ => None
     _ => None
+
+-- The dictionaries an operator site passes.  An operator site keeps its `RNone` seed
+-- when it is a primitive operation, or when its operand has no instance, which is a
+-- type error; either way it passes no dictionary (`evidence_complete` takes `RNone` as
+-- an operator site's final answer).  A literal site's `RNone` is read as unsolved:
+-- with no prelude the drain solves no literal, so there it is also the unsolved seed.
+siteDictionaries : Route -> List Route
+siteDictionaries RNone = []
+siteDictionaries route = [route]
 
 callRoutes : Map Int (String, List Route) -> EvId -> Option (List Route)
 callRoutes calls (EvId mod n) = match IdMap.get n calls
