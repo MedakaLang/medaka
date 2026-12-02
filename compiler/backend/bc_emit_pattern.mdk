@@ -142,7 +142,7 @@ matchPattern env input = go
     go PWild = Ok ()
     go (PLit LUnit) = Ok (checkHead env input 26 [])
     go (PLit value) = checkLiteral env input value
-    go (PCon name patterns) = constructorPattern env input name patterns
+    go (PCon name _ patterns) = constructorPattern env input name patterns
     go (PCons head tail) = do
       let _ = checkHead env input 24 []
       fieldPattern env input 0 head
@@ -158,7 +158,7 @@ matchPattern env input = go
     go (POr patterns) = alternatives env input patterns
     go (PAnn pattern _) = go pattern
     go (PRng lo hi inclusive) = rangePattern env input lo hi inclusive
-    go (PRec _ _ _) =
+    go (PRec _ _ _ _) =
       failure
         env.output
         "record pattern emission is not supported yet: core_ir_lower rewritePat turns a record pattern of a declared type into a positional constructor pattern"

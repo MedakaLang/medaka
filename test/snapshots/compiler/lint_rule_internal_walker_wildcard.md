@@ -12,7 +12,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   variantArity,
   ConPayload(..),
@@ -188,7 +188,7 @@ letClauseFindings env name site (FunClause _ body) =
   walkBody env name (Some site) body
 
 walkBody : Env -> String -> Option Loc -> Expr -> List Finding
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: the partial application `flatMap (… loc)` keeps a where-local go from being lambda-lifted, so it allocates a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walkBody env name _ (ELoc l inner) = walkBody env name (Some l) inner
 walkBody env name loc e =
@@ -341,8 +341,8 @@ scrutVar e = match unwrapLoc e
 -- The constructors a pattern names at its top: through `as`, alternatives and
 -- a type ascription; a list, tuple, literal or variable pattern names none.
 ctorsOfPat : Pat -> List String
-ctorsOfPat (PCon n _) = [lastSegment n]
-ctorsOfPat (PRec n _ _) = [lastSegment n]
+ctorsOfPat (PCon n _ _) = [lastSegment n]
+ctorsOfPat (PRec n _ _ _) = [lastSegment n]
 ctorsOfPat (PAs _ _ _ p) = ctorsOfPat p
 ctorsOfPat (PAnn p _) = ctorsOfPat p
 ctorsOfPat (POr ps) = flatMap ctorsOfPat ps
@@ -470,7 +470,7 @@ siblingOf r x =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -567,8 +567,8 @@ siblingOf r x =
 (DTypeSig false "scrutVar" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "scrutVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EListLit (EVar "v"))) (arm PWild () (EListLit))))
 (DTypeSig false "ctorsOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
-(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
 (DFunDef false "ctorsOfPat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "ctorsOfPat")) (EVar "ps")))
@@ -611,7 +611,7 @@ siblingOf r x =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" false) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "variantArity" false) (mem "ConPayload" true) (mem "Variant" true) (mem "orElseLoc" false) (mem "patBoundNames" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true) (mem "childExprs" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromList" false) (mem "has" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -708,8 +708,8 @@ siblingOf r x =
 (DTypeSig false "scrutVar" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "scrutVar" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EListLit (EVar "v"))) (arm PWild () (EListLit))))
 (DTypeSig false "ctorsOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
-(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PCon" (PVar "n") PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
+(DFunDef false "ctorsOfPat" ((PCon "PRec" (PVar "n") PWild PWild PWild)) (EListLit (EApp (EVar "lastSegment") (EVar "n"))))
 (DFunDef false "ctorsOfPat" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "ctorsOfPat") (EVar "p")))
 (DFunDef false "ctorsOfPat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "ctorsOfPat")) (EVar "ps")))

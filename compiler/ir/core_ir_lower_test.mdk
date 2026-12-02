@@ -347,8 +347,10 @@ data C = A | B | D
 
 test "orCandidates expands alternatives left to right, the leftmost slowest" =
   let x = PVar "x" noDeclLoc noBinderId
-  let pat =
-    PTuple [POr [PCon "A" [x], PCon "B" [x]], POr [PLit (LInt 1), PWild]]
+  let pat = PTuple [
+    POr [PCon "A" OriginUnresolved [x], PCon "B" OriginUnresolved [x]],
+    POr [PLit (LInt 1), PWild],
+  ]
   expectAll [
     expectEqual
       [
@@ -363,7 +365,10 @@ test "orCandidates expands alternatives left to right, the leftmost slowest" =
       [["(PCon \"A\")", "PWild"], ["(PCon \"B\")", "PWild"]]
       (map
         (ps => map patSexp ps)
-        (paramCandidates [POr [PCon "A" [], PCon "B" []], PWild])),
+        (paramCandidates [
+          POr [PCon "A" OriginUnresolved [], PCon "B" OriginUnresolved []],
+          PWild,
+        ])),
   ]
 
 test "an or-pattern arm lowers to candidates sharing the first one's body" =

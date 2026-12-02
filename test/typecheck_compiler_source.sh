@@ -294,12 +294,40 @@ compiler/tools/prop_runner_test.mdk"
 # `unresolved` and reads that atom back, so it reproduces an origin a frozen row
 # already held and acquires none. `frontend/ast_codec.mdk` and its sibling test do
 # the same for the elaborated tree: they name the constructor to write and read it.
-originun_allowed="compiler/frontend/ast.mdk
+# `frontend/parser.mdk`, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
+# four nodes that carry a constructor origin (`PCon`, `PRec`, `ERecordCreate`,
+# `EVariantUpdate`) BEFORE resolve, where the field has no answer yet, so they write the
+# sentinel directly; the `*_test.mdk` files listed build the same nodes as inputs. Two
+# post-resolve files are here for a reason each: `ir/core_ir_eval.mdk` reads a `PCon` back
+# from a Core IR head, which carries no origin and names a constructor that may be a
+# user's, so `OriginBuiltin` would be false (I6.3 speaks of the typechecked surface tree,
+# which this is not); `frontend/exhaust.mdk` builds witness patterns from an oracle's
+# constructor NAME alone, for rendering, and never reads them back by identity. Every
+# other post-resolve rebuild carries the origin it matched or writes `OriginBuiltin`.
+# `frontend/resolved_check.mdk` is validator clause 1's origin half: it matches the
+# sentinel to report a head left without a declaring module, and builds none.
+originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
+compiler/backend/package_identity_sexp_test.mdk
+compiler/backend/wasm_fn_values_test.mdk
+compiler/entries/fuzz_gen_main.mdk
+compiler/eval/eval_test.mdk
+compiler/frontend/ast.mdk
 compiler/frontend/ast_codec.mdk
 compiler/frontend/ast_codec_test.mdk
+compiler/frontend/ast_test.mdk
+compiler/frontend/desugar.mdk
+compiler/frontend/exhaust.mdk
+compiler/frontend/exhaust_test.mdk
+compiler/frontend/parser.mdk
 compiler/frontend/resolve.mdk
+compiler/frontend/resolved_check.mdk
+compiler/frontend/resolved_check_test.mdk
+compiler/ir/core_ir_eval.mdk
+compiler/ir/core_ir_lower_test.mdk
 compiler/ir/core_ir_sexp.mdk
 compiler/ir/core_ir_sexp_parse.mdk
+compiler/ir/core_opt_simplify_test.mdk
+compiler/ir/core_walk_test.mdk
 compiler/tools/check_policy.mdk
 compiler/tools/native_props_test.mdk
 compiler/tools/prop_plan.mdk
@@ -316,7 +344,8 @@ compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_solve_givens.mdk
 compiler/types/tc_stamp.mdk
-compiler/types/tc_state.mdk"
+compiler/types/tc_state.mdk
+compiler/types/tc_test_support.mdk"
 tyconun_actual=$(ratchet_producer_files 'tyConUnresolved')
 if [ "$tyconun_actual" != "$tyconun_allowed" ]; then
   echo "FAIL: the #1110 \`tyConUnresolved\` producer set changed."
@@ -485,8 +514,12 @@ stampTy names (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =' || e
 # These sites observe origins or restore their explicit serialized value.
 check_origin_observers compiler/ir/core_ir_sexp.mdk \
   'OriginUnresolved => "unresolved"' || exit 1
+# `core_ir_sexp_parse.mdk` also rebuilds the two pattern nodes it reads from IR text,
+# whose sexp prints no constructor origin.
 check_origin_observers compiler/ir/core_ir_sexp_parse.mdk \
-  'SAtom "unresolved" => OriginUnresolved' || exit 1
+  'PCon (toStr name) OriginUnresolved (map toPat args)
+PRec (toStr name) OriginUnresolved (map toRecPatField fields) (toBool rest)
+SAtom "unresolved" => OriginUnresolved' || exit 1
 check_origin_observers compiler/tools/check_policy.mdk \
   'frozenOrigin OriginUnresolved = "unresolved"' || exit 1
 check_origin_observers compiler/types/capability_manifest.mdk \
@@ -593,6 +626,9 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
+# `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
+# files that build the constructor-origin nodes as inputs import that name, so their
+# pattern and record fixtures add one line here rather than one per fixture.
 tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
@@ -609,6 +645,7 @@ ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
 implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
+noCtorOrigin = OriginUnresolved
 originPhrase OriginUnresolved = \"an unknown module\"
 tconUnresolved n = TCon n OriginUnresolved"
 tc_originun_actual=$(grep -hw 'OriginUnresolved' "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk \

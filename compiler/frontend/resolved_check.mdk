@@ -22,26 +22,43 @@
 --     prelude, runtime-catalog, generated, qualified or own-method value is
 --     `Global`, in core's own tree too.  A module resolve rejected keeps the
 --     `EVar` its error names, so the caller drops this fault there
---     (`clauseOneIn`).
+--     (`clauseOneIn`);
+--   * a head left `OriginUnresolved` (clause 1's origin half): a constructor
+--     or record head of a pattern, a record construction or a variant update,
+--     a type head, an interface occurrence or an effect label.  In a module
+--     resolve accepted every one names a declaration its scope binds, and
+--     resolve's stamp wrote that declaration's module there.  The body walk
+--     below checks the heads of a body as it reaches them; `declOriginFaults`
+--     checks the ones a declaration writes outside its bodies.
 
 import frontend.ast.{
   Arm(..),
-  BinderId,
-  Decl,
+  BinderId(..),
+  Constraint,
+  Decl(..),
   DoStmt(..),
+  EffAtomTy,
   Expr(..),
   FunClause(..),
   Guard(..),
   GuardArm(..),
   Ident(..),
+  IfaceMethod(..),
+  KindAnn(..),
   LetBind(..),
   Loc,
   NameRef(..),
   Ns(..),
   Pat(..),
   PropParam(..),
+  RecPatField(..),
+  Require,
+  Super,
+  Ty(..),
+  TyConOrigin(..),
   identModule,
   patBinders,
+  variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import support.util.{reverseL}
@@ -55,6 +72,7 @@ public export data RefFault =
   | SharedBinder String BinderId (Option Loc)
   | UndeclaredGlobal String Ident (Option Loc)
   | UnresolvedName String (Option String) (Option Loc)
+  | UnresolvedOrigin String String (Option String) (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
@@ -72,6 +90,8 @@ refFaultMessage (UndeclaredGlobal n (i@(Ident ns _ m)) _) =
 
 refFaultMessage (UnresolvedName n m _) =
   "internal error: the variable `\{n}` was left unresolved in module `\{moduleLabel m}`, which resolve accepted"
+refFaultMessage (UnresolvedOrigin what n m _) =
+  "internal error: the \{what} `\{n}` was left with no declaring module in module `\{moduleLabel m}`, which resolve accepted"
 
 -- The module a fault reports under: the one `clauseOneIn` named, else core, which
 -- the prelude pass and the test drivers never name; the id `""` is core's too.
@@ -95,6 +115,7 @@ refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
 refFaultLoc (UndeclaredGlobal _ _ l) = l
 refFaultLoc (UnresolvedName _ _ l) = l
+refFaultLoc (UnresolvedOrigin _ _ _ l) = l
 
 -- [faults] as module [m] reports them.  Clause 1 holds for a module resolve
 -- accepted: when [accepted] is `False` its clause-1 faults are dropped, otherwise
@@ -107,6 +128,8 @@ clauseOneIn m accepted faults = flatMap (clauseOneFault m accepted) faults
 clauseOneFault : String -> Bool -> RefFault -> List RefFault
 clauseOneFault m accepted (UnresolvedName n _ l) =
   if accepted then [UnresolvedName n (Some m) l] else []
+clauseOneFault m accepted (UnresolvedOrigin what n _ l) =
+  if accepted then [UnresolvedOrigin what n (Some m) l] else []
 clauseOneFault _ _ f = [f]
 
 -- The faults of every expression body a declaration holds.
@@ -188,7 +211,12 @@ ownerFaults (OwnerIfaceDefault _ _ ps) body acc =
 ownerFaults (OwnerLetGroup _ ps) body acc = paramsFaults ps [] None body acc
 ownerFaults (OwnerTest _) body acc = walk [] None body acc
 ownerFaults (OwnerProp _ params) body acc =
-  scopedFaults (map ((PropParam x _ b _) => (x, b)) params) [] None body acc
+  scopedFaults
+    (map ((PropParam x _ b _) => (x, b)) params)
+    []
+    None
+    body
+    (tysOrigins None (map ((PropParam _ _ _ t) => t) params) acc)
 
 paramsFaults : List Pat ->
   Scope ->
@@ -197,7 +225,7 @@ paramsFaults : List Pat ->
   List RefFault ->
   List RefFault
 paramsFaults ps sc loc body acc =
-  scopedFaults (flatMap patBinders ps) sc loc body acc
+  scopedFaults (flatMap patBinders ps) sc loc body (patsOrigins loc ps acc)
 
 -- [body] under [binders] as one scope: its shared ids, then its body's faults.
 scopedFaults : List (String, BinderId) ->
@@ -250,7 +278,7 @@ walk sc loc (ELet _ isRec pat e1 e2) acc =
   let binders = patBinders pat
   let inner = insertBinders binders sc
   let rhsScope = if isRec && isPVar pat then inner else sc
-  let acc1 = sharedFaults binders loc acc
+  let acc1 = sharedFaults binders loc (patOrigins loc pat acc)
   walk inner loc e2 (walk rhsScope loc e1 acc1)
 walk sc loc (ELetGroup binds body) acc =
   let binders = map letBinder binds
@@ -262,7 +290,7 @@ walk sc loc (EMatch scrut arms) acc =
 walk sc loc (EGuards arms) acc = guardArmsFaults sc loc arms acc
 walk sc loc (EBlock stmts) acc = stmtsFaults sc loc stmts acc
 walk sc loc (EDo _ stmts) acc = stmtsFaults sc loc stmts acc
-walk sc loc e acc = walkAll sc loc (childExprs e) acc
+walk sc loc e acc = walkAll sc loc (childExprs e) (nodeOrigins loc e acc)
 
 walkAll : Scope -> Option Loc -> List Expr -> List RefFault -> List RefFault
 walkAll sc loc xs0 acc0 = go xs0 acc0
@@ -326,7 +354,7 @@ armFaults sc loc (Arm pat gs body) acc =
       (insertBinders binders sc)
       loc
       gs
-      (sharedFaults binders loc acc)
+      (sharedFaults binders loc (patOrigins loc pat acc))
   walk scope2 loc body acc1
 
 guardArmFaults : Scope ->
@@ -354,7 +382,7 @@ guardsFaults sc loc ((GBind p e) :: rest) acc =
     (insertBinders binders sc)
     loc
     rest
-    (sharedFaults binders loc (walk sc loc e acc))
+    (sharedFaults binders loc (patOrigins loc p (walk sc loc e acc)))
 
 stmtsFaults : Scope ->
   Option Loc ->
@@ -374,7 +402,7 @@ stmtsFaults sc loc ((DoBind p e) :: rest) acc =
     (insertBinders binders sc)
     loc
     rest
-    (sharedFaults binders loc (walk sc loc e acc))
+    (sharedFaults binders loc (patOrigins loc p (walk sc loc e acc)))
 stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
   let binders = patBinders p
   let inner = insertBinders binders sc
@@ -382,4 +410,174 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
     inner
     loc
     rest
-    (walk (if isRec then inner else sc) loc e (sharedFaults binders loc acc))
+    (walk
+      (if isRec then inner else sc)
+      loc
+      e
+      (sharedFaults binders loc (patOrigins loc p acc)))
+
+-- ── clause 1, the origin half ───────────────────────────────────────────────
+-- Faults are consed onto [acc].
+
+-- The origin faults of a declaration outside its bodies: the types, kinds and
+-- interface occurrences it writes.  The heads inside its bodies are the body
+-- walk's (`localRefFaults`, `clauseRefFaults`).
+export
+declOriginFaults : Decl -> List RefFault
+declOriginFaults d = reverseL (declTyOrigins d [])
+
+originFault : String ->
+  String ->
+  TyConOrigin ->
+  Option Loc ->
+  List RefFault ->
+  List RefFault
+originFault what n OriginUnresolved loc acc =
+  UnresolvedOrigin what n None loc :: acc
+originFault _ _ _ _ acc = acc
+
+-- The heads a node writes itself that the body walk reaches through its
+-- generic arm: a record construction, a variant update, an annotation's type.
+nodeOrigins : Option Loc -> Expr -> List RefFault -> List RefFault
+nodeOrigins loc (ERecordCreate n o _) acc =
+  originFault "constructor" n o loc acc
+nodeOrigins loc (EVariantUpdate n o _ _) acc =
+  originFault "constructor" n o loc acc
+nodeOrigins loc (EAnnot _ t) acc = tyOrigins loc t acc
+nodeOrigins loc (EHeadAnnot _ t) acc = tyOrigins loc t acc
+nodeOrigins _ _ acc = acc
+
+patsOrigins : Option Loc -> List Pat -> List RefFault -> List RefFault
+patsOrigins loc ps acc = fold (a p => patOrigins loc p a) acc ps
+
+patOrigins : Option Loc -> Pat -> List RefFault -> List RefFault
+patOrigins loc (PCon c o ps) acc =
+  patsOrigins loc ps (originFault "constructor" c o loc acc)
+patOrigins loc (PRec c o fs _) acc =
+  recFieldsOrigins loc fs (originFault "constructor" c o loc acc)
+patOrigins loc (PCons a b) acc = patOrigins loc b (patOrigins loc a acc)
+patOrigins loc (PTuple ps | PList ps | POr ps) acc = patsOrigins loc ps acc
+patOrigins loc (PAs _ _ _ p) acc = patOrigins loc p acc
+patOrigins loc (PAnn p t) acc = tyOrigins loc t (patOrigins loc p acc)
+patOrigins _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) acc = acc
+
+recFieldsOrigins : Option Loc ->
+  List RecPatField ->
+  List RefFault ->
+  List RefFault
+recFieldsOrigins loc fs acc =
+  fold
+    (a (RecPatField _ _ _ mp) => fold (b p => patOrigins loc p b) a mp)
+    acc
+    fs
+
+-- Every type head, interface occurrence and effect label of [t]; a head's own
+-- span is preferred to the enclosing one.
+tyOrigins : Option Loc -> Ty -> List RefFault -> List RefFault
+tyOrigins loc (TyCon { tyConName = n, tyConLoc = l, tyConOrigin = o }) acc =
+  originFault "type" n o (orElse l loc) acc
+tyOrigins loc (TyApp a b | TyFun a b) acc =
+  tyOrigins loc b (tyOrigins loc a acc)
+tyOrigins loc (TyTuple ts) acc = tysOrigins loc ts acc
+tyOrigins loc (TyEffect atoms _ t) acc =
+  tyOrigins loc t (atomsOrigins loc atoms acc)
+tyOrigins loc (TyRow atoms _ _) acc = atomsOrigins loc atoms acc
+tyOrigins loc (TyNamed _ t (Some a)) acc =
+  tyOrigins loc t (atomsOrigins loc [a] acc)
+tyOrigins loc (TyNamed _ t None) acc = tyOrigins loc t acc
+tyOrigins loc (TyQual t _ _) acc = tyOrigins loc t acc
+tyOrigins loc (TyConstrained cs t) acc =
+  tyOrigins loc t (constraintsOrigins loc cs acc)
+tyOrigins _ (TyVar _ | TyAuth _ _) acc = acc
+
+tysOrigins : Option Loc -> List Ty -> List RefFault -> List RefFault
+tysOrigins loc ts acc = fold (a t => tyOrigins loc t a) acc ts
+
+atomsOrigins : Option Loc -> List EffAtomTy -> List RefFault -> List RefFault
+atomsOrigins loc atoms acc =
+  fold
+    (acc2 a =>
+      originFault
+        "effect label"
+        a.eatLabel
+        a.eatOrigin
+        (orElse a.eatLoc loc)
+        acc2)
+    acc
+    atoms
+
+constraintsOrigins : Option Loc ->
+  List Constraint ->
+  List RefFault ->
+  List RefFault
+constraintsOrigins loc cs acc =
+  fold
+    (acc2 c =>
+      tysOrigins
+        loc
+        c.constraintArgs
+        (originFault "interface" c.constraintHead c.constraintOrigin loc acc2))
+    acc
+    cs
+
+declTyOrigins : Decl -> List RefFault -> List RefFault
+declTyOrigins (DTypeSig _ _ t _) acc = tyOrigins None t acc
+declTyOrigins (DExtern d) acc = tyOrigins None d.edTy acc
+declTyOrigins (DData { dataParamKinds, dataCtors, dataCtorBinders }) acc =
+  optKindsOrigins
+    dataParamKinds
+    (kindsOrigins
+      (flatMap (bs => map snd bs) dataCtorBinders)
+      (tysOrigins None (flatMap variantFieldTys dataCtors) acc))
+declTyOrigins (DInterface { typaramKinds, supers, methods }) acc =
+  optKindsOrigins
+    typaramKinds
+    (tysOrigins
+      None
+      (map ((IfaceMethod _ t _ _) => t) methods)
+      (supersOrigins supers acc))
+declTyOrigins (DImpl { iface, tys, reqs, implOrigin, implIfaceLoc }) acc =
+  requiresOrigins
+    reqs
+    (tysOrigins
+      None
+      tys
+      (originFault "interface" iface implOrigin implIfaceLoc acc))
+declTyOrigins (DTypeAlias { tyAliasParamKinds, tyAliasRhs }) acc =
+  optKindsOrigins tyAliasParamKinds (tyOrigins None tyAliasRhs acc)
+declTyOrigins (DNewtype { newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy }) acc =
+  optKindsOrigins
+    newtypeParamKinds
+    (kindsOrigins
+      (map snd newtypeCtorBinders)
+      (tyOrigins None newtypeFieldTy acc))
+declTyOrigins (DAttrib _ d) acc = declTyOrigins d acc
+declTyOrigins _ acc = acc
+
+supersOrigins : List Super -> List RefFault -> List RefFault
+supersOrigins supers acc =
+  fold
+    (acc2 s => originFault "interface" s.superHead s.superOrigin None acc2)
+    acc
+    supers
+
+requiresOrigins : List Require -> List RefFault -> List RefFault
+requiresOrigins reqs acc =
+  fold
+    (acc2 r =>
+      tysOrigins
+        None
+        r.requireArgs
+        (originFault "interface" r.requireHead r.requireOrigin None acc2))
+    acc
+    reqs
+
+kindsOrigins : List KindAnn -> List RefFault -> List RefFault
+kindsOrigins [] acc = acc
+kindsOrigins ((KindAuthority l o _ loc) :: rest) acc =
+  kindsOrigins rest (originFault "effect label" l o loc acc)
+kindsOrigins ((KindArrow a b) :: rest) acc = kindsOrigins (a :: b :: rest) acc
+kindsOrigins (_ :: rest) acc = kindsOrigins rest acc
+
+optKindsOrigins : List (Option KindAnn) -> List RefFault -> List RefFault
+optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc

@@ -4,7 +4,8 @@
 -- a source's declarations register, the interface reference and the monos of the probe module
 -- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
 -- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
--- triple projections (`fst3`, `snd3`), the mark sets that name nothing (`noPreludeFacts`,
+-- triple projections (`fst3`, `snd3`), the origin of an unstamped head (`noCtorOrigin`), the
+-- mark sets that name nothing (`noPreludeFacts`,
 -- `placeholderMarkSets`), the reader of a module that declares an interface with
 -- a live impl (`readerOfLib`), and the environment over the data and
 -- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
@@ -115,6 +116,7 @@ placeholderMarkSets = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
+  msHeadReference = _ _ => None,
   msDeclared = _ => True,
 }
 
@@ -372,6 +374,12 @@ genKinds n
   | n <= 0 = []
   | otherwise = randomInt 0 unitKind :: genKinds (n - 1)
 
+-- The origin of a hand-built constructor, record or type head no resolve stamp
+-- has written.
+export
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
 -- The generated kind whose literal is `()` and whose type is Unit.
 export
 unitKind : Int
@@ -464,7 +472,7 @@ export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
 stampedUnder reference mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference top) decls
+  map (stampDeclWith reference reference top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)

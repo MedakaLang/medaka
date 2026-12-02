@@ -1,5 +1,5 @@
 # META
-source_lines=1485
+source_lines=1606
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -409,6 +409,15 @@ export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
 
+-- The module that declares type `name`, when this module re-exports it without
+-- `(..)`: declared elsewhere and not abstractly, so the declaring module's
+-- `public export data` constructors stopped at this module's `export import`.
+export
+carriedWithoutCtors : ModuleExports -> String -> Option String
+carriedWithoutCtors exp name = match lookupAssoc name exp.expTypeOrigins
+  Some d if d /= exp.modId && not (contains name exp.expAbstractData) => Some d
+  _ => None
+
 -- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
 -- plain (non-newtype) constructor this module exports. Used to refuse a bare
 -- `import m.{Ctor}` member (#3314) — the message needs the owning type's name
@@ -471,12 +480,44 @@ unrenamedPath path = path
 useMemberName : UseMember -> String
 useMemberName (UseMember n _ _ _) = n
 
+public export data ExpandedMember = ExpandedMember {
+  emOrigin : String,
+  emLocal : String,
+  emLoc : Loc,
+  emBindsCtor : Bool,
+}
+
+-- A spelling an import binds and whether it binds a constructor.
+public export data Spelling = Spelling {
+  spName : String,
+  spBindsCtor : Bool,
+} deriving (Eq, Debug)
+
+-- The entry for the member [m] itself: its own spelling, which binds no
+-- constructor.
+memberEntry : UseMember -> ExpandedMember
+memberEntry (m@(UseMember name _ loc _)) = ExpandedMember {
+  emOrigin = name,
+  emLocal = useMemberLocal m,
+  emLoc = loc,
+  emBindsCtor = False,
+}
+
+-- The entry for the constructor [c] a `T(..)` member at [loc] brings.
+ctorEntry : Loc -> String -> ExpandedMember
+ctorEntry loc c = ExpandedMember {
+  emOrigin = c,
+  emLocal = c,
+  emLoc = loc,
+  emBindsCtor = True,
+}
+
 -- expand_member: `T(..)` → the type plus its exported ctors; a plain member is
 -- itself.  `T(..)` on an abstractly-exported type is a NoExportedConstructors.
 -- Each expanded name carries the source member's own Loc (ctors expanded from
 -- `T(..)` inherit T's member loc).
 --
--- Each entry is (ORIGIN, LOCAL, loc).  They differ only under a member alias
+-- Each entry names an ORIGIN, a LOCAL and a loc.  They differ only under a member alias
 -- (`import m.{a as b}` → origin `a`, local `b`): the privacy check must ask about the
 -- ORIGIN (that is the name m exports), while scope binds the LOCAL.  Conflating the
 -- two would make `import m.{privateThing as x}` silently legal.  Ctors expanded from
@@ -492,12 +533,18 @@ useMemberName (UseMember n _ _ _) = n
 -- ByteBlock`): `import bytes.{Bytes}` asks for the type, exactly as `T(..)`
 -- on a newtype keeps `T` bound below, and only a name that is a constructor
 -- and NOTHING else this module exports is a ctor request to refuse (#3205,
--- #3314) — `bindsNonCtorExport` is that test.  The ctor half of a self-named
--- type is kept out of scope by `realImport`'s `iaCtors`.
+-- #3314) — `bindsNonCtorExport` is that test.
+--
+-- `emBindsCtor` is whether the entry binds a constructor: True for each
+-- constructor a `T(..)` member expands to, and for a `(..)` member's own
+-- spelling when the module exports a constructor so spelled (`C(..)`, or a type
+-- spelled like another type's constructor), beside the False entry that
+-- names the type; False alone for a plain member's spelling, a self-named
+-- type's included (docs/spec/SYNTAX.md, "Modules — import / export").
 export
-expandMemberNames : ModuleExports -> UseMember -> List (String, String, Loc)
-expandMemberNames exp (m@(UseMember name False loc _))
-  | bindsNonCtorExport exp name = [(name, useMemberLocal m, loc)]
+expandMemberNames : ModuleExports -> UseMember -> List ExpandedMember
+expandMemberNames exp (m@(UseMember name False _ _))
+  | bindsNonCtorExport exp name = [memberEntry m]
   | otherwise = match newtypeTypeOfCtor name exp
     -- the empty arms are the refusals; see expandMemberErrs
     Some _ => []
@@ -505,19 +552,24 @@ expandMemberNames exp (m@(UseMember name False loc _))
       Some _ => []
       None => match lookupAssoc name exp.expAbstractCtors
         Some _ => []
-        None => [(name, useMemberLocal m, loc)]
+        None => [memberEntry m]
 expandMemberNames exp (m@(UseMember name True loc _))
   | isNewtypeExport name exp =
     -- keep the TYPE name bound (mirrors abstract `data`: `NT` itself is
     -- still importable, only its ctor is refused) but do NOT expand to the ctor.
-    [(name, useMemberLocal m, loc)]
+    [memberEntry m]
   | contains name exp.expEffects =
     -- `Label(..)` on an effect label: a label has no members to bring, unlike
     -- a type — the empty arm is the refusal; see expandMemberErrs.
     []
-  | otherwise = match typeCtorsOf name exp
-    Some ctors => (name, useMemberLocal m, loc) :: map (c => (c, c, loc)) ctors
-    None => [(name, useMemberLocal m, loc)]
+  | otherwise =
+    let ctors = optionOr [] (typeCtorsOf name exp)
+    let spelled =
+      if isSome (typeOfCtor name exp) && not (contains name ctors) then
+        [name]
+      else
+        []
+    memberEntry m :: map (ctorEntry loc) (spelled ++ ctors)
 
 -- ── what an import binds ───────────────────────────────────────────────────
 -- The one definition of the spellings an import binds, read by resolve's
@@ -532,19 +584,27 @@ singleImportName : List String -> Option String
 singleImportName ns = if listLen ns > 1 then last ns else None
 
 -- Every local spelling one import binds, in every namespace but the effect
--- labels, which every import of a module installs whatever its form: a member
--- list its locals, a dotted name its last component, a wildcard every exported
--- name, and `import m as A` every exported name as `A.name` and nothing bare.
--- A consumer narrows them to one export namespace with `filterNsInSetFor`.
+-- labels, which every import of a module installs whatever its form, each with
+-- whether it binds a constructor: a member list its locals and the
+-- constructors of each `T(..)`, a dotted name its last component, a wildcard
+-- every exported name, and `import m as A` every exported name as `A.name` and
+-- nothing bare.  A constructor is bound only by an entry that says so, never by
+-- a spelling another namespace shares with it: a member or a dotted name binds
+-- a type alone.  `boundIn` narrows the list to one namespace.
 export
-pathBoundNames : UsePath -> ModuleExports -> List String
+pathBoundNames : UsePath -> ModuleExports -> List Spelling
 pathBoundNames (UseName ns) _ = match singleImportName ns
-  Some n => [n]
+  Some n => [Spelling n False]
   None => []
 pathBoundNames (UseGroup _ members) exp =
-  map ((_, local, _) => local) (flatMap (expandMemberNames exp) members)
+  map
+    (em => Spelling em.emLocal em.emBindsCtor)
+    (flatMap (expandMemberNames exp) members)
 pathBoundNames (UseWild _) exp = wildBoundNames exp
-pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
+pathBoundNames (UseAlias _ a) exp =
+  map
+    (sp => Spelling (qualifiedLocal a sp.spName) sp.spBindsCtor)
+    (wildBoundNames exp)
 
 -- What a wildcard or an alias binds.  The form never decides what a name
 -- means, so it is every namespace a member list can name: each
@@ -555,18 +615,67 @@ pathBoundNames (UseAlias _ a) exp = map (qualifiedLocal a) (wildBoundNames exp)
 -- it empties the interface methods a wildcard import brings.  A `newtype`'s constructor never leaves its module, and a
 -- wildcard names no member to refuse it at, so it is left out silently, as an
 -- abstract type's constructors are by never being exported.
-wildBoundNames : ModuleExports -> List String
+wildBoundNames : ModuleExports -> List Spelling
 wildBoundNames exp =
-  exp.expValues ++ exp.expTypes ++ exp.expInterfaces ++ importableCtors exp
+  map
+      (n => Spelling n False)
+      (exp.expValues ++ exp.expTypes ++ exp.expInterfaces)
+    ++ map (c => Spelling c True) (importableCtors exp)
 
 -- The constructors [exp] exports that an import can bind: every one but a
--- `newtype`'s.  An import's spellings are one list over every namespace, so a
--- `newtype`'s type name, which its constructor shares, would otherwise bind the
--- constructor wherever the spelling came from (MedakaLang/medaka#5443).
+-- `newtype`'s.
 importableCtors : ModuleExports -> List String
 importableCtors exp =
   let newtypeCtors = map fst exp.expNewtypeCtors
   filterList (c => not (contains c newtypeCtors)) exp.expCtors
+
+-- The spellings of [bound], what [path] binds from [exp], in namespace [ns]: a
+-- constructor is a spelling bound as one, a type or an interface a spelling
+-- [exp] exports in that namespace.  No other namespace has a set here.
+export
+boundIn : Ns -> UsePath -> ModuleExports -> List Spelling -> List String
+boundIn NsCtor _ _ bound =
+  filterMap (sp => if sp.spBindsCtor then Some sp.spName else None) bound
+boundIn NsType path exp bound =
+  filterNsInSetFor path exp.typeSet (map (sp => sp.spName) bound)
+boundIn NsIface path exp bound =
+  filterNsInSetFor path exp.ifaceSet (map (sp => sp.spName) bound)
+boundIn _ _ _ _ = []
+
+-- The constructors of every type an import of [prog] names without `(..)`,
+-- each as (constructor, (the import's module, the type)): a plain member or a
+-- dotted name binds the type alone, so these are the constructors whose remedy
+-- is the `(..)` form.  A `newtype`'s constructor has no import form, so it has
+-- no row.  Resolve reads it for a constructor occurrence no import binds.
+export
+typeOnlyCtorRows : OrdMap ModuleExports ->
+  List Decl ->
+  List (String, (String, String))
+typeOnlyCtorRows known prog =
+  flatMap
+    (p => match findExports (useModId p) known
+      Some exp => map ((c, t) => (c, (useModId p, t))) (typeOnlyCtors p exp)
+      None => [])
+    (carriedPaths FullView prog)
+
+-- One import's rows of `typeOnlyCtorRows`, as (constructor, type).
+export
+typeOnlyCtors : UsePath -> ModuleExports -> List (String, String)
+typeOnlyCtors (UseGroup _ members) exp =
+  flatMap
+    (m => match m
+      UseMember name False _ _ => ctorsOfNamedType exp name
+      _ => [])
+    members
+typeOnlyCtors (UseName ns) exp = match singleImportName ns
+  Some name => ctorsOfNamedType exp name
+  None => []
+typeOnlyCtors _ _ = []
+
+ctorsOfNamedType : ModuleExports -> String -> List (String, String)
+ctorsOfNamedType exp name
+  | isNewtypeExport name exp = []
+  | otherwise = map (c => (c, name)) (optionOr [] (typeCtorsOf name exp))
 
 -- The spelling the aliased module knows a name by: `A.Leaf` is `Leaf` under
 -- `import m as A`, and every other form binds a name under its own spelling.
@@ -795,8 +904,7 @@ nsCtors = ExpNs {
       DNewtype { newtypeCtor = con } => [con]
       DData { dataCtors = vs } => map variantName vs
       _ => [],
-  nsCarry =
-    path src => localsExportedFrom src.expCtors (reexportBindings path src),
+  nsCarry = reexportedCtors,
 }
 
 -- `expTypeCtors` is what `T(..)` expands through (`typeCtorsOf`), so a hop
@@ -820,7 +928,12 @@ nsTypeCtors = ExpNs {
       DNewtype { newtypeName = n, newtypeCtor = con } => [(n, [con])]
       DData { dataName = n, dataCtors = vs } => [(n, map variantName vs)]
       _ => [],
-  nsCarry = path src => carriedTypeCtorsFrom src (reexportOrigins path src),
+  nsCarry =
+    path src =>
+      carriedTypeCtorsFrom
+        src
+        (reexportOrigins path src)
+        (reexportedCtors path src),
 }
 
 -- field owners for PUBLIC data (named-field variants) + record.
@@ -901,7 +1014,9 @@ nsIfaceOrigins = ExpNs {
   nsGet = exp => exp.expIfaceOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expIfaceOrigins,
+  nsCarry =
+    path src =>
+      carriedOriginsFrom (reexportOrigins path src) src.expIfaceOrigins,
 }
 
 -- The identity-carrying twins of `nsTypes` and `nsCtors`, with the same shape
@@ -912,7 +1027,8 @@ nsTypeOrigins = ExpNs {
   nsGet = exp => exp.expTypeOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expTypeOrigins,
+  nsCarry =
+    path src => carriedOriginsFrom (reexportOrigins path src) src.expTypeOrigins,
 }
 
 export
@@ -921,17 +1037,17 @@ nsCtorOrigins = ExpNs {
   nsGet = exp => exp.expCtorOrigins,
   nsDirectOf = _ => [],
   nsFullOf = _ => [],
-  nsCarry = path src => carriedOriginsFrom path src src.expCtorOrigins,
+  nsCarry =
+    path src => carriedOriginsFrom (reexportedCtors path src) src.expCtorOrigins,
 }
 
--- The (name, declaring module) rows of `origins` whose name this hop
--- re-exports.
-carriedOriginsFrom : UsePath ->
-  ModuleExports ->
+-- The (name, declaring module) rows of `origins` whose name is among the
+-- [names] a hop re-exports.
+carriedOriginsFrom : List String ->
   List (String, String) ->
   List (String, String)
-carriedOriginsFrom path src origins =
-  let carried = omFromNames (reexportOrigins path src) omEmpty
+carriedOriginsFrom names origins =
+  let carried = omFromNames names omEmpty
   filterList (o => omHasKey (fst o) carried) origins
 
 -- The identity-carrying twin of `nsValues`: each carried value keeps every
@@ -1333,7 +1449,9 @@ reexportBindings (UseName ns) _ =
   else
     []
 reexportBindings (UseGroup _ members) src =
-  map dropLocOfExpanded (flatMap (expandMemberNames src) members)
+  map
+    (em => (em.emOrigin, em.emLocal))
+    (flatMap (expandMemberNames src) members)
 -- Deduplicated: a data type and its same-named constructor (`data D = D`) are
 -- one name in two export lists, and every namespace's carriage rule tests each
 -- binding against its own list, so a repeated binding is a repeated export.  A
@@ -1346,8 +1464,13 @@ reexportBindings (UseWild _) src =
     (src.expValues ++ dedup (src.expTypes ++ src.expCtors ++ src.expInterfaces))
 reexportBindings (UseAlias _ _) _ = []
 
-dropLocOfExpanded : (String, String, Loc) -> (String, String)
-dropLocOfExpanded (origin, local, _) = (origin, local)
+-- The constructors hop [path] re-exports: the ones an import of [src] by the
+-- same path binds as constructors, so a plain member and a dotted name carry
+-- none and no hop carries a `newtype`'s (docs/spec/SYNTAX.md's import table).
+-- An alias is no re-export form.
+reexportedCtors : UsePath -> ModuleExports -> List String
+reexportedCtors (UseAlias _ _) _ = []
+reexportedCtors path src = boundIn NsCtor path src (pathBoundNames path src)
 
 -- The names hop [path] carries from its source's full view [full] and not from
 -- the source's exported view [exported]: what a test sibling's `export import`
@@ -1413,7 +1536,8 @@ carriedIfaceMethods src origins =
             (filterInSet values (ifaceMethodsOf i src.expIfaceMethods)))
         carried
 
--- `nsTypeCtors`' carriage rule, given the hop's re-exported origins.
+-- `nsTypeCtors`' carriage rule, given the hop's re-exported origins and the
+-- constructors it re-exports.
 --
 -- A type whose ctors this hop does NOT carry (a plain `T` member) gets no entry
 -- rather than an empty one.  `Some []` would expand `T(..)` to the type alone and
@@ -1421,14 +1545,14 @@ carriedIfaceMethods src origins =
 -- refusal is the right answer.
 carriedTypeCtorsFrom : ModuleExports ->
   List String ->
+  List String ->
   List (String, List String)
-carriedTypeCtorsFrom src carried =
-  let carriedSet = omFromNames carried omEmpty
+carriedTypeCtorsFrom src carried ctors =
   carriedTypeCtors
     (omFromNames
       (filterInSet (omFromNames src.expTypes omEmpty) carried)
       omEmpty)
-    carriedSet
+    (omFromNames ctors omEmpty)
     src.expTypeCtors
 
 -- per re-exported type, the ctors this hop carries; a type carrying none is dropped.
@@ -1436,17 +1560,14 @@ carriedTypeCtors : OrdMap Unit ->
   OrdMap Unit ->
   List (String, List String) ->
   List (String, List String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-carriedTypeCtors _ _ [] = []
-carriedTypeCtors types carried ((t, cs) :: rest)
-  | not (omHasKey t types) = carriedTypeCtors types carried rest
-  | otherwise =
-    let kept = filterInSet carried cs
-    if isEmptyL kept then
-      carriedTypeCtors types carried rest
-    else
-      (t, kept) :: carriedTypeCtors types carried rest
+carriedTypeCtors types carried entries = go entries
+  where
+    go [] = []
+    go ((t, cs) :: rest)
+      | not (omHasKey t types) = go rest
+      | otherwise =
+        let kept = filterInSet carried cs
+        if isEmptyL kept then go rest else (t, kept) :: go rest
 
 -- Interfaces / types / ctors / field owners key off the ORIGIN name: only a VALUE
 -- member can carry an alias (parser-enforced), so for these kinds origin == local and
@@ -1595,6 +1716,8 @@ overPubUse coreExp known f path =
 (DFunDef false "indexExports" ((PVar "exp")) (ERecordUpdate (EVar "exp") ((fa "nameSet" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "omEmpty"))) (fa "ctorTypes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "ty") (PVar "ctors"))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "ty")))) (EVar "ctors")))) (EFieldAccess (EVar "exp") "expTypeCtors")))) (EVar "omEmpty"))) (fa "ctorSet" (EApp (EApp (EVar "omFromNames") (EApp (EVar "importableCtors") (EVar "exp"))) (EVar "omEmpty"))) (fa "typeSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expTypes")) (EVar "omEmpty"))) (fa "ifaceSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expInterfaces")) (EVar "omEmpty"))))))
 (DTypeSig true "typeCtorsOf" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsOf" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeCtors")))
+(DTypeSig true "carriedWithoutCtors" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedWithoutCtors" ((PVar "exp") (PVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeOrigins")) (arm (PCon "Some" (PVar "d")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "d") (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractData")))))) (EApp (EVar "Some") (EVar "d"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "typeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "typeOfCtor" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "exp") "ctorTypes")))
 (DTypeSig true "newtypeTypeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1614,20 +1737,41 @@ overPubUse coreExp known f path =
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
 (DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
 (DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig true "expandMemberNames" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expEffects")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "ctors")) () (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "c") (EVar "loc")))) (EVar "ctors")))) (arm (PCon "None") () (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Public "ExpandedMember" () ((variant "ExpandedMember" (ConNamed (field "emOrigin" (TyCon "String")) (field "emLocal" (TyCon "String")) (field "emLoc" (TyCon "Loc")) (field "emBindsCtor" (TyCon "Bool"))))) ())
+(DData Public "Spelling" () ((variant "Spelling" (ConNamed (field "spName" (TyCon "String")) (field "spBindsCtor" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "Spelling")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Spelling" ((rf "spName" (PVar "$der$a0")) (rf "spBindsCtor" (PVar "$der$a1"))) false) (PRec "Spelling" ((rf "spName" (PVar "$der$b0")) (rf "spBindsCtor" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "Spelling")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Spelling" ((rf "spName" (PVar "$der$a0")) (rf "spBindsCtor" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Spelling {")) (ELit (LString " spName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", spBindsCtor = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
+(DTypeSig false "memberEntry" (TyFun (TyCon "UseMember") (TyCon "ExpandedMember")))
+(DFunDef false "memberEntry" ((PAs "m" (PCon "UseMember" (PVar "name") PWild (PVar "loc") PWild))) (ERecordCreate "ExpandedMember" ((fa "emOrigin" (EVar "name")) (fa "emLocal" (EApp (EVar "useMemberLocal") (EVar "m"))) (fa "emLoc" (EVar "loc")) (fa "emBindsCtor" (EVar "False")))))
+(DTypeSig false "ctorEntry" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "ExpandedMember"))))
+(DFunDef false "ctorEntry" ((PVar "loc") (PVar "c")) (ERecordCreate "ExpandedMember" ((fa "emOrigin" (EVar "c")) (fa "emLocal" (EVar "c")) (fa "emLoc" (EVar "loc")) (fa "emBindsCtor" (EVar "True")))))
+(DTypeSig true "expandMemberNames" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ExpandedMember")))))
+(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild))) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit (EApp (EVar "memberEntry") (EVar "m"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "memberEntry") (EVar "m"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (EApp (EVar "memberEntry") (EVar "m"))) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expEffects")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (DoLet false false (PVar "spelled") (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")))) (EListLit (EVar "name")) (EListLit))) (DoExpr (EBinOp "::" (EApp (EVar "memberEntry") (EVar "m")) (EApp (EApp (EVar "map") (EApp (EVar "ctorEntry") (EVar "loc"))) (EBinOp "++" (EVar "spelled") (EVar "ctors")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "singleImportName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "singleImportName" ((PVar "ns")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns")) (EVar "None")))
-(DTypeSig true "pathBoundNames" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "pathBoundNames" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EListLit (EVar "n"))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "pathBoundNames" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "local") PWild)) (EVar "local"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
+(DTypeSig true "pathBoundNames" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "Spelling")))))
+(DFunDef false "pathBoundNames" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EListLit (EApp (EApp (EVar "Spelling") (EVar "n")) (EVar "False")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "pathBoundNames" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "map") (ELam ((PVar "em")) (EApp (EApp (EVar "Spelling") (EFieldAccess (EVar "em") "emLocal")) (EFieldAccess (EVar "em") "emBindsCtor")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
 (DFunDef false "pathBoundNames" ((PCon "UseWild" PWild) (PVar "exp")) (EApp (EVar "wildBoundNames") (EVar "exp")))
-(DFunDef false "pathBoundNames" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EVar "wildBoundNames") (EVar "exp"))))
-(DTypeSig false "wildBoundNames" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wildBoundNames" ((PVar "exp")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EVar "importableCtors") (EVar "exp"))))
+(DFunDef false "pathBoundNames" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EVar "map") (ELam ((PVar "sp")) (EApp (EApp (EVar "Spelling") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EFieldAccess (EVar "sp") "spName"))) (EFieldAccess (EVar "sp") "spBindsCtor")))) (EApp (EVar "wildBoundNames") (EVar "exp"))))
+(DTypeSig false "wildBoundNames" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "Spelling"))))
+(DFunDef false "wildBoundNames" ((PVar "exp")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "Spelling") (EVar "n")) (EVar "False")))) (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces"))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Spelling") (EVar "c")) (EVar "True")))) (EApp (EVar "importableCtors") (EVar "exp")))))
 (DTypeSig false "importableCtors" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importableCtors" ((PVar "exp")) (EBlock (DoLet false false (PVar "newtypeCtors") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EVar "newtypeCtors"))))) (EFieldAccess (EVar "exp") "expCtors")))))
+(DTypeSig true "boundIn" (TyFun (TyCon "Ns") (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Spelling")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "boundIn" ((PCon "NsCtor") PWild PWild (PVar "bound")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "sp")) (EIf (EFieldAccess (EVar "sp") "spBindsCtor") (EApp (EVar "Some") (EFieldAccess (EVar "sp") "spName")) (EVar "None")))) (EVar "bound")))
+(DFunDef false "boundIn" ((PCon "NsType") (PVar "path") (PVar "exp") (PVar "bound")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EFieldAccess (EVar "exp") "typeSet")) (EApp (EApp (EVar "map") (ELam ((PVar "sp")) (EFieldAccess (EVar "sp") "spName"))) (EVar "bound"))))
+(DFunDef false "boundIn" ((PCon "NsIface") (PVar "path") (PVar "exp") (PVar "bound")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EFieldAccess (EVar "exp") "ifaceSet")) (EApp (EApp (EVar "map") (ELam ((PVar "sp")) (EFieldAccess (EVar "sp") "spName"))) (EVar "bound"))))
+(DFunDef false "boundIn" (PWild PWild PWild PWild) (EListLit))
+(DTypeSig true "typeOnlyCtorRows" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "typeOnlyCtorRows" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "p"))) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "c") (PVar "t"))) (ETuple (EVar "c") (ETuple (EApp (EVar "useModId") (EVar "p")) (EVar "t"))))) (EApp (EApp (EVar "typeOnlyCtors") (EVar "p")) (EVar "exp")))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EVar "carriedPaths") (EVar "FullView")) (EVar "prog"))))
+(DTypeSig true "typeOnlyCtors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "typeOnlyCtors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm PWild () (EListLit))))) (EVar "members")))
+(DFunDef false "typeOnlyCtors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "typeOnlyCtors" (PWild PWild) (EListLit))
+(DTypeSig false "ctorsOfNamedType" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "ctorsOfNamedType" ((PVar "exp") (PVar "name")) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useBaseName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) ((GBool (EBinOp "==" (EVar "p") (EVar "a")))) (EVar "base")) (arm PWild () (EVar "n"))))
 (DFunDef false "useBaseName" (PWild (PVar "n")) (EVar "n"))
@@ -1658,9 +1802,9 @@ overPubUse coreExp known f path =
 (DTypeSig true "nsAbstractData" (TyApp (TyCon "ExpNs") (TyCon "String")))
 (DFunDef false "nsAbstractData" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expAbstractData"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataVis" (PCon "VisAbstract")) (rf "dataName" (PVar "n"))) false) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "localsExportedFrom") (EFieldAccess (EVar "src") "expAbstractData")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsCtors" (TyApp (TyCon "ExpNs") (TyCon "String")))
-(DFunDef false "nsCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "localsExportedFrom") (EFieldAccess (EVar "src") "expCtors")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "nsCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (EVar "reexportedCtors")))))
 (DTypeSig true "nsTypeCtors" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "nsTypeCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedTypeCtorsFrom") (EVar "src")) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "nsTypeCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedTypeCtorsFrom") (EVar "src")) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EApp (EApp (EVar "reexportedCtors") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsFieldOwners" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "nsFieldOwners" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "flatMap") (EVar "variantFieldOwners")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EVar "flatMap") (EVar "variantFieldOwners")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "ownersForTypes") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EFieldAccess (EVar "src") "expTypes") (EFieldAccess (EVar "src") "expCtors"))) (EVar "omEmpty"))) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src")))) (EVar "omEmpty"))) (EFieldAccess (EVar "src") "expFieldOwners")))))))
 (DTypeSig true "nsInterfaces" (TyApp (TyCon "ExpNs") (TyCon "String")))
@@ -1670,13 +1814,13 @@ overPubUse coreExp known f path =
 (DTypeSig true "nsIfaceMethods" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "nsIfaceMethods" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceMethods"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DInterface" ((rf "pub" (PCon "True")) (rf "name" (PVar "n")) (rf "methods" None)) true) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "ifaceMethodNm")) (EVar "methods"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DInterface" ((rf "name" (PVar "n")) (rf "methods" None)) true) () (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "ifaceMethodNm")) (EVar "methods"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "ifaceMethodPairs") (EVar "src")) (EApp (EApp (EVar "carriedInterfaceNames") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsIfaceOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsIfaceOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expIfaceOrigins")))))))
+(DFunDef false "nsIfaceOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expIfaceOrigins")))))))
 (DTypeSig true "nsTypeOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsTypeOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expTypeOrigins")))))))
+(DFunDef false "nsTypeOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expTypeOrigins")))))))
 (DTypeSig true "nsCtorOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsCtorOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtorOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expCtorOrigins")))))))
-(DTypeSig false "carriedOriginsFrom" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "carriedOriginsFrom" ((PVar "path") (PVar "src") (PVar "origins")) (EBlock (DoLet false false (PVar "carried") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "o"))) (EVar "carried")))) (EVar "origins")))))
+(DFunDef false "nsCtorOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtorOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportedCtors") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expCtorOrigins")))))))
+(DTypeSig false "carriedOriginsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "carriedOriginsFrom" ((PVar "names") (PVar "origins")) (EBlock (DoLet false false (PVar "carried") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "o"))) (EVar "carried")))) (EVar "origins")))))
 (DTypeSig false "nsValueOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))
 (DFunDef false "nsValueOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (EVar "valueOriginRows")) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedValueOriginsFrom") (EVar "src")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
 (DTypeSig false "carriedValueOriginsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
@@ -1758,11 +1902,12 @@ overPubUse coreExp known f path =
 (DFunDef false "pubIfaceMethodSets" ((PCons PWild (PVar "rest"))) (EApp (EVar "pubIfaceMethodSets") (EVar "rest")))
 (DTypeSig true "reexportBindings" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "reexportBindings" ((PCon "UseName" (PVar "ns")) PWild) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns")))) (DoExpr (EListLit (ETuple (EVar "n") (EVar "n"))))) (EListLit)))
-(DFunDef false "reexportBindings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "src")) (EApp (EApp (EVar "map") (EVar "dropLocOfExpanded")) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "src"))) (EVar "members"))))
+(DFunDef false "reexportBindings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "src")) (EApp (EApp (EVar "map") (ELam ((PVar "em")) (ETuple (EFieldAccess (EVar "em") "emOrigin") (EFieldAccess (EVar "em") "emLocal")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "expandMemberNames") (EVar "src"))) (EVar "members"))))
 (DFunDef false "reexportBindings" ((PCon "UseWild" PWild) (PVar "src")) (EApp (EApp (EVar "map") (EVar "selfBinding")) (EBinOp "++" (EFieldAccess (EVar "src") "expValues") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "src") "expTypes") (EFieldAccess (EVar "src") "expCtors")) (EFieldAccess (EVar "src") "expInterfaces"))))))
 (DFunDef false "reexportBindings" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
-(DTypeSig false "dropLocOfExpanded" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "dropLocOfExpanded" ((PTuple (PVar "origin") (PVar "local") PWild)) (ETuple (EVar "origin") (EVar "local")))
+(DTypeSig false "reexportedCtors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "reexportedCtors" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
+(DFunDef false "reexportedCtors" ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "boundIn") (EVar "NsCtor")) (EVar "path")) (EVar "src")) (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "src"))))
 (DTypeSig true "privilegedCarry" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "privilegedCarry" ((PVar "exported") (PVar "full") (PVar "path")) (EApp (EVar "dedup") (EApp (EApp (EVar "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EApp (EVar "carriedOnlyBy") (EVar "ns")) (EVar "exported")) (EVar "full")) (EVar "path")))) (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects")))))
 (DTypeSig false "carriedOnlyBy" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -1775,11 +1920,10 @@ overPubUse coreExp known f path =
 (DFunDef false "carriedIfaceVals" ((PVar "src") (PVar "origins")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "carriedIfaceMethods") (EVar "src")) (EVar "origins"))))
 (DTypeSig false "carriedIfaceMethods" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "carriedIfaceMethods" ((PVar "src") (PVar "origins")) (EMatch (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expInterfaces")) (EVar "omEmpty"))) (EVar "origins")) (arm (PList) () (EListLit)) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "values") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expValues")) (EVar "omEmpty"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EFieldAccess (EVar "src") "expIfaceOrigins"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "src") "modId")) (EApp (EApp (EVar "omLookup") (EVar "i")) (EVar "owners"))) (EVar "m")))) (EApp (EApp (EVar "filterInSet") (EVar "values")) (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods")))))) (EVar "carried")))))))
-(DTypeSig false "carriedTypeCtorsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "carriedTypeCtorsFrom" ((PVar "src") (PVar "carried")) (EBlock (DoLet false false (PVar "carriedSet") (EApp (EApp (EVar "omFromNames") (EVar "carried")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "carriedTypeCtors") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expTypes")) (EVar "omEmpty"))) (EVar "carried"))) (EVar "omEmpty"))) (EVar "carriedSet")) (EFieldAccess (EVar "src") "expTypeCtors")))))
+(DTypeSig false "carriedTypeCtorsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "carriedTypeCtorsFrom" ((PVar "src") (PVar "carried") (PVar "ctors")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expTypes")) (EVar "omEmpty"))) (EVar "carried"))) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromNames") (EVar "ctors")) (EVar "omEmpty"))) (EFieldAccess (EVar "src") "expTypeCtors")))
 (DTypeSig false "carriedTypeCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "carriedTypeCtors" (PWild PWild (PList)) (EListLit))
-(DFunDef false "carriedTypeCtors" ((PVar "types") (PVar "carried") (PCons (PTuple (PVar "t") (PVar "cs")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "t")) (EVar "types"))) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterInSet") (EVar "carried")) (EVar "cs"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "kept")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")) (EBinOp "::" (ETuple (EVar "t") (EVar "kept")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "carriedTypeCtors" ((PVar "types") (PVar "carried") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "t") (PVar "cs")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "t")) (EVar "types"))) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterInSet") (EVar "carried")) (EVar "cs"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "kept")) (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EVar "t") (EVar "kept")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "entries"))))
 (DTypeSig false "reexportOrigins" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reexportOrigins" ((PVar "path") (PVar "src")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))
 (DTypeSig false "ifaceMethodPairs" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -1898,6 +2042,8 @@ overPubUse coreExp known f path =
 (DFunDef false "indexExports" ((PVar "exp")) (ERecordUpdate (EVar "exp") ((fa "nameSet" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "omEmpty"))) (fa "ctorTypes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "ty") (PVar "ctors"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "ty")))) (EVar "ctors")))) (EFieldAccess (EVar "exp") "expTypeCtors")))) (EVar "omEmpty"))) (fa "ctorSet" (EApp (EApp (EVar "omFromNames") (EApp (EVar "importableCtors") (EVar "exp"))) (EVar "omEmpty"))) (fa "typeSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expTypes")) (EVar "omEmpty"))) (fa "ifaceSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expInterfaces")) (EVar "omEmpty"))))))
 (DTypeSig true "typeCtorsOf" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsOf" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeCtors")))
+(DTypeSig true "carriedWithoutCtors" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedWithoutCtors" ((PVar "exp") (PVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeOrigins")) (arm (PCon "Some" (PVar "d")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "d") (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractData")))))) (EApp (EVar "Some") (EVar "d"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "typeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "typeOfCtor" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "exp") "ctorTypes")))
 (DTypeSig true "newtypeTypeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1917,20 +2063,41 @@ overPubUse coreExp known f path =
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
 (DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
 (DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig true "expandMemberNames" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "False") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expEffects")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")) (arm (PCon "Some" (PVar "ctors")) () (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "c") (EVar "loc")))) (EVar "ctors")))) (arm (PCon "None") () (EListLit (ETuple (EVar "name") (EApp (EVar "useMemberLocal") (EVar "m")) (EVar "loc"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Public "ExpandedMember" () ((variant "ExpandedMember" (ConNamed (field "emOrigin" (TyCon "String")) (field "emLocal" (TyCon "String")) (field "emLoc" (TyCon "Loc")) (field "emBindsCtor" (TyCon "Bool"))))) ())
+(DData Public "Spelling" () ((variant "Spelling" (ConNamed (field "spName" (TyCon "String")) (field "spBindsCtor" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "Spelling")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Spelling" ((rf "spName" (PVar "$der$a0")) (rf "spBindsCtor" (PVar "$der$a1"))) false) (PRec "Spelling" ((rf "spName" (PVar "$der$b0")) (rf "spBindsCtor" (PVar "$der$b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "Spelling")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Spelling" ((rf "spName" (PVar "$der$a0")) (rf "spBindsCtor" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Spelling {")) (ELit (LString " spName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", spBindsCtor = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
+(DTypeSig false "memberEntry" (TyFun (TyCon "UseMember") (TyCon "ExpandedMember")))
+(DFunDef false "memberEntry" ((PAs "m" (PCon "UseMember" (PVar "name") PWild (PVar "loc") PWild))) (ERecordCreate "ExpandedMember" ((fa "emOrigin" (EVar "name")) (fa "emLocal" (EApp (EVar "useMemberLocal") (EVar "m"))) (fa "emLoc" (EVar "loc")) (fa "emBindsCtor" (EVar "False")))))
+(DTypeSig false "ctorEntry" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyCon "ExpandedMember"))))
+(DFunDef false "ctorEntry" ((PVar "loc") (PVar "c")) (ERecordCreate "ExpandedMember" ((fa "emOrigin" (EVar "c")) (fa "emLocal" (EVar "c")) (fa "emLoc" (EVar "loc")) (fa "emBindsCtor" (EVar "True")))))
+(DTypeSig true "expandMemberNames" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "ExpandedMember")))))
+(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild))) (EIf (EApp (EApp (EVar "bindsNonCtorExport") (EVar "exp")) (EVar "name")) (EListLit (EApp (EVar "memberEntry") (EVar "m"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "newtypeTypeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractCtors")) (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (EApp (EVar "memberEntry") (EVar "m"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "expandMemberNames" ((PVar "exp") (PAs "m" (PCon "UseMember" (PVar "name") (PCon "True") (PVar "loc") PWild))) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit (EApp (EVar "memberEntry") (EVar "m"))) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expEffects")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (DoLet false false (PVar "spelled") (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "typeOfCtor") (EVar "name")) (EVar "exp"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ctors")))) (EListLit (EVar "name")) (EListLit))) (DoExpr (EBinOp "::" (EApp (EVar "memberEntry") (EVar "m")) (EApp (EApp (EMethodRef "map") (EApp (EVar "ctorEntry") (EVar "loc"))) (EBinOp "++" (EVar "spelled") (EVar "ctors")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "singleImportName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "singleImportName" ((PVar "ns")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "last") (EVar "ns")) (EVar "None")))
-(DTypeSig true "pathBoundNames" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "pathBoundNames" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EListLit (EVar "n"))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "pathBoundNames" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "local") PWild)) (EVar "local"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
+(DTypeSig true "pathBoundNames" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "Spelling")))))
+(DFunDef false "pathBoundNames" ((PCon "UseName" (PVar "ns")) PWild) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "n")) () (EListLit (EApp (EApp (EVar "Spelling") (EVar "n")) (EVar "False")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "pathBoundNames" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "em")) (EApp (EApp (EVar "Spelling") (EFieldAccess (EVar "em") "emLocal")) (EFieldAccess (EVar "em") "emBindsCtor")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "exp"))) (EVar "members"))))
 (DFunDef false "pathBoundNames" ((PCon "UseWild" PWild) (PVar "exp")) (EApp (EVar "wildBoundNames") (EVar "exp")))
-(DFunDef false "pathBoundNames" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EVar "wildBoundNames") (EVar "exp"))))
-(DTypeSig false "wildBoundNames" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "wildBoundNames" ((PVar "exp")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces")) (EApp (EVar "importableCtors") (EVar "exp"))))
+(DFunDef false "pathBoundNames" ((PCon "UseAlias" PWild (PVar "a")) (PVar "exp")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sp")) (EApp (EApp (EVar "Spelling") (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EFieldAccess (EVar "sp") "spName"))) (EFieldAccess (EVar "sp") "spBindsCtor")))) (EApp (EVar "wildBoundNames") (EVar "exp"))))
+(DTypeSig false "wildBoundNames" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "Spelling"))))
+(DFunDef false "wildBoundNames" ((PVar "exp")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "Spelling") (EVar "n")) (EVar "False")))) (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expInterfaces"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "Spelling") (EVar "c")) (EVar "True")))) (EApp (EVar "importableCtors") (EVar "exp")))))
 (DTypeSig false "importableCtors" (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importableCtors" ((PVar "exp")) (EBlock (DoLet false false (PVar "newtypeCtors") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "exp") "expNewtypeCtors"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "c")) (EVar "newtypeCtors"))))) (EFieldAccess (EVar "exp") "expCtors")))))
+(DTypeSig true "boundIn" (TyFun (TyCon "Ns") (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Spelling")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "boundIn" ((PCon "NsCtor") PWild PWild (PVar "bound")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "sp")) (EIf (EFieldAccess (EVar "sp") "spBindsCtor") (EApp (EVar "Some") (EFieldAccess (EVar "sp") "spName")) (EVar "None")))) (EVar "bound")))
+(DFunDef false "boundIn" ((PCon "NsType") (PVar "path") (PVar "exp") (PVar "bound")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EFieldAccess (EVar "exp") "typeSet")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sp")) (EFieldAccess (EVar "sp") "spName"))) (EVar "bound"))))
+(DFunDef false "boundIn" ((PCon "NsIface") (PVar "path") (PVar "exp") (PVar "bound")) (EApp (EApp (EApp (EVar "filterNsInSetFor") (EVar "path")) (EFieldAccess (EVar "exp") "ifaceSet")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sp")) (EFieldAccess (EVar "sp") "spName"))) (EVar "bound"))))
+(DFunDef false "boundIn" (PWild PWild PWild PWild) (EListLit))
+(DTypeSig true "typeOnlyCtorRows" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
+(DFunDef false "typeOnlyCtorRows" ((PVar "known") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "p"))) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "c") (PVar "t"))) (ETuple (EVar "c") (ETuple (EApp (EVar "useModId") (EVar "p")) (EVar "t"))))) (EApp (EApp (EVar "typeOnlyCtors") (EVar "p")) (EVar "exp")))) (arm (PCon "None") () (EListLit))))) (EApp (EApp (EVar "carriedPaths") (EVar "FullView")) (EVar "prog"))))
+(DTypeSig true "typeOnlyCtors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "typeOnlyCtors" ((PCon "UseGroup" PWild (PVar "members")) (PVar "exp")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "UseMember" (PVar "name") (PCon "False") PWild PWild) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm PWild () (EListLit))))) (EVar "members")))
+(DFunDef false "typeOnlyCtors" ((PCon "UseName" (PVar "ns")) (PVar "exp")) (EMatch (EApp (EVar "singleImportName") (EVar "ns")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "ctorsOfNamedType") (EVar "exp")) (EVar "name"))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "typeOnlyCtors" (PWild PWild) (EListLit))
+(DTypeSig false "ctorsOfNamedType" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "ctorsOfNamedType" ((PVar "exp") (PVar "name")) (EIf (EApp (EApp (EVar "isNewtypeExport") (EVar "name")) (EVar "exp")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "typeCtorsOf") (EVar "name")) (EVar "exp")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "useBaseName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useBaseName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "."))) (EVar "n")) (arm (PList (PVar "p") (PVar "base")) ((GBool (EBinOp "==" (EVar "p") (EVar "a")))) (EVar "base")) (arm PWild () (EVar "n"))))
 (DFunDef false "useBaseName" (PWild (PVar "n")) (EVar "n"))
@@ -1961,9 +2128,9 @@ overPubUse coreExp known f path =
 (DTypeSig true "nsAbstractData" (TyApp (TyCon "ExpNs") (TyCon "String")))
 (DFunDef false "nsAbstractData" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expAbstractData"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataVis" (PCon "VisAbstract")) (rf "dataName" (PVar "n"))) false) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "localsExportedFrom") (EFieldAccess (EVar "src") "expAbstractData")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsCtors" (TyApp (TyCon "ExpNs") (TyCon "String")))
-(DFunDef false "nsCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "localsExportedFrom") (EFieldAccess (EVar "src") "expCtors")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "nsCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeCtor" (PVar "con"))) false) () (EListLit (EVar "con"))) (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (EVar "reexportedCtors")))))
 (DTypeSig true "nsTypeCtors" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "nsTypeCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedTypeCtorsFrom") (EVar "src")) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "nsTypeCtors" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeCtors"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypePub" (PCon "True")) (rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeCtor" (PVar "con"))) false) () (EListLit (ETuple (EVar "n") (EListLit (EVar "con"))))) (arm (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataCtors" (PVar "vs"))) false) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "variantName")) (EVar "vs"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedTypeCtorsFrom") (EVar "src")) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EApp (EApp (EVar "reexportedCtors") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsFieldOwners" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "nsFieldOwners" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataVis" (PCon "VisPublic")) (rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldOwners")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DData" ((rf "dataCtors" (PVar "vs"))) false) () (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldOwners")) (EVar "vs"))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "ownersForTypes") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EFieldAccess (EVar "src") "expTypes") (EFieldAccess (EVar "src") "expCtors"))) (EVar "omEmpty"))) (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src")))) (EVar "omEmpty"))) (EFieldAccess (EVar "src") "expFieldOwners")))))))
 (DTypeSig true "nsInterfaces" (TyApp (TyCon "ExpNs") (TyCon "String")))
@@ -1973,13 +2140,13 @@ overPubUse coreExp known f path =
 (DTypeSig true "nsIfaceMethods" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "nsIfaceMethods" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceMethods"))) (fa "nsDirectOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DInterface" ((rf "pub" (PCon "True")) (rf "name" (PVar "n")) (rf "methods" None)) true) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "ifaceMethodNm")) (EVar "methods"))))) (arm PWild () (EListLit))))) (fa "nsFullOf" (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PRec "DInterface" ((rf "name" (PVar "n")) (rf "methods" None)) true) () (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "ifaceMethodNm")) (EVar "methods"))))) (arm PWild () (EListLit))))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "ifaceMethodPairs") (EVar "src")) (EApp (EApp (EVar "carriedInterfaceNames") (EVar "path")) (EVar "src"))))))))
 (DTypeSig true "nsIfaceOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsIfaceOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expIfaceOrigins")))))))
+(DFunDef false "nsIfaceOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expIfaceOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expIfaceOrigins")))))))
 (DTypeSig true "nsTypeOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsTypeOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expTypeOrigins")))))))
+(DFunDef false "nsTypeOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expTypeOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expTypeOrigins")))))))
 (DTypeSig true "nsCtorOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "nsCtorOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtorOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EVar "carriedOriginsFrom") (EVar "path")) (EVar "src")) (EFieldAccess (EVar "src") "expCtorOrigins")))))))
-(DTypeSig false "carriedOriginsFrom" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "carriedOriginsFrom" ((PVar "path") (PVar "src") (PVar "origins")) (EBlock (DoLet false false (PVar "carried") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "reexportOrigins") (EVar "path")) (EVar "src"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "o"))) (EVar "carried")))) (EVar "origins")))))
+(DFunDef false "nsCtorOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (ELam ((PVar "exp")) (EFieldAccess (EVar "exp") "expCtorOrigins"))) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedOriginsFrom") (EApp (EApp (EVar "reexportedCtors") (EVar "path")) (EVar "src"))) (EFieldAccess (EVar "src") "expCtorOrigins")))))))
+(DTypeSig false "carriedOriginsFrom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "carriedOriginsFrom" ((PVar "names") (PVar "origins")) (EBlock (DoLet false false (PVar "carried") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "o"))) (EVar "carried")))) (EVar "origins")))))
 (DTypeSig false "nsValueOrigins" (TyApp (TyCon "ExpNs") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))
 (DFunDef false "nsValueOrigins" () (ERecordCreate "ExpNs" ((fa "nsGet" (EVar "valueOriginRows")) (fa "nsDirectOf" (ELam (PWild) (EListLit))) (fa "nsFullOf" (ELam (PWild) (EListLit))) (fa "nsCarry" (ELam ((PVar "path") (PVar "src")) (EApp (EApp (EVar "carriedValueOriginsFrom") (EVar "src")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))))))
 (DTypeSig false "carriedValueOriginsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ValueDecl"))))))
@@ -2061,11 +2228,12 @@ overPubUse coreExp known f path =
 (DFunDef false "pubIfaceMethodSets" ((PCons PWild (PVar "rest"))) (EApp (EVar "pubIfaceMethodSets") (EVar "rest")))
 (DTypeSig true "reexportBindings" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "reexportBindings" ((PCon "UseName" (PVar "ns")) PWild) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "n") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns")))) (DoExpr (EListLit (ETuple (EVar "n") (EVar "n"))))) (EListLit)))
-(DFunDef false "reexportBindings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "dropLocOfExpanded")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "src"))) (EVar "members"))))
+(DFunDef false "reexportBindings" ((PCon "UseGroup" PWild (PVar "members")) (PVar "src")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "em")) (ETuple (EFieldAccess (EVar "em") "emOrigin") (EFieldAccess (EVar "em") "emLocal")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "expandMemberNames") (EVar "src"))) (EVar "members"))))
 (DFunDef false "reexportBindings" ((PCon "UseWild" PWild) (PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "selfBinding")) (EBinOp "++" (EFieldAccess (EVar "src") "expValues") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "src") "expTypes") (EFieldAccess (EVar "src") "expCtors")) (EFieldAccess (EVar "src") "expInterfaces"))))))
 (DFunDef false "reexportBindings" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
-(DTypeSig false "dropLocOfExpanded" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Loc")) (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "dropLocOfExpanded" ((PTuple (PVar "origin") (PVar "local") PWild)) (ETuple (EVar "origin") (EVar "local")))
+(DTypeSig false "reexportedCtors" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "reexportedCtors" ((PCon "UseAlias" PWild PWild) PWild) (EListLit))
+(DFunDef false "reexportedCtors" ((PVar "path") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "boundIn") (EVar "NsCtor")) (EVar "path")) (EVar "src")) (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "src"))))
 (DTypeSig true "privilegedCarry" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "privilegedCarry" ((PVar "exported") (PVar "full") (PVar "path")) (EApp (EVar "dedup") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "ns")) (EApp (EApp (EApp (EApp (EVar "carriedOnlyBy") (EVar "ns")) (EVar "exported")) (EVar "full")) (EVar "path")))) (EListLit (EVar "nsValues") (EVar "nsTypes") (EVar "nsCtors") (EVar "nsInterfaces") (EVar "nsEffects")))))
 (DTypeSig false "carriedOnlyBy" (TyFun (TyApp (TyCon "ExpNs") (TyCon "String")) (TyFun (TyCon "ModuleExports") (TyFun (TyCon "ModuleExports") (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -2078,11 +2246,10 @@ overPubUse coreExp known f path =
 (DFunDef false "carriedIfaceVals" ((PVar "src") (PVar "origins")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "carriedIfaceMethods") (EVar "src")) (EVar "origins"))))
 (DTypeSig false "carriedIfaceMethods" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "carriedIfaceMethods" ((PVar "src") (PVar "origins")) (EMatch (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expInterfaces")) (EVar "omEmpty"))) (EVar "origins")) (arm (PList) () (EListLit)) (arm (PVar "carried") () (EBlock (DoLet false false (PVar "values") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expValues")) (EVar "omEmpty"))) (DoLet false false (PVar "owners") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EFieldAccess (EVar "src") "expIfaceOrigins"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "src") "modId")) (EApp (EApp (EVar "omLookup") (EVar "i")) (EVar "owners"))) (EVar "m")))) (EApp (EApp (EVar "filterInSet") (EVar "values")) (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods")))))) (EVar "carried")))))))
-(DTypeSig false "carriedTypeCtorsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "carriedTypeCtorsFrom" ((PVar "src") (PVar "carried")) (EBlock (DoLet false false (PVar "carriedSet") (EApp (EApp (EVar "omFromNames") (EVar "carried")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "carriedTypeCtors") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expTypes")) (EVar "omEmpty"))) (EVar "carried"))) (EVar "omEmpty"))) (EVar "carriedSet")) (EFieldAccess (EVar "src") "expTypeCtors")))))
+(DTypeSig false "carriedTypeCtorsFrom" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "carriedTypeCtorsFrom" ((PVar "src") (PVar "carried") (PVar "ctors")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterInSet") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "src") "expTypes")) (EVar "omEmpty"))) (EVar "carried"))) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromNames") (EVar "ctors")) (EVar "omEmpty"))) (EFieldAccess (EVar "src") "expTypeCtors")))
 (DTypeSig false "carriedTypeCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "carriedTypeCtors" (PWild PWild (PList)) (EListLit))
-(DFunDef false "carriedTypeCtors" ((PVar "types") (PVar "carried") (PCons (PTuple (PVar "t") (PVar "cs")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "t")) (EVar "types"))) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterInSet") (EVar "carried")) (EVar "cs"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "kept")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")) (EBinOp "::" (ETuple (EVar "t") (EVar "kept")) (EApp (EApp (EApp (EVar "carriedTypeCtors") (EVar "types")) (EVar "carried")) (EVar "rest")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "carriedTypeCtors" ((PVar "types") (PVar "carried") (PVar "entries")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "t") (PVar "cs")) (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "t")) (EVar "types"))) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "filterInSet") (EVar "carried")) (EVar "cs"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "kept")) (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (ETuple (EVar "t") (EVar "kept")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "entries"))))
 (DTypeSig false "reexportOrigins" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reexportOrigins" ((PVar "path") (PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))
 (DTypeSig false "ifaceMethodPairs" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))

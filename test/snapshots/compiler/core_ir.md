@@ -913,7 +913,7 @@ mapPatBinders (BinderWalk PatternPass f) hint (PVar x l bid) =
   PVar x l (f (PatternBinder hint) x bid)
 mapPatBinders _ _ PWild = PWild
 mapPatBinders _ _ (PLit l) = PLit l
-mapPatBinders f _ (PCon c ps) = PCon c (map (mapPatBinders f None) ps)
+mapPatBinders f _ (PCon c org ps) = PCon c org (map (mapPatBinders f None) ps)
 mapPatBinders f _ (PCons a b) =
   let a2 = mapPatBinders f None a
   PCons a2 (mapPatBinders f None b)
@@ -924,8 +924,8 @@ mapPatBinders (w@(BinderWalk _ f)) _ (PAs x l bid p) =
   PAs x l bid2 (mapPatBinders w None p)
 mapPatBinders _ _ (PRng lo hi incl) = PRng lo hi incl
 mapPatBinders f _ (POr ps) = POr (map (mapPatBinders f None) ps)
-mapPatBinders f _ (PRec name fields rest) =
-  PRec name (map (mapRecFieldBinders f) fields) rest
+mapPatBinders f _ (PRec name org fields rest) =
+  PRec name org (map (mapRecFieldBinders f) fields) rest
 
 mapRecFieldBinders : BinderWalk -> RecPatField -> RecPatField
 mapRecFieldBinders (BinderWalk _ f) (RecPatField n l bid None) =
@@ -1189,14 +1189,14 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "mapPatBinders" ((PCon "BinderWalk" (PCon "PatternPass") (PVar "f")) (PVar "hint") (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "hint"))) (EVar "x")) (EVar "bid"))))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
+(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCons" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "a2") (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "PCons") (EVar "a2")) (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "b"))))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PAs "w" (PCon "BinderWalk" PWild (PVar "f"))) PWild (PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EBlock (DoLet false false (PVar "bid2") (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "None"))) (EVar "x")) (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid2")) (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "w")) (EVar "None")) (EVar "p"))))))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
-(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PRec" (PVar "name") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "mapRecFieldBinders") (EVar "f"))) (EVar "fields"))) (EVar "rest")))
+(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PRec" (PVar "name") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "mapRecFieldBinders") (EVar "f"))) (EVar "fields"))) (EVar "rest")))
 (DTypeSig false "mapRecFieldBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "mapRecFieldBinders" ((PCon "BinderWalk" PWild (PVar "f")) (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "None"))) (EVar "n")) (EVar "bid"))) (EVar "None")))
 (DFunDef false "mapRecFieldBinders" ((PVar "f") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "p")))))
@@ -1415,14 +1415,14 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "mapPatBinders" ((PCon "BinderWalk" (PCon "PatternPass") (PVar "f")) (PVar "hint") (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "l")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "hint"))) (EVar "x")) (EVar "bid"))))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
-(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "PCon") (EVar "c")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
+(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PCons" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "a2") (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "PCons") (EVar "a2")) (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "b"))))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
 (DFunDef false "mapPatBinders" ((PAs "w" (PCon "BinderWalk" PWild (PVar "f"))) PWild (PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EBlock (DoLet false false (PVar "bid2") (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "None"))) (EVar "x")) (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid2")) (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "w")) (EVar "None")) (EVar "p"))))))
 (DFunDef false "mapPatBinders" (PWild PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "incl")))
 (DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None"))) (EVar "ps"))))
-(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PRec" (PVar "name") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapRecFieldBinders") (EVar "f"))) (EVar "fields"))) (EVar "rest")))
+(DFunDef false "mapPatBinders" ((PVar "f") PWild (PCon "PRec" (PVar "name") (PVar "org") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapRecFieldBinders") (EVar "f"))) (EVar "fields"))) (EVar "rest")))
 (DTypeSig false "mapRecFieldBinders" (TyFun (TyCon "BinderWalk") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "mapRecFieldBinders" ((PCon "BinderWalk" PWild (PVar "f")) (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EApp (EApp (EApp (EVar "f") (EApp (EVar "PatternBinder") (EVar "None"))) (EVar "n")) (EVar "bid"))) (EVar "None")))
 (DFunDef false "mapRecFieldBinders" ((PVar "f") (PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PCon "Some" (PVar "p")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "mapPatBinders") (EVar "f")) (EVar "None")) (EVar "p")))))

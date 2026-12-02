@@ -243,12 +243,12 @@ shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
   List (String, String, Option Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-shadowedMethodsOf _ _ [] = []
-shadowedMethodsOf pool iface ((IfaceMethod n _ _ mloc) :: rest)
-  | omHasKey n pool = (iface, n, mloc) :: shadowedMethodsOf pool iface rest
-  | otherwise = shadowedMethodsOf pool iface rest
+shadowedMethodsOf pool iface methods = go methods
+  where
+    go [] = []
+    go ((IfaceMethod n _ _ mloc) :: rest)
+      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
 -- (dropping one the prelude uses internally — e.g. `clamp`, used in a core prop —
@@ -327,10 +327,10 @@ collectVars (EUnOp _ a _) = collectVars a
 -- operator symbols (`+`/`==`) never name a DFunDef, so adding them is inert.
 collectVars (EInfix op a b) = op :: collectVars a ++ collectVars b
 collectVars (EFieldAccess e0 _ _) = collectVars e0
-collectVars (ERecordCreate _ fs) = flatMap fieldAssignVars fs
+collectVars (ERecordCreate _ _ fs) = flatMap fieldAssignVars fs
 collectVars (ERecordUpdate e0 fs _) =
   collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EVariantUpdate _ e0 fs) =
+collectVars (EVariantUpdate _ _ e0 fs) =
   collectVars e0 ++ flatMap fieldAssignVars fs
 collectVars (EArrayLit es) = flatMap collectVars es
 collectVars (EListLit es) = flatMap collectVars es
@@ -427,10 +427,10 @@ localBoundExpr (EBinOp _ a b _) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EUnOp _ a _) = localBoundExpr a
 localBoundExpr (EInfix _ a b) = localBoundExpr a ++ localBoundExpr b
 localBoundExpr (EFieldAccess e0 _ _) = localBoundExpr e0
-localBoundExpr (ERecordCreate _ fs) = flatMap fieldAssignBound fs
+localBoundExpr (ERecordCreate _ _ fs) = flatMap fieldAssignBound fs
 localBoundExpr (ERecordUpdate e0 fs _) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
-localBoundExpr (EVariantUpdate _ e0 fs) =
+localBoundExpr (EVariantUpdate _ _ e0 fs) =
   localBoundExpr e0 ++ flatMap fieldAssignBound fs
 localBoundExpr (EArrayLit es) = flatMap localBoundExpr es
 localBoundExpr (EListLit es) = flatMap localBoundExpr es
@@ -545,10 +545,10 @@ exprBindsLocal name (EUnOp _ a _) = exprBindsLocal name a
 exprBindsLocal name (EInfix _ a b) =
   exprBindsLocal name a || exprBindsLocal name b
 exprBindsLocal name (EFieldAccess e0 _ _) = exprBindsLocal name e0
-exprBindsLocal name (ERecordCreate _ fs) = anyList (fieldAssignBinds name) fs
+exprBindsLocal name (ERecordCreate _ _ fs) = anyList (fieldAssignBinds name) fs
 exprBindsLocal name (ERecordUpdate e0 fs _) =
   exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
-exprBindsLocal name (EVariantUpdate _ e0 fs) =
+exprBindsLocal name (EVariantUpdate _ _ e0 fs) =
   exprBindsLocal name e0 || anyList (fieldAssignBinds name) fs
 exprBindsLocal name (EArrayLit es) = anyList (exprBindsLocal name) es
 exprBindsLocal name (EListLit es) = anyList (exprBindsLocal name) es
@@ -732,8 +732,7 @@ markerFor preludeProg =
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
 (DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" (PWild PWild (PList)) (EListLit))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -781,9 +780,9 @@ markerFor preludeProg =
 (DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectVars") (EVar "a")))
 (DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b")))))
 (DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
+(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
 (DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
+(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
 (DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
@@ -845,9 +844,9 @@ markerFor preludeProg =
 (DFunDef false "localBoundExpr" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "localBoundExpr") (EVar "a")))
 (DFunDef false "localBoundExpr" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "a")) (EApp (EVar "localBoundExpr") (EVar "b"))))
 (DFunDef false "localBoundExpr" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "localBoundExpr") (EVar "e0")))
-(DFunDef false "localBoundExpr" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBound")) (EVar "fs")))
+(DFunDef false "localBoundExpr" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBound")) (EVar "fs")))
 (DFunDef false "localBoundExpr" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
-(DFunDef false "localBoundExpr" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
+(DFunDef false "localBoundExpr" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
 (DFunDef false "localBoundExpr" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "localBoundExpr")) (EVar "es")))
@@ -921,9 +920,9 @@ markerFor preludeProg =
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "a")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "a")) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "b"))))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")))
-(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs")))
+(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
-(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
+(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))
@@ -1048,8 +1047,7 @@ markerFor preludeProg =
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
 (DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" (PWild PWild (PList)) (EListLit))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "iface")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1097,9 +1095,9 @@ markerFor preludeProg =
 (DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectVars") (EVar "a")))
 (DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b")))))
 (DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
+(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
 (DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
+(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
 (DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
@@ -1161,9 +1159,9 @@ markerFor preludeProg =
 (DFunDef false "localBoundExpr" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "localBoundExpr") (EVar "a")))
 (DFunDef false "localBoundExpr" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "a")) (EApp (EVar "localBoundExpr") (EVar "b"))))
 (DFunDef false "localBoundExpr" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "localBoundExpr") (EVar "e0")))
-(DFunDef false "localBoundExpr" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBound")) (EVar "fs")))
+(DFunDef false "localBoundExpr" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBound")) (EVar "fs")))
 (DFunDef false "localBoundExpr" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
-(DFunDef false "localBoundExpr" ((PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
+(DFunDef false "localBoundExpr" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "localBoundExpr") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignBound")) (EVar "fs"))))
 (DFunDef false "localBoundExpr" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "localBoundExpr")) (EVar "es")))
@@ -1237,9 +1235,9 @@ markerFor preludeProg =
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "a")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "a")) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "b"))))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")))
-(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs")))
+(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
-(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EVariantUpdate" PWild (PVar "e0") (PVar "fs"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
+(DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e0")) (EApp (EApp (EVar "anyList") (EApp (EVar "fieldAssignBinds") (EVar "name"))) (EVar "fs"))))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))
 (DFunDef false "exprBindsLocal" ((PVar "name") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "anyList") (EApp (EVar "exprBindsLocal") (EVar "name"))) (EVar "es")))

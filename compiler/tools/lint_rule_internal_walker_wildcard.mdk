@@ -8,7 +8,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   variantArity,
   ConPayload(..),
@@ -184,7 +184,7 @@ letClauseFindings env name site (FunClause _ body) =
   walkBody env name (Some site) body
 
 walkBody : Env -> String -> Option Loc -> Expr -> List Finding
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: the partial application `flatMap (… loc)` keeps a where-local go from being lambda-lifted, so it allocates a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walkBody env name _ (ELoc l inner) = walkBody env name (Some l) inner
 walkBody env name loc e =
@@ -337,8 +337,8 @@ scrutVar e = match unwrapLoc e
 -- The constructors a pattern names at its top: through `as`, alternatives and
 -- a type ascription; a list, tuple, literal or variable pattern names none.
 ctorsOfPat : Pat -> List String
-ctorsOfPat (PCon n _) = [lastSegment n]
-ctorsOfPat (PRec n _ _) = [lastSegment n]
+ctorsOfPat (PCon n _ _) = [lastSegment n]
+ctorsOfPat (PRec n _ _ _) = [lastSegment n]
 ctorsOfPat (PAs _ _ _ p) = ctorsOfPat p
 ctorsOfPat (PAnn p _) = ctorsOfPat p
 ctorsOfPat (POr ps) = flatMap ctorsOfPat ps

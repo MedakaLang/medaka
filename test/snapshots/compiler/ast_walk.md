@@ -115,9 +115,9 @@ exprKind (EBlock _) = KBlock
 exprKind (EDo _ _) = KDo
 exprKind (EStringInterp _) = KStringInterp
 exprKind (EGuards _) = KGuards
-exprKind (ERecordCreate _ _) = KRecordCreate
+exprKind (ERecordCreate _ _ _) = KRecordCreate
 exprKind (ERecordUpdate _ _ _) = KRecordUpdate
-exprKind (EVariantUpdate _ _ _) = KVariantUpdate
+exprKind (EVariantUpdate _ _ _ _) = KVariantUpdate
 exprKind (EMapLit _ _) = KMapLit
 exprKind (ESetLit _ _) = KSetLit
 exprKind (EAsPat _ _) = KAsPat
@@ -162,9 +162,9 @@ childExprs (EBlock stmts) = flatMap stmtExprs stmts
 childExprs (EDo _ stmts) = flatMap stmtExprs stmts
 childExprs (EStringInterp parts) = flatMap interpPartExprs parts
 childExprs (EGuards arms) = flatMap guardArmExprs arms
-childExprs (ERecordCreate _ fs) = map fieldAssignExpr fs
+childExprs (ERecordCreate _ _ fs) = map fieldAssignExpr fs
 childExprs (ERecordUpdate e fs _) = e :: map fieldAssignExpr fs
-childExprs (EVariantUpdate _ e fs) = e :: map fieldAssignExpr fs
+childExprs (EVariantUpdate _ _ e fs) = e :: map fieldAssignExpr fs
 childExprs (EMapLit _ kvs) = flatMap kvExprs kvs
 childExprs (ESetLit _ es) = es
 childExprs (EAsPat _ e) = [e]
@@ -246,12 +246,12 @@ mapChildExprs g (EBlock stmts) = EBlock (map (mapDoStmt g) stmts)
 mapChildExprs g (EDo d stmts) = EDo d (map (mapDoStmt g) stmts)
 mapChildExprs g (EStringInterp parts) = EStringInterp (map (mapInterp g) parts)
 mapChildExprs g (EGuards arms) = EGuards (map (mapGuardArm g) arms)
-mapChildExprs g (ERecordCreate n fs) =
-  ERecordCreate n (map (mapFieldAssign g) fs)
+mapChildExprs g (ERecordCreate n org fs) =
+  ERecordCreate n org (map (mapFieldAssign g) fs)
 mapChildExprs g (ERecordUpdate e0 fs r) =
   ERecordUpdate (g e0) (map (mapFieldAssign g) fs) r
-mapChildExprs g (EVariantUpdate c e0 fs) =
-  EVariantUpdate c (g e0) (map (mapFieldAssign g) fs)
+mapChildExprs g (EVariantUpdate c org e0 fs) =
+  EVariantUpdate c org (g e0) (map (mapFieldAssign g) fs)
 mapChildExprs g (EMapLit n kvs) =
   EMapLit n (map (kv => (g (fst kv), g (snd kv))) kvs)
 mapChildExprs g (ESetLit n es) = ESetLit n (map g es)
@@ -405,9 +405,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDo" PWild PWild)) (EVar "KDo"))
 (DFunDef false "exprKind" ((PCon "EStringInterp" PWild)) (EVar "KStringInterp"))
 (DFunDef false "exprKind" ((PCon "EGuards" PWild)) (EVar "KGuards"))
-(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild)) (EVar "KRecordCreate"))
+(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild PWild)) (EVar "KRecordCreate"))
 (DFunDef false "exprKind" ((PCon "ERecordUpdate" PWild PWild PWild)) (EVar "KRecordUpdate"))
-(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild)) (EVar "KVariantUpdate"))
+(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild PWild)) (EVar "KVariantUpdate"))
 (DFunDef false "exprKind" ((PCon "EMapLit" PWild PWild)) (EVar "KMapLit"))
 (DFunDef false "exprKind" ((PCon "ESetLit" PWild PWild)) (EVar "KSetLit"))
 (DFunDef false "exprKind" ((PCon "EAsPat" PWild PWild)) (EVar "KAsPat"))
@@ -449,9 +449,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "stmtExprs")) (EVar "stmts")))
 (DFunDef false "childExprs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "interpPartExprs")) (EVar "parts")))
 (DFunDef false "childExprs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "guardArmExprs")) (EVar "arms")))
-(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs")))
+(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs")))
 (DFunDef false "childExprs" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
-(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
+(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EVar "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
 (DFunDef false "childExprs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (EVar "kvExprs")) (EVar "kvs")))
 (DFunDef false "childExprs" ((PCon "ESetLit" PWild (PVar "es"))) (EVar "es"))
 (DFunDef false "childExprs" ((PCon "EAsPat" PWild (PVar "e"))) (EListLit (EVar "e")))
@@ -519,9 +519,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "map") (EApp (EVar "mapDoStmt") (EVar "g"))) (EVar "stmts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EVar "map") (EApp (EVar "mapInterp") (EVar "g"))) (EVar "parts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EVar "map") (EApp (EVar "mapGuardArm") (EVar "g"))) (EVar "arms"))))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EVar "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "g") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "g") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EVar "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
@@ -630,9 +630,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "exprKind" ((PCon "EDo" PWild PWild)) (EVar "KDo"))
 (DFunDef false "exprKind" ((PCon "EStringInterp" PWild)) (EVar "KStringInterp"))
 (DFunDef false "exprKind" ((PCon "EGuards" PWild)) (EVar "KGuards"))
-(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild)) (EVar "KRecordCreate"))
+(DFunDef false "exprKind" ((PCon "ERecordCreate" PWild PWild PWild)) (EVar "KRecordCreate"))
 (DFunDef false "exprKind" ((PCon "ERecordUpdate" PWild PWild PWild)) (EVar "KRecordUpdate"))
-(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild)) (EVar "KVariantUpdate"))
+(DFunDef false "exprKind" ((PCon "EVariantUpdate" PWild PWild PWild PWild)) (EVar "KVariantUpdate"))
 (DFunDef false "exprKind" ((PCon "EMapLit" PWild PWild)) (EVar "KMapLit"))
 (DFunDef false "exprKind" ((PCon "ESetLit" PWild PWild)) (EVar "KSetLit"))
 (DFunDef false "exprKind" ((PCon "EAsPat" PWild PWild)) (EVar "KAsPat"))
@@ -674,9 +674,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "childExprs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "stmtExprs")) (EVar "stmts")))
 (DFunDef false "childExprs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "interpPartExprs")) (EVar "parts")))
 (DFunDef false "childExprs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "guardArmExprs")) (EVar "arms")))
-(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild (PVar "fs"))) (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs")))
+(DFunDef false "childExprs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs")))
 (DFunDef false "childExprs" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
-(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
+(DFunDef false "childExprs" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EBinOp "::" (EVar "e") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignExpr")) (EVar "fs"))))
 (DFunDef false "childExprs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (EVar "kvExprs")) (EVar "kvs")))
 (DFunDef false "childExprs" ((PCon "ESetLit" PWild (PVar "es"))) (EVar "es"))
 (DFunDef false "childExprs" ((PCon "EAsPat" PWild (PVar "e"))) (EListLit (EVar "e")))
@@ -744,9 +744,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDoStmt") (EVar "g"))) (EVar "stmts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EStringInterp" (PVar "parts"))) (EApp (EVar "EStringInterp") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapInterp") (EVar "g"))) (EVar "parts"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapGuardArm") (EVar "g"))) (EVar "arms"))))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordCreate" (PVar "n") (PVar "org") (PVar "fs"))) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "n")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ERecordUpdate" (PVar "e0") (PVar "fs") (PVar "r"))) (EApp (EApp (EApp (EVar "ERecordUpdate") (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))) (EVar "r")))
-(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
+(DFunDef false "mapChildExprs" ((PVar "g") (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "e0") (PVar "fs"))) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EApp (EVar "g") (EVar "e0"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFieldAssign") (EVar "g"))) (EVar "fs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "EMapLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "g") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "g") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))

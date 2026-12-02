@@ -1,4 +1,4 @@
-import lib.t.{Foo}
+import lib.t.{Foo(..)}
 
 main : <IO> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).

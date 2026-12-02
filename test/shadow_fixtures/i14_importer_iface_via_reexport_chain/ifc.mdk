@@ -1,5 +1,5 @@
 -- SHADOW-SEMANTICS cell I14 provider 2: the interface and a live impl at Box.
-import boxmod.{Box}
+import boxmod.{Box(..)}
 
 export interface Sizeable a where
   size : a -> Int

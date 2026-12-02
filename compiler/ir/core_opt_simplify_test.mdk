@@ -1,6 +1,8 @@
 import test.{expectAll, expectEqual}
 import types.runtime_types.{BinderTypeTable}
-import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import frontend.ast.{
+  TyConOrigin(..), Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc
+}
 import ir.constructor_facts.{planConstructors}
 import ir.core_ir.{
   CArm(..),
@@ -586,10 +588,10 @@ optionTree =
     (CTFail (NoArm noDeclLoc))
 
 someArm : Pat -> CExpr -> CArm
-someArm p body = CArm (PCon "Some" [p]) [] body
+someArm p body = CArm (PCon "Some" OriginUnresolved [p]) [] body
 
 noneArm : CExpr -> CArm
-noneArm body = CArm (PCon "None" []) [] body
+noneArm body = CArm (PCon "None" OriginUnresolved []) [] body
 
 optionDecision : CExpr -> CExpr
 optionDecision scrut =
@@ -612,7 +614,12 @@ test "R5: a binary constructor binds its fields in order" =
   let e =
     CDecision
       (pair (name "a") (name "b"))
-      [CArm (PCon "Pair" [pvar "x", pvar "y"]) [] (CTuple [name "y", name "x"])]
+      [
+        CArm
+          (PCon "Pair" OriginUnresolved [pvar "x", pvar "y"])
+          []
+          (CTuple [name "y", name "x"]),
+      ]
       (CTSwitch
         [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
         (CTFail (NoArm noDeclLoc)))
@@ -624,7 +631,7 @@ test "R5: a wildcard field is still evaluated" =
   let e =
     CDecision
       (pair (name "a") (mkApp (name "g") [name "b"]))
-      [CArm (PCon "Pair" [pvar "x", PWild]) [] (name "x")]
+      [CArm (PCon "Pair" OriginUnresolved [pvar "x", PWild]) [] (name "x")]
       (CTSwitch
         [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
         (CTFail (NoArm noDeclLoc)))
@@ -641,7 +648,10 @@ test "R5: a test of a field keeps the decision" =
     CDecision
       (some (name "n"))
       [
-        CArm (PCon "Some" [PCon "None" []]) [] (CLit (LInt 1)),
+        CArm
+          (PCon "Some" OriginUnresolved [PCon "None" OriginUnresolved []])
+          []
+          (CLit (LInt 1)),
         someArm (pvar "x") (name "x"),
       ]
       (CTSwitch
@@ -659,7 +669,7 @@ test "R5: a guarded arm keeps the decision" =
       (some (name "n"))
       [
         CArm
-          (PCon "Some" [pvar "x"])
+          (PCon "Some" OriginUnresolved [pvar "x"])
           [CGBool (mkApp (name "p") [name "x"])]
           (name "x"),
         someArm PWild (CLit (LInt 0)),
@@ -675,7 +685,11 @@ test "R5: an as-pattern arm keeps the decision" =
       (some (name "n"))
       [
         CArm
-          (PAs "y" noDeclLoc noBinderId (PCon "Some" [pvar "x"]))
+          (PAs
+            "y"
+            noDeclLoc
+            noBinderId
+            (PCon "Some" OriginUnresolved [pvar "x"]))
           []
           (name "y"),
       ]
@@ -710,7 +724,7 @@ test "R5: a field read by a later field keeps the decision" =
   let e =
     CDecision
       (pair (name "n") (name "a"))
-      [CArm (PCon "Pair" [pvar "a", pvar "b"]) [] (name "b")]
+      [CArm (PCon "Pair" OriginUnresolved [pvar "a", pvar "b"]) [] (name "b")]
       (CTSwitch
         [CTBranch (HCon "Pair" 2) (CTLeaf 0)]
         (CTFail (NoArm noDeclLoc)))
@@ -810,9 +824,9 @@ bandDecision scrut =
   CDecision
     scrut
     [
-      CArm (PCon "Lo" []) [] (CLit (LInt 1)),
-      CArm (PCon "Mid" []) [] (CLit (LInt 2)),
-      CArm (PCon "Hi" []) [] (CLit (LInt 3)),
+      CArm (PCon "Lo" OriginUnresolved []) [] (CLit (LInt 1)),
+      CArm (PCon "Mid" OriginUnresolved []) [] (CLit (LInt 2)),
+      CArm (PCon "Hi" OriginUnresolved []) [] (CLit (LInt 3)),
     ]
     (CTSwitch
       [
@@ -909,7 +923,10 @@ test "R7: an arm reading a name an or-pattern guard binds keeps the decision" =
       (name "m")
       [
         noneArm (some (name "q")),
-        CArmAlt (PCon "Some" [PWild]) [CGBind (pvar "z") (name "w")] 0,
+        CArmAlt
+          (PCon "Some" OriginUnresolved [PWild])
+          [CGBind (pvar "z") (name "w")]
+          0,
         someArm PWild (name "None"),
       ]
       (CTSwitch
@@ -940,7 +957,7 @@ test "R7: an inner guard and an inner failure stay where they are" =
       (name "m")
       [
         CArm
-          (PCon "Some" [pvar "y"])
+          (PCon "Some" OriginUnresolved [pvar "y"])
           [CGBool (mkApp (name "p") [name "y"])]
           arm1,
         someArm PWild arm2,

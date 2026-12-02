@@ -781,8 +781,8 @@ main = match Some 1
 
 patShape : Pat -> String
 patShape (POr ps) = "(or \{joinWith " " (map patShape ps)})"
-patShape (PCon c []) = c
-patShape (PCon c ps) = "(\{c} \{joinWith " " (map patShape ps)})"
+patShape (PCon c _ []) = c
+patShape (PCon c _ ps) = "(\{c} \{joinWith " " (map patShape ps)})"
 patShape (PVar x _ _) = x
 patShape PWild = "_"
 patShape (PLit (LInt n)) = intToString n

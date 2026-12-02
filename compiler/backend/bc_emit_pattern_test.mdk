@@ -6,7 +6,7 @@ import backend.bc_frames.{emptyFrame, SlotBinding(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import backend.bc_object.{Constant(..), NumberKind(..)}
 import list.{reverse}
-import frontend.ast.{Pat(..), Lit(..), noDeclLoc, noBinderId}
+import frontend.ast.{TyConOrigin(..), Pat(..), Lit(..), noDeclLoc, noBinderId}
 import test.{
   Expectation,
   expectAll,
@@ -63,13 +63,19 @@ test "pattern emission rejects frame mismatch and recursive cells" = expectAll [
 ]
 
 test "a record pattern reaching emission is refused naming the lowering rewrite" =
-  expectErrContains "core_ir_lower rewritePat" (probe (PRec "R" [] False) [])
+  expectErrContains
+    "core_ir_lower rewritePat"
+    (probe (PRec "R" OriginUnresolved [] False) [])
 
 test "constructor patterns refuse unknown identities and malformed builtin arities" = expectAll
   [
-    expectErrContains "no supported identity" (probe (PCon "Missing" []) []),
-    expectErrContains "no supported identity" (probe (PCon "True" [PWild]) []),
-    expectEqual (Ok ()) (probe (PCon "True" []) []),
+    expectErrContains
+      "no supported identity"
+      (probe (PCon "Missing" OriginUnresolved []) []),
+    expectErrContains
+      "no supported identity"
+      (probe (PCon "True" OriginUnresolved [PWild]) []),
+    expectEqual (Ok ()) (probe (PCon "True" OriginUnresolved []) []),
     expectEqual (Ok ()) (probe (PCons PWild PWild) []),
   ]
 

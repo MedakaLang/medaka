@@ -38,12 +38,17 @@ rule, with two exceptions and one deferral:
   interface or label spelled like a prelude one answers over the prelude's, and a
   program's constructor cannot reuse a prelude constructor's name.
 
-A `newtype`'s constructor is bound by no direct import of its module, whichever
-spelling names it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone
-(MedakaLang/medaka#5443). Through a re-export hub (`export import m.{N}` or
-`export import m.*`) the constructor is still unusable, but an importer of the hub that
-also imports another constructor `N` gets an ambiguity error; MedakaLang/medaka#5443 stays
-open for these hub shapes.
+Only a `T(..)` member, a wildcard and a module alias bind a constructor. A plain member
+or a dotted name binds the type alone, a self-named one included: after `import m.{T}`
+or `import m.T`, an occurrence of `T`'s constructor `T` is unbound, and the error names
+the remedy `import m.{T(..)}` (MedakaLang/medaka#5478). A record head `R { .. }` names a
+type, so `import m.{R}` admits it; beside another import's constructor `R` the head is
+ambiguous, because every engine builds the constructor of its spelling. A `newtype`'s constructor is
+bound by no import of its module and carried by no re-export, whichever spelling names
+it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone, and a hub's
+`export import m.{N}` or `export import m.*` carries the type alone, so an importer of
+the hub that also imports another constructor `N` means that one (MedakaLang/medaka#5443).
+An `export import m.{...}` carries constructors only through `T(..)`.
 
 ## 1. The ladder (clauses L1-L10)
 

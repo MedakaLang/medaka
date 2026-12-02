@@ -270,14 +270,14 @@ patBinders : Loc -> Pat -> List (String, Loc)
 patBinders _ (PVar x l _) = [(x, l)]
 patBinders _ PWild = []
 patBinders _ (PLit _) = []
-patBinders fb (PCon _ ps) = flatMap (patBinders fb) ps
+patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps
 patBinders fb (PCons a b) = patBinders fb a ++ patBinders fb b
 patBinders fb (PTuple ps) = flatMap (patBinders fb) ps
 patBinders fb (PList ps) = flatMap (patBinders fb) ps
 patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
 patBinders fb (POr ps) = flatMap (patBinders fb) ps
 patBinders _ (PRng _ _ _) = []
-patBinders fb (PRec _ fields _) = flatMap (recFieldBinders fb) fields
+patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
 patBinders fb (PAnn p _) = patBinders fb p
 
 recFieldBinders : Loc -> RecPatField -> List (String, Loc)
@@ -588,13 +588,13 @@ walkExpr w scope curLoc (EBlock stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EDo _ stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EStringInterp parts) = walkInterp w scope curLoc parts
 walkExpr w scope curLoc (EGuards arms) = walkGuardArms w scope curLoc arms
-walkExpr w scope curLoc (ERecordCreate name fs) =
+walkExpr w scope curLoc (ERecordCreate name _ fs) =
   recordRef (ctxOf w) (resolveCtor w name) (uriOf w) curLoc
   walkFields w scope curLoc fs
 walkExpr w scope curLoc (ERecordUpdate e0 fs _) =
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
-walkExpr w scope curLoc (EVariantUpdate con e0 fs) =
+walkExpr w scope curLoc (EVariantUpdate con _ e0 fs) =
   recordRef (ctxOf w) (resolveCtor w con) (uriOf w) curLoc
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
@@ -1037,7 +1037,7 @@ methodDefs : Ctx ->
   List IfaceMethod ->
   List (Option Loc) ->
   List DefEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 methodDefs _ _ _ _ _ [] _ = []
 methodDefs ctx mid uri loc pub (m :: ms) [] =
@@ -1413,13 +1413,25 @@ data ImportScope = ImportScope {
 
 -- One import's rows `(namespace, local, origin key)`, bound in source order under
 -- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
--- namespace is left out, so the explicit binding is the one `impEnv` keeps.
+-- namespace is left out, so the explicit binding is the one `impEnv` keeps.  The
+-- record-head rows (`nsRecordHead`) are bound first, as constructor rows, so any
+-- constructor an import binds answers over them.
 processImports : ImportScope -> List Decl -> Unit
 processImports sc decls =
+  let rows = explicitOverWild importRowKey (_ => True) (importRows sc) decls
+  let isHead = (ns, _, _) => ns == nsRecordHead
   bindImportRows
     sc
-    (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
+    (map ((_, l, k) => (nsCtor, l, k)) (filter isHead rows)
+      ++ filter (r => not (isHead r)) rows)
   importAliases sc decls
+
+-- The row a plain member or a dotted name gives the constructor it spells, `R`
+-- of `import m.{R}`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
+-- import table), so the spelling reaches the constructor namespace only as a
+-- record head `R { .. }`, whose type the import names.
+nsRecordHead : String
+nsRecordHead = "record-head"
 
 bindImportRows : ImportScope -> List (String, String, String) -> Unit
 bindImportRows sc rows =
@@ -1443,7 +1455,7 @@ importRows _ _ = []
 
 importPathRows : ImportScope -> UsePath -> List (String, String, String)
 importPathRows sc (UseName ns) = match splitLastL ns
-  Some (pre, nm) => importOneRows sc (joinDotL pre) nm nm
+  Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
   None => []
 importPathRows sc (UseGroup srcPath members) =
   flatMap (importMemberRows sc (joinDotL srcPath)) members
@@ -1451,20 +1463,23 @@ importPathRows sc (UseWild srcPath) = importWildRows sc (joinDotL srcPath)
 importPathRows _ (UseAlias _ _) = []
 
 -- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
--- under their own names, after the member itself.
+-- under their own names, after the member itself; a plain member binds none
+-- (`nsRecordHead`).
 importMemberRows : ImportScope ->
   String ->
   UseMember ->
   List (String, String, String)
 importMemberRows sc srcMod m =
   let o = useMemberOrigin m
-  let ctors = match m
-    UseMember _ True _ _ =>
+  let (own, ctors) = match m
+    UseMember _ True _ _ => (
+      importOneRows sc srcMod o (useMemberLocal m),
       flatMap
         (c => importNsRows sc srcMod c c nsCtor)
-        (tyCtorsOf sc.impCtx sc.impMe srcMod o)
-    _ => []
-  importOneRows sc srcMod o (useMemberLocal m) ++ ctors
+        (tyCtorsOf sc.impCtx sc.impMe srcMod o),
+    )
+    _ => (importPlainRows sc srcMod o (useMemberLocal m), [])
+  own ++ ctors
 
 whenAll : UseMember -> (Unit -> Unit) -> Unit
 whenAll (UseMember _ True _ _) f = f ()
@@ -1497,6 +1512,18 @@ importOneRows : ImportScope ->
   String ->
   List (String, String, String)
 importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
+
+-- The rows of a plain member or a dotted name: `importOneRows`, but a
+-- constructor row is an `nsRecordHead` row.
+importPlainRows : ImportScope ->
+  String ->
+  String ->
+  String ->
+  List (String, String, String)
+importPlainRows sc srcMod o l =
+  map
+    ((ns, local, k) => (if ns == nsCtor then nsRecordHead else ns, local, k))
+    (importOneRows sc srcMod o l)
 
 importNsRows : ImportScope ->
   String ->
