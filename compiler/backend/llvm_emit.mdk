@@ -20,7 +20,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{fieldExpr, guardBinders, patBinders}
+import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -12270,12 +12270,22 @@ floatWorkerEligible e name pats ptys body =
   let isFloatRet = match rty
     LTFloat => True
     _ => False
+  let arity = lengthS pats
   allPVar pats
     && leadingDictParams pats == 0
     && hasFloatPty ptys
     && isFloatRet
     && contains name (freeVars [] body)
-    && floatWorkerOk name (lengthS pats) body
+    && floatWorkerOk name arity body
+    -- Re-entering the boxed wrapper would leave one result conversion on
+    -- the stack per iteration. Cross-function tails use the word entry.
+    && foldExpr
+      (ok node =>
+        ok
+          && (not (isTailCall node)
+            || isSelfSatApp (SelfByVar name) arity node))
+      True
+      body
 
 -- a float-RETURNING fn that gets a `$fw` double-ABI variant for float-context callers
 -- (no self-recursive / float-param requirement — return-unboxing alone is a win).

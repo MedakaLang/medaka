@@ -1,0 +1,6 @@
+sumLoop : Int -> Float -> Float
+sumLoop n x = if n == 0 then x else sumLoop (n - 1) (x + 0.5)
+
+main = match args ()
+  [n] => println (sumLoop (optionOr 0 (stringToInt n)) 0.0)
+  _ => panic "expected depth"

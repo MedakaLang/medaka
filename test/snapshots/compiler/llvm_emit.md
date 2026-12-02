@@ -1,5 +1,5 @@
 # META
-source_lines=15158
+source_lines=15168
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -24,7 +24,7 @@ import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{fieldExpr, guardBinders, patBinders}
+import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
@@ -12274,12 +12274,22 @@ floatWorkerEligible e name pats ptys body =
   let isFloatRet = match rty
     LTFloat => True
     _ => False
+  let arity = lengthS pats
   allPVar pats
     && leadingDictParams pats == 0
     && hasFloatPty ptys
     && isFloatRet
     && contains name (freeVars [] body)
-    && floatWorkerOk name (lengthS pats) body
+    && floatWorkerOk name arity body
+    -- Re-entering the boxed wrapper would leave one result conversion on
+    -- the stack per iteration. Cross-function tails use the word entry.
+    && foldExpr
+      (ok node =>
+        ok
+          && (not (isTailCall node)
+            || isSelfSatApp (SelfByVar name) arity node))
+      True
+      body
 
 -- a float-RETURNING fn that gets a `$fw` double-ABI variant for float-context callers
 -- (no self-recursive / float-param requirement — return-unboxing alone is a win).
@@ -15172,7 +15182,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementFacts" false))))
@@ -17155,7 +17165,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "floatWorkerBlockOk" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
 (DFunDef false "floatWorkerBlockOk" ((PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "CSExpr" (PVar "ex")) (PList))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "self")) (EVar "arity")) (EVar "ex"))) (clause ((PCons (PCon "CSLet" PWild (PCon "PVar" PWild PWild PWild) (PVar "rhs")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFreeW") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "rest")))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "floatWorkerEligible" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "floatWorkerEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "hasFloatPty") (EVar "ptys"))) (EVar "isFloatRet")) (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body")))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EApp (EVar "lengthS") (EVar "pats"))) (EVar "body"))))))
+(DFunDef false "floatWorkerEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "hasFloatPty") (EVar "ptys"))) (EVar "isFloatRet")) (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body")))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EVar "arity")) (EVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "ok") (PVar "node")) (EBinOp "&&" (EVar "ok") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isTailCall") (EVar "node"))) (EApp (EApp (EApp (EVar "isSelfSatApp") (EApp (EVar "SelfByVar") (EVar "name"))) (EVar "arity")) (EVar "node")))))) (EVar "True")) (EVar "body"))))))
 (DTypeSig false "floatFwEligible" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
 (DFunDef false "floatFwEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "_ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EVar "isFloatRet")) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EApp (EVar "lengthS") (EVar "pats"))) (EVar "body"))))))
 (DTypeSig false "collectFloatFw" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
@@ -17728,7 +17738,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementFacts" false))))
@@ -19711,7 +19721,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "floatWorkerBlockOk" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
 (DFunDef false "floatWorkerBlockOk" ((PVar "self") (PVar "arity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PCons (PCon "CSExpr" (PVar "ex")) (PList))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "self")) (EVar "arity")) (EVar "ex"))) (clause ((PCons (PCon "CSLet" PWild (PCon "PVar" PWild PWild PWild) (PVar "rhs")) (PVar "rest"))) (EBinOp "&&" (EApp (EApp (EVar "selfFreeW") (EVar "self")) (EVar "rhs")) (EApp (EVar "go") (EVar "rest")))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "floatWorkerEligible" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
-(DFunDef false "floatWorkerEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "hasFloatPty") (EVar "ptys"))) (EVar "isFloatRet")) (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body")))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EApp (EVar "lengthS") (EVar "pats"))) (EVar "body"))))))
+(DFunDef false "floatWorkerEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoLet false false (PVar "arity") (EApp (EVar "lengthS") (EVar "pats"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EApp (EVar "hasFloatPty") (EVar "ptys"))) (EVar "isFloatRet")) (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "body")))) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EVar "arity")) (EVar "body"))) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "ok") (PVar "node")) (EBinOp "&&" (EVar "ok") (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isTailCall") (EVar "node"))) (EApp (EApp (EApp (EVar "isSelfSatApp") (EApp (EVar "SelfByVar") (EVar "name"))) (EVar "arity")) (EVar "node")))))) (EVar "True")) (EVar "body"))))))
 (DTypeSig false "floatFwEligible" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
 (DFunDef false "floatFwEligible" ((PVar "e") (PVar "name") (PVar "pats") (PVar "_ptys") (PVar "body")) (EBlock (DoLet false false (PVar "rty") (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PCon "FnSig" PWild (PVar "r"))) () (EVar "r")) (arm (PCon "None") () (EVar "LTInt")))) (DoLet false false (PVar "isFloatRet") (EMatch (EVar "rty") (arm (PCon "LTFloat") () (EVar "True")) (arm PWild () (EVar "False")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EBinOp "==" (EApp (EVar "leadingDictParams") (EVar "pats")) (ELit (LInt 0)))) (EVar "isFloatRet")) (EApp (EApp (EApp (EVar "floatWorkerOk") (EVar "name")) (EApp (EVar "lengthS") (EVar "pats"))) (EVar "body"))))))
 (DTypeSig false "collectFloatFw" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
