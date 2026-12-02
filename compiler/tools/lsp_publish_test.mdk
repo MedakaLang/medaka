@@ -1,6 +1,6 @@
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  fileUri, uriPath, uriSpellings
+  fileUri, uriLocalPath, uriSpellings
 }
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
@@ -634,20 +634,19 @@ test "file URIs encode and decode a path's bytes" = expectEach [
   (
     "decode",
     expectEqual
-      "/w/sp ace/100%/a#b/é.mdk"
-      (uriPath "file:///w/sp%20ace/100%25/a%23b/%C3%A9.mdk"),
+      (Some "/w/sp ace/100%/a#b/é.mdk")
+      (uriLocalPath "file:///w/sp%20ace/100%25/a%23b/%C3%A9.mdk"),
   ),
   (
     "a raw space",
     expectEqual
-      "/w/sp ace/app/main.mdk"
-      (uriPath "file:///w/sp ace/app/main.mdk"),
+      (Some "/w/sp ace/app/main.mdk")
+      (uriLocalPath "file:///w/sp ace/app/main.mdk"),
   ),
   (
     "a malformed escape",
-    expectEqual "/w/50%zz.mdk" (uriPath "file:///w/50%zz.mdk"),
+    expectEqual (Some "/w/50%zz.mdk") (uriLocalPath "file:///w/50%zz.mdk"),
   ),
-  ("not a file URI", expectEqual "untitled:1" (uriPath "untitled:1")),
   (
     "a raw percent names two paths, decoded first",
     expectEqual
@@ -660,5 +659,37 @@ test "file URIs encode and decode a path's bytes" = expectEach [
   ),
 ]
 
-prop "decoding a file URI gives back the path it encodes" (path : String) =
-  uriPath (fileUri path) == path
+test "a URI names a local file only through file: on this machine" = expectEach
+  [
+    ("an empty authority", expectEqual (Some "/p") (uriLocalPath "file:///p")),
+    ("localhost", expectEqual (Some "/p") (uriLocalPath "file://localhost/p")),
+    (
+      "localhost in any case",
+      expectEqual (Some "/p") (uriLocalPath "FILE://LocalHost/p"),
+    ),
+    ("no authority", expectEqual (Some "/p") (uriLocalPath "file:/p")),
+    ("another host", expectEqual None (uriLocalPath "file://otherhost/p")),
+    ("another scheme", expectEqual None (uriLocalPath "untitled:Untitled-1")),
+    ("no path", expectEqual None (uriLocalPath "file://localhost")),
+    (
+      "a bare path",
+      expectEqual (Some "/w/a%41b.mdk") (uriLocalPath "/w/a%41b.mdk"),
+    ),
+    (
+      "a relative bare path",
+      expectEqual (Some "app/m.mdk") (uriLocalPath "app/m.mdk"),
+    ),
+    (
+      "no spelling for another host",
+      expectEqual [] (uriSpellings "file://h/p"),
+    ),
+    (
+      "localhost spelled raw and encoded",
+      expectEqual
+        ["/w/aAb/m.mdk", "/w/a%41b/m.mdk"]
+        (uriSpellings "file://localhost/w/a%41b/m.mdk"),
+    ),
+  ]
+
+prop "decoding a file URI gives back the absolute path it encodes" (path : String) =
+  uriLocalPath (fileUri ("/" ++ path)) == Some ("/" ++ path)

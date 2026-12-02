@@ -1,5 +1,5 @@
 # META
-source_lines=313
+source_lines=359
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -26,7 +26,10 @@ import map as M
 import set as S
 import list.{lookup, maximumBy, nub, sortOn}
 import percent.{decodeString, encodeString}
-import string.{join, split, stripPrefix}
+import string.{
+  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlpha,
+  isAlphaNum, toChars, startCursor, nextChar
+}
 import support.util.{dedupBy}
 
 -- An open document by the URI the client opened it under; and, by a project's
@@ -297,24 +300,67 @@ export
 fileUri : String -> String
 fileUri path = "file://" ++ join "/" (map encodeString (split "/" path))
 
--- The path a `file:` URI names, its escapes decoded. A URI whose escapes are
--- malformed is a client's raw spelling and keeps its text; a string without the
--- scheme is already a path.
+-- The path on this machine [uri] names, its escapes decoded, or `None` when it
+-- names no local file. A URI whose escapes are malformed is a client's raw
+-- spelling and keeps its text.
 export
-uriPath : String -> String
-uriPath uri = match stripPrefix "file://" uri
-  None => uri
-  Some rest => resultOr rest (decodeString rest)
+uriLocalPath : String -> Option String
+uriLocalPath uri = map decodedOf (spelledPath uri)
 
--- The paths a client's `file:` URI can name: its decoded path, then the text
--- after the scheme when that differs. A raw `%` in a client's spelling is
--- ambiguous, so the caller that can read the file system picks the one that
--- exists.
+-- The paths a client's URI can name on this machine: its decoded path, then
+-- its text as spelled when that differs; none when it names no local file. A
+-- raw `%` in a client's spelling is ambiguous, so the caller that can read the
+-- file system picks the one that exists.
 export
 uriSpellings : String -> List String
-uriSpellings uri = match stripPrefix "file://" uri
-  None => [uri]
-  Some rest => dedupBy (s => s) [uriPath uri, rest]
+uriSpellings uri = match spelledPath uri
+  None => []
+  Some spelled => dedupBy (s => s) [decodedOf spelled, fst spelled]
+
+-- The text that spells the local path [uri] names, and whether it is
+-- percent-encoded. A `file:` URI names the path after an empty or `localhost`
+-- authority (RFC 8089 §2), or after the scheme when it has no authority; a URI
+-- of another scheme, or of another host, names none. A string with no scheme
+-- is already a path, as written.
+spelledPath : String -> Option (String, Bool)
+spelledPath uri = match schemeOf uri
+  None => Some (uri, False)
+  Some (scheme, rest) =>
+    if equalsIgnoreCaseAscii scheme "file" then
+      map (path => (path, True)) (localPart rest)
+    else
+      None
+
+decodedOf : (String, Bool) -> String
+decodedOf (text, encoded) =
+  if encoded then resultOr text (decodeString text) else text
+
+-- The path of a `file:` URI whose text after the scheme is [rest].
+localPart : String -> Option String
+localPart rest = match stripPrefix "//" rest
+  None => if startsWith "/" rest then Some rest else None
+  Some authorityAndPath => match split "/" authorityAndPath
+    host :: segment :: more if host == ""
+      || equalsIgnoreCaseAscii host "localhost" =>
+      Some ("/" ++ join "/" (segment :: more))
+    _ => None
+
+-- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
+-- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
+-- URI has none.
+schemeOf : String -> Option (String, String)
+schemeOf uri = match split ":" uri
+  scheme :: next :: more if isScheme scheme =>
+    Some (scheme, join ":" (next :: more))
+  _ => None
+
+isScheme : String -> Bool
+isScheme s = match nextChar (startCursor s)
+  Some (first, _) => isAlpha first && all isSchemeChar (toChars s)
+  None => False
+
+isSchemeChar : Char -> Bool
+isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -322,7 +368,7 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlpha" false) (mem "isAlphaNum" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -375,10 +421,22 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DFunDef false "latestOf" ((PVar "statements")) (EMatch (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "a")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b")))))) (EVar "statements")) (arm (PCon "Some" (PTuple PWild (PTuple PWild (PVar "ds")))) () (EVar "ds")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "fileUri" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EVar "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
-(DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "uriPath" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EVar "uri")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "resultOr") (EVar "rest")) (EApp (EVar "decodeString") (EVar "rest"))))))
+(DTypeSig true "uriLocalPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "uriLocalPath" ((PVar "uri")) (EApp (EApp (EVar "map") (EVar "decodedOf")) (EApp (EVar "spelledPath") (EVar "uri"))))
 (DTypeSig true "uriSpellings" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EListLit (EVar "uri"))) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "uriPath") (EVar "uri")) (EVar "rest"))))))
+(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EVar "spelledPath") (EVar "uri")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "spelled")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "decodedOf") (EVar "spelled")) (EApp (EVar "fst") (EVar "spelled")))))))
+(DTypeSig false "spelledPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "spelledPath" ((PVar "uri")) (EMatch (EApp (EVar "schemeOf") (EVar "uri")) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "uri") (EVar "False")))) (arm (PCon "Some" (PTuple (PVar "scheme") (PVar "rest"))) () (EIf (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "scheme")) (ELit (LString "file"))) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EVar "True")))) (EApp (EVar "localPart") (EVar "rest"))) (EVar "None")))))
+(DTypeSig false "decodedOf" (TyFun (TyTuple (TyCon "String") (TyCon "Bool")) (TyCon "String")))
+(DFunDef false "decodedOf" ((PTuple (PVar "text") (PVar "encoded"))) (EIf (EVar "encoded") (EApp (EApp (EVar "resultOr") (EVar "text")) (EApp (EVar "decodeString") (EVar "text"))) (EVar "text")))
+(DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlpha") (EVar "first")) (EApp (EApp (EVar "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "isSchemeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -386,7 +444,7 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlpha" false) (mem "isAlphaNum" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -439,7 +497,19 @@ uriSpellings uri = match stripPrefix "file://" uri
 (DFunDef false "latestOf" ((PVar "statements")) (EMatch (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EApp (EVar "snd") (EVar "a")))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "b")))))) (EVar "statements")) (arm (PCon "Some" (PTuple PWild (PTuple PWild (PVar "ds")))) () (EVar "ds")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "fileUri" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "fileUri" ((PVar "path")) (EBinOp "++" (ELit (LString "file://")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EApp (EApp (EMethodRef "map") (EVar "encodeString")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))))
-(DTypeSig true "uriPath" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "uriPath" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EVar "uri")) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "resultOr") (EVar "rest")) (EApp (EVar "decodeString") (EVar "rest"))))))
+(DTypeSig true "uriLocalPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "uriLocalPath" ((PVar "uri")) (EApp (EApp (EMethodRef "map") (EVar "decodedOf")) (EApp (EVar "spelledPath") (EVar "uri"))))
 (DTypeSig true "uriSpellings" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri")) (arm (PCon "None") () (EListLit (EVar "uri"))) (arm (PCon "Some" (PVar "rest")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "uriPath") (EVar "uri")) (EVar "rest"))))))
+(DFunDef false "uriSpellings" ((PVar "uri")) (EMatch (EApp (EVar "spelledPath") (EVar "uri")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "spelled")) () (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EListLit (EApp (EVar "decodedOf") (EVar "spelled")) (EApp (EVar "fst") (EVar "spelled")))))))
+(DTypeSig false "spelledPath" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "spelledPath" ((PVar "uri")) (EMatch (EApp (EVar "schemeOf") (EVar "uri")) (arm (PCon "None") () (EApp (EVar "Some") (ETuple (EVar "uri") (EVar "False")))) (arm (PCon "Some" (PTuple (PVar "scheme") (PVar "rest"))) () (EIf (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "scheme")) (ELit (LString "file"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EVar "True")))) (EApp (EVar "localPart") (EVar "rest"))) (EVar "None")))))
+(DTypeSig false "decodedOf" (TyFun (TyTuple (TyCon "String") (TyCon "Bool")) (TyCon "String")))
+(DFunDef false "decodedOf" ((PTuple (PVar "text") (PVar "encoded"))) (EIf (EVar "encoded") (EApp (EApp (EVar "resultOr") (EVar "text")) (EApp (EVar "decodeString") (EVar "text"))) (EVar "text")))
+(DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlpha") (EVar "first")) (EApp (EApp (EDictApp "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "isSchemeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))

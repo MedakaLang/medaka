@@ -4814,3 +4814,128 @@ test "a raw percent in a client's directory spelling still reads that directory"
               (map (get "code") (onUri objs uri)),
           ),
         ])
+
+-- The diagnostics of each publication [objs] make on the document [u].
+publishedOn : List Json -> String -> List (List Json)
+publishedOn objs u = publishes objs |> filter (p => uriOf p == u) |> map diagsOf
+
+-- One diagnostic's code, message and range, as `check --json` states them.
+codeAndRange : Json -> (String, String, String, String)
+codeAndRange d = (
+  strField "code" d,
+  strField "message" d,
+  endpoint "start" d,
+  endpoint "end" d,
+)
+
+-- `localhost` names this machine (RFC 8089 §2), so the document is its
+-- project's file, as under `file:///`.
+test "a file://localhost document is analysed in its project, under the URI it was opened by" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://localhost\{dir}/app/main.mdk"
+      let (errors, out) = drive [
+        didOpenMsg uri utilImportMain,
+        rpc 2 "textDocument/hover" (posParams uri 2 28),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          ("published clean, once", expectEqual [[]] (publishedOn objs uri)),
+          (
+            "hover answers the imported name",
+            expectTextContainsAll
+              ["f : Int"]
+              (optionOr "" (map stringify (resultTo 2 objs))),
+          ),
+        ])
+
+-- A document whose URI names no local file is in no project: neither the
+-- manifest of the server's directory nor a module beside it is read for it.
+test "a document whose URI names no local file is in no project, whatever the server's directory holds" = withScratchDir
+  (dir => match layOut "\{dir}/pj" [
+    ("medaka.toml", refusedManifest),
+    ("util.mdk", plainUtilF),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let plain = ["untitled:Untitled-2", "file://otherhost/nowhere/x.mdk"]
+      let importing = "untitled:Untitled-3"
+      let broken = "untitled:Untitled-4"
+      let manifestUri = "file://\{realDir dir}/pj/medaka.toml"
+      let (errors, out) =
+        driveIn
+          "\{dir}/pj"
+          (map (u => didOpenMsg u soloMain) plain
+            ++ [
+              didOpenMsg importing utilImportMain,
+              didOpenMsg broken "main = (\n",
+              bye,
+            ])
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "each plain document is published clean, once",
+            expectEqual [[[]], [[]]] (map (publishedOn objs) plain),
+          ),
+          (
+            "nothing is published on the manifest",
+            expectEqual [] (publishedOn objs manifestUri),
+          ),
+          (
+            "the module beside the server is not read, as check says",
+            expectTextContainsAll
+              ["unknown module: util; available modules:"]
+              (stringify (jArray (onUri objs importing))),
+          ),
+          (
+            "a document that does not parse states its own fault alone",
+            expectEqual
+              [Some (JString "P-PARSE")]
+              (map (get "code") (onUri objs broken)),
+          ),
+        ])
+
+-- An untitled document's imports resolve over the stdlib, as `check` resolves
+-- the same text in a file.
+test "an untitled document's stdlib import resolves as check resolves it" =
+  let uri = "untitled:Untitled-1"
+  let (errors, out) = drive [
+    didOpenMsg
+      uri
+      "import list.{sum}\n\nmain : <IO> Unit\nmain = println (sum [1, 2] + \"a\")\n",
+    didChangeMsg
+      uri
+      "import list.{last}\n\nmain : <IO> Unit\nmain = println (1 + \"a\")\n",
+    bye,
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "a name the module does not export, then a type error",
+        expectEqual
+          [
+            [
+              (
+                "R-PRIVATE-NAME",
+                "module `list` has no export `sum`",
+                "0:13",
+                "0:16",
+              ),
+            ],
+            [("T-NO-IMPL", "no impl of Num for String", "3:16", "3:23")],
+          ]
+          (map (map codeAndRange) (publishedOn objs uri)),
+      ),
+    ]
