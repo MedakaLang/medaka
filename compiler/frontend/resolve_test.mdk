@@ -55,6 +55,7 @@ import frontend.resolve.{
   dbName,
   filterNsInSetFor,
   findExports,
+  firstExprLoc,
   importNamesIn,
   ownModuleOrigin,
   importedNamesMM,
@@ -2265,4 +2266,20 @@ baz = 0
 main = nothing
 """),
     ),
+  ]
+
+test "a diagnostic finds the first located expression in source order" =
+  let a = Loc "spans.mdk" 3 2 3 5
+  let b = Loc "spans.mdk" 8 2 8 5
+  let plain = EVar "x"
+  let left = ELoc a plain
+  let right = ELoc b plain
+  let firstLine expr = map ((Loc _ line _ _ _) => line) (firstExprLoc expr)
+  expectAll [
+    expectEqual (Some 3) (firstLine (EApp left right)),
+    expectEqual (Some 8) (firstLine (EIf plain plain right)),
+    expectEqual
+      (Some 3)
+      (firstLine (EBlock [DoExpr plain, DoExpr left, DoExpr right])),
+    expectNone (firstLine (EListLit [plain, plain])),
   ]

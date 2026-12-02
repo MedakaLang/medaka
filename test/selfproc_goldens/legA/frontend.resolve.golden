@@ -127,7 +127,7 @@ dupSigGo : List Decl -> Map String (Option Loc) -> List ResError
 dupSigName : ResError -> String
 dupSigOf : Decl -> Option (String, Option Loc)
 dupSignatureErrors : List Decl -> List ResError
-dupValClause : Decl -> Option (String, Bool, Option Loc)
+dupValClause : Decl -> Option (String, Bool, Expr)
 dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
@@ -159,6 +159,7 @@ firstClauseLoc : List FunClause -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstExprLoc : Expr -> Option Loc
 firstLocList : List Expr -> Option Loc
+firstLocOrExpr : Option Loc -> Expr -> Option Loc
 firstStmtLoc : List DoStmt -> Option Loc
 flatTyOriginScope : List Decl -> Map String TyConOrigin
 foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
