@@ -847,6 +847,10 @@ native frames, those two probes took 154 ms and 67 ms (22.8× native). The archi
 passed the SQL parser corpus, gzip decompression and a self-hosted typechecker example.
 [Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
 
+A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonacci 25
+variant in 17 ms in fresh processes. These timings exclude validating a reusable source
+cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).
+
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
 
