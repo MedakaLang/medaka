@@ -840,6 +840,11 @@ took 156 ms and `fib 25` took 70 ms (25.3× native). Both survey scripts and
 both large inputs passed.
 [Packaged rehearsal and collector controls](../../archive/perf/2026-12-02-default-run-callbacks.B5igCO/REPORT.md).
 
+The rehearsal with captured callbacks and project imports also ran the million-byte
+fallback parser and a grouped SQLite query with bare `medaka run`. Startup and Fibonacci
+still exceeded their targets in the release archive.
+[Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
+
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
 
