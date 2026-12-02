@@ -476,7 +476,9 @@ If an index or pattern failure has no site of its own, the VM reports the neares
 active application with a range. A tail transfer can replace that range, and
 returning restores the caller's range. Partial application activates a range
 when the resulting function receives enough arguments to enter its body.
-Some native library callbacks still lack a range inside the package.
+When a linked native package calls a bytecode closure, the runtime retains
+the package's file table and call position until the callback returns.
+An explicit trap location inside the callback takes precedence.
 The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.
