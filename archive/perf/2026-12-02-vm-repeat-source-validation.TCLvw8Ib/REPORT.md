@@ -17,6 +17,29 @@ Seven controls changed the files after recording. Validation distinguished an eq
 
 A production cache also needs the compiler and package identities, target and execution policies, diagnostics and the binding between graph, object and entry. The prototype uses private, freshly recorded import files and compares human-readable graph output. It reopens manifests after the loader reads them. It does not establish a concurrent snapshot or measure the cost of checking compiler side files. The first run still checks and compiles the source. [Rehearsal acceptance criteria](../../../docs/design/INTERPRETER-DESIGN.md#9-acceptance)
 
+## Installed package and interface inputs
+
+The four-import run opens 25 distinct side files in the release installation. These are the compiled interface, syntax and elaborated prelude for core, plus the interface and syntax for each of 11 imported stdlib modules. The release checks the source fingerprint of the entire native package. A second validator included these bytes, reached manifests, the selected profile, the internal-call flag, trust classifications, test sibling pairs and package override notices. It compared all 25 side-file paths with a system-call trace of the ordinary CLI. [Validation source](validation_inputs.mdk.txt) · [Controls](input-controls.py.txt)
+
+| Workload | From source | Source graph alone | With installed inputs | Installed-input check and execution |
+|---|---:|---:|---:|---:|
+| Four imports | 192 / 167 ms | 6.2 / 6.3 ms | 16.5 / 16.0 ms | 26.7 / 25.1 ms |
+| SQL parser, 137 checks | 1,439 / 1,476 ms | 14.7 / 14.7 ms | 24.5 / 22.3 ms | 232.9 / 232.5 ms |
+
+Times are medians of 11 interleaved rounds on CPUs 8 and 10. Each combined timing spans comparison with the recorded input data and running the prepared program in a second process. Both installed arms use the same release CLI. [CPU 8 samples](inputs-cpu8.tsv) · [CPU 10 samples](inputs-cpu10.tsv) · [Benchmark](measure-inputs.py.txt)
+
+Changing the body of a side file while retaining its size and timestamp invalidated the recording in each of five cases, and the strict CLI refused the program. Editing an unimported standard library module also invalidated it and the CLI refused the native package under required linking. Removing the saved syntax of an imported module invalidated it while the ordinary CLI successfully parsed the source. Changing the selected target or the internal-call flag changed the comparison. The prototype still needs to associate the actual checked inputs and diagnostics with the object produced in that compilation.
+
+To reproduce the extended comparison, build the second native probe and use both validators from this report. Use the same extracted CLI for the source checks and bytecode preparation.
+
+~~~sh
+cp validation_inputs.mdk.txt "$SCRATCH/compiler/entries/validation_inputs.mdk"
+MEDAKA_ROOT="$DISTRIBUTION" "$DISTRIBUTION/medaka" build "$SCRATCH/compiler/entries/validation_inputs.mdk" -o "$SCRATCH/validate-inputs"
+strace -f -s 512 -qq -e trace=open,openat -o "$SCRATCH/opens.log" "$DISTRIBUTION/medaka" run "$CHECKOUT/test/stage_count_fixtures/startup4.mdk"
+python3 input-controls.py.txt "$DISTRIBUTION" "$SCRATCH/validate-inputs" "$CHECKOUT" "$SCRATCH/opens.log" "$SCRATCH"
+taskset -c 8 python3 measure-inputs.py.txt "$CHECKOUT" "$DISTRIBUTION" "$SCRATCH/validate" "$SCRATCH/validate-inputs" "$SCRATCH"
+~~~
+
 ## Reproduction
 
 Use the checkout and extracted distribution built from `6b9c47e7ca49ce24b60c3b4ee23c7a09e709e8b5`. Its CLI SHA-256 was `a42e495f2b2b844a3b038447920e8c1353c361e4add3d649bdabe14b8db7d314`. Run the following in the report directory with a fresh writable scratch directory.
