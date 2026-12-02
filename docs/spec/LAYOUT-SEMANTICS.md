@@ -106,7 +106,8 @@ conforming factoring is valid.
 - `Comment …` — a captured comment (a side-channel for the formatter; **never**
   reaches the parser; dropped by `stripComments` before Stage B),
 - `Nl col` — a *line boundary* carrying `col`, the column of the **first
-  non-whitespace** of the line it introduces.
+  non-whitespace** of the line it introduces,
+- `REnd end` carries the character offset just past the last source character.
 
 The key design fact: **everything that suppresses a line boundary at the
 *scanner* level — comment-only lines, leading-operator continuations, and being
@@ -175,7 +176,7 @@ L (Nl col : rest) (stack@(top : _), prev, opener)
     | col == top   =  NEWLINE : L rest (stack, None, False)             -- (II)
     | col <  top   =  NEWLINE : popDedents col rest stack               -- (III)
 
-L [] (stack, _, _)  =  closeAll stack                          -- EOF (§8)
+L [REnd end] (stack, _, _) = closeAll stack at offset end               -- EOF (§8)
 ```
 
 A `NEWLINE`/`INDENT`/`DEDENT` resets `prev := None` and `opener := False` — they
@@ -519,7 +520,9 @@ closeAll [c]          =  NEWLINE : EOF                 -- only base 0 left
 closeAll (c : rest)   =  NEWLINE : DEDENT : closeAll rest
 ```
 
-An empty source lexes to exactly `NEWLINE EOF`. (Both lexers: verified.)
+Each token emitted by this flush has the zero-width range `[end, end)`, where
+`end` counts all source characters, including trailing whitespace and comments.
+An empty source lexes to exactly `NEWLINE EOF`, both at offset zero.
 
 ---
 
