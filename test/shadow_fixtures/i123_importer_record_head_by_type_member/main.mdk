@@ -1,0 +1,5 @@
+-- A record head names a type, so `import a.{R}` lets `R { v = 4 }` build a's
+-- record on every engine: 4
+import a.{R, getV}
+
+main = println (getV (R { v = 4 }))

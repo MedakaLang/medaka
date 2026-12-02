@@ -22,6 +22,7 @@ import frontend.ast.{
   TyConOrigin(..), tyConBuiltin, variantName
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
+import frontend.resolve.{stampGraphTyOrigins}
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
 }
@@ -73,13 +74,20 @@ public export data Checked = Checked {
 } deriving (Eq, Debug)
 
 -- A graph record over the modules [mods] (id, source), in order after an empty prelude, with
--- the declaration envelope and the mark sets a driver's preamble installs.
+-- the type origins, the declaration envelope and the mark sets a driver's preamble installs:
+-- validator clause 1 holds a checked module to every head carrying its declaring module.
 export
 prepared : List (String, String) -> (ModuleCtx, List (String, List Decl))
 prepared mods =
   let m = fresh ()
   let g = m.mcGraph
-  let decls = map (p => (fst p, declsOf (fst p) (snd p))) mods
+  let decls =
+    snd
+      (stampGraphTyOrigins
+        []
+        (_ _ => None)
+        []
+        (map (p => (fst p, declsOf (fst p) (snd p))) mods))
   g.declEnvsRef :=
     buildDeclEnvs
       g

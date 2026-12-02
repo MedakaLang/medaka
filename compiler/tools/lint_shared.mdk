@@ -815,7 +815,7 @@ tightSpan : Expr -> Option Loc
 tightSpan (ELoc l _) = Some l
 tightSpan (EApp f x) = joinLocs (tightSpan f) (tightSpan x)
 tightSpan (EBinOp _ a b _) = joinLocs (tightSpan a) (tightSpan b)
-tightSpan (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+tightSpan (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 -- The span a replacement of the node being visited takes: the node's own
@@ -1020,14 +1020,14 @@ parenAt facts sl sc = match sourceLine facts sl
 -- pattern is a nullary `PCon name` (e.g. `None`)
 export
 isNilPCon : String -> Pat -> Bool
-isNilPCon name (PCon n []) = n == name
+isNilPCon name (PCon n _ []) = n == name
 isNilPCon _ _ = False
 
 -- transform arm: `PCon ctor [binder] => <ctor> <expr>` — the body head is
 -- LITERALLY `ctor` (condition 4).  Returns `(binder, <expr>)`.
 export
 matchToMapTransform : String -> Pat -> Expr -> Option (Pat, Expr)
-matchToMapTransform ctor (PCon c [binder]) body
+matchToMapTransform ctor (PCon c _ [binder]) body
   | c == ctor = match unwrapLoc body
     EApp hd inner => if isEVarNamed ctor hd then Some (binder, inner) else None
     _ => None
@@ -1038,7 +1038,7 @@ matchToMapTransform _ _ _ = None
 -- (`Err e => Err (wrap e)`) and a ctor swap (`None => Some …`).
 export
 ctorVarPassthru : String -> Pat -> Expr -> Bool
-ctorVarPassthru ctor (PCon c [PVar v _ _]) body
+ctorVarPassthru ctor (PCon c _ [PVar v _ _]) body
   | c == ctor = match unwrapLoc body
     EApp hd arg => isEVarNamed ctor hd && isEVarNamed v arg
     _ => False

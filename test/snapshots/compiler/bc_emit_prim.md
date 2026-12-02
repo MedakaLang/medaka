@@ -10,7 +10,7 @@ import frontend.ast.{Lit(..), BinderId(..), isTaggedFixedHead}
 import ir.core_ir.{CExpr(..)}
 import list.{findIndex}
 import map as M
-import string.{toUpperAscii}
+import string.{toUpper}
 
 literalHead : CExpr -> Option String
 literalHead (CLit (LInt _)) = Some "Int"
@@ -136,7 +136,7 @@ unaryFramed state op node = unaryHead op (operandHead state node)
 
 kindOf : String -> Result EmitFault Int
 kindOf tag =
-  let key = toUpperAscii tag
+  let key = toUpper tag
   match findIndex (== key) valueKinds
     Some kind => Ok kind
     None =>
@@ -247,7 +247,7 @@ unaryHead _ None =
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("string") ((mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "toUpper" false))))
 (DTypeSig false "literalHead" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LInt" PWild))) (EApp (EVar "Some") (ELit (LString "Int"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LFloat" PWild))) (EApp (EVar "Some") (ELit (LString "Float"))))
@@ -286,7 +286,7 @@ unaryHead _ None =
 (DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))
-(DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpperAscii") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
+(DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpper") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
 (DTypeSig false "representationCompatible" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "representationCompatible" ((PVar "op") (PVar "tag") (PVar "actual")) (EIf (EBinOp "==" (EVar "actual") (EVar "tag")) (EVar "True") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EApp (EVar "isTaggedFixedHead") (EVar "actual"))) (EMatch (EApp (EVar "binaryName") (EVar "op")) (arm (PCon "Some" (POr (PLit (LString "EQ")) (PLit (LString "NE")) (PLit (LString "LT")) (PLit (LString "LE")) (PLit (LString "GT")) (PLit (LString "GE")))) () (EVar "True")) (arm PWild () (EVar "False"))) (EVar "False"))))
 (DTypeSig false "literalCompatible" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
@@ -324,7 +324,7 @@ unaryHead _ None =
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("list") ((mem "findIndex" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("string") ((mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "toUpper" false))))
 (DTypeSig false "literalHead" (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LInt" PWild))) (EApp (EVar "Some") (ELit (LString "Int"))))
 (DFunDef false "literalHead" ((PCon "CLit" (PCon "LFloat" PWild))) (EApp (EVar "Some") (ELit (LString "Float"))))
@@ -363,7 +363,7 @@ unaryHead _ None =
 (DTypeSig true "unaryFramed" (TyFun (TyCon "EmitState") (TyFun (TyCon "String") (TyFun (TyCon "FramedNode") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "unaryFramed" ((PVar "state") (PVar "op") (PVar "node")) (EApp (EApp (EVar "unaryHead") (EVar "op")) (EApp (EApp (EVar "operandHead") (EVar "state")) (EVar "node"))))
 (DTypeSig false "kindOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "EmitFault")) (TyCon "Int"))))
-(DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpperAscii") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
+(DFunDef false "kindOf" ((PVar "tag")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "toUpper") (EVar "tag"))) (DoExpr (EMatch (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "key")))) (EVar "valueKinds")) (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "EmitFault") (ELit (LString "primitive"))) (EBinOp "++" (ELit (LString "unknown scalar representation: ")) (EVar "tag")))))))))
 (DTypeSig false "representationCompatible" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "representationCompatible" ((PVar "op") (PVar "tag") (PVar "actual")) (EIf (EBinOp "==" (EVar "actual") (EVar "tag")) (EVar "True") (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "Int"))) (EApp (EVar "isTaggedFixedHead") (EVar "actual"))) (EMatch (EApp (EVar "binaryName") (EVar "op")) (arm (PCon "Some" (POr (PLit (LString "EQ")) (PLit (LString "NE")) (PLit (LString "LT")) (PLit (LString "LE")) (PLit (LString "GT")) (PLit (LString "GE")))) () (EVar "True")) (arm PWild () (EVar "False"))) (EVar "False"))))
 (DTypeSig false "literalCompatible" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))

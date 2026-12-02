@@ -14,7 +14,7 @@ import frontend.parser.{
 }
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
-import string.{toLowerAscii, words}
+import string.{toLower, words}
 import regex.{Regex, mustCompile, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
@@ -221,7 +221,7 @@ isReasonWord raw =
 
 isNonReasonToken : String -> Bool
 isNonReasonToken raw =
-  let low = toLowerAscii (stripTrailingPunct raw)
+  let low = toLower (stripTrailingPunct raw)
   contains low ["todo", "fixme", "xxx", "see", "issue", "cf", "ref"]
     || isIssueRefToken low
     || isRuleNameToken low
@@ -277,7 +277,7 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
-(DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
+(DUse false (UseGroup ("string") ((mem "toLower" false) (mem "words" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
@@ -316,7 +316,7 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isReasonWord" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isReasonWord" ((PVar "raw")) (EIf (EApp (EVar "isNonReasonToken") (EVar "raw")) (EVar "False") (EApp (EVar "hasSubstantiveWord") (EVar "raw"))))
 (DTypeSig false "isNonReasonToken" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLowerAscii") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
+(DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLower") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
 (DTypeSig false "ruleNameTokenRe" (TyCon "Regex"))
 (DFunDef false "ruleNameTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^rule-"))))
 (DTypeSig false "isRuleNameToken" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -341,7 +341,7 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
-(DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
+(DUse false (UseGroup ("string") ((mem "toLower" false) (mem "words" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
@@ -380,7 +380,7 @@ directiveReasonFinding c = Finding {
 (DTypeSig false "isReasonWord" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isReasonWord" ((PVar "raw")) (EIf (EApp (EVar "isNonReasonToken") (EVar "raw")) (EVar "False") (EApp (EVar "hasSubstantiveWord") (EVar "raw"))))
 (DTypeSig false "isNonReasonToken" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLowerAscii") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
+(DFunDef false "isNonReasonToken" ((PVar "raw")) (EBlock (DoLet false false (PVar "low") (EApp (EVar "toLower") (EApp (EVar "stripTrailingPunct") (EVar "raw")))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "low")) (EListLit (ELit (LString "todo")) (ELit (LString "fixme")) (ELit (LString "xxx")) (ELit (LString "see")) (ELit (LString "issue")) (ELit (LString "cf")) (ELit (LString "ref")))) (EApp (EVar "isIssueRefToken") (EVar "low"))) (EApp (EVar "isRuleNameToken") (EVar "low"))))))
 (DTypeSig false "ruleNameTokenRe" (TyCon "Regex"))
 (DFunDef false "ruleNameTokenRe" () (EApp (EVar "mustCompile") (ELit (LString "^rule-"))))
 (DTypeSig false "isRuleNameToken" (TyFun (TyCon "String") (TyCon "Bool")))

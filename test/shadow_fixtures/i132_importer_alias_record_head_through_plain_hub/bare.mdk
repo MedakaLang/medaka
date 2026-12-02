@@ -1,0 +1,6 @@
+-- The alias of the same hub binds no bare `R`, so the bare head is e's
+-- one-field record whichever import is written first: 1
+import h as H
+import e.{R}
+
+main = println (R { v = 1 }).v

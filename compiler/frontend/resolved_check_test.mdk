@@ -8,6 +8,8 @@ import frontend.ast.{
   BinderId(..),
   Decl(..),
   DoStmt(..),
+  EffAtomTy(..),
+  EffParamTy(..),
   EvId(..),
   Expr(..),
   Ident(..),
@@ -17,6 +19,8 @@ import frontend.ast.{
   NameRef(..),
   Ns(..),
   Pat(..),
+  Require(..),
+  Ty(..),
   TyConOrigin(..),
   identOriginBuiltin,
   noDeclLoc,
@@ -26,6 +30,7 @@ import frontend.resolved_check.{
   clauseGlobalFaults,
   clauseOneIn,
   clauseRefFaults,
+  declOriginFaults,
   localGlobalFaults,
   localRefFaults,
   refFaultLoc,
@@ -175,7 +180,15 @@ test "two parameters sharing a binder id are a fault" =
 test "or-pattern alternatives sharing ids are no fault" =
   expectEqual
     []
-    (messages (fn [POr [PCon "A" [px b1], PCon "B" [px b1]]] (local "x" b1)))
+    (messages
+      (fn
+        [
+          POr [
+            PCon "A" (OriginModule "m") [px b1],
+            PCon "B" (OriginModule "m") [px b1],
+          ],
+        ]
+        (local "x" b1)))
 
 test "a recursive let binds in its own right-hand side" =
   expectEqual
@@ -333,3 +346,132 @@ test "a Global is checked wherever it stands, under its enclosing span" =
             (EMatch (ELit (LInt 0)) [
               Arm (px b1) [] (ERef "w" (Global (declId NsValue "lib" "w"))),
             ])))))
+
+-- Clause 1's origin half: each kind of head, once with no origin (a fault) and
+-- once with the origin resolve's stamp writes (none).
+lib : TyConOrigin
+lib = OriginModule "lib"
+
+originMessages : List Pat -> Expr -> List String
+originMessages ps body =
+  map refFaultMessage (clauseOneIn "Main" True (clauseRefFaults ps body))
+
+declOriginMessages : Decl -> List String
+declOriginMessages d =
+  map refFaultMessage (clauseOneIn "Main" True (declOriginFaults d))
+
+zero : Expr
+zero = ELit (LInt 0)
+
+noOrigin : String -> String -> String
+noOrigin what n =
+  "internal error: the \{what} `\{n}` was left with no declaring module in module `Main`, which resolve accepted"
+
+tyHead : String -> TyConOrigin -> Ty
+tyHead n o = TyCon { tyConName = n, tyConLoc = None, tyConOrigin = o }
+
+labelAtom : TyConOrigin -> EffAtomTy
+labelAtom o = EffAtomTy {
+  eatLabel = "IO",
+  eatOrigin = o,
+  eatParam = EPTop,
+  eatLoc = None,
+  eatPattern = False,
+}
+
+reqOn : TyConOrigin -> Require
+reqOn o = Require {
+  requireHead = "Show",
+  requireArgs = [TyVar "a"],
+  requireOrigin = o,
+}
+
+implOf : TyConOrigin -> TyConOrigin -> Decl
+implOf head req = DImpl {
+  pub = False,
+  iface = "Show",
+  tys = [tyHead "T" lib],
+  reqs = [reqOn req],
+  methods = [],
+  implOrigin = head,
+  implIfaceLoc = None,
+}
+
+test "a head resolve's stamp left with no origin is a fault, one it filled is not" = expectEach
+  [
+    (
+      "a constructor pattern",
+      expectEqual
+        [noOrigin "constructor" "C"]
+        (originMessages [PCon "C" OriginUnresolved []] zero),
+    ),
+    (
+      "a constructor pattern with an origin",
+      expectEqual [] (originMessages [PCon "C" lib []] zero),
+    ),
+    (
+      "a record pattern in a match arm",
+      expectEqual
+        [noOrigin "constructor" "R"]
+        (originMessages
+          []
+          (EMatch zero [Arm (PRec "R" OriginUnresolved [] True) [] zero])),
+    ),
+    (
+      "a builtin constructor pattern",
+      expectEqual
+        []
+        (originMessages
+          []
+          (EMatch zero [Arm (PCon "True" OriginBuiltin []) [] zero])),
+    ),
+    (
+      "a record construction",
+      expectEqual
+        [noOrigin "constructor" "R"]
+        (originMessages [] (ERecordCreate "R" OriginUnresolved [])),
+    ),
+    (
+      "a variant update",
+      expectEqual
+        [noOrigin "constructor" "V"]
+        (originMessages [] (EVariantUpdate "V" OriginUnresolved zero [])),
+    ),
+    (
+      "a type head in an annotation",
+      expectEqual
+        [noOrigin "type" "T"]
+        (originMessages [] (EAnnot zero (tyHead "T" OriginUnresolved))),
+    ),
+    (
+      "an effect label in a signature",
+      expectEqual
+        [noOrigin "effect label" "IO"]
+        (declOriginMessages
+          (DTypeSig
+            False
+            "f"
+            (TyEffect [labelAtom OriginUnresolved] [] (tyHead "T" lib))
+            noDeclLoc)),
+    ),
+    (
+      "an impl head and its requirement",
+      expectEqual
+        [noOrigin "interface" "Show", noOrigin "interface" "Show"]
+        (declOriginMessages (implOf OriginUnresolved OriginUnresolved)),
+    ),
+    (
+      "an impl whose occurrences all carry an origin",
+      expectEqual [] (declOriginMessages (implOf lib lib)),
+    ),
+  ]
+
+test "a module resolve rejected reports no head left with no origin" =
+  expectEqual
+    []
+    (map
+      refFaultMessage
+      (clauseOneIn
+        "Main"
+        False
+        (clauseRefFaults [PCon "C" OriginUnresolved []] zero)))

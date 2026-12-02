@@ -69,7 +69,7 @@ import driver.interface_files.{
   seedSessionFacts
 }
 import driver.diagnostics.{
-  Diag,
+  Diag(..),
   DiagId(..),
   diagIdIsSyntax,
   Severity(..),
@@ -160,9 +160,9 @@ import frontend.ast.{
   ExternDecl(..),
   Ty(..),
   Loc(..),
-  Variant,
+  Variant(..),
   ConPayload(..),
-  LetBind,
+  LetBind(..),
   UsePath(..),
 }
 
@@ -1001,14 +1001,13 @@ localCandidates : String ->
   List DeclPos ->
   List (String, PubScheme, Option Loc) ->
   List (Int, Int, PubScheme)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-localCandidates _ _ _ _ _ [] = []
-localCandidates name cl cc di decls ((n, sch, Some (Loc _ bl bc _ _)) :: rest)
-  | n == name && locAtOrBefore bl bc cl cc && declIndexIs decls bl di =
-    (bl, bc, sch) :: localCandidates name cl cc di decls rest
-localCandidates name cl cc di decls (_ :: rest) =
-  localCandidates name cl cc di decls rest
+localCandidates name cl cc di decls cands = go cands
+  where
+    go [] = []
+    go ((n, sch, Some (Loc _ bl bc _ _)) :: rest)
+      | n == name && locAtOrBefore bl bc cl cc && declIndexIs decls bl di =
+        (bl, bc, sch) :: go rest
+    go (_ :: rest) = go rest
 
 -- The candidate whose binder starts LAST (innermost shadow wins).
 latestLocal : Option (Int, Int, PubScheme) ->
@@ -1268,21 +1267,21 @@ inlayZip : SourceIndex ->
   List DeclPos ->
   List (String, PubScheme) ->
   List Json
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-inlayZip index arr allDecls (d :: ds) (p :: ps) env = match declBindingName d
-  None => inlayZip index arr allDecls ds ps env
-  Some name =>
-    if hasExplicitSig allDecls name then
-      inlayZip index arr allDecls ds ps env
-    else match lookupSchemeL name env
-      None => inlayZip index arr allDecls ds ps env
-      Some sch => match inlayNamePos index arr p
-        None => inlayZip index arr allDecls ds ps env
-        Some (line, col) =>
-          jInlayHint line col (stringConcat [": ", ppPubScheme sch])
-            :: inlayZip index arr allDecls ds ps env
-inlayZip _ _ _ _ _ _ = []
+inlayZip index arr allDecls decls poss env = go decls poss
+  where
+    go (d :: ds) (p :: ps) = match declBindingName d
+      None => go ds ps
+      Some name =>
+        if hasExplicitSig allDecls name then
+          go ds ps
+        else match lookupSchemeL name env
+          None => go ds ps
+          Some sch => match inlayNamePos index arr p
+            None => go ds ps
+            Some (line, col) =>
+              jInlayHint line col (stringConcat [": ", ppPubScheme sch])
+                :: go ds ps
+    go _ _ = []
 
 -- One InlayHint { position, label, paddingLeft } (mirror the OCaml create).
 jInlayHint : Int -> Int -> String -> Json

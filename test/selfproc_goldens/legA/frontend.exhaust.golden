@@ -37,7 +37,7 @@ declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
 defRow : List Pat -> Option (List Pat)
 defaultMatrix : List (List Pat) -> List (List Pat)
 desugarPat : Oracle -> Pat -> Pat
-desugarRecPat : Oracle -> String -> List RecPatField -> Pat
+desugarRecPat : Oracle -> String -> TyConOrigin -> List RecPatField -> Pat
 digitVal : Char -> Int
 doStmtBinds : DoStmt -> List LetBind
 exhaustToLines : List Decl -> String

@@ -92,6 +92,7 @@ inferRecordUpdateField : TcEnv -> Expr -> List FieldAssign -> String -> EvId -> 
 inferRecordUpdatePicked : String -> Mono -> TcEnv -> List FieldAssign -> RecordInfo -> Mono
 inferRecordUpdateWith : TcEnv -> String -> Expr -> List FieldAssign -> RecordInfo -> Mono
 inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, List (Int, AuthResidual))
+inferRef : TcEnv -> String -> NameRef -> Mono
 inferStmt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
 inferUnop : DynCtx -> String -> Mono -> Mono
@@ -100,6 +101,7 @@ inferValueField : TcEnv -> Expr -> Mono
 inferVar : TcEnv -> String -> Mono
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
 inferVariantUpdate : TcEnv -> String -> Expr -> List FieldAssign -> Mono
 isBinderArms : List Arm -> Bool
 isConPat : Pat -> Bool

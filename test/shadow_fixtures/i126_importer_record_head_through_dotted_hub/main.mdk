@@ -1,0 +1,9 @@
+-- A hub's dotted `export import a.R` re-exports the type alone, and the record
+-- heads through it name a's record: 104
+import h.{R}
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main = println (getV (R { v = 4 }))

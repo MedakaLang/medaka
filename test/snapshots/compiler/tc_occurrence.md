@@ -1,5 +1,5 @@
 # META
-source_lines=2211
+source_lines=2210
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
@@ -50,8 +50,8 @@ import types.tc_types.{
   MethodSchemeRow,
   MethodTrackedInstantiation,
   ModuleCtx,
-  PendingEntry,
-  RecDictApp,
+  PendingEntry(..),
+  RecDictApp(..),
   TcEnv,
   ValueScheme,
 }
@@ -801,13 +801,12 @@ instantiateMethodPredicateSlots : GraphCtx ->
   List MethodPredicateSlot ->
   List (Int, Mono) ->
   List PredicateSlot
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-instantiateMethodPredicateSlots _gctx [] _ = []
-instantiateMethodPredicateSlots gctx (slot :: rest) subst =
-  match instantiateMethodPredicateSlot gctx slot subst
-    Some pred => pred :: instantiateMethodPredicateSlots gctx rest subst
-    None => instantiateMethodPredicateSlots gctx rest subst
+instantiateMethodPredicateSlots gctx slots subst = go slots
+  where
+    go [] = []
+    go (slot :: rest) = match instantiateMethodPredicateSlot gctx slot subst
+      Some pred => pred :: go rest
+      None => go rest
 
 instantiateMethodPredicateSlot : GraphCtx ->
   MethodPredicateSlot ->
@@ -1661,14 +1660,14 @@ anyRootMatch id ((v, _) :: rest) = sameRootId id v || anyRootMatch id rest
 -- Taint every worklist literal sharing the root [id] (record its loc as
 -- operator-tainted) and DROP it from the worklist; keep the others.
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-taintAndDrop _mctx _ [] = []
-taintAndDrop mctx id ((v, l) :: rest)
-  | sameRootId id v =
-    mctx.mcCells.numlitOpLocs := l :: mctx.mcCells.numlitOpLocs.value
-    taintAndDrop mctx id rest
-  | otherwise = (v, l) :: taintAndDrop mctx id rest
+taintAndDrop mctx id worklist = go worklist
+  where
+    go [] = []
+    go ((v, l) :: rest)
+      | sameRootId id v =
+        mctx.mcCells.numlitOpLocs := l :: mctx.mcCells.numlitOpLocs.value
+        go rest
+      | otherwise = (v, l) :: go rest
 
 -- #11 soundness (native obligation hole, plain check path): a constrained binding used
 -- as a plain EVar (`g = f "hello"`) instantiates its DEFERRED obligations at the call.
@@ -2218,7 +2217,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false) (mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" false) (mem "RecDictApp" false) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "funArity" false) (mem "isBareTyvarMono" false) (mem "isMonoScheme" false) (mem "matchTyMono" false) (mem "nthFunDomain" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "carryModuleCtx" false) (mem "currentScopeStore" false) (mem "envAt" false) (mem "freshGraphRun" false) (mem "wAll" false) (mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "buildFlatImplEnv" false) (mem "buildImplUniverse" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
@@ -2330,8 +2329,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "recordMethodDictsFromSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))))
 (DFunDef false "recordMethodDictsFromSlots" ((PVar "mctx") (PVar "slots") (PVar "methodRef") (PVar "innerRef") (PVar "subst")) (EApp (EApp (EVar "pushMethodDictGoal") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingMethodDict" ((fa "pmdRoutesRef" (EVar "methodRef")) (fa "pmdEv" (EApp (EApp (EVar "freshEvId") (EVar "mctx")) (ELit LUnit))) (fa "pmdSlots" (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (fa "pmdEncl" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "pmdScope" (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))) (fa "pmdInner" (EVar "innerRef"))))))
 (DTypeSig false "instantiateMethodPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "instantiateMethodPredicateSlots" ((PVar "_gctx") (PList) PWild) (EListLit))
-(DFunDef false "instantiateMethodPredicateSlots" ((PVar "gctx") (PCons (PVar "slot") (PVar "rest")) (PVar "subst")) (EMatch (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlot") (EVar "gctx")) (EVar "slot")) (EVar "subst")) (arm (PCon "Some" (PVar "pred")) () (EBinOp "::" (EVar "pred") (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EVar "gctx")) (EVar "rest")) (EVar "subst")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EVar "gctx")) (EVar "rest")) (EVar "subst")))))
+(DFunDef false "instantiateMethodPredicateSlots" ((PVar "gctx") (PVar "slots") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "slot") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlot") (EVar "gctx")) (EVar "slot")) (EVar "subst")) (arm (PCon "Some" (PVar "pred")) () (EBinOp "::" (EVar "pred") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "slots"))))
 (DTypeSig false "instantiateMethodPredicateSlot" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodPredicateSlot") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "PredicateSlot"))))))
 (DFunDef false "instantiateMethodPredicateSlot" ((PVar "gctx") (PVar "slot") (PVar "subst")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "instantiatedMethodPredicate") (EVar "gctx")) (EVar "slot")) (EVar "subst"))) (EApp (EApp (EApp (EVar "methodSlotSubst") (EFieldAccess (EFieldAccess (EVar "slot") "mpsPredicate") "psBoundIds")) (EFieldAccess (EVar "slot") "mpsPositions")) (EVar "subst"))))
 (DTypeSig false "instantiatedMethodPredicate" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodPredicateSlot") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "PredicateSlot"))))))
@@ -2437,8 +2435,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "anyRootMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyRootMatch" ((PVar "id") (PCons (PTuple (PVar "v") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EVar "rest"))))
 (DTypeSig false "taintAndDrop" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc")))))))
-(DFunDef false "taintAndDrop" ((PVar "_mctx") PWild (PList)) (EListLit))
-(DFunDef false "taintAndDrop" ((PVar "mctx") (PVar "id") (PCons (PTuple (PVar "v") (PVar "l")) (PVar "rest"))) (EIf (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EBinOp "::" (EVar "l") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))) (DoExpr (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EVar "rest")))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "v") (EVar "l")) (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "taintAndDrop" ((PVar "mctx") (PVar "id") (PVar "worklist")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "v") (PVar "l")) (PVar "rest"))) (EIf (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EBinOp "::" (EVar "l") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "v") (EVar "l")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "worklist"))))
 (DTypeSig true "instantiateVarTrackedId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
 (DFunDef false "instantiateVarTrackedId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateVarTrackedWithSubst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))
@@ -2518,7 +2515,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false) (mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" false) (mem "RecDictApp" false) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "funArity" false) (mem "isBareTyvarMono" false) (mem "isMonoScheme" false) (mem "matchTyMono" false) (mem "nthFunDomain" false) (mem "rootIdOf" false) (mem "sameRootId" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "carryModuleCtx" false) (mem "currentScopeStore" false) (mem "envAt" false) (mem "freshGraphRun" false) (mem "wAll" false) (mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "buildFlatImplEnv" false) (mem "buildImplUniverse" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
@@ -2630,8 +2627,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "recordMethodDictsFromSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))))
 (DFunDef false "recordMethodDictsFromSlots" ((PVar "mctx") (PVar "slots") (PVar "methodRef") (PVar "innerRef") (PVar "subst")) (EApp (EApp (EVar "pushMethodDictGoal") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingMethodDict" ((fa "pmdRoutesRef" (EVar "methodRef")) (fa "pmdEv" (EApp (EApp (EVar "freshEvId") (EVar "mctx")) (ELit LUnit))) (fa "pmdSlots" (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (fa "pmdEncl" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "pmdScope" (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))) (fa "pmdInner" (EVar "innerRef"))))))
 (DTypeSig false "instantiateMethodPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
-(DFunDef false "instantiateMethodPredicateSlots" ((PVar "_gctx") (PList) PWild) (EListLit))
-(DFunDef false "instantiateMethodPredicateSlots" ((PVar "gctx") (PCons (PVar "slot") (PVar "rest")) (PVar "subst")) (EMatch (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlot") (EVar "gctx")) (EVar "slot")) (EVar "subst")) (arm (PCon "Some" (PVar "pred")) () (EBinOp "::" (EVar "pred") (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EVar "gctx")) (EVar "rest")) (EVar "subst")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EVar "gctx")) (EVar "rest")) (EVar "subst")))))
+(DFunDef false "instantiateMethodPredicateSlots" ((PVar "gctx") (PVar "slots") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "slot") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlot") (EVar "gctx")) (EVar "slot")) (EVar "subst")) (arm (PCon "Some" (PVar "pred")) () (EBinOp "::" (EVar "pred") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "slots"))))
 (DTypeSig false "instantiateMethodPredicateSlot" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodPredicateSlot") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "PredicateSlot"))))))
 (DFunDef false "instantiateMethodPredicateSlot" ((PVar "gctx") (PVar "slot") (PVar "subst")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "instantiatedMethodPredicate") (EVar "gctx")) (EVar "slot")) (EVar "subst"))) (EApp (EApp (EApp (EVar "methodSlotSubst") (EFieldAccess (EFieldAccess (EVar "slot") "mpsPredicate") "psBoundIds")) (EFieldAccess (EVar "slot") "mpsPositions")) (EVar "subst"))))
 (DTypeSig false "instantiatedMethodPredicate" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodPredicateSlot") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "PredicateSlot"))))))
@@ -2737,8 +2733,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "anyRootMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyRootMatch" ((PVar "id") (PCons (PTuple (PVar "v") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EApp (EApp (EVar "anyRootMatch") (EVar "id")) (EVar "rest"))))
 (DTypeSig false "taintAndDrop" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Loc")))))))
-(DFunDef false "taintAndDrop" ((PVar "_mctx") PWild (PList)) (EListLit))
-(DFunDef false "taintAndDrop" ((PVar "mctx") (PVar "id") (PCons (PTuple (PVar "v") (PVar "l")) (PVar "rest"))) (EIf (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EBinOp "::" (EVar "l") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))) (DoExpr (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EVar "rest")))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "v") (EVar "l")) (EApp (EApp (EApp (EVar "taintAndDrop") (EVar "mctx")) (EVar "id")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "taintAndDrop" ((PVar "mctx") (PVar "id") (PVar "worklist")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "v") (PVar "l")) (PVar "rest"))) (EIf (EApp (EApp (EVar "sameRootId") (EVar "id")) (EVar "v")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EBinOp "::" (EVar "l") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "v") (EVar "l")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "worklist"))))
 (DTypeSig true "instantiateVarTrackedId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
 (DFunDef false "instantiateVarTrackedId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateVarTrackedWithSubst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))

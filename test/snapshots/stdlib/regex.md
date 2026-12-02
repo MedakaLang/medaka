@@ -13,7 +13,7 @@ stages=DESUGAR,MARK
 
    Positions are codepoint offsets, as in `string.indexOf`. `.` matches any
    codepoint but `\n`, and `\d`, `\w`, `\s`, `\b` and `(?i)` folding are
-   ASCII only, matching `string.isDigit` and `string.toUpperAscii`.
+   ASCII only, matching `string.isDigit` and `string.toUpper`.
 
    A subject may also be a UTF-8 byte buffer rather than a `String`:
    `isFullMatchBytes` and `findBytes` match a window of a `Bytes`, with each

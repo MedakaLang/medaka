@@ -1,0 +1,11 @@
+import a.{R}
+import b as B
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main =
+  println (getV (R { v = 4 }))
+  println (match B.R "x"
+    B.R s => s)

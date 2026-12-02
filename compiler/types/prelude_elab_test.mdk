@@ -509,14 +509,21 @@ patRows =
     [
       ("PAs id", PAs "y" noDeclLoc minted PWild),
       ("PAs inner", PAs "y" noDeclLoc noBinderId boundVar),
-      ("PCon", PCon "C" [boundVar]),
+      ("PCon", PCon "C" OriginUnresolved [boundVar]),
       ("PCons", PCons boundVar PWild),
       ("PTuple", PTuple [boundVar]),
       ("PList", PList [boundVar]),
-      ("PRec pun", PRec "R" [RecPatField "f" noDeclLoc minted None] False),
+      (
+        "PRec pun",
+        PRec "R" OriginUnresolved [RecPatField "f" noDeclLoc minted None] False,
+      ),
       (
         "PRec subpattern",
-        PRec "R" [RecPatField "f" noDeclLoc noBinderId (Some boundVar)] False,
+        PRec
+          "R"
+          OriginUnresolved
+          [RecPatField "f" noDeclLoc noBinderId (Some boundVar)]
+          False,
       ),
     ]
 
@@ -546,9 +553,12 @@ exprRows =
       ("EUnOp", EUnOp "-" binding ev),
       ("EInfix", EInfix "+" var binding),
       ("EFieldAccess", EFieldAccess binding "f" ev),
-      ("ERecordCreate", ERecordCreate "R" [FieldAssign "f" binding]),
+      (
+        "ERecordCreate",
+        ERecordCreate "R" OriginUnresolved [FieldAssign "f" binding],
+      ),
       ("ERecordUpdate", ERecordUpdate var [FieldAssign "f" binding] ev),
-      ("EVariantUpdate", EVariantUpdate "C" binding []),
+      ("EVariantUpdate", EVariantUpdate "C" OriginUnresolved binding []),
       ("EArrayLit", EArrayLit [binding]),
       ("EListLit", EListLit [binding]),
       ("ETuple", ETuple [binding]),

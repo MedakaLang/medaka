@@ -14,11 +14,11 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   DynCtx,
   dynFor,
-  ExistentialScope,
+  ExistentialScope(..),
   GraphCtx,
   ModuleCtx,
-  PendingBinder,
-  RecordInfo,
+  PendingBinder(..),
+  RecordInfo(..),
   TcEnv,
 }
 import types.tc_mono.{
@@ -179,12 +179,12 @@ inferPatNode env (PLit (LI64 hi lo)) =
     env.teDyn.dcModule.mcLoc
   (tconBuiltin "I64", [])
 inferPatNode _env (PLit l) = (litType l, [])
-inferPatNode env (PCon name pats) = inferPatCon env name pats
+inferPatNode env (PCon name _ pats) = inferPatCon env name pats
 inferPatNode env (PTuple pats) = inferPatTuple env pats
 inferPatNode env (PCons h t) = inferPatCons env h t
 inferPatNode env (PList pats) = inferPatList env pats
 inferPatNode env (PAs x xloc bid p) = inferPatAs env x xloc bid p
-inferPatNode env (PRec name fields _) = inferPatRec env name fields
+inferPatNode env (PRec name _ fields _) = inferPatRec env name fields
 inferPatNode env (PRng lo hi _) = inferPatRng env.teDyn.dcModule lo hi
 inferPatNode env (POr alts) = inferOrPat env alts
 inferPatNode _env _ = panic "typecheck: unsupported pattern"
@@ -515,10 +515,10 @@ inferPatAs env x xloc bid p =
 -- before inference so the arm can enter its level first.
 export
 patOpensExistentials : TcEnv -> Pat -> Bool
-patOpensExistentials env (PCon name pats) =
+patOpensExistentials env (PCon name _ pats) =
   ctorHasExistentials env.teDyn.dcModule.mcGraph (lookupCtor env name)
     || anyList (patOpensExistentials env) pats
-patOpensExistentials env (PRec name fields _) =
+patOpensExistentials env (PRec name _ fields _) =
   recordHasExistentials
       env.teDyn.dcModule.mcGraph
       (lookupRecordByName env.teDyn.dcModule name)

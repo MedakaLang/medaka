@@ -5,7 +5,7 @@
 -- bug.  Same import graph as the two REJECT fixtures, but the Display impl the
 -- REJECT fixture is missing is supplied here — so the ONLY difference between
 -- accept and reject is the very obligation the old gate could not see.
-import lib.p0_40_t.{Foo, bump}
+import lib.p0_40_t.{Foo(..), bump}
 
 data Shown = Shown Foo
 

@@ -52,10 +52,10 @@ import types.tc_types.{
   WalkMemo(..),
   GraphCtx,
   ImplEnv,
-  ImplRow,
-  KeyEntry,
+  ImplRow(..),
+  KeyEntry(..),
   ModuleCtx,
-  ReqWalk,
+  ReqWalk(..),
 }
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
@@ -2262,13 +2262,12 @@ argImplReqRoutes : SiteCtx ->
   List Require ->
   ReqWalk ->
   List Route
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-argImplReqRoutes _sx _ _ _ [] _ = []
-argImplReqRoutes sx encl useScope subst ((Require { requireHead = rIface, requireArgs = rargs, requireOrigin = ro }) :: rest) walk =
-  let iface = IfaceRef { irName = rIface, irOrigin = ro }
-  argReqRoute sx iface encl useScope subst rargs walk
-    :: argImplReqRoutes sx encl useScope subst rest walk
+argImplReqRoutes sx encl useScope subst reqs walk = go reqs
+  where
+    go [] = []
+    go ((Require { requireHead = rIface, requireArgs = rargs, requireOrigin = ro }) :: rest) =
+      let iface = IfaceRef { irName = rIface, irOrigin = ro }
+      argReqRoute sx iface encl useScope subst rargs walk :: go rest
 
 -- [iface] is the requirement's resolved interface, origin included: two interfaces
 -- spelled alike (`requires A.Sh a, B.Sh a`) select their impls by declaration, and a

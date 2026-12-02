@@ -17,7 +17,7 @@
 import frontend.ast.{
   Decl(..),
   Expr,
-  PropParam,
+  PropParam(..),
   Ty(..),
 }
 import eval.eval.{
@@ -33,7 +33,7 @@ import tools.prop_plan.{
   prependBefore,
   PlanEnv(..),
   PlanError,
-  PlanModule,
+  PlanModule(..),
   TypeKey(..),
   GenPlan(..),
   CustomPlan(..),
@@ -333,25 +333,23 @@ genInputs : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputs _ _ [] = []
-genInputs genEnv evalEnv ((PropParam x _ _ ty) :: rest) =
-  (x, genParam genEnv evalEnv ty) :: genInputs genEnv evalEnv rest
+genInputs genEnv evalEnv params = go params
+  where
+    go [] = []
+    go ((PropParam x _ _ ty) :: rest) =
+      (x, genParam genEnv evalEnv ty) :: go rest
 
 genInputsPlanned : GenEnv ->
   EvalEnv (Value e) ->
   List PropParam ->
   List GenPlan ->
   <e> List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genInputsPlanned _ _ [] [] = []
-genInputsPlanned genEnv evalEnv ((PropParam x _ _ _) :: rest) (plan :: plans) =
-  (x, genFromPlan genEnv evalEnv 0 plan)
-    :: genInputsPlanned genEnv evalEnv rest plans
-genInputsPlanned _ _ _ _ =
-  panic "property runner: prepared parameter plan mismatch"
+genInputsPlanned genEnv evalEnv params0 plans0 = go params0 plans0
+  where
+    go [] [] = []
+    go ((PropParam x _ _ _) :: rest) (plan :: plans) =
+      (x, genFromPlan genEnv evalEnv 0 plan) :: go rest plans
+    go _ _ = panic "property runner: prepared parameter plan mismatch"
 
 genParam : GenEnv -> EvalEnv (Value e) -> Ty -> <e> Value e
 genParam (ge@(GenEnv planEnv _)) evalEnv ty =
@@ -509,11 +507,10 @@ genPlanList : GenEnv ->
   GenPlan ->
   Int ->
   <e> List (Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlanList _ _ _ _ 0 = []
-genPlanList ge env depth plan n =
-  genFromPlan ge env depth plan :: genPlanList ge env depth plan (n - 1)
+genPlanList ge env depth plan n0 = go n0
+  where
+    go 0 = []
+    go n = genFromPlan ge env depth plan :: go (n - 1)
 
 chooseOption : GenEnv ->
   EvalEnv (Value e) ->
@@ -596,11 +593,10 @@ genPlannedFields : GenEnv ->
   Int ->
   List (Option String, GenPlan) ->
   <e> List (Option String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-genPlannedFields _ _ _ [] = []
-genPlannedFields ge env depth ((name, plan) :: rest) =
-  (name, genFromPlan ge env depth plan) :: genPlannedFields ge env depth rest
+genPlannedFields ge env depth fields = go fields
+  where
+    go [] = []
+    go ((name, plan) :: rest) = (name, genFromPlan ge env depth plan) :: go rest
 
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
@@ -992,12 +988,12 @@ replaceVal : String ->
   Value e ->
   List (String, Value e) ->
   List (String, Value e)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceVal _ _ [] = []
-replaceVal x sv ((k, v) :: rest)
-  | k == x = (k, sv) :: replaceVal x sv rest
-  | otherwise = (k, v) :: replaceVal x sv rest
+replaceVal x sv vals = go vals
+  where
+    go [] = []
+    go ((k, v) :: rest)
+      | k == x = (k, sv) :: go rest
+      | otherwise = (k, v) :: go rest
 
 -- ── run all props in a program ───────────────────────────────────────────────
 
@@ -1065,12 +1061,11 @@ runEach : ProgramFacts ->
   List (String, Value e) ->
   List Decl ->
   <IO | e> List Bool
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEach _ _ _ _ _ _ [] = []
-runEach facts cases target propLines genEnv evalEnv (p :: rest) =
-  runProp facts genEnv evalEnv p cases target propLines
-    :: runEach facts cases target propLines genEnv evalEnv rest
+runEach facts cases target propLines genEnv evalEnv props = go props
+  where
+    go [] = []
+    go (p :: rest) =
+      runProp facts genEnv evalEnv p cases target propLines :: go rest
 
 countTrue : List Bool -> Int
 countTrue [] = 0
@@ -1250,39 +1245,39 @@ prepareRequests : PlanEnv ->
   List PropRequest ->
   List Decl ->
   List PreparedPropRequest
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-prepareRequests _ _ [] _ = []
-prepareRequests env all ((request@(PropRequest name seed cases)) :: rest) props =
-  let row =
-    if requestNameRepeated name all then
-      PreparedResult (duplicateRequest name seed cases)
-    else if cases <= 0 then
-      PreparedResult
-        (PropResult
-          "eval"
-          name
-          PropErroredResult
-          (Some PropProtocolError)
-          "property request has a non-positive case count"
-          seed
-          cases)
-    else match propsNamed name props
-      [decl@(DProp _ _ params _)] => match planPropParams env name params
-        Ok plans => PreparedRun request decl plans
-        Err e => PreparedResult (capabilityResult name seed cases e)
-      [] => PreparedResult (missingRequest request)
-      _ =>
-        PreparedResult
-          (PropResult
-            "eval"
-            name
-            PropErroredResult
-            (Some PropProtocolError)
-            "property request is ambiguous: the root module declares '\{name}' more than once"
-            seed
-            cases)
-  row :: prepareRequests env all rest props
+prepareRequests env all requests0 props = go requests0
+  where
+    go [] = []
+    go ((request@(PropRequest name seed cases)) :: rest) =
+      let row =
+        if requestNameRepeated name all then
+          PreparedResult (duplicateRequest name seed cases)
+        else if cases <= 0 then
+          PreparedResult
+            (PropResult
+              "eval"
+              name
+              PropErroredResult
+              (Some PropProtocolError)
+              "property request has a non-positive case count"
+              seed
+              cases)
+        else match propsNamed name props
+          [decl@(DProp _ _ params _)] => match planPropParams env name params
+            Ok plans => PreparedRun request decl plans
+            Err e => PreparedResult (capabilityResult name seed cases e)
+          [] => PreparedResult (missingRequest request)
+          _ =>
+            PreparedResult
+              (PropResult
+                "eval"
+                name
+                PropErroredResult
+                (Some PropProtocolError)
+                "property request is ambiguous: the root module declares '\{name}' more than once"
+                seed
+                cases)
+      row :: go rest
 
 export
 runPreparedPropRequestsResults : PlanEnv ->
@@ -1330,27 +1325,26 @@ runPreparedRows : GenEnv ->
   EvalEnv (Value e) ->
   (Int -> PropResult -> <e> Unit) ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runPreparedRows _ _ [] _ _ _ = []
-runPreparedRows genEnv i ((PreparedResult result) :: rest) propLines evalEnv onRow =
-  onRow i result
-  result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
-runPreparedRows genEnv i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) propLines evalEnv onRow =
-  seedPropRng seed
-  let result = runPlannedProp
-    genEnv
-    evalEnv
-    plans
-    name
-    seed
-    cases
-    propLines
-    (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
-  onRow i result
-  result :: runPreparedRows genEnv (i + 1) rest propLines evalEnv onRow
-runPreparedRows genEnv i (_ :: rest) propLines evalEnv onRow =
-  runPreparedRows genEnv i rest propLines evalEnv onRow
+runPreparedRows genEnv i0 rows propLines evalEnv onRow = go i0 rows
+  where
+    go _ [] = []
+    go i ((PreparedResult result) :: rest) =
+      onRow i result
+      result :: go (i + 1) rest
+    go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) =
+      seedPropRng seed
+      let result = runPlannedProp
+        genEnv
+        evalEnv
+        plans
+        name
+        seed
+        cases
+        propLines
+        (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
+      onRow i result
+      result :: go (i + 1) rest
+    go i (_ :: rest) = go i rest
 
 export
 runAllPlannedPropRequestsWithHelpersResults : String ->
@@ -1416,7 +1410,7 @@ runPropRequestsChecked : List PropRequest ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 runPropRequestsChecked _ [] _ _ _ _ _ = []
 runPropRequestsChecked all ((request@(PropRequest name seed cases)) :: rest) propLines genEnv evalEnv rootEnv props =
@@ -1518,25 +1512,24 @@ runEachResult : Int ->
   EvalEnv (Value e) ->
   List Decl ->
   <e> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runEachResult _ _ _ _ _ [] = []
-runEachResult cases propLines genEnv evalEnv rootEnv ((DProp _ name params body) :: rest) =
-  let seedAtStart = !propRngStateRef
-  (match planPropParams (genEnvPlan genEnv) name params
-      Err e => capabilityResult name seedAtStart cases e
-      Ok plans => runPlannedProp
-        genEnv
-        rootEnv
-        plans
-        name
-        seedAtStart
-        cases
-        propLines
-        (_ => findFailure genEnv rootEnv params body cases 1))
-    :: runEachResult cases propLines genEnv evalEnv rootEnv rest
-runEachResult cases propLines genEnv evalEnv rootEnv (_ :: rest) =
-  runEachResult cases propLines genEnv evalEnv rootEnv rest
+runEachResult cases propLines genEnv _evalEnv rootEnv decls = go decls
+  where
+    go [] = []
+    go ((DProp _ name params body) :: rest) =
+      let seedAtStart = !propRngStateRef
+      (match planPropParams (genEnvPlan genEnv) name params
+          Err e => capabilityResult name seedAtStart cases e
+          Ok plans => runPlannedProp
+            genEnv
+            rootEnv
+            plans
+            name
+            seedAtStart
+            cases
+            propLines
+            (_ => findFailure genEnv rootEnv params body cases 1))
+        :: go rest
+    go (_ :: rest) = go rest
 
 planPropParams : PlanEnv ->
   String ->
@@ -1705,12 +1698,11 @@ arrayValues : Array a -> List a
 arrayValues values = arrayValuesGo values 0 (arrayLength values)
 
 arrayValuesGo : Array a -> Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-arrayValuesGo _ index size
-  | index >= size = []
-arrayValuesGo values index size =
-  arrayGetUnsafe index values :: arrayValuesGo values (index + 1) size
+arrayValuesGo values index0 size = go index0
+  where
+    go index
+      | index >= size = []
+      | otherwise = arrayGetUnsafe index values :: go (index + 1)
 
 renderPlanValuePairs : PlanEnv -> List GenPlan -> List (Value e) -> String
 renderPlanValuePairs _ [] [] = ""

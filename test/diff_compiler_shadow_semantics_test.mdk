@@ -897,6 +897,138 @@ table = [
     "i116_importer_member_alias_of_catalog_extern/method.mdk"
     "L2 rung 3: the same member alias beside an imported interface whose method is spelled `intToString` still names the catalog extern: 5"
     "5\n",
+  accepts
+    "i117_importer_own_ctor_beats_catalog_extern/main.mdk"
+    "L2 rung 2 over rung 5: the own constructor `Ref` answers the spelling in an expression, not the catalog's `extern Ref`: 3"
+    "3\n",
+  accepts
+    "i117_importer_own_ctor_beats_catalog_extern/shown.mdk"
+    "L2 rung 2 over rung 5: the own constructor `Ref` builds the `Cell` that shows as `Ref 3`"
+    "Ref 3\n",
+  accepts
+    "i118_importer_imported_ctor_beats_catalog_extern/main.mdk"
+    "L2 rung 3 over rung 5: the constructor `Ref` brought by `import a.{Cell(..)}` answers the spelling in an expression: 4"
+    "4\n",
+  rejects
+    "i119_importer_member_binds_no_ctor/main.mdk"
+    "`import a.{T}` binds the type alone, so the constructor `T` is unbound on every verb, with the remedy `import a.{T(..)}`"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  rejects
+    "i119_importer_member_binds_no_ctor/dotted.mdk"
+    "the dotted `import a.T` binds the type alone, the same error on every verb"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  rejects
+    "i119_importer_member_binds_no_ctor/pattern.mdk"
+    "a member binds no constructor in a pattern, the same error on every verb"
+    "binds none of its constructors; write `import a.{T(..)}`",
+  accepts
+    "i120_importer_member_data_name_binds_no_ctor/main.mdk"
+    "`import a.{N}` binds a's type alone, so `N` is b's constructor (tag 1) on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i120_importer_member_data_name_binds_no_ctor/dotted.mdk"
+    "the dotted `import a.N` binds a's type alone, so `N` is b's constructor on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i121_importer_hub_carries_no_newtype_ctor/main.mdk"
+    "a wildcard hub carries no newtype constructor, so `N` is b's on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  accepts
+    "i121_importer_hub_carries_no_newtype_ctor/member.mdk"
+    "a member hub `export import a.{N}` carries the type alone, so `N` is b's on every engine: b! N \"b\""
+    "b! N \"b\"\n",
+  rejects
+    "i122_importer_ctor_clash_at_dotdot_member/main.mdk"
+    "NS1: an own constructor `T` that `W(..)` also brings collides at the `W(..)` member, not at the plain `T`, which names c's type"
+    "main.mdk:1:13: `T` is imported here and also declared",
+  accepts
+    "i123_importer_record_head_by_type_member/main.mdk"
+    "A record head names a type, so `import a.{R}` lets `R { v = 4 }` build a's record on every engine: 4"
+    "4\n",
+  rejects
+    "i123_importer_record_head_by_type_member/contested.mdk"
+    "A head naming a's type `R` beside b's constructor `R` that `b.*` binds is contested, an ambiguity at the head on every verb"
+    "ambiguous constructor: `R` is brought into scope by both `a` and `b`",
+  accepts
+    "i124_importer_record_pattern_by_type_member/main.mdk"
+    "A record head names a type, so through `import a.{R}` a record pattern and a record construction both name a's record on every engine: 3"
+    "3\n",
+  accepts
+    "i124_importer_record_pattern_by_type_member/dotted.mdk"
+    "A record head names a type, so through the dotted `import a.R` a record pattern and a record construction both name a's record on every engine: 3"
+    "3\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/main.mdk"
+    "A record head names a type, so through a hub's `export import a.{R}` the heads of `import h.{R}` name a's record on every engine: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/wildcard.mdk"
+    "The same hub read through `import h.*`, which brings the type and no constructor: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/alias.mdk"
+    "The same hub read through `import h as H`, the heads spelled `H.R`: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/dotted.mdk"
+    "The same hub read through the dotted `import h.R`: 104"
+    "104\n",
+  accepts
+    "i126_importer_record_head_through_dotted_hub/main.mdk"
+    "A hub's dotted `export import a.R` re-exports the type alone, and the heads of `import h.{R}` name a's record on every engine: 104"
+    "104\n",
+  rejects
+    "i127_importer_ctor_import_through_plain_hub_rejected/main.mdk"
+    "A hub that re-exports `R` without `(..)` carries no constructor, so `import h.{R(..)}` is an error naming the hub's `export import` as the remedy, on every verb"
+    "write `export import a.{R(..)}` in `h`",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/main.mdk"
+    "L2: `import a as A` binds no bare spelling, so `A.Ref 3` is a's constructor and the bare `Ref 10` the catalog's cell on every engine: 3, 11"
+    "3\n11\n",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/alias_only.mdk"
+    "The same alias with no `A.Ref` written: the bare `Ref 10` is the catalog's cell: 11"
+    "11\n",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/pattern.mdk"
+    "The same alias with `A.Ref n` matched in a pattern: 4, 11"
+    "4\n11\n",
+  accepts
+    "i129_importer_alias_ctor_beside_record_member/main.mdk"
+    "`import a.{R}` gives the record head `R` a's record and `B.R` is b's constructor `R`, on every engine: 104, x"
+    "104\nx\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/main.mdk"
+    "An alias's record constructor `A.Ref { .. }` is a's and the bare `Ref 10` the catalog's cell: 5, 11"
+    "5\n11\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/hub_alias.mdk"
+    "A hub carrying `Cell(..)` read through `import h as H` binds no bare `Ref`: the catalog's cell, 11"
+    "11\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/wildcard.mdk"
+    "A hub carrying `Cell` without `(..)` read through `import k.*` brings no constructor `Ref`: the catalog's cell, 11"
+    "11\n",
+  rejects
+    "i130_importer_record_ref_ctor_beside_catalog_ref/builtin_type.mdk"
+    "A record type spelled `Ref`, which would give its head the catalog's spelling, is refused at its declaration on every verb"
+    "`Ref` is a built-in type",
+  accepts
+    "i131_importer_alias_ctor_colliding_spelling/main.mdk"
+    "An alias's constructor `A.Foo` whose spelling another module also declares keeps its own declaration on every engine: 3, d"
+    "3\nd\n",
+  accepts
+    "i132_importer_alias_record_head_through_plain_hub/main.mdk"
+    "L2: a hub carrying `R` without `(..)` read through `import h as H` gives the head `H.R` a's record, not the module's own constructor `R`, on every engine: 7"
+    "7\n",
+  accepts
+    "i132_importer_alias_record_head_through_plain_hub/bare.mdk"
+    "The same alias binds no bare `R`, so beside `import e.{R}` the bare head is e's record on every engine: 1"
+    "1\n",
+  accepts
+    "i133_importer_alias_shared_ctor_rebind/main.mdk"
+    "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
+    "no\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
