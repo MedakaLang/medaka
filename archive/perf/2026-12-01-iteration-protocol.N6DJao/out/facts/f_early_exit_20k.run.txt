@@ -1,0 +1,8 @@
+$ MEDAKA_STRICT=1 medaka run raw/out/facts/f_early_exit_20k.mdk   (n = 20000; at n = 100000 `run` overflows building the Map through prelude `map`, see f_early_exit.run.txt)
+List: found=Some 1 calls=1 alloc=7680.0
+Array: found=Some 1 calls=1 alloc=3904.0
+Map: found=Some 1 calls=1 alloc=41936.0
+Vector: found=Some 1 calls=1 alloc=7808.0
+Heap: found=Some 1 calls=1 alloc=45056.0
+Deque: found=Some 1 calls=1 alloc=13052448.0
+Deque-fold: found=Some 1 calls=20000 alloc=217850000.0

@@ -1,5 +1,5 @@
 # META
-source_lines=1478
+source_lines=1485
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -244,8 +244,8 @@ importFormIn _ _ = NoBareImport
 -- `import m as A`.  That import exists so the elaborated tree has the origin name the
 -- alias-qualified spelling resolves to after inference; the source never wrote it, and
 -- an alias binds no bare method name (docs/spec/SYNTAX.md § "Import aliasing"), so it
--- must not witness a declaration on rung 1 or 2.  It is recognised by carrying the
--- alias import's own module path and location.
+-- must not witness a declaration on rung 1 or 2. Its module path and
+-- `aliasMethodLoc` identify the synthesized group.
 export
 writtenImportsOf : List Decl -> List Decl
 writtenImportsOf prog = match aliasImportSites prog
@@ -272,8 +272,15 @@ aliasImportSites (_ :: rest) = aliasImportSites rest
 isAliasMethodImport : List AliasSite -> Decl -> Bool
 isAliasMethodImport sites (DAttrib _ d) = isAliasMethodImport sites d
 isAliasMethodImport sites (DUse _ (UseGroup quals _) loc) =
-  anyList (s => s.asQuals == quals && s.asLoc == loc) sites
+  anyList (s => s.asQuals == quals && aliasMethodLoc s.asLoc == loc) sites
 isAliasMethodImport _ _ = False
+
+-- An unlocated tree gives every written import the same placeholder span.
+-- Its synthesized group needs a distinct site. The members retain the alias site.
+export
+aliasMethodLoc : Loc -> Loc
+aliasMethodLoc (Loc _ 1 0 1 0) = Loc "<typecheck:alias-method>" 1 0 1 0
+aliasMethodLoc loc = loc
 
 -- The public interface of a resolved module
 -- (exp_fields is dropped — consumers only read field OWNERS).
@@ -1571,8 +1578,11 @@ overPubUse coreExp known f path =
 (DFunDef false "aliasImportSites" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasImportSites") (EVar "rest")))
 (DTypeSig false "isAliasMethodImport" (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d")))
-(DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DUse" PWild (PCon "UseGroup" (PVar "quals") PWild) (PVar "loc"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "asQuals") (EVar "quals")) (EBinOp "==" (EFieldAccess (EVar "s") "asLoc") (EVar "loc"))))) (EVar "sites")))
+(DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DUse" PWild (PCon "UseGroup" (PVar "quals") PWild) (PVar "loc"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "asQuals") (EVar "quals")) (EBinOp "==" (EApp (EVar "aliasMethodLoc") (EFieldAccess (EVar "s") "asLoc")) (EVar "loc"))))) (EVar "sites")))
 (DFunDef false "isAliasMethodImport" (PWild PWild) (EVar "False"))
+(DTypeSig true "aliasMethodLoc" (TyFun (TyCon "Loc") (TyCon "Loc")))
+(DFunDef false "aliasMethodLoc" ((PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<typecheck:alias-method>"))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
+(DFunDef false "aliasMethodLoc" ((PVar "loc")) (EVar "loc"))
 (DData Public "ModuleExports" () ((variant "ModuleExports" (ConNamed (field "modId" (TyCon "String")) (field "expValues" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "expAbstractData" (TyApp (TyCon "List") (TyCon "String"))) (field "expCtors" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expInterfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "expIfaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expIfaceOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expTypeOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expCtorOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expValueOrigins" (TyCon "ValueOrigins")) (field "expEffects" (TyApp (TyCon "List") (TyCon "String"))) (field "expEffectOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expNewtypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expAbstractCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "nameSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ctorTypes" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ctorSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "typeSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ifaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "filterInSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "filterInSet" (PWild (PList)) (EListLit))
@@ -1871,8 +1881,11 @@ overPubUse coreExp known f path =
 (DFunDef false "aliasImportSites" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasImportSites") (EVar "rest")))
 (DTypeSig false "isAliasMethodImport" (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d")))
-(DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DUse" PWild (PCon "UseGroup" (PVar "quals") PWild) (PVar "loc"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "asQuals") (EVar "quals")) (EBinOp "==" (EFieldAccess (EVar "s") "asLoc") (EVar "loc"))))) (EVar "sites")))
+(DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DUse" PWild (PCon "UseGroup" (PVar "quals") PWild) (PVar "loc"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "asQuals") (EVar "quals")) (EBinOp "==" (EApp (EVar "aliasMethodLoc") (EFieldAccess (EVar "s") "asLoc")) (EVar "loc"))))) (EVar "sites")))
 (DFunDef false "isAliasMethodImport" (PWild PWild) (EVar "False"))
+(DTypeSig true "aliasMethodLoc" (TyFun (TyCon "Loc") (TyCon "Loc")))
+(DFunDef false "aliasMethodLoc" ((PCon "Loc" PWild (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<typecheck:alias-method>"))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
+(DFunDef false "aliasMethodLoc" ((PVar "loc")) (EVar "loc"))
 (DData Public "ModuleExports" () ((variant "ModuleExports" (ConNamed (field "modId" (TyCon "String")) (field "expValues" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "expAbstractData" (TyApp (TyCon "List") (TyCon "String"))) (field "expCtors" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expInterfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "expIfaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expIfaceOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expTypeOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expCtorOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expValueOrigins" (TyCon "ValueOrigins")) (field "expEffects" (TyApp (TyCon "List") (TyCon "String"))) (field "expEffectOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expNewtypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expAbstractCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "nameSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ctorTypes" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "ctorSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "typeSet" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ifaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "filterInSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "filterInSet" (PWild (PList)) (EListLit))

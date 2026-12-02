@@ -1,0 +1,7 @@
+List: found=Some 1 calls=1 alloc=512.0
+Array: found=Some 1 calls=1 alloc=512.0
+Map: found=Some 1 calls=1 alloc=512.0
+Vector: found=Some 1 calls=1 alloc=512.0
+Heap: found=Some 1 calls=1 alloc=512.0
+Deque: found=Some 1 calls=1 alloc=3599488.0
+Deque-fold: found=Some 1 calls=100000 alloc=56403072.0

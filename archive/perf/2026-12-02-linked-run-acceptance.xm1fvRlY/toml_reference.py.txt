@@ -1,0 +1,9 @@
+import tomllib, collections, sys
+t = tomllib.load(open(sys.argv[1], 'rb'))
+g = t['gate']
+c = collections.Counter(x['area'] for x in g)
+print("gates", len(g))
+for a, n in sorted(c.items(), key=lambda kv: (-kv[1], kv[0])):
+    print(f"{a:<14}{n:>4} {100*n/len(g):5.1f}%")
+m = tomllib.load(open(sys.argv[2], 'rb'))
+print(m['project']['name'], m['project']['allow-internal'])

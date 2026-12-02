@@ -1,0 +1,20 @@
+-- Baseline: the pipeline map (* 3), keep even, sum, fused by hand into one
+-- tail-recursive loop over 1..n.  No container, no closure per element.
+
+n : Int
+n = @N@
+
+go : Int -> Int -> Int
+go i acc =
+  if i > n then
+    acc
+  else
+    let y = i * 3
+    go (i + 1) (if y % 2 == 0 then acc + y else acc)
+
+main =
+  let before = allocBytes ()
+  let r = go 1 0
+  let after = allocBytes ()
+  println (debug r)
+  println "alloc \{floatToString (after - before)}"

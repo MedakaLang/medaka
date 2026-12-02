@@ -47,6 +47,7 @@ checkLiteral env input value = do
   Ok (checkHead env input 22 [index])
 
 fieldPattern : PatternEmit -> Int -> Int -> Pat -> Result EmitFault Unit
+fieldPattern _ _ _ PWild = Ok ()
 fieldPattern env input ordinal pattern =
   let slot = freshSlot env.output
   instruction env.output 1 [input]

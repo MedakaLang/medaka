@@ -1,0 +1,15 @@
+-- Minimal form of r1 without any sequence: a top-level value whose type has an
+-- open row tail, used under a closed declared row.
+
+data Box (e : Effect) = Box (Unit -> <e> Unit)
+
+hello : Box <Stdout | e>
+hello = Box (_ => println "hi")
+
+runBox : Box e -> <e> Unit
+runBox (Box f) = f ()
+
+greet : Unit -> <Stdout> Unit
+greet _ = runBox hello
+
+main = greet ()

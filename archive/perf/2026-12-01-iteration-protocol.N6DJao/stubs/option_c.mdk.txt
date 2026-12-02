@@ -1,0 +1,63 @@
+-- Option C: reduce-with-control (Elixir `Enumerable.reduce`, Clojure
+-- transducers).  `Foldable.foldUntil` already is the source half; C adds
+-- step transformers.  Medaka has no rank-2 types, so a "reducible" cannot be
+-- stored as a value polymorphic in its accumulator: a pipeline is a step
+-- transformer applied at one accumulator type, and a lazy source is a
+-- function that takes the step.
+
+type Step (e : Effect) r a = r -> a -> <e> ControlFlow r
+
+-- Transducers: transform the downstream step.
+mapping : (a -> <e> b) -> Step e r b -> Step e r a
+mapping f step = acc x => step acc (f x)
+
+filtering : (a -> <e> Bool) -> Step e r a -> Step e r a
+filtering p step = acc x => if p x then step acc x else Continue acc
+
+takingWhile : (a -> <e> Bool) -> Step e r a -> Step e r a
+takingWhile p step = acc x => if p x then step acc x else Break acc
+
+-- A stateful transducer must keep its state in a `Ref` (Clojure's
+-- `volatile!`), because the accumulator type belongs to the consumer.
+dropping : Int -> Step e r a -> Step e r a
+dropping n step =
+  let seen = Ref 0
+  acc x =>
+    if !seen < n then
+      seen := !seen + 1
+      Continue acc
+    else
+      step acc x
+
+indexing : Step e r (Int, a) -> Step e r a
+indexing step =
+  let i = Ref 0
+  acc x =>
+    let k = !i
+    i := k + 1
+    step acc (k, x)
+
+-- Unbounded sources are functions that run the step.
+iterateR : (a -> a) -> a -> Step e r a -> r -> <e> r
+iterateR f x step acc = match step acc x
+  Continue acc1 => iterateR f (f x) step acc1
+  Break acc1 => acc1
+
+rangeR : Int -> Int -> Step e r Int -> r -> <e> r
+rangeR lo hi step acc =
+  if lo >= hi then
+    acc
+  else match step acc lo
+    Continue acc1 => rangeR (lo + 1) hi step acc1
+    Break acc1 => acc1
+
+-- A string is a source through its cursor (a fold over characters).
+foldChars : Step e r Char -> r -> String -> <e> r
+foldChars _ acc _ = acc
+
+-- zip has no signature here: two producers that each own their loop cannot
+-- be advanced alternately.  Elixir adds `:suspend`, which hands back the rest
+-- of the walk as a continuation, which is option B's `next` by another name.
+
+main =
+  println (debug (rangeR 0 10 (mapping (* 3) (filtering (x => x % 2 == 0) (acc x => Continue (acc + x)))) 0))

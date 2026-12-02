@@ -32,6 +32,7 @@ import frontend.visibility.{
   exportedValueNames,
   expandMemberNames,
   explicitOverWild,
+  aliasMethodLoc,
   fullExportsOf,
   isPubExp,
   nsTypes,
@@ -410,6 +411,12 @@ import b.*
 """),
     ),
     (
+      "an unlocated member import alongside an alias of the same module",
+      expectEqual
+        [("foo", "a")]
+        (rowsOf (_ => True) "import a as A\nimport a.{foo}\n"),
+    ),
+    (
       "two wildcards keep both rows, so the name stays ambiguous",
       expectEqual
         [("foo", "a"), ("bar", "a"), ("foo", "b"), ("bar", "b")]
@@ -433,7 +440,7 @@ import b.*
   ]
 
 -- `import b.*` and `import m as A`, plus the method import
--- `deAliasMethodImports` appends beside the alias, at the alias's location.
+-- `deAliasMethodImports` appends beside the alias.
 withAliasMethodImport : List Decl
 withAliasMethodImport =
   let decls = declsOf """
@@ -444,7 +451,7 @@ import m as A
 
 aliasMethodImport : Decl -> List Decl
 aliasMethodImport (DUse _ (UseAlias quals _) loc) =
-  [DUse False (UseGroup quals [member "foo"]) loc]
+  [DUse False (UseGroup quals [member "foo"]) (aliasMethodLoc loc)]
 aliasMethodImport _ = []
 
 -- ── value rows across a chain of hubs ──────────────────────────────────────

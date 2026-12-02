@@ -1,0 +1,5 @@
+error: /var/tmp/medaka-sprints/design-d2-iteration-protocol/raw/facts/rows/r4_neg_closed_source_pure_consumer.mdk:34:15: performs <Stdin> where only <> is allowed
+  |
+34 | countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+  |                ^
+exit 1

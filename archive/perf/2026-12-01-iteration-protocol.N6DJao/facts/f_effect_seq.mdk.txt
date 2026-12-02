@@ -1,0 +1,60 @@
+-- Does an effect-indexed sequence type check with the rows we expect?
+-- `ESeq e a` is `seq.Seq a` with an effect row on its step, in the shape of
+-- `Async (e : Effect) a` in stdlib/async.mdk.
+
+data ESeq (e : Effect) a = ESeq (Unit -> <e> Option (a, ESeq e a))
+
+next : ESeq e a -> <e> Option (a, ESeq e a)
+next (ESeq step) = step ()
+
+unfold : (s -> <e> Option (a, s)) -> s -> ESeq e a
+unfold step s =
+  ESeq (_ => match step s
+    None => None
+    Some (x, s1) => Some (x, unfold step s1))
+
+fromList : List a -> ESeq e a
+fromList [] = ESeq (_ => None)
+fromList (x :: rest) = ESeq (_ => Some (x, fromList rest))
+
+map : (a -> <e> b) -> ESeq e a -> ESeq e b
+map f source =
+  ESeq (_ => match next source
+    None => None
+    Some (x, rest) => Some (f x, map f rest))
+
+zip : ESeq e a -> ESeq e b -> ESeq e (a, b)
+zip xs ys =
+  ESeq (_ => match next xs
+    None => None
+    Some (x, xs1) => match next ys
+      None => None
+      Some (y, ys1) => Some ((x, y), zip xs1 ys1))
+
+fold : (b -> a -> <e> b) -> b -> ESeq e a -> <e> b
+fold f acc source = match next source
+  None => acc
+  Some (x, rest) => fold f (f acc x) rest
+
+-- An effectful source: the lines of standard input.
+stdinLines : ESeq <Stdin | e> String
+stdinLines = unfold (_ => match readLineOpt ()
+  None => None
+  Some line => Some (line, ())) ()
+
+-- A pure consumer of a pure source: no row appears.
+pureTotal : List Int -> Int
+pureTotal xs = fold (+) 0 (map (* 2) (fromList xs))
+
+-- A consumer of the effectful source carries `Stdin`.
+countLines : Unit -> <Stdin> Int
+countLines _ = fold (acc _ => acc + 1) 0 stdinLines
+
+-- Lockstep: a pure and an effectful source zipped share one row.
+numbered : Unit -> <Stdin> List (Int, String)
+numbered _ =
+  fold (acc p => p :: acc) [] (zip (fromList [1, 2, 3]) stdinLines)
+
+main =
+  println (debug (pureTotal [1, 2, 3]))
+  println (debug (countLines ()))
