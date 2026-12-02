@@ -1661,8 +1661,8 @@ What the language server shows, whether or not the open file imports anything:
   other open documents that read it last stated, and is cleared only when none does; at the
   close, each URI but the closed document's own whose diagnostics that changes is
   published. A project that stops reading a manifest, or that an open document has left once
-  its directory holds no manifest, takes its statement back, and the file shows the latest
-  statement of the owners that still read it. The notes of replaced requirements stay on their
+  its directory holds no manifest, takes its statement back, and the file shows what the owners that still read it state
+  (the latest of each owner, and for a fault the root's graph decides every owner's). The notes of replaced requirements stay on their
   manifest when the module walk then fails.
 - A file the client has open is named by the URI the client opened it under (decoded,
   so `%20` is a space); every other file is named by its real path, links resolved, so
@@ -1697,6 +1697,7 @@ What the language server shows, whether or not the open file imports anything:
 Not covered: re-analysing the other open documents of a project when one analysis sees
 the manifest change (a document keeps the copy it was last analysed with),
 clearing a closed document's own diagnostics at the close (they are cleared the next time the file is published),
+clearing a fault the root's graph decides for a project whose documents are all closed (the project cannot restate, so its statement stays until one of its documents is analysed again),
 and clearing a manifest deleted while the server was down (the first analysis of a document the server has not analysed before remembers no previous project, so it takes none back; a document closed and reopened keeps its project).
 
 ### Not enforced
