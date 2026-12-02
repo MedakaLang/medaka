@@ -125,6 +125,7 @@ mapImplClause g (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body
   CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats2 body2)
 
 -- One-level rebuild: [g] on each immediate sub-expression.
+export
 mapChildren : (CExpr -> CExpr) -> CExpr -> CExpr
 mapChildren _ (CLit l) = CLit l
 mapChildren _ (CVar x addr) = CVar x addr

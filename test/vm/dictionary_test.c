@@ -68,8 +68,11 @@ static object fixture(void) {
 
 static int refused(object *o, const char *reason) {
   mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o->data, o->n, &fault);
-  if (p) { mdk_vm_program_destroy(p); return 0; }
-  return fault.reason && !strcmp(fault.reason, reason);
+  if (!p && fault.reason && !strcmp(fault.reason, reason)) return 1;
+  fprintf(stderr, "dictionary loader: expected %s, got %s\n", reason,
+          p ? "success" : fault.reason ? fault.reason : "no reason");
+  if (p) mdk_vm_program_destroy(p);
+  return 0;
 }
 
 typedef struct { mdk_vm_result *result; void **weak; int ok; } lifetime;
@@ -135,29 +138,43 @@ static void *verify(void *arg) {
 static void *release(void *arg) { lifetime *t = arg; mdk_vm_result_destroy(t->result); return NULL; }
 static void *check(void *arg) {
   lifetime *t = arg; t->ok = 0;
-  for (int i = 0; i < 4; ++i) if (t->weak[i]) t->ok = 1;
+  for (int i = 0; i < 4; ++i) if (t->weak[i]) t->ok |= 1 << i;
   return NULL;
 }
 static int worker(void *(*fn)(void *), lifetime *t) {
   pthread_t thread;
-  return pthread_create(&thread, NULL, fn, t) == 0 && pthread_join(thread, NULL) == 0;
+  int error = pthread_create(&thread, NULL, fn, t);
+  if (!error) error = pthread_join(thread, NULL);
+  if (error) fprintf(stderr, "dictionary worker: %s\n", strerror(error));
+  return !error;
 }
 static int gc_test(void) {
+  const char *phase = "allocate result and weak links";
   lifetime t = {0}; t.result = calloc(1, sizeof(*t.result));
   t.weak = GC_malloc_atomic_uncollectable(4 * sizeof(*t.weak));
   if (!t.result || !t.weak) goto fail;
   memset(t.weak, 0, 4 * sizeof(*t.weak)); GC_allow_register_threads();
+  phase = "create dictionary and register weak links";
   if (!worker(create, &t) || !t.ok) goto fail;
   GC_gcollect();
-  if (!worker(verify, &t) || !t.ok || !worker(release, &t)) goto fail;
+  phase = "verify retained dictionary and methods";
+  if (!worker(verify, &t) || !t.ok) goto fail;
+  phase = "release result";
+  if (!worker(release, &t)) goto fail;
+  phase = "check weak links after release";
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect(); if (!worker(check, &t)) goto fail; alive = t.ok;
   }
-  if (alive) goto fail;
+  if (alive) {
+    fprintf(stderr, "still reachable:%s%s%s%s\n", alive & 1 ? " dictionary" : "",
+            alive & 2 ? " program" : "", alive & 4 ? " method" : "", alive & 8 ? " child" : "");
+    goto fail;
+  }
   for (int i = 0; i < 4; ++i) GC_unregister_disappearing_link(&t.weak[i]);
   GC_free(t.weak); free(t.result); return 1;
 fail:
+  fprintf(stderr, "dictionary GC check: %s\n", phase);
   if (t.weak) {
     for (int i = 0; i < 4; ++i) GC_unregister_disappearing_link(&t.weak[i]);
     GC_free(t.weak);
