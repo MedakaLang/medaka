@@ -721,12 +721,6 @@ static char *volatile mdk_abort_note = 0;
 static char *volatile mdk_abort_tmpl = 0;
 static _Thread_local struct mdk_abort_scope *volatile mdk_active_abort_scope;
 
-void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
-  scope->previous = mdk_active_abort_scope;
-  atomic_signal_fence(memory_order_seq_cst);
-  mdk_active_abort_scope = scope;
-}
-
 void mdk_abort_scope_leave(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope->previous;
   atomic_signal_fence(memory_order_seq_cst);
@@ -934,32 +928,70 @@ static void mdk_abort_write_coordinate(unsigned char slot, const struct mdk_sour
   mdk_abort_write(a.b, a.n);
 }
 
-static void mdk_abort_write_template(const char *tmpl, const char *code,
-                                     const char *pre, const char *bytes,
-                                     size_t blen, const char *post,
-                                     const char *entry, const struct mdk_source_location *source) {
-  const char *run = tmpl;
-  const char *p = tmpl;
-  for (; *p; p++) {
-    if (*p != '\x01' && *p != '\x02' && !(*p == '\x03' && entry) &&
-        !(source && *p >= '\x04' && *p <= '\x08')) continue;
+struct mdk_abort_message {
+  const char *code, *pre, *bytes, *post;
+  size_t size;
+};
+
+static void mdk_abort_write_message(const char *text, const char *end,
+                                    const struct mdk_abort_message *m) {
+  const char *run = text;
+  for (const char *p = text; p < end; ++p) {
+    if (*p != '\x01' && *p != '\x02') continue;
     mdk_abort_write(run, (size_t)(p - run));
     if (*p == '\x01') {
-      mdk_abort_write(code, strlen(code));
-    } else if (*p == '\x02') {
-      mdk_abort_write_json_escaped(pre, strlen(pre));
-      if (bytes) mdk_abort_write_json_escaped(bytes, blen);
-      if (post) mdk_abort_write_json_escaped(post, strlen(post));
-    } else if (*p == '\x03') {
-      mdk_abort_write_template(entry, code, pre, bytes, blen, post, NULL, source);
-    } else if (*p == '\x04') {
-      mdk_abort_write_json_escaped(source->file, source->file_size);
+      mdk_abort_write(m->code, strlen(m->code));
     } else {
-      mdk_abort_write_coordinate((unsigned char)*p, source);
+      mdk_abort_write_json_escaped(m->pre, strlen(m->pre));
+      if (m->bytes) mdk_abort_write_json_escaped(m->bytes, m->size);
+      if (m->post) mdk_abort_write_json_escaped(m->post, strlen(m->post));
     }
     run = p + 1;
   }
-  mdk_abort_write(run, (size_t)(p - run));
+  mdk_abort_write(run, (size_t)(end - run));
+}
+
+static void mdk_abort_write_template(const char *tmpl, const struct mdk_abort_message *m,
+                                     const char *entry, const struct mdk_source_location *source) {
+  const char *run = tmpl, *p = tmpl;
+  for (; *p; ++p) {
+    if (!(*p == '\x03' && entry) && !(source && *p >= '\x04' && *p <= '\x08')) continue;
+    mdk_abort_write_message(run, p, m);
+    if (*p == '\x03') mdk_abort_write_template(entry, m, NULL, source);
+    else if (*p == '\x04') mdk_abort_write_json_escaped(source->file, source->file_size);
+    else mdk_abort_write_coordinate((unsigned char)*p, source);
+    run = p + 1;
+  }
+  mdk_abort_write_message(run, p, m);
+}
+
+/* Only an installed report scope needs the VM's range and envelope renderer. */
+static void mdk_abort_write_scope(const struct mdk_abort_scope *scope, unsigned long long site,
+                                  const struct mdk_source_location *source,
+                                  const struct mdk_abort_message *message) {
+  const char *entry = scope->fallback;
+  uintptr_t address = (uintptr_t)source;
+  const struct mdk_source_location *range = NULL;
+  struct mdk_source_location resolved;
+  if (scope->located) {
+    if (!source && site && mdk_packed_site_source(site, &resolved)) source = &resolved;
+    if (source && source->file && source->line && source->end_line) {
+      entry = scope->located;
+      range = source;
+    }
+  } else if (source && address >= scope->source_base) {
+    uintptr_t offset = address - scope->source_base;
+    if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
+      entry = scope->entries[offset / sizeof(*source)];
+  }
+  mdk_abort_write_template(scope->envelope, message, entry, range);
+}
+
+void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
+  scope->render = mdk_abort_write_scope;
+  scope->previous = mdk_active_abort_scope;
+  atomic_signal_fence(memory_order_seq_cst);
+  mdk_active_abort_scope = scope;
 }
 
 static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
@@ -969,30 +1001,16 @@ static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site
   char *tmpl = mdk_take_abort_slot(&mdk_abort_tmpl);
   char *note = mdk_take_abort_slot(&mdk_abort_note);
   struct mdk_abort_scope *scope = mdk_active_abort_scope;
+  struct mdk_abort_message message = {code, pre, bytes, post, blen};
   if (scope) {
     mdk_active_abort_scope = NULL;
     atomic_signal_fence(memory_order_seq_cst);
-    const char *entry = scope->fallback;
-    uintptr_t address = (uintptr_t)source;
-    const struct mdk_source_location *range = NULL;
-    struct mdk_source_location resolved;
-    if (scope->located) {
-      if (!source && site && mdk_packed_site_source(site, &resolved)) source = &resolved;
-      if (source && source->file && source->line && source->end_line) {
-        entry = scope->located;
-        range = source;
-      }
-    } else if (source && address >= scope->source_base) {
-      uintptr_t offset = address - scope->source_base;
-      if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
-        entry = scope->entries[offset / sizeof(*source)];
-    }
-    mdk_abort_write_template(scope->envelope, code, pre, bytes, blen, post, entry, range);
+    scope->render(scope, site, source, &message);
     mdk_abort_write("\n", 1);
     return;
   }
   if (tmpl) {
-    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post, NULL, NULL);
+    mdk_abort_write_message(tmpl, tmpl + strlen(tmpl), &message);
     mdk_abort_write("\n", 1);
     return;
   }
