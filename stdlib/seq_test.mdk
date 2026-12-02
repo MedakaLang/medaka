@@ -378,3 +378,66 @@ prop "the instance's foldRight agrees with the list's" (xs : List Int) =
 
 prop "the instance's foldMap agrees with the list's" (xs : List Int) =
   foldMap (x => [x, x + 1]) (S.fromList xs) == foldMap (x => [x, x + 1]) xs
+
+-- # Generators
+
+test "range, iterate, repeat and cycle produce the approved prefixes" = expectAll
+  [
+    expectEqual [2, 3, 4] (S.toList (S.range 2 5)),
+    expectEqual ([] : List Int) (S.toList (S.range 5 2)),
+    expectEqual ([] : List Int) (S.toList (S.range 3 3)),
+    expectEqual [-2, -1, 0] (S.toList (S.range (-2) 1)),
+    expectEqual [1, 2, 4, 8] (S.toList (S.take 4 (S.iterate (* 2) 1))),
+    expectEqual ['x', 'x', 'x'] (S.toList (S.take 3 (S.repeat 'x'))),
+    expectEqual
+      [1, 2, 1, 2, 1]
+      (S.toList (S.take 5 (S.cycle (S.fromList [1, 2])))),
+    expectEqual [7, 7, 7] (S.toList (S.take 3 (S.cycle (S.fromList [7])))),
+    expectEqual ([] : List Int) (S.toList (S.cycle (empty : S.Seq Int))),
+  ]
+
+test "cycle and iterate give the same prefix when traversed twice" =
+  let cycled = S.take 5 (S.cycle (S.fromList [1, 2]))
+  let iterated = S.take 4 (S.iterate (* 2) 1)
+  let cycleFirst = S.toList cycled
+  let cycleSecond = S.toList cycled
+  let iterateFirst = S.toList iterated
+  let iterateSecond = S.toList iterated
+  expectAll [
+    expectEqual [1, 2, 1, 2, 1] cycleFirst,
+    expectEqual cycleFirst cycleSecond,
+    expectEqual [1, 2, 4, 8] iterateFirst,
+    expectEqual iterateFirst iterateSecond,
+  ]
+
+-- Five elements of the cycle take five source steps. The two-element source
+-- ends once per pass, and each end is one more step: 5 + 2 = 7.
+test "cycle steps its source only as far as its elements need" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (i =>
+        calls := !calls + 1
+        if i >= 2 then None else Some (i + 1, i + 1))
+      0
+  let cycled = S.cycle source
+  let before = !calls
+  let prefix = S.toList (S.take 5 cycled)
+  let after = !calls
+  expectAll [
+    expectEqual 0 before,
+    expectEqual [1, 2, 1, 2, 1] prefix,
+    expectEqual 7 after,
+  ]
+
+test "range sums a hundred thousand elements" =
+  expectEqual 4999950000 (sum (S.range 0 bigN))
+
+test "iterate takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.iterate (+ 1) 0)))
+
+test "repeat takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.repeat 1)))
+
+test "cycle takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.cycle (S.fromList [1, 2]))))

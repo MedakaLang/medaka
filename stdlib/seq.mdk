@@ -39,6 +39,50 @@ fromList : List a -> Seq a
 fromList [] = Seq (_ => None)
 fromList (value :: rest) = Seq (_ => Some (value, fromList rest))
 
+-- # Generators
+
+{- | A sequence of the integers from `lo` up to, but not including, `hi`.
+
+   It is empty when `lo` is not below `hi`.
+
+   > toList (range 2 5)
+   [2, 3, 4] -}
+export
+range : Int -> Int -> Seq Int
+range lo hi = unfold (i => if i >= hi then None else Some (i, i + 1)) lo
+
+{- | A sequence of `x`, `f x`, `f (f x)`, and so on.
+
+   The sequence is infinite, so take a prefix with `take` or stop at an
+   early-exit consumer such as `find`.
+
+   > toList (take 4 (iterate (x => x * 2) 1))
+   [1, 2, 4, 8] -}
+export
+iterate : (a -> a) -> a -> Seq a
+iterate f x = Seq (_ => Some (x, iterate f (f x)))
+
+{- | A sequence that repeats `x` forever.
+
+   The sequence is infinite, so take a prefix with `take` before consuming it.
+
+   > toList (take 3 (repeat 'x'))
+   ['x', 'x', 'x'] -}
+export
+repeat : a -> Seq a
+repeat x = Seq (_ => Some (x, repeat x))
+
+{- | A sequence that repeats the elements of a source sequence.
+
+   The result is empty when the source is empty. Otherwise it is infinite, so
+   take a prefix with `take` before consuming it.
+
+   > toList (take 5 (cycle (fromList [1, 2])))
+   [1, 2, 1, 2, 1] -}
+export
+cycle : Seq a -> Seq a
+cycle xs = Seq (_ => Core.map ((x, rest) => (x, rest ++ cycle xs)) (next xs))
+
 -- # Observation
 
 {- | The next element and the remaining sequence, or `None` at the end.
