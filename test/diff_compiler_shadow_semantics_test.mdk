@@ -39,8 +39,7 @@
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, boundedVerbsSeconds, checkRunBuild,
-  checkRunBuildAll, expectCheckAccept, summarizeSweep, sweepAgreements,
-  verdictOf
+  checkRunBuildAll, summarizeSweep, sweepAgreements, verdictOf
 }
 import fs.{fixtureDirs, mkdirAll}
 import list.{sort}
@@ -954,6 +953,34 @@ table = [
     "i124_importer_record_pattern_by_type_member/main.mdk"
     "A record head names a type, so through `import a.{R}` a record pattern and a record construction both name a's record on every engine: 3"
     "3\n",
+  accepts
+    "i124_importer_record_pattern_by_type_member/dotted.mdk"
+    "A record head names a type, so through the dotted `import a.R` a record pattern and a record construction both name a's record on every engine: 3"
+    "3\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/main.mdk"
+    "A record head names a type, so through a hub's `export import a.{R}` the heads of `import h.{R}` name a's record on every engine: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/wildcard.mdk"
+    "The same hub read through `import h.*`, which brings the type and no constructor: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/alias.mdk"
+    "The same hub read through `import h as H`, the heads spelled `H.R`: 104"
+    "104\n",
+  accepts
+    "i125_importer_record_head_through_plain_hub/dotted.mdk"
+    "The same hub read through the dotted `import h.R`: 104"
+    "104\n",
+  accepts
+    "i126_importer_record_head_through_dotted_hub/main.mdk"
+    "A hub's dotted `export import a.R` re-exports the type alone, and the heads of `import h.{R}` name a's record on every engine: 104"
+    "104\n",
+  rejects
+    "i127_importer_ctor_import_through_plain_hub_rejected/main.mdk"
+    "A hub that re-exports `R` without `(..)` carries no constructor, so `import h.{R(..)}` is an error naming the hub's `export import` as the remedy, on every verb"
+    "write `export import a.{R(..)}` in `h`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1516,15 +1543,6 @@ corpusUnits () = match fixtureDirs (corpus ())
     map
       (names => sort (map basename dirs ++ filter (endsWith ".mdk") names))
       (listDir (corpus ()))
-
--- The dotted twin of i124 is pinned on `check` alone: through `import a.R` its
--- record pattern and construction name a's record, and `check` accepts it with
--- no internal error, so resolve gave both heads a declaring module.  The vm and
--- the build fail it at emission, the dotted split MedakaLang/medaka#5478
--- records, which no row of this gate pins.
-test "a record head through a dotted import checks clean" =
-  expectCheckAccept
-    "\{corpus ()}/i124_importer_record_pattern_by_type_member/dotted.mdk"
 
 test "every fixture in the corpus is wired into the table" =
   match corpusUnits ()

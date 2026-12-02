@@ -405,6 +405,15 @@ export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
 
+-- The module that declares type `name`, when this module re-exports it without
+-- `(..)`: declared elsewhere and not abstractly, so the declaring module's
+-- `public export data` constructors stopped at this module's `export import`.
+export
+carriedWithoutCtors : ModuleExports -> String -> Option String
+carriedWithoutCtors exp name = match lookupAssoc name exp.expTypeOrigins
+  Some d if d /= exp.modId && not (contains name exp.expAbstractData) => Some d
+  _ => None
+
 -- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
 -- plain (non-newtype) constructor this module exports. Used to refuse a bare
 -- `import m.{Ctor}` member (#3314) — the message needs the owning type's name

@@ -1,0 +1,9 @@
+-- The wildcard over the same hub brings the type `R` and no constructor, and
+-- the record heads still name a's record: 104
+import h.*
+
+getV : R -> Int
+getV r = match r
+  R { v } => v + 100
+
+main = println (getV (R { v = 4 }))

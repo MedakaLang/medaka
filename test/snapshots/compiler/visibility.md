@@ -1,5 +1,5 @@
 # META
-source_lines=1566
+source_lines=1575
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -408,6 +408,15 @@ indexExports exp = { exp |
 export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
+
+-- The module that declares type `name`, when this module re-exports it without
+-- `(..)`: declared elsewhere and not abstractly, so the declaring module's
+-- `public export data` constructors stopped at this module's `export import`.
+export
+carriedWithoutCtors : ModuleExports -> String -> Option String
+carriedWithoutCtors exp name = match lookupAssoc name exp.expTypeOrigins
+  Some d if d /= exp.modId && not (contains name exp.expAbstractData) => Some d
+  _ => None
 
 -- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
 -- plain (non-newtype) constructor this module exports. Used to refuse a bare
@@ -1676,6 +1685,8 @@ overPubUse coreExp known f path =
 (DFunDef false "indexExports" ((PVar "exp")) (ERecordUpdate (EVar "exp") ((fa "nameSet" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "omEmpty"))) (fa "ctorTypes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "ty") (PVar "ctors"))) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "ty")))) (EVar "ctors")))) (EFieldAccess (EVar "exp") "expTypeCtors")))) (EVar "omEmpty"))) (fa "ctorSet" (EApp (EApp (EVar "omFromNames") (EApp (EVar "importableCtors") (EVar "exp"))) (EVar "omEmpty"))) (fa "typeSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expTypes")) (EVar "omEmpty"))) (fa "ifaceSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expInterfaces")) (EVar "omEmpty"))))))
 (DTypeSig true "typeCtorsOf" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsOf" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeCtors")))
+(DTypeSig true "carriedWithoutCtors" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedWithoutCtors" ((PVar "exp") (PVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeOrigins")) (arm (PCon "Some" (PVar "d")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "d") (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractData")))))) (EApp (EVar "Some") (EVar "d"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "typeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "typeOfCtor" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "exp") "ctorTypes")))
 (DTypeSig true "newtypeTypeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1994,6 +2005,8 @@ overPubUse coreExp known f path =
 (DFunDef false "indexExports" ((PVar "exp")) (ERecordUpdate (EVar "exp") ((fa "nameSet" (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (EVar "omEmpty"))) (fa "ctorTypes" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "ty") (PVar "ctors"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "c") (EVar "ty")))) (EVar "ctors")))) (EFieldAccess (EVar "exp") "expTypeCtors")))) (EVar "omEmpty"))) (fa "ctorSet" (EApp (EApp (EVar "omFromNames") (EApp (EVar "importableCtors") (EVar "exp"))) (EVar "omEmpty"))) (fa "typeSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expTypes")) (EVar "omEmpty"))) (fa "ifaceSet" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "exp") "expInterfaces")) (EVar "omEmpty"))))))
 (DTypeSig true "typeCtorsOf" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "typeCtorsOf" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeCtors")))
+(DTypeSig true "carriedWithoutCtors" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "carriedWithoutCtors" ((PVar "exp") (PVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EFieldAccess (EVar "exp") "expTypeOrigins")) (arm (PCon "Some" (PVar "d")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "d") (EFieldAccess (EVar "exp") "modId")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "exp") "expAbstractData")))))) (EApp (EVar "Some") (EVar "d"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "typeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "typeOfCtor" ((PVar "name") (PVar "exp")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "exp") "ctorTypes")))
 (DTypeSig true "newtypeTypeOfCtor" (TyFun (TyCon "String") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "Option") (TyCon "String")))))

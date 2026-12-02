@@ -755,7 +755,9 @@ lookupDefiner k ((n, d) :: rest) =
 -- no such row holds.  That second kind is a ctor carried WITHOUT its type: `export
 -- import m.{Tq}` where `m` has `data Tq = Mk Int` and `data Sq = Tq Int Int`
 -- carries the type `Tq` and the ctor `Tq` of `Sq`, and only the ctor is a
--- constructor symbol here.
+-- constructor symbol here.  Last, a row with no ctors for each exported type
+-- neither kind covers, a type a hop carries without `(..)`: it offers no
+-- constructor, and gives a record head its declaring module (`recordHeadEntry`).
 ctorExportsFrom : List (String, ModuleExports) ->
   List (String, List (String, String, List String))
 ctorExportsFrom surfaces =
@@ -783,10 +785,16 @@ unitCtorExports surfaceMap newtypeCtors (mid, exp) =
       (filterList
         ((c, d) => not (contains d (definersOf covered c)))
         exp.expCtorOrigins)
+  let rowTypes = omFromNames (map ((t, _, _) => t) typed) omEmpty
+  let typeOnly =
+    dedupBy
+      fst
+      (filterList (o => not (omHasKey (fst o) rowTypes)) exp.expTypeOrigins)
   (
     mid,
     map (typeCtorRow newtypeCtors) typed
-      ++ flatMap (looseCtorRow surfaceMap newtypeCtors) loose,
+      ++ flatMap (looseCtorRow surfaceMap newtypeCtors) loose
+      ++ map ((t, d) => (t, d, [])) typeOnly,
   )
 
 definersOf : OrdMap (List String) -> String -> List String
@@ -920,12 +928,13 @@ coreCtorImportEntries ctorExportsPerUnit =
     None => []
 
 -- With [heads] False, the constructors one import binds; with [heads] True, the
--- constructor each of its plain members spells, `R` of `import m.{R}`.  A plain
--- member binds no constructor (docs/spec/SYNTAX.md's import table), so resolve
--- admits that spelling only as a record head `R { .. }`, whose type the member
--- names, and the head still needs the symbol.  `ctorImportEntries` ranks those
--- entries after every constructor an import binds, so they answer no occurrence
--- another import's constructor answers.
+-- constructor each type it brings without one spells, `R` of `import m.{R}`,
+-- `import m.R`, or `import m.*` and `import m as A` over a module carrying `R`
+-- without `(..)`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
+-- import table), so resolve admits that spelling only as a record head
+-- `R { .. }`, whose type the import names, and the head still needs the symbol.
+-- `ctorImportEntries` ranks those entries after every constructor an import
+-- binds, so they answer no occurrence another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
   Bool ->
   Decl ->
@@ -946,15 +955,20 @@ useCtorPathEntries ctorExportsPerUnit heads path =
     []
   else match lookupCtorExports mid ctorExportsPerUnit
     None => []
-    Some typeEntries => match path
-      UseGroup _ members => flatMap (ctorMemberEntry heads typeEntries) members
-      _ if heads => []
-      UseWild _ => flatMap typeCtorEntries typeEntries
-      UseName _ => []
-      -- `import m as A`: every ctor m exports is reachable as `A.Ctor`, which
-      -- resolve has already shortened to `Ctor` by the time a tree gets here —
-      -- so the binding set is `UseWild`'s (#1287).
-      UseAlias _ _ => flatMap typeCtorEntries typeEntries
+    Some typeEntries =>
+      let headOf = recordHeadEntry ctorExportsPerUnit typeEntries
+      match path
+        UseGroup _ members =>
+          flatMap (ctorMemberEntry heads headOf typeEntries) members
+        UseName (_ :: rest@(_ :: _)) if heads =>
+          optionOr [] (map headOf (last rest))
+        UseName _ => []
+        _ if heads => flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
+        UseWild _ => flatMap typeCtorEntries typeEntries
+        -- `import m as A`: every ctor m exports is reachable as `A.Ctor`, which
+        -- resolve has already shortened to `Ctor` by the time a tree gets here —
+        -- so the binding set is `UseWild`'s (#1287).
+        UseAlias _ _ => flatMap typeCtorEntries typeEntries
 -- `import M.{T(..), …}`: a `(..)` member is a TYPE whose ctors all come in; a
 -- plain member binds none, and gives only its record-head entry.
 
@@ -990,11 +1004,12 @@ useCtorPathEntries ctorExportsPerUnit heads path =
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
 ctorMemberEntry : Bool ->
+  (String -> List (String, String)) ->
   List (String, String, List String) ->
   UseMember ->
   List (String, String)
-ctorMemberEntry heads typeEntries (UseMember name wild _ _)
-  | heads = if wild then [] else bareCtorMemberEntry typeEntries name
+ctorMemberEntry heads headOf typeEntries (UseMember name wild _ _)
+  | heads = if wild then [] else headOf name
   | not wild = []
   | otherwise = match lookupCtorTypeEntry name typeEntries
     Some (_, definer, ctors) =>
@@ -1014,6 +1029,34 @@ bareCtorMemberEntry ((_, definer, ctors) :: rest) name =
     originCtorEntry definer name
   else
     bareCtorMemberEntry rest name
+
+-- The constructor a record head [n] names through one import: the one so spelled
+-- the import's module offers, else, when that module carries the type [n] with
+-- no constructor, the one its declaring module offers for it.  A record type and
+-- its constructor are declared in one module (`name_scope.recordHeadBinding`).
+recordHeadEntry : List (String, List (String, String, List String)) ->
+  List (String, String, List String) ->
+  String ->
+  List (String, String)
+recordHeadEntry ctorExportsPerUnit typeEntries n =
+  match bareCtorMemberEntry typeEntries n
+    [] => match lookupCtorTypeEntry n typeEntries
+      Some row => typeOnlyHeadEntry ctorExportsPerUnit row
+      None => []
+    entry => entry
+
+-- A row with no constructors, `(T, definer, [])`, gives the head `T` the
+-- constructor `T` of type `T` its definer offers.
+typeOnlyHeadEntry : List (String, List (String, String, List String)) ->
+  (String, String, List String) ->
+  List (String, String)
+typeOnlyHeadEntry ctorExportsPerUnit (t, definer, []) =
+  match lookupCtorExports definer ctorExportsPerUnit
+    Some rows => match lookupCtorTypeEntry t rows
+      Some (_, d, cs) if contains t cs => originCtorEntry d t
+      _ => []
+    None => []
+typeOnlyHeadEntry _ _ = []
 
 typeCtorEntries : (String, String, List String) -> List (String, String)
 typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors

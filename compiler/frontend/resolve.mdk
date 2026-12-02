@@ -138,6 +138,7 @@ import frontend.visibility.{
   findExports,
   isPubExp,
   typeCtorsOf,
+  carriedWithoutCtors,
   typeOfCtor,
   valueDeclsByName,
   newtypeTypeOfCtor,
@@ -256,8 +257,9 @@ public export data ResError =
   | PrivateNameAccess String String (Option Loc) (Option String)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
-  | NoExportedConstructors String String (Option Loc)
-  -- type, owning module (exported abstractly)
+  | NoExportedConstructors String String (Option Loc) (Option String)
+  -- type, owning module (exported abstractly); trailing `Option String` = the
+  -- declaring module, when the owner re-exports the type without `(..)`
   | NewtypeCtorNotExported String String (Option Loc)
   -- member name as written (the type name for `T(..)`, or the ctor name for a
   -- direct `Ctor` import member), owning module.  A `newtype`'s constructor is
@@ -457,7 +459,7 @@ resErrorLoc (UnknownInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
-resErrorLoc (NoExportedConstructors _ _ l) = l
+resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
 resErrorLoc (BareCtorImport _ _ l) = l
@@ -1406,7 +1408,7 @@ typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
 -- was spelled.
 aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [NoExportedConstructors (dottedBare n) mid cur]
+  Some mid => [NoExportedConstructors (dottedBare n) mid cur None]
   None => []
 
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
@@ -3092,7 +3094,7 @@ resErrorSexp (MethodNotInInterface m i _) =
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
-resErrorSexp (NoExportedConstructors n m _) =
+resErrorSexp (NoExportedConstructors n m _ _) =
   "(NoExportedConstructors \{escStr n} \{escStr m})"
 resErrorSexp (NewtypeCtorNotExported n m _) =
   "(NewtypeCtorNotExported \{escStr n} \{escStr m})"
@@ -3309,8 +3311,11 @@ ppResError (PrivateNameAccess n m _ s) = match s
     "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
-ppResError (NoExportedConstructors n m _) =
-  "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
+ppResError (NoExportedConstructors n m _ via) = match via
+  Some d =>
+    "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
+  None =>
+    "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
 ppResError (NewtypeCtorNotExported n _m _) =
   "`\{n}` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"
 ppResError (BareCtorImport n t _) =
@@ -3442,7 +3447,7 @@ resErrorCode (UnknownInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
-resErrorCode (NoExportedConstructors _ _ _) = RNoExportedCtors
+resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
 resErrorCode (BareCtorImport _ _ _) = RBareCtorImport
@@ -3626,12 +3631,10 @@ expandMemberErrs exp (UseMember name True loc _)
   | contains name exp.expEffects =
     [EffectLabelNoMembers name exp.modId (Some loc)]
   | otherwise = match typeCtorsOf name exp
-    Some _ => []
-    None =>
-      if contains name exp.expTypes then
-        [NoExportedConstructors name exp.modId (Some loc)]
-      else
-        []
+    None if contains name exp.expTypes =>
+      let via = carriedWithoutCtors exp name
+      [NoExportedConstructors name exp.modId (Some loc) via]
+    _ => []
 
 -- ── import contributions to the env ────────────────────────────────────────
 public export data ImportAdds = ImportAdds {
@@ -4154,10 +4157,8 @@ withResErrorLoc loc (PrivateNameAccess n m None s) =
   PrivateNameAccess n m (Some loc) s
 withResErrorLoc _ (PrivateNameAccess n m (Some l) s) =
   PrivateNameAccess n m (Some l) s
-withResErrorLoc loc (NoExportedConstructors n m None) =
-  NoExportedConstructors n m (Some loc)
-withResErrorLoc _ (NoExportedConstructors n m (Some l)) =
-  NoExportedConstructors n m (Some l)
+withResErrorLoc loc (NoExportedConstructors n m None d) =
+  NoExportedConstructors n m (Some loc) d
 withResErrorLoc _ e = e
 
 -- field-ownership pairs whose owner is an exported type/ctor (copied into scope
