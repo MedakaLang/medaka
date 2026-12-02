@@ -7,7 +7,7 @@ import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), emptyPackage, planPackageIdentity,
   planLibraryIdentity, packageFileBase, planProgramIdentity,
   validateIdentityPlan, renderIdentityDefect, IdentityDefect(..),
-  IdentityKind(..), packSite
+  IdentityKind(..), packSite, packageRangeToken, packageRangeRows
 }
 import backend.runtime_layout.{abiVersion, reservedTypeBase}
 import ir.core_ir.{
@@ -372,3 +372,19 @@ test "a unary-only source file receives a native site identity" =
       expectEqual [] (validateIdentityPlan cp plan),
     ])
     (planProgramIdentity emptyPackage cp)
+
+test "package range tokens distinguish ends at the same start" =
+  let sites = Ref empty
+  let short = Loc "a" 2 3 2 5
+  let long = Loc "a" 2 3 4 1
+  let first = packageRangeToken sites 99 short
+  let second = packageRangeToken sites 99 long
+  expectAll [
+    expectEqual (shiftLeft 1 60) first,
+    expectEqual (first + 1) second,
+    expectEqual first (packageRangeToken sites 99 short),
+    expectEqual 0 (packageRangeToken sites 0 short),
+    expectEqual 99 (packageRangeToken sites 99 (Loc "a" 2 3 3 (-1))),
+    expectEqual 99 (packageRangeToken sites 99 (Loc "a" 2 3 3 4294967296)),
+    expectEqual [(99, 2, 5), (99, 4, 1)] (packageRangeRows !sites),
+  ]

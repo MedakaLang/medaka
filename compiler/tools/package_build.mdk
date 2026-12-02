@@ -253,6 +253,7 @@ buildPackageWithSources config fingerprint sources runtime facts core modules =
       modules = libs,
       plan = emission.plan,
       sourceDigests = sources,
+      nativeRanges = True,
       -- Read from the lowering itself, before any reach step: an entry whose
       -- every call in the package was unfolded is still a row a program needs.
       unfoldings =

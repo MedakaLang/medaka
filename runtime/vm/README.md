@@ -467,6 +467,14 @@ has a null range. Successful execution emits an envelope only when warnings or
 notices are pending. VM preparation failures use `E-VM-FAILURE` before program
 effects run.
 
+A version 6 native package carries full ranges for its checked operations.
+Its range table uses package-relative file IDs. Each loaded bytecode object
+resolves those IDs against its own installed paths and supplies its own ranges
+for user expressions passed into the package. A version 5 package still runs
+text commands. Structured runs use the closed VM with that package under
+`MEDAKA_VM_LINK=auto`, and `require` reports the missing range information
+before execution.
+
 The stdin adapters `readLine`, `readLineOpt`, `readAll`, and `readExactly`
 share the native stream and text-decoding semantics. `flushStdout` flushes the
 native output stream. Loading a program from `medaka run --engine vm -`

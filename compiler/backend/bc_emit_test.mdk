@@ -1,6 +1,6 @@
 import backend.bc_emit.{
-  emitObject, emitProgramObject, emitProgramObjectWithNatives,
-  emitProgramObjectLinked
+  NativeSiteEncoding(..), emitObject, emitProgramObject,
+  emitProgramObjectWithNatives, emitProgramObjectLinked
 }
 import backend.bc_native_exports.{linkedNativeSelections}
 import backend.bc_emit_state.{
@@ -1505,10 +1505,11 @@ pickingSource = """
 -- `pick 42 7` with 42 replaced by the sentinel, emitted with [natives] as the
 -- names the native half answers; the object and the packed value the plan
 -- gives the sentinel's location.
-pickingSite : List String ->
+pickingSite : NativeSiteEncoding ->
+  List String ->
   (CExpr -> CExpr) ->
   Result EmitFault (BytecodeObject, Int)
-pickingSite natives bind =
+pickingSite encoding natives bind =
   let replace expr = match expr
     CLit (LInt 42) => bind siteArgument
     _ => expr
@@ -1522,7 +1523,14 @@ pickingSite natives bind =
   let plan =
     buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime emptyPackage cp
   let emitted =
-    emitProgramObjectWithNatives natives [] RawUnchecked "sample" cp plan
+    emitProgramObjectWithNatives
+      encoding
+      natives
+      []
+      RawUnchecked
+      "sample"
+      cp
+      plan
   match (plan.identity, emitted)
     (Ok identity, Ok object) =>
       Ok (object, packSite identity (Loc "fish.mdk" 12 3 14 5))
@@ -1530,7 +1538,7 @@ pickingSite natives bind =
     (Err _, _) => Err (EmitFault "sample" "no identity")
 
 test "a site argument of a native row is packed and registers no site index" =
-  match pickingSite ["pick"] (site => site)
+  match pickingSite PackedStarts ["pick"] (site => site)
     Err fault => fail (display fault)
     Ok (object, packed) => expectAll [
       expectEqual [NoSourceSite] object.sites,
@@ -1539,8 +1547,19 @@ test "a site argument of a native row is packed and registers no site index" =
       expectFalse (elem (NumberConstant IntBits 1) object.constants),
     ]
 
+test "a native range argument retains the object site and identifies its table" =
+  match pickingSite ObjectRanges ["pick"] (site => site)
+    Err fault => fail (display fault)
+    Ok (object, _) => expectAll [
+      expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
+      expectTrue
+        (elem
+          (NumberConstant IntBits (u64Truncate (shiftLeft 2 60 + 1)))
+          object.constants),
+    ]
+
 test "a site argument of a twin held in bytecode keeps the site index" =
-  match pickingSite [] (site => site)
+  match pickingSite PackedStarts [] (site => site)
     Err fault => fail (display fault)
     Ok (object, packed) => expectAll [
       expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
@@ -1550,7 +1569,7 @@ test "a site argument of a twin held in bytecode keeps the site index" =
     ]
 
 test "a sentinel the program wraps is not a direct argument and keeps the index" =
-  match pickingSite ["pick"] (site => CBlock [CSExpr site])
+  match pickingSite PackedStarts ["pick"] (site => CBlock [CSExpr site])
     Err fault => fail (display fault)
     Ok (object, packed) => expectAll [
       expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
@@ -1729,6 +1748,7 @@ linkedProgram rows user =
 linkedEmit : CProgram -> Result EmitFault BytecodeObject
 linkedEmit (cp@(CProgram _ _ _ _ _ facts)) =
   emitProgramObjectLinked
+    PackedStarts
     (linkedNativeSelections facts.factLinked cp)
     RawUnchecked
     "sample"
