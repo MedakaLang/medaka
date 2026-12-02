@@ -1,5 +1,5 @@
 # META
-source_lines=380
+source_lines=443
 stages=DESUGAR,MARK
 # SOURCE
 import seq as S
@@ -382,6 +382,69 @@ prop "the instance's foldRight agrees with the list's" (xs : List Int) =
 
 prop "the instance's foldMap agrees with the list's" (xs : List Int) =
   foldMap (x => [x, x + 1]) (S.fromList xs) == foldMap (x => [x, x + 1]) xs
+
+-- # Generators
+
+test "range, iterate, repeat and cycle produce the approved prefixes" = expectAll
+  [
+    expectEqual [2, 3, 4] (S.toList (S.range 2 5)),
+    expectEqual ([] : List Int) (S.toList (S.range 5 2)),
+    expectEqual ([] : List Int) (S.toList (S.range 3 3)),
+    expectEqual [-2, -1, 0] (S.toList (S.range (-2) 1)),
+    expectEqual [1, 2, 4, 8] (S.toList (S.take 4 (S.iterate (* 2) 1))),
+    expectEqual ['x', 'x', 'x'] (S.toList (S.take 3 (S.repeat 'x'))),
+    expectEqual
+      [1, 2, 1, 2, 1]
+      (S.toList (S.take 5 (S.cycle (S.fromList [1, 2])))),
+    expectEqual [7, 7, 7] (S.toList (S.take 3 (S.cycle (S.fromList [7])))),
+    expectEqual ([] : List Int) (S.toList (S.cycle (empty : S.Seq Int))),
+  ]
+
+test "cycle and iterate give the same prefix when traversed twice" =
+  let cycled = S.take 5 (S.cycle (S.fromList [1, 2]))
+  let iterated = S.take 4 (S.iterate (* 2) 1)
+  let cycleFirst = S.toList cycled
+  let cycleSecond = S.toList cycled
+  let iterateFirst = S.toList iterated
+  let iterateSecond = S.toList iterated
+  expectAll [
+    expectEqual [1, 2, 1, 2, 1] cycleFirst,
+    expectEqual cycleFirst cycleSecond,
+    expectEqual [1, 2, 4, 8] iterateFirst,
+    expectEqual iterateFirst iterateSecond,
+  ]
+
+-- Five elements of the cycle take five source steps. The two-element source
+-- ends once per pass, and each end is one more step: 5 + 2 = 7.
+test "cycle steps its source only as far as its elements need" =
+  let calls = Ref 0
+  let source =
+    S.unfold
+      (i =>
+        calls := !calls + 1
+        if i >= 2 then None else Some (i + 1, i + 1))
+      0
+  let cycled = S.cycle source
+  let before = !calls
+  let prefix = S.toList (S.take 5 cycled)
+  let after = !calls
+  expectAll [
+    expectEqual 0 before,
+    expectEqual [1, 2, 1, 2, 1] prefix,
+    expectEqual 7 after,
+  ]
+
+test "range sums a hundred thousand elements" =
+  expectEqual 4999950000 (sum (S.range 0 bigN))
+
+test "iterate takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.iterate (+ 1) 0)))
+
+test "repeat takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.repeat 1)))
+
+test "cycle takes a hundred thousand elements" =
+  expectEqual 100000 (length (S.take bigN (S.cycle (S.fromList [1, 2]))))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("seq") "S"))
@@ -441,6 +504,13 @@ prop "the instance's foldMap agrees with the list's" (xs : List Int) =
 (DProp false "the instance's fold agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
 (DProp false "the instance's foldRight agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
 (DProp false "the instance's foldMap agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EVar "xs"))))
+(DTest false "range, iterate, repeat and cycle produce the approved prefixes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 2))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 5))) (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 3))) (ELit (LInt 3))))) (EApp (EApp (EVar "expectEqual") (EListLit (EUnOp "-" (ELit (LInt 2))) (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 4))) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (ELit (LInt 1)))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "x")) (ELit (LChar "x")) (ELit (LChar "x")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 3))) (EApp (EVar "S.repeat") (ELit (LChar "x")))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 7)) (ELit (LInt 7)) (ELit (LInt 7)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 3))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 7)))))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EVar "S.cycle") (EAnnot (EVar "empty") (TyApp (TyCon "S.Seq") (TyCon "Int")))))))))
+(DTest false "cycle and iterate give the same prefix when traversed twice" (EBlock (DoLet false false (PVar "cycled") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))) (DoLet false false (PVar "iterated") (EApp (EApp (EVar "S.take") (ELit (LInt 4))) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (ELit (LInt 1))))) (DoLet false false (PVar "cycleFirst") (EApp (EVar "S.toList") (EVar "cycled"))) (DoLet false false (PVar "cycleSecond") (EApp (EVar "S.toList") (EVar "cycled"))) (DoLet false false (PVar "iterateFirst") (EApp (EVar "S.toList") (EVar "iterated"))) (DoLet false false (PVar "iterateSecond") (EApp (EVar "S.toList") (EVar "iterated"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EVar "cycleFirst")) (EApp (EApp (EVar "expectEqual") (EVar "cycleFirst")) (EVar "cycleSecond")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)))) (EVar "iterateFirst")) (EApp (EApp (EVar "expectEqual") (EVar "iterateFirst")) (EVar "iterateSecond")))))))
+(DTest false "cycle steps its source only as far as its elements need" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "source") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (ELit (LInt 0)))) (DoLet false false (PVar "cycled") (EApp (EVar "S.cycle") (EVar "source"))) (DoLet false false (PVar "before") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "prefix") (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EVar "cycled")))) (DoLet false false (PVar "after") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "before")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EVar "prefix")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EVar "after")))))))
+(DTest false "range sums a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EVar "sum") (EApp (EApp (EVar "S.range") (ELit (LInt 0))) (EVar "bigN")))))
+(DTest false "iterate takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 0)))))))
+(DTest false "repeat takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EVar "S.repeat") (ELit (LInt 1)))))))
+(DTest false "cycle takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("seq") "S"))
@@ -500,3 +570,10 @@ prop "the instance's foldMap agrees with the list's" (xs : List Int) =
 (DProp false "the instance's fold agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
 (DProp false "the instance's foldRight agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") (PVar "acc")) (EBinOp "-" (EBinOp "*" (EVar "acc") (ELit (LInt 3))) (EVar "x")))) (ELit (LInt 7))) (EVar "xs"))))
 (DProp false "the instance's foldMap agrees with the list's" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EApp (EVar "S.fromList") (EVar "xs"))) (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x") (EBinOp "+" (EVar "x") (ELit (LInt 1)))))) (EVar "xs"))))
+(DTest false "range, iterate, repeat and cycle produce the approved prefixes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 2))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 5))) (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (ELit (LInt 3))) (ELit (LInt 3))))) (EApp (EApp (EVar "expectEqual") (EListLit (EUnOp "-" (ELit (LInt 2))) (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.range") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 4))) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (ELit (LInt 1)))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "x")) (ELit (LChar "x")) (ELit (LChar "x")))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 3))) (EApp (EVar "S.repeat") (ELit (LChar "x")))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 7)) (ELit (LInt 7)) (ELit (LInt 7)))) (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 3))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 7)))))))) (EApp (EApp (EVar "expectEqual") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EVar "S.toList") (EApp (EVar "S.cycle") (EAnnot (EMethodRef "empty") (TyApp (TyCon "S.Seq") (TyCon "Int")))))))))
+(DTest false "cycle and iterate give the same prefix when traversed twice" (EBlock (DoLet false false (PVar "cycled") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2))))))) (DoLet false false (PVar "iterated") (EApp (EApp (EVar "S.take") (ELit (LInt 4))) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "*" (EVar "$sec$s") (ELit (LInt 2))))) (ELit (LInt 1))))) (DoLet false false (PVar "cycleFirst") (EApp (EVar "S.toList") (EVar "cycled"))) (DoLet false false (PVar "cycleSecond") (EApp (EVar "S.toList") (EVar "cycled"))) (DoLet false false (PVar "iterateFirst") (EApp (EVar "S.toList") (EVar "iterated"))) (DoLet false false (PVar "iterateSecond") (EApp (EVar "S.toList") (EVar "iterated"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EVar "cycleFirst")) (EApp (EApp (EVar "expectEqual") (EVar "cycleFirst")) (EVar "cycleSecond")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 4)) (ELit (LInt 8)))) (EVar "iterateFirst")) (EApp (EApp (EVar "expectEqual") (EVar "iterateFirst")) (EVar "iterateSecond")))))))
+(DTest false "cycle steps its source only as far as its elements need" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "source") (EApp (EApp (EVar "S.unfold") (ELam ((PVar "i")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (ELit (LInt 2))) (EVar "None") (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (ELit (LInt 0)))) (DoLet false false (PVar "cycled") (EApp (EVar "S.cycle") (EVar "source"))) (DoLet false false (PVar "before") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "prefix") (EApp (EVar "S.toList") (EApp (EApp (EVar "S.take") (ELit (LInt 5))) (EVar "cycled")))) (DoLet false false (PVar "after") (EUnOp "!" (EVar "calls"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "before")) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 1)))) (EVar "prefix")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EVar "after")))))))
+(DTest false "range sums a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4999950000))) (EApp (EDictApp "sum") (EApp (EApp (EVar "S.range") (ELit (LInt 0))) (EVar "bigN")))))
+(DTest false "iterate takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EApp (EVar "S.iterate") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 0)))))))
+(DTest false "repeat takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EVar "S.repeat") (ELit (LInt 1)))))))
+(DTest false "cycle takes a hundred thousand elements" (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EApp (EVar "S.take") (EVar "bigN")) (EApp (EVar "S.cycle") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))))))

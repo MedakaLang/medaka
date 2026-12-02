@@ -55,6 +55,74 @@ A sequence containing the elements of a list in order.
 [1, 2, 3]
 ```
 
+## Generators
+
+### `range`
+
+```
+range : Int -> Int -> Seq Int
+range lo hi
+```
+
+A sequence of the integers from `lo` up to, but not including, `hi`.
+
+It is empty when `lo` is not below `hi`.
+
+```medaka
+> toList (range 2 5)
+[2, 3, 4]
+```
+
+### `iterate`
+
+```
+iterate : (a -> a) -> a -> Seq a
+iterate f x
+```
+
+A sequence of `x`, `f x`, `f (f x)`, and so on.
+
+The sequence is infinite, so take a prefix with `take` or stop at an
+early-exit consumer such as `find`.
+
+```medaka
+> toList (take 4 (iterate (x => x * 2) 1))
+[1, 2, 4, 8]
+```
+
+### `repeat`
+
+```
+repeat : a -> Seq a
+repeat x
+```
+
+A sequence that repeats `x` forever.
+
+The sequence is infinite, so take a prefix with `take` before consuming it.
+
+```medaka
+> toList (take 3 (repeat 'x'))
+['x', 'x', 'x']
+```
+
+### `cycle`
+
+```
+cycle : Seq a -> Seq a
+cycle xs
+```
+
+A sequence that repeats the elements of a source sequence.
+
+The result is empty when the source is empty. Otherwise it is infinite, so
+take a prefix with `take` before consuming it.
+
+```medaka
+> toList (take 5 (cycle (fromList [1, 2])))
+[1, 2, 1, 2, 1]
+```
+
 ## Observation
 
 ### `next`

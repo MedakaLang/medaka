@@ -1,5 +1,5 @@
 # META
-source_lines=273
+source_lines=317
 stages=DESUGAR,MARK
 # SOURCE
 {- | Lazy, reusable sequences of values.
@@ -42,6 +42,50 @@ export
 fromList : List a -> Seq a
 fromList [] = Seq (_ => None)
 fromList (value :: rest) = Seq (_ => Some (value, fromList rest))
+
+-- # Generators
+
+{- | A sequence of the integers from `lo` up to, but not including, `hi`.
+
+   It is empty when `lo` is not below `hi`.
+
+   > toList (range 2 5)
+   [2, 3, 4] -}
+export
+range : Int -> Int -> Seq Int
+range lo hi = unfold (i => if i >= hi then None else Some (i, i + 1)) lo
+
+{- | A sequence of `x`, `f x`, `f (f x)`, and so on.
+
+   The sequence is infinite, so take a prefix with `take` or stop at an
+   early-exit consumer such as `find`.
+
+   > toList (take 4 (iterate (x => x * 2) 1))
+   [1, 2, 4, 8] -}
+export
+iterate : (a -> a) -> a -> Seq a
+iterate f x = Seq (_ => Some (x, iterate f (f x)))
+
+{- | A sequence that repeats `x` forever.
+
+   The sequence is infinite, so take a prefix with `take` before consuming it.
+
+   > toList (take 3 (repeat 'x'))
+   ['x', 'x', 'x'] -}
+export
+repeat : a -> Seq a
+repeat x = Seq (_ => Some (x, repeat x))
+
+{- | A sequence that repeats the elements of a source sequence.
+
+   The result is empty when the source is empty. Otherwise it is infinite, so
+   take a prefix with `take` before consuming it.
+
+   > toList (take 5 (cycle (fromList [1, 2])))
+   [1, 2, 1, 2, 1] -}
+export
+cycle : Seq a -> Seq a
+cycle xs = Seq (_ => Core.map ((x, rest) => (x, rest ++ cycle xs)) (next xs))
 
 -- # Observation
 
@@ -283,6 +327,14 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DTypeSig true "fromList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
 (DFunDef false "fromList" ((PList)) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))))
 (DFunDef false "fromList" ((PCons (PVar "value") (PVar "rest"))) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "value") (EApp (EVar "fromList") (EVar "rest")))))))
+(DTypeSig true "range" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Seq") (TyCon "Int")))))
+(DFunDef false "range" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "unfold") (ELam ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EVar "lo")))
+(DTypeSig true "iterate" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "iterate" ((PVar "f") (PVar "x")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EApp (EVar "iterate") (EVar "f")) (EApp (EVar "f") (EVar "x"))))))))
+(DTypeSig true "repeat" (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "repeat" ((PVar "x")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "repeat") (EVar "x")))))))
+(DTypeSig true "cycle" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "cycle" ((PVar "xs")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "x") (PVar "rest"))) (ETuple (EVar "x") (EBinOp "++" (EVar "rest") (EApp (EVar "cycle") (EVar "xs")))))) (EApp (EVar "next") (EVar "xs"))))))
 (DTypeSig true "next" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))))
 (DFunDef false "next" ((PCon "Seq" (PVar "step"))) (EApp (EVar "step") (ELit LUnit)))
 (DTypeSig true "map" (TyFun (TyFun (TyVar "a") (TyVar "b")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b")))))
@@ -340,6 +392,14 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DTypeSig true "fromList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
 (DFunDef false "fromList" ((PList)) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))))
 (DFunDef false "fromList" ((PCons (PVar "value") (PVar "rest"))) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "value") (EApp (EVar "fromList") (EVar "rest")))))))
+(DTypeSig true "range" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Seq") (TyCon "Int")))))
+(DFunDef false "range" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "unfold") (ELam ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EVar "lo")))
+(DTypeSig true "iterate" (TyFun (TyFun (TyVar "a") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "iterate" ((PVar "f") (PVar "x")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EApp (EVar "iterate") (EVar "f")) (EApp (EVar "f") (EVar "x"))))))))
+(DTypeSig true "repeat" (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "repeat" ((PVar "x")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EVar "repeat") (EVar "x")))))))
+(DTypeSig true "cycle" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "cycle" ((PVar "xs")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "x") (PVar "rest"))) (ETuple (EVar "x") (EBinOp "++" (EVar "rest") (EApp (EVar "cycle") (EVar "xs")))))) (EApp (EVar "next") (EVar "xs"))))))
 (DTypeSig true "next" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))))
 (DFunDef false "next" ((PCon "Seq" (PVar "step"))) (EApp (EVar "step") (ELit LUnit)))
 (DTypeSig true "map#shadow" (TyFun (TyFun (TyVar "a") (TyVar "b")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b")))))
