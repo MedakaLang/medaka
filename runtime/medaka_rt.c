@@ -673,17 +673,25 @@ __attribute__((weak)) const char *const *mdk_site_files = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
-static _Thread_local mdk_call_source_fn active_call_source;
+static _Thread_local struct mdk_call_scope *active_call_scope;
 
-mdk_call_source_fn mdk_swap_call_source(mdk_call_source_fn next) {
-  mdk_call_source_fn previous = active_call_source;
-  active_call_source = next;
-  return previous;
+void mdk_enter_call_scope(struct mdk_call_scope *scope) {
+  scope->previous = active_call_scope;
+  active_call_scope = scope;
+}
+
+void mdk_leave_call_scope(const struct mdk_call_scope *scope) {
+  active_call_scope = scope->previous;
 }
 
 static const struct mdk_source_location *call_source(unsigned long long site,
-                                           const struct mdk_source_location *source) {
-  return !site && (!source || !source->file) && active_call_source ? active_call_source() : source;
+    const struct mdk_source_location *source, struct mdk_source_location *scratch) {
+  if (site || (source && source->file)) return source;
+  for (const struct mdk_call_scope *scope = active_call_scope; scope; scope = scope->previous) {
+    source = scope->lookup(scope, scratch);
+    if (source) return source;
+  }
+  return NULL;
 }
 
 size_t mdk_binary_site_file_count(void) {
@@ -797,14 +805,14 @@ static void mdk_abort_put_source(const struct mdk_source_location *source) {
   mdk_abort_write(a.b, a.n);
 }
 
-int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
+static int packed_site_in(const struct mdk_site_file_table *object, unsigned long long site,
+                          struct mdk_source_location *result) {
   unsigned long long file = site >> MDK_SITE_FILE_SHIFT;
   if (!file) return 0;
   struct mdk_source_location source = {
     .line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK,
     .column = site & MDK_SITE_COLUMN_MASK
   };
-  const struct mdk_site_file_table *object = active_site_files;
   if (object) {
     size_t lo = 0, hi = object->count;
     while (lo < hi) {
@@ -828,6 +836,35 @@ int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *
   source.file_size = strlen(source.file);
   *result = source;
   return 1;
+}
+
+int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *result) {
+  return packed_site_in(active_site_files, site, result);
+}
+
+/* The linked package's packed file number belongs to the calling object.
+   A callback can enter another object before a trap asks for this location. */
+struct native_call_site {
+  struct mdk_call_scope scope;
+  const struct mdk_site_file_table *files;
+  unsigned long long packed;
+};
+
+static const struct mdk_source_location *native_call_source(const struct mdk_call_scope *scope,
+                                                             struct mdk_source_location *scratch) {
+  const struct native_call_site *site = (const struct native_call_site *)scope;
+  return packed_site_in(site->files, site->packed, scratch) ? scratch : NULL;
+}
+
+mdk_i64 mdk_apply_at(mdk_i64 cw, mdk_i64 count, const mdk_i64 *args,
+                     struct mdk_apply_transfer *transfer, unsigned long long packed) {
+  if (transfer) transfer->entry = NULL;
+  if (!packed || !active_call_scope) return mdk_apply_loop(cw, count, args, transfer);
+  struct native_call_site site = {{NULL, native_call_source}, active_site_files, packed};
+  mdk_enter_call_scope(&site.scope);
+  mdk_i64 result = mdk_apply_loop(cw, count, args, transfer);
+  mdk_leave_call_scope(&site.scope);
+  return result;
 }
 
 static void mdk_abort_put_site(unsigned long long site) {
@@ -1920,7 +1957,8 @@ noreturn void mdk_int_overflow_source(long long op, long long a, long long b, co
 }
 static noreturn void mdk_nonexhaustive_match_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, call_source(site, source), "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-NONEXHAUSTIVE-MATCH", "non-exhaustive match", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_nonexhaustive_match_at(unsigned long long site) {
@@ -1960,7 +1998,8 @@ static noreturn void mdk_oob_at_located(long long idx, unsigned long long site, 
   mdk_abuf_int(&buf, idx);
   mdk_abuf_str(&buf, " out of bounds");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, call_source(site, source), "E-INDEX-OOB", buf.b, 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-INDEX-OOB", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_oob_at_at(long long idx, unsigned long long site) {

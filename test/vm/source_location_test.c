@@ -5,6 +5,8 @@
 #include "medaka_abi.h"
 #include "vm/vm.h"
 #include "vm/object.h"
+#include "vm/closure.h"
+#include "vm/budget.h"
 #include "vm/opcodes.h"
 #include <errno.h>
 #include <gc.h>
@@ -39,6 +41,8 @@ static object fixture(unsigned op, const char *external, int64_t site, int even,
     cnst(&o, 0); cnst(&o, 1); byte(&o, MDK_BC_EXTERN_CALL); word(&o, 0); word(&o, 2); word(&o, 0); byte(&o, MDK_BC_RETURN);
   } else if (op == MDK_BC_MATCH_FAIL || op == MDK_BC_LET_REFUTED) {
     byte(&o, op); word(&o, 1);
+  } else if (op == MDK_BC_RETURN) {
+    cnst(&o, 0); byte(&o, op);
   } else if (op == MDK_BC_CALL_DYNAMIC_AT || op == MDK_BC_TAIL_DYNAMIC_AT) {
     cnst(&o, 0); byte(&o, op); word(&o, 0); word(&o, (uint32_t)site);
     if (op == MDK_BC_CALL_DYNAMIC_AT) byte(&o, MDK_BC_RETURN);
@@ -77,7 +81,27 @@ static int bad_site(const char *name, int64_t value, int even) {
   if (ok) mdk_vm_result_destroy(&result);
   mdk_vm_program_destroy(p); return rejected;
 }
-static int trap(object o, const char *expected) {
+enum call_route { bytecode, native_apply, native_tail_apply };
+
+/* The package uses its caller's file numbers. Entering the callback installs
+   another program's file table before the fault resolves that number. */
+static void package_call(mdk_vm_program *caller, mdk_vm_program *target, enum call_route route) {
+  mdk_vm_stack stack;
+  mdk_vm_budget scope;
+  if (!mdk_vm_stack_init(&stack, 100, 20) || !mdk_vm_budget_enter(&scope, &stack, caller, 100) ||
+      !mdk_vm_budget_locate(&scope, 1, caller->sites, 1)) _exit(4);
+  struct mdk_site_file row = {4097, (const unsigned char *)"library.mdk", 11};
+  struct mdk_site_file_table table = {1, &row};
+  const struct mdk_site_file_table *previous = mdk_swap_site_files(&table);
+  unsigned long long packed = (4097ULL << MDK_SITE_FILE_SHIFT) | (17ULL << MDK_SITE_LINE_SHIFT) | 3;
+  struct mdk_apply_transfer transfer;
+  mdk_vm_word closure = mdk_vm_closure_new(target, 0, NULL);
+  (void)mdk_apply_at(closure, 0, NULL, route == native_tail_apply ? &transfer : NULL, packed);
+  mdk_swap_site_files(previous);
+  /* A successful callback has left the surrounding caller's site active. */
+  mdk_nonexhaustive_match_source(NULL);
+}
+static int trap_via(object o, enum call_route route, const char *expected) {
   mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(o.data, o.n, &fault);
   if (!p) { fprintf(stderr, "source fixture refused: %s\n", fault.reason); return 0; }
   object second = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "decoy.mdk");
@@ -90,7 +114,9 @@ static int trap(object o, const char *expected) {
   if (child == 0) {
     GC_atfork_child(); if (dup2(fd[1], STDERR_FILENO) < 0) _exit(2);
     close(fd[0]); close(fd[1]); mdk_vm_result result;
-    (void)mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault); _exit(3);
+    if (route == bytecode) (void)mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault);
+    else package_call(decoy, p, route);
+    _exit(3);
   }
   GC_atfork_parent(); close(fd[1]);
   if (child < 0) { close(fd[0]); mdk_vm_program_destroy(decoy); mdk_vm_program_destroy(p); return 0; }
@@ -109,6 +135,8 @@ static int trap(object o, const char *expected) {
   }
   return 1;
 }
+static int trap(object o, const char *expected) { return trap_via(o, bytecode, expected); }
+
 int vm_source_location_tests(void) {
   object o = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "魚.mdk"), bad;
   bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) goto fail;
@@ -139,6 +167,14 @@ int vm_source_location_tests(void) {
       !trap(fixture(0, "panicAt", 0, 0, "a"), "runtime error [E-PANIC]: oops\n") ||
       !trap(fixture(0, "indexErrorAtSite", 1, 0, "b"), "b:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
       !trap(fixture(0, "indexErrorAtSite", 0, 0, "b"), "runtime error [E-INDEX-OOB]: index -3 out of bounds\n")) goto fail;
+  for (enum call_route route = native_apply; route <= native_tail_apply; ++route) {
+    if (!trap_via(fixture(0, "indexErrorAtSite", 0, 0, "callback.mdk"), route,
+                  "library.mdk:17:3: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
+        !trap_via(fixture(0, "indexErrorAtSite", 1, 0, "callback.mdk"), route,
+                  "callback.mdk:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
+        !trap_via(fixture(MDK_BC_RETURN, NULL, 0, 0, "callback.mdk"), route,
+                  "decoy.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
+  }
   return 0;
 fail:
   fputs("VM source-location regression failed\n", stderr); return 1;
