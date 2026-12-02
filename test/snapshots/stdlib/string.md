@@ -1,14 +1,16 @@
 # META
-source_lines=1406
+source_lines=1720
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not
-   grapheme clusters. Character classification and case mapping are ASCII
-   only: a non-ASCII character is never a letter, digit, or space to these
-   functions, and passes through `toUpper` and `toLower` unchanged.
+   grapheme clusters. Character classification is ASCII only: a non-ASCII
+   character is never a letter, digit, or space to these functions. Case
+   mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
+   depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
+   only.
 
    `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
    Use `s == ""` to test whether a string is empty.
@@ -86,12 +88,16 @@ isSpace c =
       || k == 8287
       || k == 12288
 
--- | Whether `c` is an ASCII uppercase letter.
+{- | Whether `c` is an ASCII uppercase letter.
+
+   Non-ASCII letters such as `É` are not, though `toLower` maps them. -}
 export
 isUpper : Char -> Bool
 isUpper c = charIsUpper c
 
--- | Whether `c` is an ASCII lowercase letter.
+{- | Whether `c` is an ASCII lowercase letter.
+
+   Non-ASCII letters such as `é` are not, though `toUpper` maps them. -}
 export
 isLower : Char -> Bool
 isLower c = charIsLower c
@@ -708,16 +714,19 @@ firstSpace a i n
   | isSpace (arrayGetUnsafe i a) = i
   | otherwise = firstSpace a (i + 1) n
 
-{- | The string with every ASCII letter in uppercase.
+{- | The string with every letter in uppercase, by Unicode's full case mapping.
 
-   Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
-   ASCII is what you mean.
+   The mapping does not depend on locale, and one letter can become several:
+   `ß` becomes `SS`. Characters without an uppercase form are unchanged. Use
+   `toUpperAscii` to change only the ASCII letters.
 
-   > toUpper "Straße"
-   "STRAßE" -}
+   > toUpper "straße"
+   "STRASSE"
+   > toUpper "héllo"
+   "HÉLLO" -}
 export
 toUpper : String -> String
-toUpper s = stringToUpper s
+toUpper s = if isAsciiText s then stringToUpper s else mapAll Upper s
 
 {- | The string with every lowercase ASCII letter in uppercase.
 
@@ -729,16 +738,20 @@ export
 toUpperAscii : String -> String
 toUpperAscii s = stringToUpper s
 
-{- | The string with every ASCII letter in lowercase.
+{- | The string with every letter in lowercase, by Unicode's full case mapping.
 
-   Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
-   mean.
+   The mapping does not depend on locale. `Σ` becomes the final form `ς` at
+   the end of a word and `σ` elsewhere, so `toLower (a ++ b)` can differ from
+   `toLower a ++ toLower b`. Characters without a lowercase form are
+   unchanged. Use `toLowerAscii` to change only the ASCII letters.
 
+   > toLower "ΟΔΥΣΣΕΥΣ"
+   "οδυσσευς"
    > toLower "HÉLLO"
-   "hÉllo" -}
+   "héllo" -}
 export
 toLower : String -> String
-toLower s = stringToLower s
+toLower s = if isAsciiText s then stringToLower s else mapAll Lower s
 
 {- | The string with every uppercase ASCII letter in lowercase.
 
@@ -802,18 +815,23 @@ export
 asciiLowerCode : Int -> Int
 asciiLowerCode c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
-{- | The string with its first character in uppercase.
+{- | The string with its first character in titlecase and the rest unchanged.
 
-   > capitalize "hello"
-   "Hello" -}
+   Titlecase is Unicode's mapping for the start of a word: it differs from
+   uppercase for digraphs such as `ǆ`, which becomes `ǅ` rather than `Ǆ`, and
+   one character can become several, as `ß` does.
+
+   > capitalize "élan"
+   "Élan"
+   > capitalize "ǆungla"
+   "ǅungla" -}
 export
 capitalize : String -> String
 capitalize s =
   if s == "" then
     ""
   else
-    charToStr (charToUpper (arrayGetUnsafe 0 (toChars (stringSlice 0 1 s))))
-      ++ stringSlice 1 (stringLength s) s
+    mapAll Title (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
 
 {- | The string with the first occurrence of `old` replaced by `new`.
 
@@ -1408,6 +1426,302 @@ codepointAt s off =
 export
 sliceBetween : StrCursor -> StrCursor -> String
 sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
+
+-- Unicode case mapping over the generated tables at the end of this file.
+-- Tables are `Array Char` whose elements are field values, read with `charCode`:
+-- caseRows holds five fields per row (lo, hi, then upper, lower and title deltas
+-- biased by caseBias; a caseAltMark upper field marks an alternating row: even
+-- offsets lowercase to the next code point, odd offsets uppercase and titlecase
+-- to the previous one), specialRows five fields (code point * 4 + kind, length,
+-- three code points), propRows three (lo, hi, bit 1 Cased, bit 2 Case_Ignorable).
+-- The kind in a specialRows key is 0 upper, 1 lower, 2 title (`kindIndex`).
+--
+-- The walk is chunked: one frame per code point overflows `medaka run` on a long
+-- string, so each inner loop covers at most `caseChunk` code points. Final_Sigma
+-- looks at the whole decoded array, so its context crosses chunk boundaries.
+-- It reads Final_Sigma as CPython's str.lower and Rust's to_lowercase do: a
+-- code point that is both Cased and Case_Ignorable (U+02B0, U+0345, ...) is
+-- skipped as case-ignorable, not counted as the cased letter that Table 3-17's
+-- regex would find in it read literally.
+caseChunk : Int
+caseChunk = 1024
+
+data CaseKind = Upper | Lower | Title
+
+kindIndex : CaseKind -> Int
+kindIndex Upper = 0
+kindIndex Lower = 1
+kindIndex Title = 2
+
+-- What a Final_Sigma scan found within one chunk: the first code point that is
+-- not case-ignorable decides, or the chunk held only case-ignorables.
+data Scan = ScanCased | ScanNotCased | ScanUndecided
+
+-- The kind, the decoded characters and the output buffer of one `mapAll`.
+data CaseWalk = CaseWalk {
+  kind : CaseKind,
+  chars : Array Char,
+  out : Array Char,
+}
+
+asciiLimit : Int
+asciiLimit = 128
+
+sigmaCapital : Int
+sigmaCapital = 931
+
+sigmaSmall : Int
+sigmaSmall = 963
+
+sigmaFinal : Int
+sigmaFinal = 962
+
+caseStride : Int
+caseStride = 5
+
+specialStride : Int
+specialStride = 5
+
+propStride : Int
+propStride = 3
+
+-- Field `field` of row `row` in a table of `stride` fields per row.
+rowField : Array Char -> Int -> Int -> Int -> Int
+rowField table stride row field =
+  charCode (arrayGetUnsafe (row * stride + field) table)
+
+-- The row of caseRows whose lo and hi bound `cp`, or -1. Each table has its own
+-- search with the stride as a constant, and a miss is -1 rather than an Option: one
+-- search taking stride and field as arguments and answering an Option costs +10% to
+-- +23% instructions on non-ASCII text (perf stat, 10,000 code points x 2,000 calls).
+caseRowOf : Int -> Int
+caseRowOf cp = go 0 (arrayLength caseRows / caseStride)
+  where
+    go lo hi =
+      if lo >= hi then
+        0 - 1
+      else
+        let mid = (lo + hi) / 2
+        let base = mid * caseStride
+        if cp < charCode (arrayGetUnsafe base caseRows) then
+          go lo mid
+        else if cp > charCode (arrayGetUnsafe (base + 1) caseRows) then
+          go (mid + 1) hi
+        else
+          mid
+
+simpleMap : CaseKind -> Int -> Int
+simpleMap kind cp =
+  let r = caseRowOf cp
+  if r < 0 then
+    cp
+  else
+    let du = rowField caseRows caseStride r 2
+    if du == caseAltMark then
+      let even = isEven (cp - rowField caseRows caseStride r 0)
+      if isLowerKind kind then
+        if even then cp + 1 else cp
+      else if even then
+        cp
+      else
+        cp - 1
+    else
+      cp + rowField caseRows caseStride r (2 + kindIndex kind) - caseBias
+
+-- The row of specialRows for (cp, kind), or -1.
+specialOf : CaseKind -> Int -> Int
+specialOf kind cp =
+  if cp < specialLo || cp > specialHi then
+    0 - 1
+  else
+    specialRowOf (cp * 4 + kindIndex kind)
+
+-- The row of specialRows whose key is `key`, or -1.
+specialRowOf : Int -> Int
+specialRowOf key = go 0 (arrayLength specialRows / specialStride)
+  where
+    go lo hi =
+      if lo >= hi then
+        0 - 1
+      else
+        let mid = (lo + hi) / 2
+        let k = charCode (arrayGetUnsafe (mid * specialStride) specialRows)
+        if key < k then go lo mid else if key > k then go (mid + 1) hi else mid
+
+-- Bit 1 Cased, bit 2 Case_Ignorable; 0 when cp is in no row.
+propOf : Int -> Int
+propOf cp = go 0 (arrayLength propRows / propStride)
+  where
+    go lo hi =
+      if lo >= hi then
+        0
+      else
+        let mid = (lo + hi) / 2
+        let base = mid * propStride
+        if cp < charCode (arrayGetUnsafe base propRows) then
+          go lo mid
+        else if cp > charCode (arrayGetUnsafe (base + 1) propRows) then
+          go (mid + 1) hi
+        else
+          charCode (arrayGetUnsafe (base + 2) propRows)
+
+isCased : Int -> Bool
+isCased cp = propOf cp % 2 == 1
+
+isIgnorable : Int -> Bool
+isIgnorable cp = propOf cp / 2 % 2 == 1
+
+-- Every mapping target is a scalar value, so the None arm keeps the input.
+putCode : Array Char -> Int -> Char -> Int -> Int
+putCode out k orig code =
+  -- Skipping charFromCode for an unchanged code point saves 6% to 11% instructions
+  -- on lowercasing non-ASCII text (perf stat, 10,000 code points x 2,000 calls).
+  if code == charCode orig then
+    arraySetUnsafe k orig out
+  else
+    arraySetUnsafe k (optionOr orig (charFromCode code)) out
+  k + 1
+
+-- Writes the mapping of chars[i] at out[k]; returns the next k.
+putMapped : CaseWalk -> Int -> Int -> Int
+putMapped w i k =
+  let c = arrayGetUnsafe i w.chars
+  let cp = charCode c
+  if cp < asciiLimit then
+    putCode w.out k c (asciiMap w.kind cp)
+  else if isLowerKind w.kind && cp == sigmaCapital then
+    putCode w.out k c (if finalSigma w.chars i then sigmaFinal else sigmaSmall)
+  else
+    let sp = specialOf w.kind cp
+    if sp >= 0 then
+      putSpecial w.out k c (sp * specialStride)
+    else
+      putCode w.out k c (simpleMap w.kind cp)
+
+isLowerKind : CaseKind -> Bool
+isLowerKind Lower = True
+isLowerKind _ = False
+
+asciiMap : CaseKind -> Int -> Int
+asciiMap kind cp =
+  if isLowerKind kind then
+    asciiLowerCode cp
+  else if cp >= 97 && cp <= 122 then
+    cp - 32
+  else
+    cp
+
+putSpecial : Array Char -> Int -> Char -> Int -> Int
+putSpecial out k orig base =
+  let n = charCode (arrayGetUnsafe (base + 1) specialRows)
+  let k1 = putCode out k orig (charCode (arrayGetUnsafe (base + 2) specialRows))
+  if n < 2 then
+    k1
+  else
+    let k2 =
+      putCode out k1 orig (charCode (arrayGetUnsafe (base + 3) specialRows))
+    if n < 3 then
+      k2
+    else
+      putCode out k2 orig (charCode (arrayGetUnsafe (base + 4) specialRows))
+
+-- Final_Sigma: a cased letter before (skipping case-ignorables), none after.
+finalSigma : Array Char -> Int -> Bool
+finalSigma chars i =
+  casedFrom chars (0 - 1) (i - 1) && not (casedFrom chars 1 (i + 1))
+
+-- Scans from j in direction `step` (-1 or 1), one chunk at a time.
+casedFrom : Array Char -> Int -> Int -> Bool
+casedFrom chars step first = go first
+  where
+    n = arrayLength chars
+    go j =
+      if j < 0 || j >= n then
+        False
+      else
+        let stop = max (0 - 1) (min n (j + step * caseChunk))
+        match scanCased chars step j stop
+          ScanCased => True
+          ScanNotCased => False
+          ScanUndecided => go stop
+
+scanCased : Array Char -> Int -> Int -> Int -> Scan
+scanCased chars step first stop = go first
+  where
+    go j =
+      if j == stop then
+        ScanUndecided
+      else
+        let cp = charCode (arrayGetUnsafe j chars)
+        if isIgnorable cp then
+          go (j + step)
+        else if isCased cp then
+          ScanCased
+        else
+          ScanNotCased
+
+mapAll : CaseKind -> String -> String
+mapAll kind s =
+  let chars = stringToChars s
+  let n = arrayLength chars
+  let out = arrayMake (n * 3) ' '
+  let k = fillChunks CaseWalk { kind = kind, chars = chars, out = out } n
+  let res = arrayMake k ' '
+  arrayBlit out 0 res 0 k
+  stringFromChars res
+
+-- Maps chars one chunk at a time; returns the output length.
+fillChunks : CaseWalk -> Int -> Int
+fillChunks w n = go 0 0
+  where
+    go i k =
+      if i >= n then
+        k
+      else
+        let end = min (i + caseChunk) n
+        go end (fillFrom w end i k)
+
+fillFrom : CaseWalk -> Int -> Int -> Int -> Int
+fillFrom w end i0 k0 = go i0 k0
+  where
+    go i k = if i >= end then k else go (i + 1) (putMapped w i k)
+
+isAsciiText : String -> Bool
+isAsciiText s = stringByteLength s == stringLength s
+
+-- begin generated case data
+
+-- Generated by test/case_fixtures/generate.py from the Unicode Character Database 17.0.0.
+-- Do not edit between the markers; run the script again.
+
+caseBias : Int
+caseBias = 524288
+
+caseAltMark : Int
+caseAltMark = 1048575
+
+specialLo : Int
+specialLo = 223
+
+specialHi : Int
+specialHi = 64279
+
+caseRows : Array Char
+caseRows =
+  stringToChars
+    """\u{41}\u{5A}\u{80000}\u{80020}\u{80000}\u{61}\u{7A}\u{7FFE0}\u{80000}\u{7FFE0}\u{B5}\u{B5}\u{802E7}\u{80000}\u{802E7}\u{C0}\u{D6}\u{80000}\u{80020}\u{80000}\u{D8}\u{DE}\u{80000}\u{80020}\u{80000}\u{E0}\u{F6}\u{7FFE0}\u{80000}\u{7FFE0}\u{F8}\u{FE}\u{7FFE0}\u{80000}\u{7FFE0}\u{FF}\u{FF}\u{80079}\u{80000}\u{80079}\u{100}\u{12F}\u{FFFFF}\u{80000}\u{80000}\u{130}\u{130}\u{80000}\u{7FF39}\u{80000}\u{131}\u{131}\u{7FF18}\u{80000}\u{7FF18}\u{132}\u{137}\u{FFFFF}\u{80000}\u{80000}\u{139}\u{148}\u{FFFFF}\u{80000}\u{80000}\u{14A}\u{177}\u{FFFFF}\u{80000}\u{80000}\u{178}\u{178}\u{80000}\u{7FF87}\u{80000}\u{179}\u{17E}\u{FFFFF}\u{80000}\u{80000}\u{17F}\u{17F}\u{7FED4}\u{80000}\u{7FED4}\u{180}\u{180}\u{800C3}\u{80000}\u{800C3}\u{181}\u{181}\u{80000}\u{800D2}\u{80000}\u{182}\u{185}\u{FFFFF}\u{80000}\u{80000}\u{186}\u{186}\u{80000}\u{800CE}\u{80000}\u{187}\u{188}\u{FFFFF}\u{80000}\u{80000}\u{189}\u{18A}\u{80000}\u{800CD}\u{80000}\u{18B}\u{18C}\u{FFFFF}\u{80000}\u{80000}\u{18E}\u{18E}\u{80000}\u{8004F}\u{80000}\u{18F}\u{18F}\u{80000}\u{800CA}\u{80000}\u{190}\u{190}\u{80000}\u{800CB}\u{80000}\u{191}\u{192}\u{FFFFF}\u{80000}\u{80000}\u{193}\u{193}\u{80000}\u{800CD}\u{80000}\u{194}\u{194}\u{80000}\u{800CF}\u{80000}\u{195}\u{195}\u{80061}\u{80000}\u{80061}\u{196}\u{196}\u{80000}\u{800D3}\u{80000}\u{197}\u{197}\u{80000}\u{800D1}\u{80000}\u{198}\u{199}\u{FFFFF}\u{80000}\u{80000}\u{19A}\u{19A}\u{800A3}\u{80000}\u{800A3}\u{19B}\u{19B}\u{8A641}\u{80000}\u{8A641}\u{19C}\u{19C}\u{80000}\u{800D3}\u{80000}\u{19D}\u{19D}\u{80000}\u{800D5}\u{80000}\u{19E}\u{19E}\u{80082}\u{80000}\u{80082}\u{19F}\u{19F}\u{80000}\u{800D6}\u{80000}\u{1A0}\u{1A5}\u{FFFFF}\u{80000}\u{80000}\u{1A6}\u{1A6}\u{80000}\u{800DA}\u{80000}\u{1A7}\u{1A8}\u{FFFFF}\u{80000}\u{80000}\u{1A9}\u{1A9}\u{80000}\u{800DA}\u{80000}\u{1AC}\u{1AD}\u{FFFFF}\u{80000}\u{80000}\u{1AE}\u{1AE}\u{80000}\u{800DA}\u{80000}\u{1AF}\u{1B0}\u{FFFFF}\u{80000}\u{80000}\u{1B1}\u{1B2}\u{80000}\u{800D9}\u{80000}\u{1B3}\u{1B6}\u{FFFFF}\u{80000}\u{80000}\u{1B7}\u{1B7}\u{80000}\u{800DB}\u{80000}\u{1B8}\u{1B9}\u{FFFFF}\u{80000}\u{80000}\u{1BC}\u{1BD}\u{FFFFF}\u{80000}\u{80000}\u{1BF}\u{1BF}\u{80038}\u{80000}\u{80038}\u{1C4}\u{1C4}\u{80000}\u{80002}\u{80001}\u{1C5}\u{1C5}\u{7FFFF}\u{80001}\u{80000}\u{1C6}\u{1C6}\u{7FFFE}\u{80000}\u{7FFFF}\u{1C7}\u{1C7}\u{80000}\u{80002}\u{80001}\u{1C8}\u{1C8}\u{7FFFF}\u{80001}\u{80000}\u{1C9}\u{1C9}\u{7FFFE}\u{80000}\u{7FFFF}\u{1CA}\u{1CA}\u{80000}\u{80002}\u{80001}\u{1CB}\u{1CB}\u{7FFFF}\u{80001}\u{80000}\u{1CC}\u{1CC}\u{7FFFE}\u{80000}\u{7FFFF}\u{1CD}\u{1DC}\u{FFFFF}\u{80000}\u{80000}\u{1DD}\u{1DD}\u{7FFB1}\u{80000}\u{7FFB1}\u{1DE}\u{1EF}\u{FFFFF}\u{80000}\u{80000}\u{1F1}\u{1F1}\u{80000}\u{80002}\u{80001}\u{1F2}\u{1F2}\u{7FFFF}\u{80001}\u{80000}\u{1F3}\u{1F3}\u{7FFFE}\u{80000}\u{7FFFF}\u{1F4}\u{1F5}\u{FFFFF}\u{80000}\u{80000}\u{1F6}\u{1F6}\u{80000}\u{7FF9F}\u{80000}\u{1F7}\u{1F7}\u{80000}\u{7FFC8}\u{80000}\u{1F8}\u{21F}\u{FFFFF}\u{80000}\u{80000}\u{220}\u{220}\u{80000}\u{7FF7E}\u{80000}\u{222}\u{233}\u{FFFFF}\u{80000}\u{80000}\u{23A}\u{23A}\u{80000}\u{82A2B}\u{80000}\u{23B}\u{23C}\u{FFFFF}\u{80000}\u{80000}\u{23D}\u{23D}\u{80000}\u{7FF5D}\u{80000}\u{23E}\u{23E}\u{80000}\u{82A28}\u{80000}\u{23F}\u{240}\u{82A3F}\u{80000}\u{82A3F}\u{241}\u{242}\u{FFFFF}\u{80000}\u{80000}\u{243}\u{243}\u{80000}\u{7FF3D}\u{80000}\u{244}\u{244}\u{80000}\u{80045}\u{80000}\u{245}\u{245}\u{80000}\u{80047}\u{80000}\u{246}\u{24F}\u{FFFFF}\u{80000}\u{80000}\u{250}\u{250}\u{82A1F}\u{80000}\u{82A1F}\u{251}\u{251}\u{82A1C}\u{80000}\u{82A1C}\u{252}\u{252}\u{82A1E}\u{80000}\u{82A1E}\u{253}\u{253}\u{7FF2E}\u{80000}\u{7FF2E}\u{254}\u{254}\u{7FF32}\u{80000}\u{7FF32}\u{256}\u{257}\u{7FF33}\u{80000}\u{7FF33}\u{259}\u{259}\u{7FF36}\u{80000}\u{7FF36}\u{25B}\u{25B}\u{7FF35}\u{80000}\u{7FF35}\u{25C}\u{25C}\u{8A54F}\u{80000}\u{8A54F}\u{260}\u{260}\u{7FF33}\u{80000}\u{7FF33}\u{261}\u{261}\u{8A54B}\u{80000}\u{8A54B}\u{263}\u{263}\u{7FF31}\u{80000}\u{7FF31}\u{264}\u{264}\u{8A567}\u{80000}\u{8A567}\u{265}\u{265}\u{8A528}\u{80000}\u{8A528}\u{266}\u{266}\u{8A544}\u{80000}\u{8A544}\u{268}\u{268}\u{7FF2F}\u{80000}\u{7FF2F}\u{269}\u{269}\u{7FF2D}\u{80000}\u{7FF2D}\u{26A}\u{26A}\u{8A544}\u{80000}\u{8A544}\u{26B}\u{26B}\u{829F7}\u{80000}\u{829F7}\u{26C}\u{26C}\u{8A541}\u{80000}\u{8A541}\u{26F}\u{26F}\u{7FF2D}\u{80000}\u{7FF2D}\u{271}\u{271}\u{829FD}\u{80000}\u{829FD}\u{272}\u{272}\u{7FF2B}\u{80000}\u{7FF2B}\u{275}\u{275}\u{7FF2A}\u{80000}\u{7FF2A}\u{27D}\u{27D}\u{829E7}\u{80000}\u{829E7}\u{280}\u{280}\u{7FF26}\u{80000}\u{7FF26}\u{282}\u{282}\u{8A543}\u{80000}\u{8A543}\u{283}\u{283}\u{7FF26}\u{80000}\u{7FF26}\u{287}\u{287}\u{8A52A}\u{80000}\u{8A52A}\u{288}\u{288}\u{7FF26}\u{80000}\u{7FF26}\u{289}\u{289}\u{7FFBB}\u{80000}\u{7FFBB}\u{28A}\u{28B}\u{7FF27}\u{80000}\u{7FF27}\u{28C}\u{28C}\u{7FFB9}\u{80000}\u{7FFB9}\u{292}\u{292}\u{7FF25}\u{80000}\u{7FF25}\u{29D}\u{29D}\u{8A515}\u{80000}\u{8A515}\u{29E}\u{29E}\u{8A512}\u{80000}\u{8A512}\u{345}\u{345}\u{80054}\u{80000}\u{80054}\u{370}\u{373}\u{FFFFF}\u{80000}\u{80000}\u{376}\u{377}\u{FFFFF}\u{80000}\u{80000}\u{37B}\u{37D}\u{80082}\u{80000}\u{80082}\u{37F}\u{37F}\u{80000}\u{80074}\u{80000}\u{386}\u{386}\u{80000}\u{80026}\u{80000}\u{388}\u{38A}\u{80000}\u{80025}\u{80000}\u{38C}\u{38C}\u{80000}\u{80040}\u{80000}\u{38E}\u{38F}\u{80000}\u{8003F}\u{80000}\u{391}\u{3A1}\u{80000}\u{80020}\u{80000}\u{3A3}\u{3AB}\u{80000}\u{80020}\u{80000}\u{3AC}\u{3AC}\u{7FFDA}\u{80000}\u{7FFDA}\u{3AD}\u{3AF}\u{7FFDB}\u{80000}\u{7FFDB}\u{3B1}\u{3C1}\u{7FFE0}\u{80000}\u{7FFE0}\u{3C2}\u{3C2}\u{7FFE1}\u{80000}\u{7FFE1}\u{3C3}\u{3CB}\u{7FFE0}\u{80000}\u{7FFE0}\u{3CC}\u{3CC}\u{7FFC0}\u{80000}\u{7FFC0}\u{3CD}\u{3CE}\u{7FFC1}\u{80000}\u{7FFC1}\u{3CF}\u{3CF}\u{80000}\u{80008}\u{80000}\u{3D0}\u{3D0}\u{7FFC2}\u{80000}\u{7FFC2}\u{3D1}\u{3D1}\u{7FFC7}\u{80000}\u{7FFC7}\u{3D5}\u{3D5}\u{7FFD1}\u{80000}\u{7FFD1}\u{3D6}\u{3D6}\u{7FFCA}\u{80000}\u{7FFCA}\u{3D7}\u{3D7}\u{7FFF8}\u{80000}\u{7FFF8}\u{3D8}\u{3EF}\u{FFFFF}\u{80000}\u{80000}\u{3F0}\u{3F0}\u{7FFAA}\u{80000}\u{7FFAA}\u{3F1}\u{3F1}\u{7FFB0}\u{80000}\u{7FFB0}\u{3F2}\u{3F2}\u{80007}\u{80000}\u{80007}\u{3F3}\u{3F3}\u{7FF8C}\u{80000}\u{7FF8C}\u{3F4}\u{3F4}\u{80000}\u{7FFC4}\u{80000}\u{3F5}\u{3F5}\u{7FFA0}\u{80000}\u{7FFA0}\u{3F7}\u{3F8}\u{FFFFF}\u{80000}\u{80000}\u{3F9}\u{3F9}\u{80000}\u{7FFF9}\u{80000}\u{3FA}\u{3FB}\u{FFFFF}\u{80000}\u{80000}\u{3FD}\u{3FF}\u{80000}\u{7FF7E}\u{80000}\u{400}\u{40F}\u{80000}\u{80050}\u{80000}\u{410}\u{42F}\u{80000}\u{80020}\u{80000}\u{430}\u{44F}\u{7FFE0}\u{80000}\u{7FFE0}\u{450}\u{45F}\u{7FFB0}\u{80000}\u{7FFB0}\u{460}\u{481}\u{FFFFF}\u{80000}\u{80000}\u{48A}\u{4BF}\u{FFFFF}\u{80000}\u{80000}\u{4C0}\u{4C0}\u{80000}\u{8000F}\u{80000}\u{4C1}\u{4CE}\u{FFFFF}\u{80000}\u{80000}\u{4CF}\u{4CF}\u{7FFF1}\u{80000}\u{7FFF1}\u{4D0}\u{52F}\u{FFFFF}\u{80000}\u{80000}\u{531}\u{556}\u{80000}\u{80030}\u{80000}\u{561}\u{586}\u{7FFD0}\u{80000}\u{7FFD0}\u{10A0}\u{10C5}\u{80000}\u{81C60}\u{80000}\u{10C7}\u{10C7}\u{80000}\u{81C60}\u{80000}\u{10CD}\u{10CD}\u{80000}\u{81C60}\u{80000}\u{10D0}\u{10FA}\u{80BC0}\u{80000}\u{80000}\u{10FD}\u{10FF}\u{80BC0}\u{80000}\u{80000}\u{13A0}\u{13EF}\u{80000}\u{897D0}\u{80000}\u{13F0}\u{13F5}\u{80000}\u{80008}\u{80000}\u{13F8}\u{13FD}\u{7FFF8}\u{80000}\u{7FFF8}\u{1C80}\u{1C80}\u{7E792}\u{80000}\u{7E792}\u{1C81}\u{1C81}\u{7E793}\u{80000}\u{7E793}\u{1C82}\u{1C82}\u{7E79C}\u{80000}\u{7E79C}\u{1C83}\u{1C84}\u{7E79E}\u{80000}\u{7E79E}\u{1C85}\u{1C85}\u{7E79D}\u{80000}\u{7E79D}\u{1C86}\u{1C86}\u{7E7A4}\u{80000}\u{7E7A4}\u{1C87}\u{1C87}\u{7E7DB}\u{80000}\u{7E7DB}\u{1C88}\u{1C88}\u{889C2}\u{80000}\u{889C2}\u{1C89}\u{1C8A}\u{FFFFF}\u{80000}\u{80000}\u{1C90}\u{1CBA}\u{80000}\u{7F440}\u{80000}\u{1CBD}\u{1CBF}\u{80000}\u{7F440}\u{80000}\u{1D79}\u{1D79}\u{88A04}\u{80000}\u{88A04}\u{1D7D}\u{1D7D}\u{80EE6}\u{80000}\u{80EE6}\u{1D8E}\u{1D8E}\u{88A38}\u{80000}\u{88A38}\u{1E00}\u{1E95}\u{FFFFF}\u{80000}\u{80000}\u{1E9B}\u{1E9B}\u{7FFC5}\u{80000}\u{7FFC5}\u{1E9E}\u{1E9E}\u{80000}\u{7E241}\u{80000}\u{1EA0}\u{1EFF}\u{FFFFF}\u{80000}\u{80000}\u{1F00}\u{1F07}\u{80008}\u{80000}\u{80008}\u{1F08}\u{1F0F}\u{80000}\u{7FFF8}\u{80000}\u{1F10}\u{1F15}\u{80008}\u{80000}\u{80008}\u{1F18}\u{1F1D}\u{80000}\u{7FFF8}\u{80000}\u{1F20}\u{1F27}\u{80008}\u{80000}\u{80008}\u{1F28}\u{1F2F}\u{80000}\u{7FFF8}\u{80000}\u{1F30}\u{1F37}\u{80008}\u{80000}\u{80008}\u{1F38}\u{1F3F}\u{80000}\u{7FFF8}\u{80000}\u{1F40}\u{1F45}\u{80008}\u{80000}\u{80008}\u{1F48}\u{1F4D}\u{80000}\u{7FFF8}\u{80000}\u{1F51}\u{1F51}\u{80008}\u{80000}\u{80008}\u{1F53}\u{1F53}\u{80008}\u{80000}\u{80008}\u{1F55}\u{1F55}\u{80008}\u{80000}\u{80008}\u{1F57}\u{1F57}\u{80008}\u{80000}\u{80008}\u{1F59}\u{1F59}\u{80000}\u{7FFF8}\u{80000}\u{1F5B}\u{1F5B}\u{80000}\u{7FFF8}\u{80000}\u{1F5D}\u{1F5D}\u{80000}\u{7FFF8}\u{80000}\u{1F5F}\u{1F5F}\u{80000}\u{7FFF8}\u{80000}\u{1F60}\u{1F67}\u{80008}\u{80000}\u{80008}\u{1F68}\u{1F6F}\u{80000}\u{7FFF8}\u{80000}\u{1F70}\u{1F71}\u{8004A}\u{80000}\u{8004A}\u{1F72}\u{1F75}\u{80056}\u{80000}\u{80056}\u{1F76}\u{1F77}\u{80064}\u{80000}\u{80064}\u{1F78}\u{1F79}\u{80080}\u{80000}\u{80080}\u{1F7A}\u{1F7B}\u{80070}\u{80000}\u{80070}\u{1F7C}\u{1F7D}\u{8007E}\u{80000}\u{8007E}\u{1F80}\u{1F87}\u{80008}\u{80000}\u{80008}\u{1F88}\u{1F8F}\u{80000}\u{7FFF8}\u{80000}\u{1F90}\u{1F97}\u{80008}\u{80000}\u{80008}\u{1F98}\u{1F9F}\u{80000}\u{7FFF8}\u{80000}\u{1FA0}\u{1FA7}\u{80008}\u{80000}\u{80008}\u{1FA8}\u{1FAF}\u{80000}\u{7FFF8}\u{80000}\u{1FB0}\u{1FB1}\u{80008}\u{80000}\u{80008}\u{1FB3}\u{1FB3}\u{80009}\u{80000}\u{80009}\u{1FB8}\u{1FB9}\u{80000}\u{7FFF8}\u{80000}\u{1FBA}\u{1FBB}\u{80000}\u{7FFB6}\u{80000}\u{1FBC}\u{1FBC}\u{80000}\u{7FFF7}\u{80000}\u{1FBE}\u{1FBE}\u{7E3DB}\u{80000}\u{7E3DB}\u{1FC3}\u{1FC3}\u{80009}\u{80000}\u{80009}\u{1FC8}\u{1FCB}\u{80000}\u{7FFAA}\u{80000}\u{1FCC}\u{1FCC}\u{80000}\u{7FFF7}\u{80000}\u{1FD0}\u{1FD1}\u{80008}\u{80000}\u{80008}\u{1FD8}\u{1FD9}\u{80000}\u{7FFF8}\u{80000}\u{1FDA}\u{1FDB}\u{80000}\u{7FF9C}\u{80000}\u{1FE0}\u{1FE1}\u{80008}\u{80000}\u{80008}\u{1FE5}\u{1FE5}\u{80007}\u{80000}\u{80007}\u{1FE8}\u{1FE9}\u{80000}\u{7FFF8}\u{80000}\u{1FEA}\u{1FEB}\u{80000}\u{7FF90}\u{80000}\u{1FEC}\u{1FEC}\u{80000}\u{7FFF9}\u{80000}\u{1FF3}\u{1FF3}\u{80009}\u{80000}\u{80009}\u{1FF8}\u{1FF9}\u{80000}\u{7FF80}\u{80000}\u{1FFA}\u{1FFB}\u{80000}\u{7FF82}\u{80000}\u{1FFC}\u{1FFC}\u{80000}\u{7FFF7}\u{80000}\u{2126}\u{2126}\u{80000}\u{7E2A3}\u{80000}\u{212A}\u{212A}\u{80000}\u{7DF41}\u{80000}\u{212B}\u{212B}\u{80000}\u{7DFBA}\u{80000}\u{2132}\u{2132}\u{80000}\u{8001C}\u{80000}\u{214E}\u{214E}\u{7FFE4}\u{80000}\u{7FFE4}\u{2160}\u{216F}\u{80000}\u{80010}\u{80000}\u{2170}\u{217F}\u{7FFF0}\u{80000}\u{7FFF0}\u{2183}\u{2184}\u{FFFFF}\u{80000}\u{80000}\u{24B6}\u{24CF}\u{80000}\u{8001A}\u{80000}\u{24D0}\u{24E9}\u{7FFE6}\u{80000}\u{7FFE6}\u{2C00}\u{2C2F}\u{80000}\u{80030}\u{80000}\u{2C30}\u{2C5F}\u{7FFD0}\u{80000}\u{7FFD0}\u{2C60}\u{2C61}\u{FFFFF}\u{80000}\u{80000}\u{2C62}\u{2C62}\u{80000}\u{7D609}\u{80000}\u{2C63}\u{2C63}\u{80000}\u{7F11A}\u{80000}\u{2C64}\u{2C64}\u{80000}\u{7D619}\u{80000}\u{2C65}\u{2C65}\u{7D5D5}\u{80000}\u{7D5D5}\u{2C66}\u{2C66}\u{7D5D8}\u{80000}\u{7D5D8}\u{2C67}\u{2C6C}\u{FFFFF}\u{80000}\u{80000}\u{2C6D}\u{2C6D}\u{80000}\u{7D5E4}\u{80000}\u{2C6E}\u{2C6E}\u{80000}\u{7D603}\u{80000}\u{2C6F}\u{2C6F}\u{80000}\u{7D5E1}\u{80000}\u{2C70}\u{2C70}\u{80000}\u{7D5E2}\u{80000}\u{2C72}\u{2C73}\u{FFFFF}\u{80000}\u{80000}\u{2C75}\u{2C76}\u{FFFFF}\u{80000}\u{80000}\u{2C7E}\u{2C7F}\u{80000}\u{7D5C1}\u{80000}\u{2C80}\u{2CE3}\u{FFFFF}\u{80000}\u{80000}\u{2CEB}\u{2CEE}\u{FFFFF}\u{80000}\u{80000}\u{2CF2}\u{2CF3}\u{FFFFF}\u{80000}\u{80000}\u{2D00}\u{2D25}\u{7E3A0}\u{80000}\u{7E3A0}\u{2D27}\u{2D27}\u{7E3A0}\u{80000}\u{7E3A0}\u{2D2D}\u{2D2D}\u{7E3A0}\u{80000}\u{7E3A0}\u{A640}\u{A66D}\u{FFFFF}\u{80000}\u{80000}\u{A680}\u{A69B}\u{FFFFF}\u{80000}\u{80000}\u{A722}\u{A72F}\u{FFFFF}\u{80000}\u{80000}\u{A732}\u{A76F}\u{FFFFF}\u{80000}\u{80000}\u{A779}\u{A77C}\u{FFFFF}\u{80000}\u{80000}\u{A77D}\u{A77D}\u{80000}\u{775FC}\u{80000}\u{A77E}\u{A787}\u{FFFFF}\u{80000}\u{80000}\u{A78B}\u{A78C}\u{FFFFF}\u{80000}\u{80000}\u{A78D}\u{A78D}\u{80000}\u{75AD8}\u{80000}\u{A790}\u{A793}\u{FFFFF}\u{80000}\u{80000}\u{A794}\u{A794}\u{80030}\u{80000}\u{80030}\u{A796}\u{A7A9}\u{FFFFF}\u{80000}\u{80000}\u{A7AA}\u{A7AA}\u{80000}\u{75ABC}\u{80000}\u{A7AB}\u{A7AB}\u{80000}\u{75AB1}\u{80000}\u{A7AC}\u{A7AC}\u{80000}\u{75AB5}\u{80000}\u{A7AD}\u{A7AD}\u{80000}\u{75ABF}\u{80000}\u{A7AE}\u{A7AE}\u{80000}\u{75ABC}\u{80000}\u{A7B0}\u{A7B0}\u{80000}\u{75AEE}\u{80000}\u{A7B1}\u{A7B1}\u{80000}\u{75AD6}\u{80000}\u{A7B2}\u{A7B2}\u{80000}\u{75AEB}\u{80000}\u{A7B3}\u{A7B3}\u{80000}\u{803A0}\u{80000}\u{A7B4}\u{A7C3}\u{FFFFF}\u{80000}\u{80000}\u{A7C4}\u{A7C4}\u{80000}\u{7FFD0}\u{80000}\u{A7C5}\u{A7C5}\u{80000}\u{75ABD}\u{80000}\u{A7C6}\u{A7C6}\u{80000}\u{775C8}\u{80000}\u{A7C7}\u{A7CA}\u{FFFFF}\u{80000}\u{80000}\u{A7CB}\u{A7CB}\u{80000}\u{75A99}\u{80000}\u{A7CC}\u{A7DB}\u{FFFFF}\u{80000}\u{80000}\u{A7DC}\u{A7DC}\u{80000}\u{759BF}\u{80000}\u{A7F5}\u{A7F6}\u{FFFFF}\u{80000}\u{80000}\u{AB53}\u{AB53}\u{7FC60}\u{80000}\u{7FC60}\u{AB70}\u{ABBF}\u{76830}\u{80000}\u{76830}\u{FF21}\u{FF3A}\u{80000}\u{80020}\u{80000}\u{FF41}\u{FF5A}\u{7FFE0}\u{80000}\u{7FFE0}\u{10400}\u{10427}\u{80000}\u{80028}\u{80000}\u{10428}\u{1044F}\u{7FFD8}\u{80000}\u{7FFD8}\u{104B0}\u{104D3}\u{80000}\u{80028}\u{80000}\u{104D8}\u{104FB}\u{7FFD8}\u{80000}\u{7FFD8}\u{10570}\u{1057A}\u{80000}\u{80027}\u{80000}\u{1057C}\u{1058A}\u{80000}\u{80027}\u{80000}\u{1058C}\u{10592}\u{80000}\u{80027}\u{80000}\u{10594}\u{10595}\u{80000}\u{80027}\u{80000}\u{10597}\u{105A1}\u{7FFD9}\u{80000}\u{7FFD9}\u{105A3}\u{105B1}\u{7FFD9}\u{80000}\u{7FFD9}\u{105B3}\u{105B9}\u{7FFD9}\u{80000}\u{7FFD9}\u{105BB}\u{105BC}\u{7FFD9}\u{80000}\u{7FFD9}\u{10C80}\u{10CB2}\u{80000}\u{80040}\u{80000}\u{10CC0}\u{10CF2}\u{7FFC0}\u{80000}\u{7FFC0}\u{10D50}\u{10D65}\u{80000}\u{80020}\u{80000}\u{10D70}\u{10D85}\u{7FFE0}\u{80000}\u{7FFE0}\u{118A0}\u{118BF}\u{80000}\u{80020}\u{80000}\u{118C0}\u{118DF}\u{7FFE0}\u{80000}\u{7FFE0}\u{16E40}\u{16E5F}\u{80000}\u{80020}\u{80000}\u{16E60}\u{16E7F}\u{7FFE0}\u{80000}\u{7FFE0}\u{16EA0}\u{16EB8}\u{80000}\u{8001B}\u{80000}\u{16EBB}\u{16ED3}\u{7FFE5}\u{80000}\u{7FFE5}\u{1E900}\u{1E921}\u{80000}\u{80022}\u{80000}\u{1E922}\u{1E943}\u{7FFDE}\u{80000}\u{7FFDE}"""
+
+specialRows : Array Char
+specialRows =
+  stringToChars
+    """\u{37C}\u{2}\u{53}\u{53}\u{FFFFF}\u{37E}\u{2}\u{53}\u{73}\u{FFFFF}\u{4C1}\u{2}\u{69}\u{307}\u{FFFFF}\u{524}\u{2}\u{2BC}\u{4E}\u{FFFFF}\u{526}\u{2}\u{2BC}\u{4E}\u{FFFFF}\u{7C0}\u{2}\u{4A}\u{30C}\u{FFFFF}\u{7C2}\u{2}\u{4A}\u{30C}\u{FFFFF}\u{E40}\u{3}\u{399}\u{308}\u{301}\u{E42}\u{3}\u{399}\u{308}\u{301}\u{EC0}\u{3}\u{3A5}\u{308}\u{301}\u{EC2}\u{3}\u{3A5}\u{308}\u{301}\u{161C}\u{2}\u{535}\u{552}\u{FFFFF}\u{161E}\u{2}\u{535}\u{582}\u{FFFFF}\u{7A58}\u{2}\u{48}\u{331}\u{FFFFF}\u{7A5A}\u{2}\u{48}\u{331}\u{FFFFF}\u{7A5C}\u{2}\u{54}\u{308}\u{FFFFF}\u{7A5E}\u{2}\u{54}\u{308}\u{FFFFF}\u{7A60}\u{2}\u{57}\u{30A}\u{FFFFF}\u{7A62}\u{2}\u{57}\u{30A}\u{FFFFF}\u{7A64}\u{2}\u{59}\u{30A}\u{FFFFF}\u{7A66}\u{2}\u{59}\u{30A}\u{FFFFF}\u{7A68}\u{2}\u{41}\u{2BE}\u{FFFFF}\u{7A6A}\u{2}\u{41}\u{2BE}\u{FFFFF}\u{7D40}\u{2}\u{3A5}\u{313}\u{FFFFF}\u{7D42}\u{2}\u{3A5}\u{313}\u{FFFFF}\u{7D48}\u{3}\u{3A5}\u{313}\u{300}\u{7D4A}\u{3}\u{3A5}\u{313}\u{300}\u{7D50}\u{3}\u{3A5}\u{313}\u{301}\u{7D52}\u{3}\u{3A5}\u{313}\u{301}\u{7D58}\u{3}\u{3A5}\u{313}\u{342}\u{7D5A}\u{3}\u{3A5}\u{313}\u{342}\u{7E00}\u{2}\u{1F08}\u{399}\u{FFFFF}\u{7E04}\u{2}\u{1F09}\u{399}\u{FFFFF}\u{7E08}\u{2}\u{1F0A}\u{399}\u{FFFFF}\u{7E0C}\u{2}\u{1F0B}\u{399}\u{FFFFF}\u{7E10}\u{2}\u{1F0C}\u{399}\u{FFFFF}\u{7E14}\u{2}\u{1F0D}\u{399}\u{FFFFF}\u{7E18}\u{2}\u{1F0E}\u{399}\u{FFFFF}\u{7E1C}\u{2}\u{1F0F}\u{399}\u{FFFFF}\u{7E20}\u{2}\u{1F08}\u{399}\u{FFFFF}\u{7E24}\u{2}\u{1F09}\u{399}\u{FFFFF}\u{7E28}\u{2}\u{1F0A}\u{399}\u{FFFFF}\u{7E2C}\u{2}\u{1F0B}\u{399}\u{FFFFF}\u{7E30}\u{2}\u{1F0C}\u{399}\u{FFFFF}\u{7E34}\u{2}\u{1F0D}\u{399}\u{FFFFF}\u{7E38}\u{2}\u{1F0E}\u{399}\u{FFFFF}\u{7E3C}\u{2}\u{1F0F}\u{399}\u{FFFFF}\u{7E40}\u{2}\u{1F28}\u{399}\u{FFFFF}\u{7E44}\u{2}\u{1F29}\u{399}\u{FFFFF}\u{7E48}\u{2}\u{1F2A}\u{399}\u{FFFFF}\u{7E4C}\u{2}\u{1F2B}\u{399}\u{FFFFF}\u{7E50}\u{2}\u{1F2C}\u{399}\u{FFFFF}\u{7E54}\u{2}\u{1F2D}\u{399}\u{FFFFF}\u{7E58}\u{2}\u{1F2E}\u{399}\u{FFFFF}\u{7E5C}\u{2}\u{1F2F}\u{399}\u{FFFFF}\u{7E60}\u{2}\u{1F28}\u{399}\u{FFFFF}\u{7E64}\u{2}\u{1F29}\u{399}\u{FFFFF}\u{7E68}\u{2}\u{1F2A}\u{399}\u{FFFFF}\u{7E6C}\u{2}\u{1F2B}\u{399}\u{FFFFF}\u{7E70}\u{2}\u{1F2C}\u{399}\u{FFFFF}\u{7E74}\u{2}\u{1F2D}\u{399}\u{FFFFF}\u{7E78}\u{2}\u{1F2E}\u{399}\u{FFFFF}\u{7E7C}\u{2}\u{1F2F}\u{399}\u{FFFFF}\u{7E80}\u{2}\u{1F68}\u{399}\u{FFFFF}\u{7E84}\u{2}\u{1F69}\u{399}\u{FFFFF}\u{7E88}\u{2}\u{1F6A}\u{399}\u{FFFFF}\u{7E8C}\u{2}\u{1F6B}\u{399}\u{FFFFF}\u{7E90}\u{2}\u{1F6C}\u{399}\u{FFFFF}\u{7E94}\u{2}\u{1F6D}\u{399}\u{FFFFF}\u{7E98}\u{2}\u{1F6E}\u{399}\u{FFFFF}\u{7E9C}\u{2}\u{1F6F}\u{399}\u{FFFFF}\u{7EA0}\u{2}\u{1F68}\u{399}\u{FFFFF}\u{7EA4}\u{2}\u{1F69}\u{399}\u{FFFFF}\u{7EA8}\u{2}\u{1F6A}\u{399}\u{FFFFF}\u{7EAC}\u{2}\u{1F6B}\u{399}\u{FFFFF}\u{7EB0}\u{2}\u{1F6C}\u{399}\u{FFFFF}\u{7EB4}\u{2}\u{1F6D}\u{399}\u{FFFFF}\u{7EB8}\u{2}\u{1F6E}\u{399}\u{FFFFF}\u{7EBC}\u{2}\u{1F6F}\u{399}\u{FFFFF}\u{7EC8}\u{2}\u{1FBA}\u{399}\u{FFFFF}\u{7ECA}\u{2}\u{1FBA}\u{345}\u{FFFFF}\u{7ECC}\u{2}\u{391}\u{399}\u{FFFFF}\u{7ED0}\u{2}\u{386}\u{399}\u{FFFFF}\u{7ED2}\u{2}\u{386}\u{345}\u{FFFFF}\u{7ED8}\u{2}\u{391}\u{342}\u{FFFFF}\u{7EDA}\u{2}\u{391}\u{342}\u{FFFFF}\u{7EDC}\u{3}\u{391}\u{342}\u{399}\u{7EDE}\u{3}\u{391}\u{342}\u{345}\u{7EF0}\u{2}\u{391}\u{399}\u{FFFFF}\u{7F08}\u{2}\u{1FCA}\u{399}\u{FFFFF}\u{7F0A}\u{2}\u{1FCA}\u{345}\u{FFFFF}\u{7F0C}\u{2}\u{397}\u{399}\u{FFFFF}\u{7F10}\u{2}\u{389}\u{399}\u{FFFFF}\u{7F12}\u{2}\u{389}\u{345}\u{FFFFF}\u{7F18}\u{2}\u{397}\u{342}\u{FFFFF}\u{7F1A}\u{2}\u{397}\u{342}\u{FFFFF}\u{7F1C}\u{3}\u{397}\u{342}\u{399}\u{7F1E}\u{3}\u{397}\u{342}\u{345}\u{7F30}\u{2}\u{397}\u{399}\u{FFFFF}\u{7F48}\u{3}\u{399}\u{308}\u{300}\u{7F4A}\u{3}\u{399}\u{308}\u{300}\u{7F4C}\u{3}\u{399}\u{308}\u{301}\u{7F4E}\u{3}\u{399}\u{308}\u{301}\u{7F58}\u{2}\u{399}\u{342}\u{FFFFF}\u{7F5A}\u{2}\u{399}\u{342}\u{FFFFF}\u{7F5C}\u{3}\u{399}\u{308}\u{342}\u{7F5E}\u{3}\u{399}\u{308}\u{342}\u{7F88}\u{3}\u{3A5}\u{308}\u{300}\u{7F8A}\u{3}\u{3A5}\u{308}\u{300}\u{7F8C}\u{3}\u{3A5}\u{308}\u{301}\u{7F8E}\u{3}\u{3A5}\u{308}\u{301}\u{7F90}\u{2}\u{3A1}\u{313}\u{FFFFF}\u{7F92}\u{2}\u{3A1}\u{313}\u{FFFFF}\u{7F98}\u{2}\u{3A5}\u{342}\u{FFFFF}\u{7F9A}\u{2}\u{3A5}\u{342}\u{FFFFF}\u{7F9C}\u{3}\u{3A5}\u{308}\u{342}\u{7F9E}\u{3}\u{3A5}\u{308}\u{342}\u{7FC8}\u{2}\u{1FFA}\u{399}\u{FFFFF}\u{7FCA}\u{2}\u{1FFA}\u{345}\u{FFFFF}\u{7FCC}\u{2}\u{3A9}\u{399}\u{FFFFF}\u{7FD0}\u{2}\u{38F}\u{399}\u{FFFFF}\u{7FD2}\u{2}\u{38F}\u{345}\u{FFFFF}\u{7FD8}\u{2}\u{3A9}\u{342}\u{FFFFF}\u{7FDA}\u{2}\u{3A9}\u{342}\u{FFFFF}\u{7FDC}\u{3}\u{3A9}\u{342}\u{399}\u{7FDE}\u{3}\u{3A9}\u{342}\u{345}\u{7FF0}\u{2}\u{3A9}\u{399}\u{FFFFF}\u{3EC00}\u{2}\u{46}\u{46}\u{FFFFF}\u{3EC02}\u{2}\u{46}\u{66}\u{FFFFF}\u{3EC04}\u{2}\u{46}\u{49}\u{FFFFF}\u{3EC06}\u{2}\u{46}\u{69}\u{FFFFF}\u{3EC08}\u{2}\u{46}\u{4C}\u{FFFFF}\u{3EC0A}\u{2}\u{46}\u{6C}\u{FFFFF}\u{3EC0C}\u{3}\u{46}\u{46}\u{49}\u{3EC0E}\u{3}\u{46}\u{66}\u{69}\u{3EC10}\u{3}\u{46}\u{46}\u{4C}\u{3EC12}\u{3}\u{46}\u{66}\u{6C}\u{3EC14}\u{2}\u{53}\u{54}\u{FFFFF}\u{3EC16}\u{2}\u{53}\u{74}\u{FFFFF}\u{3EC18}\u{2}\u{53}\u{54}\u{FFFFF}\u{3EC1A}\u{2}\u{53}\u{74}\u{FFFFF}\u{3EC4C}\u{2}\u{544}\u{546}\u{FFFFF}\u{3EC4E}\u{2}\u{544}\u{576}\u{FFFFF}\u{3EC50}\u{2}\u{544}\u{535}\u{FFFFF}\u{3EC52}\u{2}\u{544}\u{565}\u{FFFFF}\u{3EC54}\u{2}\u{544}\u{53B}\u{FFFFF}\u{3EC56}\u{2}\u{544}\u{56B}\u{FFFFF}\u{3EC58}\u{2}\u{54E}\u{546}\u{FFFFF}\u{3EC5A}\u{2}\u{54E}\u{576}\u{FFFFF}\u{3EC5C}\u{2}\u{544}\u{53D}\u{FFFFF}\u{3EC5E}\u{2}\u{544}\u{56D}\u{FFFFF}"""
+
+propRows : Array Char
+propRows =
+  stringToChars
+    """\u{27}\u{27}\u{2}\u{2E}\u{2E}\u{2}\u{3A}\u{3A}\u{2}\u{41}\u{5A}\u{1}\u{5E}\u{5E}\u{2}\u{60}\u{60}\u{2}\u{61}\u{7A}\u{1}\u{A8}\u{A8}\u{2}\u{AA}\u{AA}\u{1}\u{AD}\u{AD}\u{2}\u{AF}\u{AF}\u{2}\u{B4}\u{B4}\u{2}\u{B5}\u{B5}\u{1}\u{B7}\u{B8}\u{2}\u{BA}\u{BA}\u{1}\u{C0}\u{D6}\u{1}\u{D8}\u{F6}\u{1}\u{F8}\u{1BA}\u{1}\u{1BC}\u{1BF}\u{1}\u{1C4}\u{293}\u{1}\u{296}\u{2AF}\u{1}\u{2B0}\u{2B8}\u{3}\u{2B9}\u{2BF}\u{2}\u{2C0}\u{2C1}\u{3}\u{2C2}\u{2DF}\u{2}\u{2E0}\u{2E4}\u{3}\u{2E5}\u{344}\u{2}\u{345}\u{345}\u{3}\u{346}\u{36F}\u{2}\u{370}\u{373}\u{1}\u{374}\u{375}\u{2}\u{376}\u{377}\u{1}\u{37A}\u{37A}\u{3}\u{37B}\u{37D}\u{1}\u{37F}\u{37F}\u{1}\u{384}\u{385}\u{2}\u{386}\u{386}\u{1}\u{387}\u{387}\u{2}\u{388}\u{38A}\u{1}\u{38C}\u{38C}\u{1}\u{38E}\u{3A1}\u{1}\u{3A3}\u{3F5}\u{1}\u{3F7}\u{481}\u{1}\u{483}\u{489}\u{2}\u{48A}\u{52F}\u{1}\u{531}\u{556}\u{1}\u{559}\u{559}\u{2}\u{55F}\u{55F}\u{2}\u{560}\u{588}\u{1}\u{591}\u{5BD}\u{2}\u{5BF}\u{5BF}\u{2}\u{5C1}\u{5C2}\u{2}\u{5C4}\u{5C5}\u{2}\u{5C7}\u{5C7}\u{2}\u{5F4}\u{5F4}\u{2}\u{600}\u{605}\u{2}\u{610}\u{61A}\u{2}\u{61C}\u{61C}\u{2}\u{640}\u{640}\u{2}\u{64B}\u{65F}\u{2}\u{670}\u{670}\u{2}\u{6D6}\u{6DD}\u{2}\u{6DF}\u{6E8}\u{2}\u{6EA}\u{6ED}\u{2}\u{70F}\u{70F}\u{2}\u{711}\u{711}\u{2}\u{730}\u{74A}\u{2}\u{7A6}\u{7B0}\u{2}\u{7EB}\u{7F5}\u{2}\u{7FA}\u{7FA}\u{2}\u{7FD}\u{7FD}\u{2}\u{816}\u{82D}\u{2}\u{859}\u{85B}\u{2}\u{888}\u{888}\u{2}\u{890}\u{891}\u{2}\u{897}\u{89F}\u{2}\u{8C9}\u{902}\u{2}\u{93A}\u{93A}\u{2}\u{93C}\u{93C}\u{2}\u{941}\u{948}\u{2}\u{94D}\u{94D}\u{2}\u{951}\u{957}\u{2}\u{962}\u{963}\u{2}\u{971}\u{971}\u{2}\u{981}\u{981}\u{2}\u{9BC}\u{9BC}\u{2}\u{9C1}\u{9C4}\u{2}\u{9CD}\u{9CD}\u{2}\u{9E2}\u{9E3}\u{2}\u{9FE}\u{9FE}\u{2}\u{A01}\u{A02}\u{2}\u{A3C}\u{A3C}\u{2}\u{A41}\u{A42}\u{2}\u{A47}\u{A48}\u{2}\u{A4B}\u{A4D}\u{2}\u{A51}\u{A51}\u{2}\u{A70}\u{A71}\u{2}\u{A75}\u{A75}\u{2}\u{A81}\u{A82}\u{2}\u{ABC}\u{ABC}\u{2}\u{AC1}\u{AC5}\u{2}\u{AC7}\u{AC8}\u{2}\u{ACD}\u{ACD}\u{2}\u{AE2}\u{AE3}\u{2}\u{AFA}\u{AFF}\u{2}\u{B01}\u{B01}\u{2}\u{B3C}\u{B3C}\u{2}\u{B3F}\u{B3F}\u{2}\u{B41}\u{B44}\u{2}\u{B4D}\u{B4D}\u{2}\u{B55}\u{B56}\u{2}\u{B62}\u{B63}\u{2}\u{B82}\u{B82}\u{2}\u{BC0}\u{BC0}\u{2}\u{BCD}\u{BCD}\u{2}\u{C00}\u{C00}\u{2}\u{C04}\u{C04}\u{2}\u{C3C}\u{C3C}\u{2}\u{C3E}\u{C40}\u{2}\u{C46}\u{C48}\u{2}\u{C4A}\u{C4D}\u{2}\u{C55}\u{C56}\u{2}\u{C62}\u{C63}\u{2}\u{C81}\u{C81}\u{2}\u{CBC}\u{CBC}\u{2}\u{CBF}\u{CBF}\u{2}\u{CC6}\u{CC6}\u{2}\u{CCC}\u{CCD}\u{2}\u{CE2}\u{CE3}\u{2}\u{D00}\u{D01}\u{2}\u{D3B}\u{D3C}\u{2}\u{D41}\u{D44}\u{2}\u{D4D}\u{D4D}\u{2}\u{D62}\u{D63}\u{2}\u{D81}\u{D81}\u{2}\u{DCA}\u{DCA}\u{2}\u{DD2}\u{DD4}\u{2}\u{DD6}\u{DD6}\u{2}\u{E31}\u{E31}\u{2}\u{E34}\u{E3A}\u{2}\u{E46}\u{E4E}\u{2}\u{EB1}\u{EB1}\u{2}\u{EB4}\u{EBC}\u{2}\u{EC6}\u{EC6}\u{2}\u{EC8}\u{ECE}\u{2}\u{F18}\u{F19}\u{2}\u{F35}\u{F35}\u{2}\u{F37}\u{F37}\u{2}\u{F39}\u{F39}\u{2}\u{F71}\u{F7E}\u{2}\u{F80}\u{F84}\u{2}\u{F86}\u{F87}\u{2}\u{F8D}\u{F97}\u{2}\u{F99}\u{FBC}\u{2}\u{FC6}\u{FC6}\u{2}\u{102D}\u{1030}\u{2}\u{1032}\u{1037}\u{2}\u{1039}\u{103A}\u{2}\u{103D}\u{103E}\u{2}\u{1058}\u{1059}\u{2}\u{105E}\u{1060}\u{2}\u{1071}\u{1074}\u{2}\u{1082}\u{1082}\u{2}\u{1085}\u{1086}\u{2}\u{108D}\u{108D}\u{2}\u{109D}\u{109D}\u{2}\u{10A0}\u{10C5}\u{1}\u{10C7}\u{10C7}\u{1}\u{10CD}\u{10CD}\u{1}\u{10D0}\u{10FA}\u{1}\u{10FC}\u{10FC}\u{3}\u{10FD}\u{10FF}\u{1}\u{135D}\u{135F}\u{2}\u{13A0}\u{13F5}\u{1}\u{13F8}\u{13FD}\u{1}\u{1712}\u{1714}\u{2}\u{1732}\u{1733}\u{2}\u{1752}\u{1753}\u{2}\u{1772}\u{1773}\u{2}\u{17B4}\u{17B5}\u{2}\u{17B7}\u{17BD}\u{2}\u{17C6}\u{17C6}\u{2}\u{17C9}\u{17D3}\u{2}\u{17D7}\u{17D7}\u{2}\u{17DD}\u{17DD}\u{2}\u{180B}\u{180F}\u{2}\u{1843}\u{1843}\u{2}\u{1885}\u{1886}\u{2}\u{18A9}\u{18A9}\u{2}\u{1920}\u{1922}\u{2}\u{1927}\u{1928}\u{2}\u{1932}\u{1932}\u{2}\u{1939}\u{193B}\u{2}\u{1A17}\u{1A18}\u{2}\u{1A1B}\u{1A1B}\u{2}\u{1A56}\u{1A56}\u{2}\u{1A58}\u{1A5E}\u{2}\u{1A60}\u{1A60}\u{2}\u{1A62}\u{1A62}\u{2}\u{1A65}\u{1A6C}\u{2}\u{1A73}\u{1A7C}\u{2}\u{1A7F}\u{1A7F}\u{2}\u{1AA7}\u{1AA7}\u{2}\u{1AB0}\u{1ADD}\u{2}\u{1AE0}\u{1AEB}\u{2}\u{1B00}\u{1B03}\u{2}\u{1B34}\u{1B34}\u{2}\u{1B36}\u{1B3A}\u{2}\u{1B3C}\u{1B3C}\u{2}\u{1B42}\u{1B42}\u{2}\u{1B6B}\u{1B73}\u{2}\u{1B80}\u{1B81}\u{2}\u{1BA2}\u{1BA5}\u{2}\u{1BA8}\u{1BA9}\u{2}\u{1BAB}\u{1BAD}\u{2}\u{1BE6}\u{1BE6}\u{2}\u{1BE8}\u{1BE9}\u{2}\u{1BED}\u{1BED}\u{2}\u{1BEF}\u{1BF1}\u{2}\u{1C2C}\u{1C33}\u{2}\u{1C36}\u{1C37}\u{2}\u{1C78}\u{1C7D}\u{2}\u{1C80}\u{1C8A}\u{1}\u{1C90}\u{1CBA}\u{1}\u{1CBD}\u{1CBF}\u{1}\u{1CD0}\u{1CD2}\u{2}\u{1CD4}\u{1CE0}\u{2}\u{1CE2}\u{1CE8}\u{2}\u{1CED}\u{1CED}\u{2}\u{1CF4}\u{1CF4}\u{2}\u{1CF8}\u{1CF9}\u{2}\u{1D00}\u{1D2B}\u{1}\u{1D2C}\u{1D6A}\u{3}\u{1D6B}\u{1D77}\u{1}\u{1D78}\u{1D78}\u{3}\u{1D79}\u{1D9A}\u{1}\u{1D9B}\u{1DBF}\u{3}\u{1DC0}\u{1DFF}\u{2}\u{1E00}\u{1F15}\u{1}\u{1F18}\u{1F1D}\u{1}\u{1F20}\u{1F45}\u{1}\u{1F48}\u{1F4D}\u{1}\u{1F50}\u{1F57}\u{1}\u{1F59}\u{1F59}\u{1}\u{1F5B}\u{1F5B}\u{1}\u{1F5D}\u{1F5D}\u{1}\u{1F5F}\u{1F7D}\u{1}\u{1F80}\u{1FB4}\u{1}\u{1FB6}\u{1FBC}\u{1}\u{1FBD}\u{1FBD}\u{2}\u{1FBE}\u{1FBE}\u{1}\u{1FBF}\u{1FC1}\u{2}\u{1FC2}\u{1FC4}\u{1}\u{1FC6}\u{1FCC}\u{1}\u{1FCD}\u{1FCF}\u{2}\u{1FD0}\u{1FD3}\u{1}\u{1FD6}\u{1FDB}\u{1}\u{1FDD}\u{1FDF}\u{2}\u{1FE0}\u{1FEC}\u{1}\u{1FED}\u{1FEF}\u{2}\u{1FF2}\u{1FF4}\u{1}\u{1FF6}\u{1FFC}\u{1}\u{1FFD}\u{1FFE}\u{2}\u{200B}\u{200F}\u{2}\u{2018}\u{2019}\u{2}\u{2024}\u{2024}\u{2}\u{2027}\u{2027}\u{2}\u{202A}\u{202E}\u{2}\u{2060}\u{2064}\u{2}\u{2066}\u{206F}\u{2}\u{2071}\u{2071}\u{3}\u{207F}\u{207F}\u{3}\u{2090}\u{209C}\u{3}\u{20D0}\u{20F0}\u{2}\u{2102}\u{2102}\u{1}\u{2107}\u{2107}\u{1}\u{210A}\u{2113}\u{1}\u{2115}\u{2115}\u{1}\u{2119}\u{211D}\u{1}\u{2124}\u{2124}\u{1}\u{2126}\u{2126}\u{1}\u{2128}\u{2128}\u{1}\u{212A}\u{212D}\u{1}\u{212F}\u{2134}\u{1}\u{2139}\u{2139}\u{1}\u{213C}\u{213F}\u{1}\u{2145}\u{2149}\u{1}\u{214E}\u{214E}\u{1}\u{2160}\u{217F}\u{1}\u{2183}\u{2184}\u{1}\u{24B6}\u{24E9}\u{1}\u{2C00}\u{2C7B}\u{1}\u{2C7C}\u{2C7D}\u{3}\u{2C7E}\u{2CE4}\u{1}\u{2CEB}\u{2CEE}\u{1}\u{2CEF}\u{2CF1}\u{2}\u{2CF2}\u{2CF3}\u{1}\u{2D00}\u{2D25}\u{1}\u{2D27}\u{2D27}\u{1}\u{2D2D}\u{2D2D}\u{1}\u{2D6F}\u{2D6F}\u{2}\u{2D7F}\u{2D7F}\u{2}\u{2DE0}\u{2DFF}\u{2}\u{2E2F}\u{2E2F}\u{2}\u{3005}\u{3005}\u{2}\u{302A}\u{302D}\u{2}\u{3031}\u{3035}\u{2}\u{303B}\u{303B}\u{2}\u{3099}\u{309E}\u{2}\u{30FC}\u{30FE}\u{2}\u{A015}\u{A015}\u{2}\u{A4F8}\u{A4FD}\u{2}\u{A60C}\u{A60C}\u{2}\u{A640}\u{A66D}\u{1}\u{A66F}\u{A672}\u{2}\u{A674}\u{A67D}\u{2}\u{A67F}\u{A67F}\u{2}\u{A680}\u{A69B}\u{1}\u{A69C}\u{A69D}\u{3}\u{A69E}\u{A69F}\u{2}\u{A6F0}\u{A6F1}\u{2}\u{A700}\u{A721}\u{2}\u{A722}\u{A76F}\u{1}\u{A770}\u{A770}\u{3}\u{A771}\u{A787}\u{1}\u{A788}\u{A78A}\u{2}\u{A78B}\u{A78E}\u{1}\u{A790}\u{A7DC}\u{1}\u{A7F1}\u{A7F4}\u{3}\u{A7F5}\u{A7F6}\u{1}\u{A7F8}\u{A7F9}\u{3}\u{A7FA}\u{A7FA}\u{1}\u{A802}\u{A802}\u{2}\u{A806}\u{A806}\u{2}\u{A80B}\u{A80B}\u{2}\u{A825}\u{A826}\u{2}\u{A82C}\u{A82C}\u{2}\u{A8C4}\u{A8C5}\u{2}\u{A8E0}\u{A8F1}\u{2}\u{A8FF}\u{A8FF}\u{2}\u{A926}\u{A92D}\u{2}\u{A947}\u{A951}\u{2}\u{A980}\u{A982}\u{2}\u{A9B3}\u{A9B3}\u{2}\u{A9B6}\u{A9B9}\u{2}\u{A9BC}\u{A9BD}\u{2}\u{A9CF}\u{A9CF}\u{2}\u{A9E5}\u{A9E6}\u{2}\u{AA29}\u{AA2E}\u{2}\u{AA31}\u{AA32}\u{2}\u{AA35}\u{AA36}\u{2}\u{AA43}\u{AA43}\u{2}\u{AA4C}\u{AA4C}\u{2}\u{AA70}\u{AA70}\u{2}\u{AA7C}\u{AA7C}\u{2}\u{AAB0}\u{AAB0}\u{2}\u{AAB2}\u{AAB4}\u{2}\u{AAB7}\u{AAB8}\u{2}\u{AABE}\u{AABF}\u{2}\u{AAC1}\u{AAC1}\u{2}\u{AADD}\u{AADD}\u{2}\u{AAEC}\u{AAED}\u{2}\u{AAF3}\u{AAF4}\u{2}\u{AAF6}\u{AAF6}\u{2}\u{AB30}\u{AB5A}\u{1}\u{AB5B}\u{AB5B}\u{2}\u{AB5C}\u{AB5F}\u{3}\u{AB60}\u{AB68}\u{1}\u{AB69}\u{AB69}\u{3}\u{AB6A}\u{AB6B}\u{2}\u{AB70}\u{ABBF}\u{1}\u{ABE5}\u{ABE5}\u{2}\u{ABE8}\u{ABE8}\u{2}\u{ABED}\u{ABED}\u{2}\u{FB00}\u{FB06}\u{1}\u{FB13}\u{FB17}\u{1}\u{FB1E}\u{FB1E}\u{2}\u{FBB2}\u{FBC2}\u{2}\u{FE00}\u{FE0F}\u{2}\u{FE13}\u{FE13}\u{2}\u{FE20}\u{FE2F}\u{2}\u{FE52}\u{FE52}\u{2}\u{FE55}\u{FE55}\u{2}\u{FEFF}\u{FEFF}\u{2}\u{FF07}\u{FF07}\u{2}\u{FF0E}\u{FF0E}\u{2}\u{FF1A}\u{FF1A}\u{2}\u{FF21}\u{FF3A}\u{1}\u{FF3E}\u{FF3E}\u{2}\u{FF40}\u{FF40}\u{2}\u{FF41}\u{FF5A}\u{1}\u{FF70}\u{FF70}\u{2}\u{FF9E}\u{FF9F}\u{2}\u{FFE3}\u{FFE3}\u{2}\u{FFF9}\u{FFFB}\u{2}\u{101FD}\u{101FD}\u{2}\u{102E0}\u{102E0}\u{2}\u{10376}\u{1037A}\u{2}\u{10400}\u{1044F}\u{1}\u{104B0}\u{104D3}\u{1}\u{104D8}\u{104FB}\u{1}\u{10570}\u{1057A}\u{1}\u{1057C}\u{1058A}\u{1}\u{1058C}\u{10592}\u{1}\u{10594}\u{10595}\u{1}\u{10597}\u{105A1}\u{1}\u{105A3}\u{105B1}\u{1}\u{105B3}\u{105B9}\u{1}\u{105BB}\u{105BC}\u{1}\u{10780}\u{10780}\u{3}\u{10781}\u{10782}\u{2}\u{10783}\u{10785}\u{3}\u{10787}\u{107B0}\u{3}\u{107B2}\u{107BA}\u{3}\u{10A01}\u{10A03}\u{2}\u{10A05}\u{10A06}\u{2}\u{10A0C}\u{10A0F}\u{2}\u{10A38}\u{10A3A}\u{2}\u{10A3F}\u{10A3F}\u{2}\u{10AE5}\u{10AE6}\u{2}\u{10C80}\u{10CB2}\u{1}\u{10CC0}\u{10CF2}\u{1}\u{10D24}\u{10D27}\u{2}\u{10D4E}\u{10D4E}\u{2}\u{10D50}\u{10D65}\u{1}\u{10D69}\u{10D6D}\u{2}\u{10D6F}\u{10D6F}\u{2}\u{10D70}\u{10D85}\u{1}\u{10EAB}\u{10EAC}\u{2}\u{10EC5}\u{10EC5}\u{2}\u{10EFA}\u{10EFF}\u{2}\u{10F46}\u{10F50}\u{2}\u{10F82}\u{10F85}\u{2}\u{11001}\u{11001}\u{2}\u{11038}\u{11046}\u{2}\u{11070}\u{11070}\u{2}\u{11073}\u{11074}\u{2}\u{1107F}\u{11081}\u{2}\u{110B3}\u{110B6}\u{2}\u{110B9}\u{110BA}\u{2}\u{110BD}\u{110BD}\u{2}\u{110C2}\u{110C2}\u{2}\u{110CD}\u{110CD}\u{2}\u{11100}\u{11102}\u{2}\u{11127}\u{1112B}\u{2}\u{1112D}\u{11134}\u{2}\u{11173}\u{11173}\u{2}\u{11180}\u{11181}\u{2}\u{111B6}\u{111BE}\u{2}\u{111C9}\u{111CC}\u{2}\u{111CF}\u{111CF}\u{2}\u{1122F}\u{11231}\u{2}\u{11234}\u{11234}\u{2}\u{11236}\u{11237}\u{2}\u{1123E}\u{1123E}\u{2}\u{11241}\u{11241}\u{2}\u{112DF}\u{112DF}\u{2}\u{112E3}\u{112EA}\u{2}\u{11300}\u{11301}\u{2}\u{1133B}\u{1133C}\u{2}\u{11340}\u{11340}\u{2}\u{11366}\u{1136C}\u{2}\u{11370}\u{11374}\u{2}\u{113BB}\u{113C0}\u{2}\u{113CE}\u{113CE}\u{2}\u{113D0}\u{113D0}\u{2}\u{113D2}\u{113D2}\u{2}\u{113E1}\u{113E2}\u{2}\u{11438}\u{1143F}\u{2}\u{11442}\u{11444}\u{2}\u{11446}\u{11446}\u{2}\u{1145E}\u{1145E}\u{2}\u{114B3}\u{114B8}\u{2}\u{114BA}\u{114BA}\u{2}\u{114BF}\u{114C0}\u{2}\u{114C2}\u{114C3}\u{2}\u{115B2}\u{115B5}\u{2}\u{115BC}\u{115BD}\u{2}\u{115BF}\u{115C0}\u{2}\u{115DC}\u{115DD}\u{2}\u{11633}\u{1163A}\u{2}\u{1163D}\u{1163D}\u{2}\u{1163F}\u{11640}\u{2}\u{116AB}\u{116AB}\u{2}\u{116AD}\u{116AD}\u{2}\u{116B0}\u{116B5}\u{2}\u{116B7}\u{116B7}\u{2}\u{1171D}\u{1171D}\u{2}\u{1171F}\u{1171F}\u{2}\u{11722}\u{11725}\u{2}\u{11727}\u{1172B}\u{2}\u{1182F}\u{11837}\u{2}\u{11839}\u{1183A}\u{2}\u{118A0}\u{118DF}\u{1}\u{1193B}\u{1193C}\u{2}\u{1193E}\u{1193E}\u{2}\u{11943}\u{11943}\u{2}\u{119D4}\u{119D7}\u{2}\u{119DA}\u{119DB}\u{2}\u{119E0}\u{119E0}\u{2}\u{11A01}\u{11A0A}\u{2}\u{11A33}\u{11A38}\u{2}\u{11A3B}\u{11A3E}\u{2}\u{11A47}\u{11A47}\u{2}\u{11A51}\u{11A56}\u{2}\u{11A59}\u{11A5B}\u{2}\u{11A8A}\u{11A96}\u{2}\u{11A98}\u{11A99}\u{2}\u{11B60}\u{11B60}\u{2}\u{11B62}\u{11B64}\u{2}\u{11B66}\u{11B66}\u{2}\u{11C30}\u{11C36}\u{2}\u{11C38}\u{11C3D}\u{2}\u{11C3F}\u{11C3F}\u{2}\u{11C92}\u{11CA7}\u{2}\u{11CAA}\u{11CB0}\u{2}\u{11CB2}\u{11CB3}\u{2}\u{11CB5}\u{11CB6}\u{2}\u{11D31}\u{11D36}\u{2}\u{11D3A}\u{11D3A}\u{2}\u{11D3C}\u{11D3D}\u{2}\u{11D3F}\u{11D45}\u{2}\u{11D47}\u{11D47}\u{2}\u{11D90}\u{11D91}\u{2}\u{11D95}\u{11D95}\u{2}\u{11D97}\u{11D97}\u{2}\u{11DD9}\u{11DD9}\u{2}\u{11EF3}\u{11EF4}\u{2}\u{11F00}\u{11F01}\u{2}\u{11F36}\u{11F3A}\u{2}\u{11F40}\u{11F40}\u{2}\u{11F42}\u{11F42}\u{2}\u{11F5A}\u{11F5A}\u{2}\u{13430}\u{13440}\u{2}\u{13447}\u{13455}\u{2}\u{1611E}\u{16129}\u{2}\u{1612D}\u{1612F}\u{2}\u{16AF0}\u{16AF4}\u{2}\u{16B30}\u{16B36}\u{2}\u{16B40}\u{16B43}\u{2}\u{16D40}\u{16D42}\u{2}\u{16D6B}\u{16D6C}\u{2}\u{16E40}\u{16E7F}\u{1}\u{16EA0}\u{16EB8}\u{1}\u{16EBB}\u{16ED3}\u{1}\u{16F4F}\u{16F4F}\u{2}\u{16F8F}\u{16F9F}\u{2}\u{16FE0}\u{16FE1}\u{2}\u{16FE3}\u{16FE4}\u{2}\u{16FF2}\u{16FF3}\u{2}\u{1AFF0}\u{1AFF3}\u{2}\u{1AFF5}\u{1AFFB}\u{2}\u{1AFFD}\u{1AFFE}\u{2}\u{1BC9D}\u{1BC9E}\u{2}\u{1BCA0}\u{1BCA3}\u{2}\u{1CF00}\u{1CF2D}\u{2}\u{1CF30}\u{1CF46}\u{2}\u{1D167}\u{1D169}\u{2}\u{1D173}\u{1D182}\u{2}\u{1D185}\u{1D18B}\u{2}\u{1D1AA}\u{1D1AD}\u{2}\u{1D242}\u{1D244}\u{2}\u{1D400}\u{1D454}\u{1}\u{1D456}\u{1D49C}\u{1}\u{1D49E}\u{1D49F}\u{1}\u{1D4A2}\u{1D4A2}\u{1}\u{1D4A5}\u{1D4A6}\u{1}\u{1D4A9}\u{1D4AC}\u{1}\u{1D4AE}\u{1D4B9}\u{1}\u{1D4BB}\u{1D4BB}\u{1}\u{1D4BD}\u{1D4C3}\u{1}\u{1D4C5}\u{1D505}\u{1}\u{1D507}\u{1D50A}\u{1}\u{1D50D}\u{1D514}\u{1}\u{1D516}\u{1D51C}\u{1}\u{1D51E}\u{1D539}\u{1}\u{1D53B}\u{1D53E}\u{1}\u{1D540}\u{1D544}\u{1}\u{1D546}\u{1D546}\u{1}\u{1D54A}\u{1D550}\u{1}\u{1D552}\u{1D6A5}\u{1}\u{1D6A8}\u{1D6C0}\u{1}\u{1D6C2}\u{1D6DA}\u{1}\u{1D6DC}\u{1D6FA}\u{1}\u{1D6FC}\u{1D714}\u{1}\u{1D716}\u{1D734}\u{1}\u{1D736}\u{1D74E}\u{1}\u{1D750}\u{1D76E}\u{1}\u{1D770}\u{1D788}\u{1}\u{1D78A}\u{1D7A8}\u{1}\u{1D7AA}\u{1D7C2}\u{1}\u{1D7C4}\u{1D7CB}\u{1}\u{1DA00}\u{1DA36}\u{2}\u{1DA3B}\u{1DA6C}\u{2}\u{1DA75}\u{1DA75}\u{2}\u{1DA84}\u{1DA84}\u{2}\u{1DA9B}\u{1DA9F}\u{2}\u{1DAA1}\u{1DAAF}\u{2}\u{1DF00}\u{1DF09}\u{1}\u{1DF0B}\u{1DF1E}\u{1}\u{1DF25}\u{1DF2A}\u{1}\u{1E000}\u{1E006}\u{2}\u{1E008}\u{1E018}\u{2}\u{1E01B}\u{1E021}\u{2}\u{1E023}\u{1E024}\u{2}\u{1E026}\u{1E02A}\u{2}\u{1E030}\u{1E06D}\u{3}\u{1E08F}\u{1E08F}\u{2}\u{1E130}\u{1E13D}\u{2}\u{1E2AE}\u{1E2AE}\u{2}\u{1E2EC}\u{1E2EF}\u{2}\u{1E4EB}\u{1E4EF}\u{2}\u{1E5EE}\u{1E5EF}\u{2}\u{1E6E3}\u{1E6E3}\u{2}\u{1E6E6}\u{1E6E6}\u{2}\u{1E6EE}\u{1E6EF}\u{2}\u{1E6F5}\u{1E6F5}\u{2}\u{1E6FF}\u{1E6FF}\u{2}\u{1E8D0}\u{1E8D6}\u{2}\u{1E900}\u{1E943}\u{1}\u{1E944}\u{1E94B}\u{2}\u{1F130}\u{1F149}\u{1}\u{1F150}\u{1F169}\u{1}\u{1F170}\u{1F189}\u{1}\u{1F3FB}\u{1F3FF}\u{2}\u{E0001}\u{E0001}\u{2}\u{E0020}\u{E007F}\u{2}\u{E0100}\u{E01EF}\u{2}"""
+
+-- end generated case data
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
@@ -1514,11 +1828,11 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
+(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Lower")) (EVar "s"))))
 (DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -1528,7 +1842,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
+(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (EVar "Title")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replace" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceFirst") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1644,6 +1958,84 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "codepointAt" ((PVar "s") (PVar "off")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "cp") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EMatch (EApp (EVar "charFromCode") (EVar "cp")) (arm (PCon "Some" (PVar "c")) () (ETuple (EVar "c") (EBinOp "-" (EVar "packed") (EBinOp "*" (EVar "cp") (ELit (LInt 8)))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "string.nextChar: the string holds a non-scalar codepoint"))))))))
 (DTypeSig true "sliceBetween" (TyFun (TyCon "StrCursor") (TyFun (TyCon "StrCursor") (TyCon "String"))))
 (DFunDef false "sliceBetween" ((PCon "StrCursor" (PVar "s") (PVar "a")) (PCon "StrCursor" PWild (PVar "b"))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "s")))
+(DTypeSig false "caseChunk" (TyCon "Int"))
+(DFunDef false "caseChunk" () (ELit (LInt 1024)))
+(DData Private "CaseKind" () ((variant "Upper" (ConPos)) (variant "Lower" (ConPos)) (variant "Title" (ConPos))) ())
+(DTypeSig false "kindIndex" (TyFun (TyCon "CaseKind") (TyCon "Int")))
+(DFunDef false "kindIndex" ((PCon "Upper")) (ELit (LInt 0)))
+(DFunDef false "kindIndex" ((PCon "Lower")) (ELit (LInt 1)))
+(DFunDef false "kindIndex" ((PCon "Title")) (ELit (LInt 2)))
+(DData Private "Scan" () ((variant "ScanCased" (ConPos)) (variant "ScanNotCased" (ConPos)) (variant "ScanUndecided" (ConPos))) ())
+(DData Private "CaseWalk" () ((variant "CaseWalk" (ConNamed (field "kind" (TyCon "CaseKind")) (field "chars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "out" (TyApp (TyCon "Array") (TyCon "Char")))))) ())
+(DTypeSig false "asciiLimit" (TyCon "Int"))
+(DFunDef false "asciiLimit" () (ELit (LInt 128)))
+(DTypeSig false "sigmaCapital" (TyCon "Int"))
+(DFunDef false "sigmaCapital" () (ELit (LInt 931)))
+(DTypeSig false "sigmaSmall" (TyCon "Int"))
+(DFunDef false "sigmaSmall" () (ELit (LInt 963)))
+(DTypeSig false "sigmaFinal" (TyCon "Int"))
+(DFunDef false "sigmaFinal" () (ELit (LInt 962)))
+(DTypeSig false "caseStride" (TyCon "Int"))
+(DFunDef false "caseStride" () (ELit (LInt 5)))
+(DTypeSig false "specialStride" (TyCon "Int"))
+(DFunDef false "specialStride" () (ELit (LInt 5)))
+(DTypeSig false "propStride" (TyCon "Int"))
+(DFunDef false "propStride" () (ELit (LInt 3)))
+(DTypeSig false "rowField" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "rowField" ((PVar "table") (PVar "stride") (PVar "row") (PVar "field")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "row") (EVar "stride")) (EVar "field"))) (EVar "table"))))
+(DTypeSig false "caseRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "caseRowOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (EVar "caseStride"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "caseRows")) (EVar "caseStride")))))
+(DTypeSig false "simpleMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "caseRowOf") (EVar "cp"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 0))) (EVar "cp") (EBlock (DoLet false false (PVar "du") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 0)))))) (DoExpr (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "kindIndex") (EVar "kind"))))) (EVar "caseBias")))))))))
+(DTypeSig false "specialOf" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "specialRowOf") (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EApp (EVar "kindIndex") (EVar "kind"))))))
+(DTypeSig false "specialRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "specialRowOf" ((PVar "key")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "k") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "mid") (EVar "specialStride"))) (EVar "specialRows")))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EVar "k")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "key") (EVar "k")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "specialRows")) (EVar "specialStride")))))
+(DTypeSig false "propOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "propOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (EVar "propStride"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "propRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "propRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "propRows"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "propRows")) (EVar "propStride")))))
+(DTypeSig false "isCased" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isCased" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 1))))
+(DTypeSig false "isIgnorable" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isIgnorable" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LInt 1))))
+(DTypeSig false "putCode" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EBlock (DoExpr (EIf (EBinOp "==" (EVar "code") (EApp (EVar "charCode") (EVar "orig"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "orig")) (EApp (EVar "charFromCode") (EVar "code")))) (EVar "out")))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))
+(DTypeSig false "putMapped" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "putMapped" ((PVar "w") (PVar "i") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "w") "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EVar "asciiLimit")) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EApp (EVar "isLowerKind") (EFieldAccess (EVar "w") "kind")) (EBinOp "==" (EVar "cp") (EVar "sigmaCapital"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EFieldAccess (EVar "w") "chars")) (EVar "i")) (EVar "sigmaFinal") (EVar "sigmaSmall"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "specialOf") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (DoExpr (EIf (EBinOp ">=" (EVar "sp") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "putSpecial") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (EVar "specialStride"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp")))))))))))
+(DTypeSig false "isLowerKind" (TyFun (TyCon "CaseKind") (TyCon "Bool")))
+(DFunDef false "isLowerKind" ((PCon "Lower")) (EVar "True"))
+(DFunDef false "isLowerKind" (PWild) (EVar "False"))
+(DTypeSig false "asciiMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EApp (EVar "asciiLowerCode") (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
+(DTypeSig false "putSpecial" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "putSpecial" ((PVar "out") (PVar "k") (PVar "orig") (PVar "base")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "specialRows")))) (DoLet false false (PVar "k1") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "k1") (EBlock (DoLet false false (PVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k1")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 3)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 3))) (EVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k2")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 4)))) (EVar "specialRows")))))))))))
+(DTypeSig false "finalSigma" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "casedFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "casedFrom" ((PVar "chars") (PVar "step") (PVar "first")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "chars")))) (lgb "go" (clause ((PVar "j")) (EIf (EBinOp "||" (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EBinOp ">=" (EVar "j") (EVar "n"))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EVar "max") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EVar "j") (EBinOp "*" (EVar "step") (EVar "caseChunk")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "scanCased") (EVar "chars")) (EVar "step")) (EVar "j")) (EVar "stop")) (arm (PCon "ScanCased") () (EVar "True")) (arm (PCon "ScanNotCased") () (EVar "False")) (arm (PCon "ScanUndecided") () (EApp (EVar "go") (EVar "stop")))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "scanCased" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Scan"))))))
+(DFunDef false "scanCased" ((PVar "chars") (PVar "step") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "==" (EVar "j") (EVar "stop")) (EVar "ScanUndecided") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (EVar "step"))) (EIf (EApp (EVar "isCased") (EVar "cp")) (EVar "ScanCased") (EVar "ScanNotCased"))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "mapAll" (TyFun (TyCon "CaseKind") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EVar "fillChunks") (ERecordCreate "CaseWalk" ((fa "kind" (EVar "kind")) (fa "chars" (EVar "chars")) (fa "out" (EVar "out"))))) (EVar "n"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
+(DTypeSig false "fillChunks" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "fillChunks" ((PVar "w") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "w")) (EVar "end")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
+(DTypeSig false "fillFrom" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "fillFrom" ((PVar "w") (PVar "end") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "putMapped") (EVar "w")) (EVar "i")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
+(DTypeSig false "isAsciiText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isAsciiText" ((PVar "s")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "s"))))
+(DTypeSig false "caseBias" (TyCon "Int"))
+(DFunDef false "caseBias" () (ELit (LInt 524288)))
+(DTypeSig false "caseAltMark" (TyCon "Int"))
+(DFunDef false "caseAltMark" () (ELit (LInt 1048575)))
+(DTypeSig false "specialLo" (TyCon "Int"))
+(DFunDef false "specialLo" () (ELit (LInt 223)))
+(DTypeSig false "specialHi" (TyCon "Int"))
+(DFunDef false "specialHi" () (ELit (LInt 64279)))
+(DTypeSig false "caseRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "caseRows" () (EApp (EVar "stringToChars") (ELit (LString "AZ򀀀򀀠򀀀az񿿠򀀀񿿠µµ򀋧򀀀򀋧ÀÖ򀀀򀀠򀀀ØÞ򀀀򀀠򀀀àö񿿠򀀀񿿠øþ񿿠򀀀񿿠ÿÿ򀁹򀀀򀁹Āį󿿿򀀀򀀀İİ򀀀񿼹򀀀ıı񿼘򀀀񿼘Ĳķ󿿿򀀀򀀀Ĺň󿿿򀀀򀀀Ŋŷ󿿿򀀀򀀀ŸŸ򀀀񿾇򀀀Źž󿿿򀀀򀀀ſſ񿻔򀀀񿻔ƀƀ򀃃򀀀򀃃ƁƁ򀀀򀃒򀀀Ƃƅ󿿿򀀀򀀀ƆƆ򀀀򀃎򀀀Ƈƈ󿿿򀀀򀀀ƉƊ򀀀򀃍򀀀Ƌƌ󿿿򀀀򀀀ƎƎ򀀀򀁏򀀀ƏƏ򀀀򀃊򀀀ƐƐ򀀀򀃋򀀀Ƒƒ󿿿򀀀򀀀ƓƓ򀀀򀃍򀀀ƔƔ򀀀򀃏򀀀ƕƕ򀁡򀀀򀁡ƖƖ򀀀򀃓򀀀ƗƗ򀀀򀃑򀀀Ƙƙ󿿿򀀀򀀀ƚƚ򀂣򀀀򀂣ƛƛ򊙁򀀀򊙁ƜƜ򀀀򀃓򀀀ƝƝ򀀀򀃕򀀀ƞƞ򀂂򀀀򀂂ƟƟ򀀀򀃖򀀀Ơƥ󿿿򀀀򀀀ƦƦ򀀀򀃚򀀀Ƨƨ󿿿򀀀򀀀ƩƩ򀀀򀃚򀀀Ƭƭ󿿿򀀀򀀀ƮƮ򀀀򀃚򀀀Ưư󿿿򀀀򀀀ƱƲ򀀀򀃙򀀀Ƴƶ󿿿򀀀򀀀ƷƷ򀀀򀃛򀀀Ƹƹ󿿿򀀀򀀀Ƽƽ󿿿򀀀򀀀ƿƿ򀀸򀀀򀀸ǄǄ򀀀򀀂򀀁ǅǅ񿿿򀀁򀀀ǆǆ񿿾򀀀񿿿ǇǇ򀀀򀀂򀀁ǈǈ񿿿򀀁򀀀ǉǉ񿿾򀀀񿿿ǊǊ򀀀򀀂򀀁ǋǋ񿿿򀀁򀀀ǌǌ񿿾򀀀񿿿Ǎǜ󿿿򀀀򀀀ǝǝ񿾱򀀀񿾱Ǟǯ󿿿򀀀򀀀ǱǱ򀀀򀀂򀀁ǲǲ񿿿򀀁򀀀ǳǳ񿿾򀀀񿿿Ǵǵ󿿿򀀀򀀀ǶǶ򀀀񿾟򀀀ǷǷ򀀀񿿈򀀀Ǹȟ󿿿򀀀򀀀ȠȠ򀀀񿽾򀀀Ȣȳ󿿿򀀀򀀀ȺȺ򀀀򂨫򀀀Ȼȼ󿿿򀀀򀀀ȽȽ򀀀񿽝򀀀ȾȾ򀀀򂨨򀀀ȿɀ򂨿򀀀򂨿Ɂɂ󿿿򀀀򀀀ɃɃ򀀀񿼽򀀀ɄɄ򀀀򀁅򀀀ɅɅ򀀀򀁇򀀀Ɇɏ󿿿򀀀򀀀ɐɐ򂨟򀀀򂨟ɑɑ򂨜򀀀򂨜ɒɒ򂨞򀀀򂨞ɓɓ񿼮򀀀񿼮ɔɔ񿼲򀀀񿼲ɖɗ񿼳򀀀񿼳əə񿼶򀀀񿼶ɛɛ񿼵򀀀񿼵ɜɜ򊕏򀀀򊕏ɠɠ񿼳򀀀񿼳ɡɡ򊕋򀀀򊕋ɣɣ񿼱򀀀񿼱ɤɤ򊕧򀀀򊕧ɥɥ򊔨򀀀򊔨ɦɦ򊕄򀀀򊕄ɨɨ񿼯򀀀񿼯ɩɩ񿼭򀀀񿼭ɪɪ򊕄򀀀򊕄ɫɫ򂧷򀀀򂧷ɬɬ򊕁򀀀򊕁ɯɯ񿼭򀀀񿼭ɱɱ򂧽򀀀򂧽ɲɲ񿼫򀀀񿼫ɵɵ񿼪򀀀񿼪ɽɽ򂧧򀀀򂧧ʀʀ񿼦򀀀񿼦ʂʂ򊕃򀀀򊕃ʃʃ񿼦򀀀񿼦ʇʇ򊔪򀀀򊔪ʈʈ񿼦򀀀񿼦ʉʉ񿾻򀀀񿾻ʊʋ񿼧򀀀񿼧ʌʌ񿾹򀀀񿾹ʒʒ񿼥򀀀񿼥ʝʝ򊔕򀀀򊔕ʞʞ򊔒򀀀򊔒ͅͅ򀁔򀀀򀁔Ͱͳ󿿿򀀀򀀀Ͷͷ󿿿򀀀򀀀ͻͽ򀂂򀀀򀂂ͿͿ򀀀򀁴򀀀ΆΆ򀀀򀀦򀀀ΈΊ򀀀򀀥򀀀ΌΌ򀀀򀁀򀀀ΎΏ򀀀򀀿򀀀ΑΡ򀀀򀀠򀀀ΣΫ򀀀򀀠򀀀άά񿿚򀀀񿿚έί񿿛򀀀񿿛αρ񿿠򀀀񿿠ςς񿿡򀀀񿿡σϋ񿿠򀀀񿿠όό񿿀򀀀񿿀ύώ񿿁򀀀񿿁ϏϏ򀀀򀀈򀀀ϐϐ񿿂򀀀񿿂ϑϑ񿿇򀀀񿿇ϕϕ񿿑򀀀񿿑ϖϖ񿿊򀀀񿿊ϗϗ񿿸򀀀񿿸Ϙϯ󿿿򀀀򀀀ϰϰ񿾪򀀀񿾪ϱϱ񿾰򀀀񿾰ϲϲ򀀇򀀀򀀇ϳϳ񿾌򀀀񿾌ϴϴ򀀀񿿄򀀀ϵϵ񿾠򀀀񿾠Ϸϸ󿿿򀀀򀀀ϹϹ򀀀񿿹򀀀Ϻϻ󿿿򀀀򀀀ϽϿ򀀀񿽾򀀀ЀЏ򀀀򀁐򀀀АЯ򀀀򀀠򀀀ая񿿠򀀀񿿠ѐџ񿾰򀀀񿾰Ѡҁ󿿿򀀀򀀀Ҋҿ󿿿򀀀򀀀ӀӀ򀀀򀀏򀀀Ӂӎ󿿿򀀀򀀀ӏӏ񿿱򀀀񿿱Ӑԯ󿿿򀀀򀀀ԱՖ򀀀򀀰򀀀աֆ񿿐򀀀񿿐ႠჅ򀀀򁱠򀀀ჇჇ򀀀򁱠򀀀ჍჍ򀀀򁱠򀀀აჺ򀯀򀀀򀀀ჽჿ򀯀򀀀򀀀ᎠᏯ򀀀򉟐򀀀ᏰᏵ򀀀򀀈򀀀ᏸᏽ񿿸򀀀񿿸ᲀᲀ񾞒򀀀񾞒ᲁᲁ񾞓򀀀񾞓ᲂᲂ񾞜򀀀񾞜ᲃᲄ񾞞򀀀񾞞ᲅᲅ񾞝򀀀񾞝ᲆᲆ񾞤򀀀񾞤ᲇᲇ񾟛򀀀񾟛ᲈᲈ򈧂򀀀򈧂Ᲊᲊ󿿿򀀀򀀀ᲐᲺ򀀀񿑀򀀀ᲽᲿ򀀀񿑀򀀀ᵹᵹ򈨄򀀀򈨄ᵽᵽ򀻦򀀀򀻦ᶎᶎ򈨸򀀀򈨸Ḁẕ󿿿򀀀򀀀ẛẛ񿿅򀀀񿿅ẞẞ򀀀񾉁򀀀Ạỿ󿿿򀀀򀀀ἀἇ򀀈򀀀򀀈ἈἏ򀀀񿿸򀀀ἐἕ򀀈򀀀򀀈ἘἝ򀀀񿿸򀀀ἠἧ򀀈򀀀򀀈ἨἯ򀀀񿿸򀀀ἰἷ򀀈򀀀򀀈ἸἿ򀀀񿿸򀀀ὀὅ򀀈򀀀򀀈ὈὍ򀀀񿿸򀀀ὑὑ򀀈򀀀򀀈ὓὓ򀀈򀀀򀀈ὕὕ򀀈򀀀򀀈ὗὗ򀀈򀀀򀀈ὙὙ򀀀񿿸򀀀ὛὛ򀀀񿿸򀀀ὝὝ򀀀񿿸򀀀ὟὟ򀀀񿿸򀀀ὠὧ򀀈򀀀򀀈ὨὯ򀀀񿿸򀀀ὰά򀁊򀀀򀁊ὲή򀁖򀀀򀁖ὶί򀁤򀀀򀁤ὸό򀂀򀀀򀂀ὺύ򀁰򀀀򀁰ὼώ򀁾򀀀򀁾ᾀᾇ򀀈򀀀򀀈ᾈᾏ򀀀񿿸򀀀ᾐᾗ򀀈򀀀򀀈ᾘᾟ򀀀񿿸򀀀ᾠᾧ򀀈򀀀򀀈ᾨᾯ򀀀񿿸򀀀ᾰᾱ򀀈򀀀򀀈ᾳᾳ򀀉򀀀򀀉ᾸᾹ򀀀񿿸򀀀ᾺΆ򀀀񿾶򀀀ᾼᾼ򀀀񿿷򀀀ιι񾏛򀀀񾏛ῃῃ򀀉򀀀򀀉ῈΉ򀀀񿾪򀀀ῌῌ򀀀񿿷򀀀ῐῑ򀀈򀀀򀀈ῘῙ򀀀񿿸򀀀ῚΊ򀀀񿾜򀀀ῠῡ򀀈򀀀򀀈ῥῥ򀀇򀀀򀀇ῨῩ򀀀񿿸򀀀ῪΎ򀀀񿾐򀀀ῬῬ򀀀񿿹򀀀ῳῳ򀀉򀀀򀀉ῸΌ򀀀񿾀򀀀ῺΏ򀀀񿾂򀀀ῼῼ򀀀񿿷򀀀ΩΩ򀀀񾊣򀀀KK򀀀񽽁򀀀ÅÅ򀀀񽾺򀀀ℲℲ򀀀򀀜򀀀ⅎⅎ񿿤򀀀񿿤ⅠⅯ򀀀򀀐򀀀ⅰⅿ񿿰򀀀񿿰Ↄↄ󿿿򀀀򀀀ⒶⓏ򀀀򀀚򀀀ⓐⓩ񿿦򀀀񿿦ⰀⰯ򀀀򀀰򀀀ⰰⱟ񿿐򀀀񿿐Ⱡⱡ󿿿򀀀򀀀ⱢⱢ򀀀񽘉򀀀ⱣⱣ򀀀񿄚򀀀ⱤⱤ򀀀񽘙򀀀ⱥⱥ񽗕򀀀񽗕ⱦⱦ񽗘򀀀񽗘Ⱨⱬ󿿿򀀀򀀀ⱭⱭ򀀀񽗤򀀀ⱮⱮ򀀀񽘃򀀀ⱯⱯ򀀀񽗡򀀀ⱰⱰ򀀀񽗢򀀀Ⱳⱳ󿿿򀀀򀀀Ⱶⱶ󿿿򀀀򀀀ⱾⱿ򀀀񽗁򀀀Ⲁⳣ󿿿򀀀򀀀Ⳬⳮ󿿿򀀀򀀀Ⳳⳳ󿿿򀀀򀀀ⴀⴥ񾎠򀀀񾎠ⴧⴧ񾎠򀀀񾎠ⴭⴭ񾎠򀀀񾎠Ꙁꙭ󿿿򀀀򀀀Ꚁꚛ󿿿򀀀򀀀Ꜣꜯ󿿿򀀀򀀀Ꜳꝯ󿿿򀀀򀀀Ꝺꝼ󿿿򀀀򀀀ꝽꝽ򀀀񷗼򀀀Ꝿꞇ󿿿򀀀򀀀Ꞌꞌ󿿿򀀀򀀀ꞍꞍ򀀀񵫘򀀀Ꞑꞓ󿿿򀀀򀀀ꞔꞔ򀀰򀀀򀀰Ꞗꞩ󿿿򀀀򀀀ꞪꞪ򀀀񵪼򀀀ꞫꞫ򀀀񵪱򀀀ꞬꞬ򀀀񵪵򀀀ꞭꞭ򀀀񵪿򀀀ꞮꞮ򀀀񵪼򀀀ꞰꞰ򀀀񵫮򀀀ꞱꞱ򀀀񵫖򀀀ꞲꞲ򀀀񵫫򀀀ꞳꞳ򀀀򀎠򀀀Ꞵꟃ󿿿򀀀򀀀ꟄꟄ򀀀񿿐򀀀ꟅꟅ򀀀񵪽򀀀ꟆꟆ򀀀񷗈򀀀Ꟈꟊ󿿿򀀀򀀀ꟋꟋ򀀀񵪙򀀀Ꟍꟛ󿿿򀀀򀀀ꟜꟜ򀀀񵦿򀀀Ꟶꟶ󿿿򀀀򀀀ꭓꭓ񿱠򀀀񿱠ꭰꮿ񶠰򀀀񶠰ＡＺ򀀀򀀠򀀀ａｚ񿿠򀀀񿿠𐐀𐐧򀀀򀀨򀀀𐐨𐑏񿿘򀀀񿿘𐒰𐓓򀀀򀀨򀀀𐓘𐓻񿿘򀀀񿿘𐕰𐕺򀀀򀀧򀀀𐕼𐖊򀀀򀀧򀀀𐖌𐖒򀀀򀀧򀀀𐖔𐖕򀀀򀀧򀀀𐖗𐖡񿿙򀀀񿿙𐖣𐖱񿿙򀀀񿿙𐖳𐖹񿿙򀀀񿿙𐖻𐖼񿿙򀀀񿿙𐲀𐲲򀀀򀁀򀀀𐳀𐳲񿿀򀀀񿿀𐵐𐵥򀀀򀀠򀀀𐵰𐶅񿿠򀀀񿿠𑢠𑢿򀀀򀀠򀀀𑣀𑣟񿿠򀀀񿿠𖹀𖹟򀀀򀀠򀀀𖹠𖹿񿿠򀀀񿿠𖺠𖺸򀀀򀀛򀀀𖺻𖻓񿿥򀀀񿿥𞤀𞤡򀀀򀀢򀀀𞤢𞥃񿿞򀀀񿿞"))))
+(DTypeSig false "specialRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "specialRows" () (EApp (EVar "stringToChars") (ELit (LString "ͼ\u{02}SS󿿿;\u{02}Ss󿿿Ӂ\u{02}i̇󿿿Ԥ\u{02}ʼN󿿿Ԧ\u{02}ʼN󿿿߀\u{02}J̌󿿿߂\u{02}J̌󿿿เ\u{03}Ϊ́โ\u{03}Ϊ́ເ\u{03}Ϋ́ໂ\u{03}Ϋ́ᘜ\u{02}ԵՒ󿿿ᘞ\u{02}Եւ󿿿穘\u{02}H̱󿿿穚\u{02}H̱󿿿穜\u{02}T̈󿿿穞\u{02}T̈󿿿穠\u{02}W̊󿿿穢\u{02}W̊󿿿穤\u{02}Y̊󿿿穦\u{02}Y̊󿿿穨\u{02}Aʾ󿿿穪\u{02}Aʾ󿿿絀\u{02}Υ̓󿿿終\u{02}Υ̓󿿿絈\u{03}Υ̓̀絊\u{03}Υ̓̀結\u{03}Υ̓́絒\u{03}Υ̓́絘\u{03}Υ̓͂絚\u{03}Υ̓͂縀\u{02}ἈΙ󿿿縄\u{02}ἉΙ󿿿縈\u{02}ἊΙ󿿿縌\u{02}ἋΙ󿿿縐\u{02}ἌΙ󿿿縔\u{02}ἍΙ󿿿縘\u{02}ἎΙ󿿿縜\u{02}ἏΙ󿿿縠\u{02}ἈΙ󿿿縤\u{02}ἉΙ󿿿縨\u{02}ἊΙ󿿿縬\u{02}ἋΙ󿿿縰\u{02}ἌΙ󿿿縴\u{02}ἍΙ󿿿縸\u{02}ἎΙ󿿿縼\u{02}ἏΙ󿿿繀\u{02}ἨΙ󿿿繄\u{02}ἩΙ󿿿繈\u{02}ἪΙ󿿿繌\u{02}ἫΙ󿿿繐\u{02}ἬΙ󿿿織\u{02}ἭΙ󿿿繘\u{02}ἮΙ󿿿繜\u{02}ἯΙ󿿿繠\u{02}ἨΙ󿿿繤\u{02}ἩΙ󿿿繨\u{02}ἪΙ󿿿繬\u{02}ἫΙ󿿿繰\u{02}ἬΙ󿿿繴\u{02}ἭΙ󿿿繸\u{02}ἮΙ󿿿繼\u{02}ἯΙ󿿿纀\u{02}ὨΙ󿿿纄\u{02}ὩΙ󿿿纈\u{02}ὪΙ󿿿續\u{02}ὫΙ󿿿纐\u{02}ὬΙ󿿿纔\u{02}ὭΙ󿿿纘\u{02}ὮΙ󿿿纜\u{02}ὯΙ󿿿纠\u{02}ὨΙ󿿿纤\u{02}ὩΙ󿿿纨\u{02}ὪΙ󿿿纬\u{02}ὫΙ󿿿纰\u{02}ὬΙ󿿿纴\u{02}ὭΙ󿿿纸\u{02}ὮΙ󿿿纼\u{02}ὯΙ󿿿终\u{02}ᾺΙ󿿿绊\u{02}Ὰͅ󿿿绌\u{02}ΑΙ󿿿绐\u{02}ΆΙ󿿿绒\u{02}Άͅ󿿿绘\u{02}Α͂󿿿绚\u{02}Α͂󿿿络\u{03}Α͂Ι绞\u{03}ᾼ͂绰\u{02}ΑΙ󿿿缈\u{02}ῊΙ󿿿缊\u{02}Ὴͅ󿿿缌\u{02}ΗΙ󿿿缐\u{02}ΉΙ󿿿缒\u{02}Ήͅ󿿿缘\u{02}Η͂󿿿缚\u{02}Η͂󿿿缜\u{03}Η͂Ι缞\u{03}ῌ͂缰\u{02}ΗΙ󿿿罈\u{03}Ϊ̀罊\u{03}Ϊ̀罌\u{03}Ϊ́罎\u{03}Ϊ́罘\u{02}Ι͂󿿿罚\u{02}Ι͂󿿿罜\u{03}Ϊ͂罞\u{03}Ϊ͂羈\u{03}Ϋ̀羊\u{03}Ϋ̀羌\u{03}Ϋ́美\u{03}Ϋ́羐\u{02}Ρ̓󿿿羒\u{02}Ρ̓󿿿羘\u{02}Υ͂󿿿羚\u{02}Υ͂󿿿羜\u{03}Ϋ͂羞\u{03}Ϋ͂翈\u{02}ῺΙ󿿿翊\u{02}Ὼͅ󿿿翌\u{02}ΩΙ󿿿翐\u{02}ΏΙ󿿿習\u{02}Ώͅ󿿿翘\u{02}Ω͂󿿿翚\u{02}Ω͂󿿿翜\u{03}Ω͂Ι翞\u{03}ῼ͂翰\u{02}ΩΙ󿿿𾰀\u{02}FF󿿿𾰂\u{02}Ff󿿿𾰄\u{02}FI󿿿𾰆\u{02}Fi󿿿𾰈\u{02}FL󿿿𾰊\u{02}Fl󿿿𾰌\u{03}FFI𾰎\u{03}Ffi𾰐\u{03}FFL𾰒\u{03}Ffl𾰔\u{02}ST󿿿𾰖\u{02}St󿿿𾰘\u{02}ST󿿿𾰚\u{02}St󿿿𾱌\u{02}ՄՆ󿿿𾱎\u{02}Մն󿿿𾱐\u{02}ՄԵ󿿿𾱒\u{02}Մե󿿿𾱔\u{02}ՄԻ󿿿𾱖\u{02}Մի󿿿𾱘\u{02}ՎՆ󿿿𾱚\u{02}Վն󿿿𾱜\u{02}ՄԽ󿿿𾱞\u{02}Մխ󿿿"))))
+(DTypeSig false "propRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "propRows" () (EApp (EVar "stringToChars") (ELit (LString "''\u{02}..\u{02}::\u{02}AZ\u{01}^^\u{02}``\u{02}az\u{01}¨¨\u{02}ªª\u{01}­­\u{02}¯¯\u{02}´´\u{02}µµ\u{01}·¸\u{02}ºº\u{01}ÀÖ\u{01}Øö\u{01}øƺ\u{01}Ƽƿ\u{01}Ǆʓ\u{01}ʖʯ\u{01}ʰʸ\u{03}ʹʿ\u{02}ˀˁ\u{03}˂˟\u{02}ˠˤ\u{03}˥̈́\u{02}ͅͅ\u{03}͆ͯ\u{02}Ͱͳ\u{01}ʹ͵\u{02}Ͷͷ\u{01}ͺͺ\u{03}ͻͽ\u{01}ͿͿ\u{01}΄΅\u{02}ΆΆ\u{01}··\u{02}ΈΊ\u{01}ΌΌ\u{01}ΎΡ\u{01}Σϵ\u{01}Ϸҁ\u{01}҃҉\u{02}Ҋԯ\u{01}ԱՖ\u{01}ՙՙ\u{02}՟՟\u{02}ՠֈ\u{01}ֽ֑\u{02}ֿֿ\u{02}ׁׂ\u{02}ׅׄ\u{02}ׇׇ\u{02}״״\u{02}؀؅\u{02}ؚؐ\u{02}؜؜\u{02}ــ\u{02}ًٟ\u{02}ٰٰ\u{02}ۖ۝\u{02}۟ۨ\u{02}۪ۭ\u{02}܏܏\u{02}ܑܑ\u{02}ܰ݊\u{02}ަް\u{02}߫ߵ\u{02}ߺߺ\u{02}߽߽\u{02}ࠖ࠭\u{02}࡙࡛\u{02}࢈࢈\u{02}࢐࢑\u{02}ࢗ࢟\u{02}ࣉं\u{02}ऺऺ\u{02}़़\u{02}ुै\u{02}््\u{02}॑ॗ\u{02}ॢॣ\u{02}ॱॱ\u{02}ঁঁ\u{02}়়\u{02}ুৄ\u{02}্্\u{02}ৢৣ\u{02}৾৾\u{02}ਁਂ\u{02}਼਼\u{02}ੁੂ\u{02}ੇੈ\u{02}ੋ੍\u{02}ੑੑ\u{02}ੰੱ\u{02}ੵੵ\u{02}ઁં\u{02}઼઼\u{02}ુૅ\u{02}ેૈ\u{02}્્\u{02}ૢૣ\u{02}ૺ૿\u{02}ଁଁ\u{02}଼଼\u{02}ିି\u{02}ୁୄ\u{02}୍୍\u{02}୕ୖ\u{02}ୢୣ\u{02}ஂஂ\u{02}ீீ\u{02}்்\u{02}ఀఀ\u{02}ఄఄ\u{02}఼఼\u{02}ాీ\u{02}ెై\u{02}ొ్\u{02}ౕౖ\u{02}ౢౣ\u{02}ಁಁ\u{02}಼಼\u{02}ಿಿ\u{02}ೆೆ\u{02}ೌ್\u{02}ೢೣ\u{02}ഀഁ\u{02}഻഼\u{02}ുൄ\u{02}്്\u{02}ൢൣ\u{02}ඁඁ\u{02}්්\u{02}ිු\u{02}ූූ\u{02}ัั\u{02}ิฺ\u{02}ๆ๎\u{02}ັັ\u{02}ິຼ\u{02}ໆໆ\u{02}່໎\u{02}༘༙\u{02}༵༵\u{02}༷༷\u{02}༹༹\u{02}ཱཾ\u{02}྄ྀ\u{02}྆྇\u{02}ྍྗ\u{02}ྙྼ\u{02}࿆࿆\u{02}ိူ\u{02}ဲ့\u{02}္်\u{02}ွှ\u{02}ၘၙ\u{02}ၞၠ\u{02}ၱၴ\u{02}ႂႂ\u{02}ႅႆ\u{02}ႍႍ\u{02}ႝႝ\u{02}ႠჅ\u{01}ჇჇ\u{01}ჍჍ\u{01}აჺ\u{01}ჼჼ\u{03}ჽჿ\u{01}፝፟\u{02}ᎠᏵ\u{01}ᏸᏽ\u{01}ᜒ᜔\u{02}ᜲᜳ\u{02}ᝒᝓ\u{02}ᝲᝳ\u{02}឴឵\u{02}ិួ\u{02}ំំ\u{02}៉៓\u{02}ៗៗ\u{02}៝៝\u{02}᠋᠏\u{02}ᡃᡃ\u{02}ᢅᢆ\u{02}ᢩᢩ\u{02}ᤠᤢ\u{02}ᤧᤨ\u{02}ᤲᤲ\u{02}᤻᤹\u{02}ᨘᨗ\u{02}ᨛᨛ\u{02}ᩖᩖ\u{02}ᩘᩞ\u{02}᩠᩠\u{02}ᩢᩢ\u{02}ᩥᩬ\u{02}ᩳ᩼\u{02}᩿᩿\u{02}ᪧᪧ\u{02}᪰᫝\u{02}᫠᫫\u{02}ᬀᬃ\u{02}᬴᬴\u{02}ᬶᬺ\u{02}ᬼᬼ\u{02}ᭂᭂ\u{02}᭫᭳\u{02}ᮀᮁ\u{02}ᮢᮥ\u{02}ᮨᮩ\u{02}᮫ᮭ\u{02}᯦᯦\u{02}ᯨᯩ\u{02}ᯭᯭ\u{02}ᯯᯱ\u{02}ᰬᰳ\u{02}ᰶ᰷\u{02}ᱸᱽ\u{02}ᲀᲊ\u{01}ᲐᲺ\u{01}ᲽᲿ\u{01}᳐᳒\u{02}᳔᳠\u{02}᳢᳨\u{02}᳭᳭\u{02}᳴᳴\u{02}᳸᳹\u{02}ᴀᴫ\u{01}ᴬᵪ\u{03}ᵫᵷ\u{01}ᵸᵸ\u{03}ᵹᶚ\u{01}ᶛᶿ\u{03}᷿᷀\u{02}Ḁἕ\u{01}ἘἝ\u{01}ἠὅ\u{01}ὈὍ\u{01}ὐὗ\u{01}ὙὙ\u{01}ὛὛ\u{01}ὝὝ\u{01}Ὗώ\u{01}ᾀᾴ\u{01}ᾶᾼ\u{01}᾽᾽\u{02}ιι\u{01}᾿῁\u{02}ῂῄ\u{01}ῆῌ\u{01}῍῏\u{02}ῐΐ\u{01}ῖΊ\u{01}῝῟\u{02}ῠῬ\u{01}῭`\u{02}ῲῴ\u{01}ῶῼ\u{01}´῾\u{02}​‏\u{02}‘’\u{02}․․\u{02}‧‧\u{02}‪‮\u{02}⁠⁤\u{02}⁦⁯\u{02}ⁱⁱ\u{03}ⁿⁿ\u{03}ₐₜ\u{03}⃐⃰\u{02}ℂℂ\u{01}ℇℇ\u{01}ℊℓ\u{01}ℕℕ\u{01}ℙℝ\u{01}ℤℤ\u{01}ΩΩ\u{01}ℨℨ\u{01}Kℭ\u{01}ℯℴ\u{01}ℹℹ\u{01}ℼℿ\u{01}ⅅⅉ\u{01}ⅎⅎ\u{01}Ⅰⅿ\u{01}Ↄↄ\u{01}Ⓐⓩ\u{01}Ⰰⱻ\u{01}ⱼⱽ\u{03}Ȿⳤ\u{01}Ⳬⳮ\u{01}⳯⳱\u{02}Ⳳⳳ\u{01}ⴀⴥ\u{01}ⴧⴧ\u{01}ⴭⴭ\u{01}ⵯⵯ\u{02}⵿⵿\u{02}ⷠⷿ\u{02}ⸯⸯ\u{02}々々\u{02}〪〭\u{02}〱〵\u{02}〻〻\u{02}゙ゞ\u{02}ーヾ\u{02}ꀕꀕ\u{02}ꓸꓽ\u{02}ꘌꘌ\u{02}Ꙁꙭ\u{01}꙯꙲\u{02}ꙴ꙽\u{02}ꙿꙿ\u{02}Ꚁꚛ\u{01}ꚜꚝ\u{03}ꚞꚟ\u{02}꛰꛱\u{02}꜀꜡\u{02}Ꜣꝯ\u{01}ꝰꝰ\u{03}ꝱꞇ\u{01}ꞈ꞊\u{02}Ꞌꞎ\u{01}ꞐꟜ\u{01}꟱ꟴ\u{03}Ꟶꟶ\u{01}ꟸꟹ\u{03}ꟺꟺ\u{01}ꠂꠂ\u{02}꠆꠆\u{02}ꠋꠋ\u{02}ꠥꠦ\u{02}꠬꠬\u{02}꣄ꣅ\u{02}꣠꣱\u{02}ꣿꣿ\u{02}ꤦ꤭\u{02}ꥇꥑ\u{02}ꦀꦂ\u{02}꦳꦳\u{02}ꦶꦹ\u{02}ꦼꦽ\u{02}ꧏꧏ\u{02}ꧥꧦ\u{02}ꨩꨮ\u{02}ꨱꨲ\u{02}ꨵꨶ\u{02}ꩃꩃ\u{02}ꩌꩌ\u{02}ꩰꩰ\u{02}ꩼꩼ\u{02}ꪰꪰ\u{02}ꪴꪲ\u{02}ꪷꪸ\u{02}ꪾ꪿\u{02}꫁꫁\u{02}ꫝꫝ\u{02}ꫬꫭ\u{02}ꫳꫴ\u{02}꫶꫶\u{02}ꬰꭚ\u{01}꭛꭛\u{02}ꭜꭟ\u{03}ꭠꭨ\u{01}ꭩꭩ\u{03}꭪꭫\u{02}ꭰꮿ\u{01}ꯥꯥ\u{02}ꯨꯨ\u{02}꯭꯭\u{02}ﬀﬆ\u{01}ﬓﬗ\u{01}ﬞﬞ\u{02}﮲﯂\u{02}︀️\u{02}︓︓\u{02}︠︯\u{02}﹒﹒\u{02}﹕﹕\u{02}﻿﻿\u{02}＇＇\u{02}．．\u{02}：：\u{02}ＡＺ\u{01}＾＾\u{02}｀｀\u{02}ａｚ\u{01}ｰｰ\u{02}ﾞﾟ\u{02}￣￣\u{02}￹￻\u{02}𐇽𐇽\u{02}𐋠𐋠\u{02}𐍶𐍺\u{02}𐐀𐑏\u{01}𐒰𐓓\u{01}𐓘𐓻\u{01}𐕰𐕺\u{01}𐕼𐖊\u{01}𐖌𐖒\u{01}𐖔𐖕\u{01}𐖗𐖡\u{01}𐖣𐖱\u{01}𐖳𐖹\u{01}𐖻𐖼\u{01}𐞀𐞀\u{03}𐞁𐞂\u{02}𐞃𐞅\u{03}𐞇𐞰\u{03}𐞲𐞺\u{03}𐨁𐨃\u{02}𐨅𐨆\u{02}𐨌𐨏\u{02}𐨺𐨸\u{02}𐨿𐨿\u{02}𐫦𐫥\u{02}𐲀𐲲\u{01}𐳀𐳲\u{01}𐴤𐴧\u{02}𐵎𐵎\u{02}𐵐𐵥\u{01}𐵩𐵭\u{02}𐵯𐵯\u{02}𐵰𐶅\u{01}𐺫𐺬\u{02}𐻅𐻅\u{02}𐻺𐻿\u{02}𐽆𐽐\u{02}𐾅𐾂\u{02}𑀁𑀁\u{02}𑀸𑁆\u{02}𑁰𑁰\u{02}𑁳𑁴\u{02}𑁿𑂁\u{02}𑂳𑂶\u{02}𑂺𑂹\u{02}𑂽𑂽\u{02}𑃂𑃂\u{02}𑃍𑃍\u{02}𑄀𑄂\u{02}𑄧𑄫\u{02}𑄭𑄴\u{02}𑅳𑅳\u{02}𑆀𑆁\u{02}𑆶𑆾\u{02}𑇉𑇌\u{02}𑇏𑇏\u{02}𑈯𑈱\u{02}𑈴𑈴\u{02}𑈶𑈷\u{02}𑈾𑈾\u{02}𑉁𑉁\u{02}𑋟𑋟\u{02}𑋣𑋪\u{02}𑌀𑌁\u{02}𑌻𑌼\u{02}𑍀𑍀\u{02}𑍦𑍬\u{02}𑍰𑍴\u{02}𑎻𑏀\u{02}𑏎𑏎\u{02}𑏐𑏐\u{02}𑏒𑏒\u{02}𑏡𑏢\u{02}𑐸𑐿\u{02}𑑂𑑄\u{02}𑑆𑑆\u{02}𑑞𑑞\u{02}𑒳𑒸\u{02}𑒺𑒺\u{02}𑒿𑓀\u{02}𑓃𑓂\u{02}𑖲𑖵\u{02}𑖼𑖽\u{02}𑗀𑖿\u{02}𑗜𑗝\u{02}𑘳𑘺\u{02}𑘽𑘽\u{02}𑘿𑙀\u{02}𑚫𑚫\u{02}𑚭𑚭\u{02}𑚰𑚵\u{02}𑚷𑚷\u{02}𑜝𑜝\u{02}𑜟𑜟\u{02}𑜢𑜥\u{02}𑜧𑜫\u{02}𑠯𑠷\u{02}𑠺𑠹\u{02}𑢠𑣟\u{01}𑤻𑤼\u{02}𑤾𑤾\u{02}𑥃𑥃\u{02}𑧔𑧗\u{02}𑧚𑧛\u{02}𑧠𑧠\u{02}𑨁𑨊\u{02}𑨳𑨸\u{02}𑨻𑨾\u{02}𑩇𑩇\u{02}𑩑𑩖\u{02}𑩙𑩛\u{02}𑪊𑪖\u{02}𑪘𑪙\u{02}𑭠𑭠\u{02}𑭢𑭤\u{02}𑭦𑭦\u{02}𑰰𑰶\u{02}𑰸𑰽\u{02}𑰿𑰿\u{02}𑲒𑲧\u{02}𑲪𑲰\u{02}𑲲𑲳\u{02}𑲵𑲶\u{02}𑴱𑴶\u{02}𑴺𑴺\u{02}𑴼𑴽\u{02}𑴿𑵅\u{02}𑵇𑵇\u{02}𑶐𑶑\u{02}𑶕𑶕\u{02}𑶗𑶗\u{02}𑷙𑷙\u{02}𑻳𑻴\u{02}𑼀𑼁\u{02}𑼶𑼺\u{02}𑽀𑽀\u{02}𑽂𑽂\u{02}𑽚𑽚\u{02}𓐰𓑀\u{02}𓑇𓑕\u{02}𖄢\u{02}𖄭𖄯\u{02}𖫰𖫴\u{02}𖬰𖬶\u{02}𖭀𖭃\u{02}𖵀𖵂\u{02}𖵫𖵬\u{02}𖹀𖹿\u{01}𖺠𖺸\u{01}𖺻𖻓\u{01}𖽏𖽏\u{02}𖾏𖾟\u{02}𖿠𖿡\u{02}𖿣𖿤\u{02}𖿲𖿳\u{02}𚿰𚿳\u{02}𚿵𚿻\u{02}𚿽𚿾\u{02}𛲝𛲞\u{02}𛲠𛲣\u{02}𜼀𜼭\u{02}𜼰𜽆\u{02}𝅧𝅩\u{02}𝅳𝆂\u{02}𝆋𝆅\u{02}𝆪𝆭\u{02}𝉂𝉄\u{02}𝐀𝑔\u{01}𝑖𝒜\u{01}𝒞𝒟\u{01}𝒢𝒢\u{01}𝒥𝒦\u{01}𝒩𝒬\u{01}𝒮𝒹\u{01}𝒻𝒻\u{01}𝒽𝓃\u{01}𝓅𝔅\u{01}𝔇𝔊\u{01}𝔍𝔔\u{01}𝔖𝔜\u{01}𝔞𝔹\u{01}𝔻𝔾\u{01}𝕀𝕄\u{01}𝕆𝕆\u{01}𝕊𝕐\u{01}𝕒𝚥\u{01}𝚨𝛀\u{01}𝛂𝛚\u{01}𝛜𝛺\u{01}𝛼𝜔\u{01}𝜖𝜴\u{01}𝜶𝝎\u{01}𝝐𝝮\u{01}𝝰𝞈\u{01}𝞊𝞨\u{01}𝞪𝟂\u{01}𝟄𝟋\u{01}𝨀𝨶\u{02}𝨻𝩬\u{02}𝩵𝩵\u{02}𝪄𝪄\u{02}𝪛𝪟\u{02}𝪡𝪯\u{02}𝼀𝼉\u{01}𝼋𝼞\u{01}𝼥𝼪\u{01}𞀀𞀆\u{02}𞀈𞀘\u{02}𞀛𞀡\u{02}𞀣𞀤\u{02}𞀦𞀪\u{02}𞀰𞁭\u{03}𞂏𞂏\u{02}𞄰𞄽\u{02}𞊮𞊮\u{02}𞋬𞋯\u{02}𞓫𞓯\u{02}𞗯𞗮\u{02}𞛣𞛣\u{02}𞛦𞛦\u{02}𞛮𞛯\u{02}𞛵𞛵\u{02}𞛿𞛿\u{02}𞣐𞣖\u{02}𞤀𞥃\u{01}𞥄𞥋\u{02}🄰🅉\u{01}🅐🅩\u{01}🅰🆉\u{01}🏻🏿\u{02}󠀁󠀁\u{02}󠀠󠁿\u{02}󠄀󠇯\u{02}"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
@@ -1750,11 +2142,11 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toUpper" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
+(DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpperAscii" ((PVar "s")) (EApp (EVar "stringToUpper") (EVar "s")))
 (DTypeSig true "toLower" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "toLower" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
+(DFunDef false "toLower" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToLower") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Lower")) (EVar "s"))))
 (DTypeSig true "toLowerAscii" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toLowerAscii" ((PVar "s")) (EApp (EVar "stringToLower") (EVar "s")))
 (DTypeSig true "equalsIgnoreCaseAscii" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -1764,7 +2156,7 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DTypeSig true "asciiLowerCode" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "asciiLowerCode" ((PVar "c")) (EBinOp "+" (EVar "c") (EIf (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LInt 65))) (EBinOp "<=" (EVar "c") (ELit (LInt 90)))) (ELit (LInt 32)) (ELit (LInt 0)))))
 (DTypeSig true "capitalize" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EVar "charToStr") (EApp (EVar "charToUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "toChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
+(DFunDef false "capitalize" ((PVar "s")) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EApp (EApp (EVar "mapAll") (EVar "Title")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "replace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replace" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceFirst") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -1880,3 +2272,81 @@ sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
 (DFunDef false "codepointAt" ((PVar "s") (PVar "off")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "cp") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EMatch (EApp (EVar "charFromCode") (EVar "cp")) (arm (PCon "Some" (PVar "c")) () (ETuple (EVar "c") (EBinOp "-" (EVar "packed") (EBinOp "*" (EVar "cp") (ELit (LInt 8)))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "string.nextChar: the string holds a non-scalar codepoint"))))))))
 (DTypeSig true "sliceBetween" (TyFun (TyCon "StrCursor") (TyFun (TyCon "StrCursor") (TyCon "String"))))
 (DFunDef false "sliceBetween" ((PCon "StrCursor" (PVar "s") (PVar "a")) (PCon "StrCursor" PWild (PVar "b"))) (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "a")) (EVar "b")) (EVar "s")))
+(DTypeSig false "caseChunk" (TyCon "Int"))
+(DFunDef false "caseChunk" () (ELit (LInt 1024)))
+(DData Private "CaseKind" () ((variant "Upper" (ConPos)) (variant "Lower" (ConPos)) (variant "Title" (ConPos))) ())
+(DTypeSig false "kindIndex" (TyFun (TyCon "CaseKind") (TyCon "Int")))
+(DFunDef false "kindIndex" ((PCon "Upper")) (ELit (LInt 0)))
+(DFunDef false "kindIndex" ((PCon "Lower")) (ELit (LInt 1)))
+(DFunDef false "kindIndex" ((PCon "Title")) (ELit (LInt 2)))
+(DData Private "Scan" () ((variant "ScanCased" (ConPos)) (variant "ScanNotCased" (ConPos)) (variant "ScanUndecided" (ConPos))) ())
+(DData Private "CaseWalk" () ((variant "CaseWalk" (ConNamed (field "kind" (TyCon "CaseKind")) (field "chars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "out" (TyApp (TyCon "Array") (TyCon "Char")))))) ())
+(DTypeSig false "asciiLimit" (TyCon "Int"))
+(DFunDef false "asciiLimit" () (ELit (LInt 128)))
+(DTypeSig false "sigmaCapital" (TyCon "Int"))
+(DFunDef false "sigmaCapital" () (ELit (LInt 931)))
+(DTypeSig false "sigmaSmall" (TyCon "Int"))
+(DFunDef false "sigmaSmall" () (ELit (LInt 963)))
+(DTypeSig false "sigmaFinal" (TyCon "Int"))
+(DFunDef false "sigmaFinal" () (ELit (LInt 962)))
+(DTypeSig false "caseStride" (TyCon "Int"))
+(DFunDef false "caseStride" () (ELit (LInt 5)))
+(DTypeSig false "specialStride" (TyCon "Int"))
+(DFunDef false "specialStride" () (ELit (LInt 5)))
+(DTypeSig false "propStride" (TyCon "Int"))
+(DFunDef false "propStride" () (ELit (LInt 3)))
+(DTypeSig false "rowField" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "rowField" ((PVar "table") (PVar "stride") (PVar "row") (PVar "field")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "row") (EVar "stride")) (EVar "field"))) (EVar "table"))))
+(DTypeSig false "caseRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "caseRowOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (EVar "caseStride"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "caseRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "caseRows")) (EVar "caseStride")))))
+(DTypeSig false "simpleMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "simpleMap" ((PVar "kind") (PVar "cp")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "caseRowOf") (EVar "cp"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 0))) (EVar "cp") (EBlock (DoLet false false (PVar "du") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 2)))) (DoExpr (EIf (EBinOp "==" (EVar "du") (EVar "caseAltMark")) (EBlock (DoLet false false (PVar "even") (EApp (EVar "isEven") (EBinOp "-" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (ELit (LInt 0)))))) (DoExpr (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EIf (EVar "even") (EBinOp "+" (EVar "cp") (ELit (LInt 1))) (EVar "cp")) (EIf (EVar "even") (EVar "cp") (EBinOp "-" (EVar "cp") (ELit (LInt 1))))))) (EBinOp "-" (EBinOp "+" (EVar "cp") (EApp (EApp (EApp (EApp (EVar "rowField") (EVar "caseRows")) (EVar "caseStride")) (EVar "r")) (EBinOp "+" (ELit (LInt 2)) (EApp (EVar "kindIndex") (EVar "kind"))))) (EVar "caseBias")))))))))
+(DTypeSig false "specialOf" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "specialOf" ((PVar "kind") (PVar "cp")) (EIf (EBinOp "||" (EBinOp "<" (EVar "cp") (EVar "specialLo")) (EBinOp ">" (EVar "cp") (EVar "specialHi"))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "specialRowOf") (EBinOp "+" (EBinOp "*" (EVar "cp") (ELit (LInt 4))) (EApp (EVar "kindIndex") (EVar "kind"))))))
+(DTypeSig false "specialRowOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "specialRowOf" ((PVar "key")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "k") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "mid") (EVar "specialStride"))) (EVar "specialRows")))) (DoExpr (EIf (EBinOp "<" (EVar "key") (EVar "k")) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "key") (EVar "k")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EVar "mid"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "specialRows")) (EVar "specialStride")))))
+(DTypeSig false "propOf" (TyFun (TyCon "Int") (TyCon "Int")))
+(DFunDef false "propOf" ((PVar "cp")) (ELetGroup ((lgb "go" (clause ((PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "mid") (EBinOp "/" (EBinOp "+" (EVar "lo") (EVar "hi")) (ELit (LInt 2)))) (DoLet false false (PVar "base") (EBinOp "*" (EVar "mid") (EVar "propStride"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "base")) (EVar "propRows")))) (EApp (EApp (EVar "go") (EVar "lo")) (EVar "mid")) (EIf (EBinOp ">" (EVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "propRows")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "propRows"))))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "arrayLength") (EVar "propRows")) (EVar "propStride")))))
+(DTypeSig false "isCased" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isCased" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 1))))
+(DTypeSig false "isIgnorable" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "isIgnorable" ((PVar "cp")) (EBinOp "==" (EBinOp "%" (EBinOp "/" (EApp (EVar "propOf") (EVar "cp")) (ELit (LInt 2))) (ELit (LInt 2))) (ELit (LInt 1))))
+(DTypeSig false "putCode" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "putCode" ((PVar "out") (PVar "k") (PVar "orig") (PVar "code")) (EBlock (DoExpr (EIf (EBinOp "==" (EVar "code") (EApp (EVar "charCode") (EVar "orig"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EVar "orig")) (EVar "out")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "optionOr") (EVar "orig")) (EApp (EVar "charFromCode") (EVar "code")))) (EVar "out")))) (DoExpr (EBinOp "+" (EVar "k") (ELit (LInt 1))))))
+(DTypeSig false "putMapped" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "putMapped" ((PVar "w") (PVar "i") (PVar "k")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "w") "chars"))) (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "cp") (EVar "asciiLimit")) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "asciiMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (EIf (EBinOp "&&" (EApp (EVar "isLowerKind") (EFieldAccess (EVar "w") "kind")) (EBinOp "==" (EVar "cp") (EVar "sigmaCapital"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EIf (EApp (EApp (EVar "finalSigma") (EFieldAccess (EVar "w") "chars")) (EVar "i")) (EVar "sigmaFinal") (EVar "sigmaSmall"))) (EBlock (DoLet false false (PVar "sp") (EApp (EApp (EVar "specialOf") (EFieldAccess (EVar "w") "kind")) (EVar "cp"))) (DoExpr (EIf (EBinOp ">=" (EVar "sp") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "putSpecial") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EBinOp "*" (EVar "sp") (EVar "specialStride"))) (EApp (EApp (EApp (EApp (EVar "putCode") (EFieldAccess (EVar "w") "out")) (EVar "k")) (EVar "c")) (EApp (EApp (EVar "simpleMap") (EFieldAccess (EVar "w") "kind")) (EVar "cp")))))))))))
+(DTypeSig false "isLowerKind" (TyFun (TyCon "CaseKind") (TyCon "Bool")))
+(DFunDef false "isLowerKind" ((PCon "Lower")) (EVar "True"))
+(DFunDef false "isLowerKind" (PWild) (EVar "False"))
+(DTypeSig false "asciiMap" (TyFun (TyCon "CaseKind") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "asciiMap" ((PVar "kind") (PVar "cp")) (EIf (EApp (EVar "isLowerKind") (EVar "kind")) (EApp (EVar "asciiLowerCode") (EVar "cp")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "cp") (ELit (LInt 97))) (EBinOp "<=" (EVar "cp") (ELit (LInt 122)))) (EBinOp "-" (EVar "cp") (ELit (LInt 32))) (EVar "cp"))))
+(DTypeSig false "putSpecial" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "putSpecial" ((PVar "out") (PVar "k") (PVar "orig") (PVar "base")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 1)))) (EVar "specialRows")))) (DoLet false false (PVar "k1") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 2)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "k1") (EBlock (DoLet false false (PVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k1")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 3)))) (EVar "specialRows"))))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 3))) (EVar "k2") (EApp (EApp (EApp (EApp (EVar "putCode") (EVar "out")) (EVar "k2")) (EVar "orig")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "base") (ELit (LInt 4)))) (EVar "specialRows")))))))))))
+(DTypeSig false "finalSigma" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "finalSigma" ((PVar "chars") (PVar "i")) (EBinOp "&&" (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "casedFrom") (EVar "chars")) (ELit (LInt 1))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "casedFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "casedFrom" ((PVar "chars") (PVar "step") (PVar "first")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "arrayLength") (EVar "chars")))) (lgb "go" (clause ((PVar "j")) (EIf (EBinOp "||" (EBinOp "<" (EVar "j") (ELit (LInt 0))) (EBinOp ">=" (EVar "j") (EVar "n"))) (EVar "False") (EBlock (DoLet false false (PVar "stop") (EApp (EApp (EMethodRef "max") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EVar "j") (EBinOp "*" (EVar "step") (EVar "caseChunk")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "scanCased") (EVar "chars")) (EVar "step")) (EVar "j")) (EVar "stop")) (arm (PCon "ScanCased") () (EVar "True")) (arm (PCon "ScanNotCased") () (EVar "False")) (arm (PCon "ScanUndecided") () (EApp (EVar "go") (EVar "stop")))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "scanCased" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Scan"))))))
+(DFunDef false "scanCased" ((PVar "chars") (PVar "step") (PVar "first") (PVar "stop")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp "==" (EVar "j") (EVar "stop")) (EVar "ScanUndecided") (EBlock (DoLet false false (PVar "cp") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "chars")))) (DoExpr (EIf (EApp (EVar "isIgnorable") (EVar "cp")) (EApp (EVar "go") (EBinOp "+" (EVar "j") (EVar "step"))) (EIf (EApp (EVar "isCased") (EVar "cp")) (EVar "ScanCased") (EVar "ScanNotCased"))))))))) (EApp (EVar "go") (EVar "first"))))
+(DTypeSig false "mapAll" (TyFun (TyCon "CaseKind") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "mapAll" ((PVar "kind") (PVar "s")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "chars"))) (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "n") (ELit (LInt 3)))) (ELit (LChar " ")))) (DoLet false false (PVar "k") (EApp (EApp (EVar "fillChunks") (ERecordCreate "CaseWalk" ((fa "kind" (EVar "kind")) (fa "chars" (EVar "chars")) (fa "out" (EVar "out"))))) (EVar "n"))) (DoLet false false (PVar "res") (EApp (EApp (EVar "arrayMake") (EVar "k")) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "out")) (ELit (LInt 0))) (EVar "res")) (ELit (LInt 0))) (EVar "k"))) (DoExpr (EApp (EVar "stringFromChars") (EVar "res")))))
+(DTypeSig false "fillChunks" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "fillChunks" ((PVar "w") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "k") (EBlock (DoLet false false (PVar "end") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "i") (EVar "caseChunk"))) (EVar "n"))) (DoExpr (EApp (EApp (EVar "go") (EVar "end")) (EApp (EApp (EApp (EApp (EVar "fillFrom") (EVar "w")) (EVar "end")) (EVar "i")) (EVar "k"))))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
+(DTypeSig false "fillFrom" (TyFun (TyCon "CaseWalk") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "fillFrom" ((PVar "w") (PVar "end") (PVar "i0") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EVar "k") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "putMapped") (EVar "w")) (EVar "i")) (EVar "k"))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "k0"))))
+(DTypeSig false "isAsciiText" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isAsciiText" ((PVar "s")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "s")) (EApp (EVar "stringLength") (EVar "s"))))
+(DTypeSig false "caseBias" (TyCon "Int"))
+(DFunDef false "caseBias" () (ELit (LInt 524288)))
+(DTypeSig false "caseAltMark" (TyCon "Int"))
+(DFunDef false "caseAltMark" () (ELit (LInt 1048575)))
+(DTypeSig false "specialLo" (TyCon "Int"))
+(DFunDef false "specialLo" () (ELit (LInt 223)))
+(DTypeSig false "specialHi" (TyCon "Int"))
+(DFunDef false "specialHi" () (ELit (LInt 64279)))
+(DTypeSig false "caseRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "caseRows" () (EApp (EVar "stringToChars") (ELit (LString "AZ򀀀򀀠򀀀az񿿠򀀀񿿠µµ򀋧򀀀򀋧ÀÖ򀀀򀀠򀀀ØÞ򀀀򀀠򀀀àö񿿠򀀀񿿠øþ񿿠򀀀񿿠ÿÿ򀁹򀀀򀁹Āį󿿿򀀀򀀀İİ򀀀񿼹򀀀ıı񿼘򀀀񿼘Ĳķ󿿿򀀀򀀀Ĺň󿿿򀀀򀀀Ŋŷ󿿿򀀀򀀀ŸŸ򀀀񿾇򀀀Źž󿿿򀀀򀀀ſſ񿻔򀀀񿻔ƀƀ򀃃򀀀򀃃ƁƁ򀀀򀃒򀀀Ƃƅ󿿿򀀀򀀀ƆƆ򀀀򀃎򀀀Ƈƈ󿿿򀀀򀀀ƉƊ򀀀򀃍򀀀Ƌƌ󿿿򀀀򀀀ƎƎ򀀀򀁏򀀀ƏƏ򀀀򀃊򀀀ƐƐ򀀀򀃋򀀀Ƒƒ󿿿򀀀򀀀ƓƓ򀀀򀃍򀀀ƔƔ򀀀򀃏򀀀ƕƕ򀁡򀀀򀁡ƖƖ򀀀򀃓򀀀ƗƗ򀀀򀃑򀀀Ƙƙ󿿿򀀀򀀀ƚƚ򀂣򀀀򀂣ƛƛ򊙁򀀀򊙁ƜƜ򀀀򀃓򀀀ƝƝ򀀀򀃕򀀀ƞƞ򀂂򀀀򀂂ƟƟ򀀀򀃖򀀀Ơƥ󿿿򀀀򀀀ƦƦ򀀀򀃚򀀀Ƨƨ󿿿򀀀򀀀ƩƩ򀀀򀃚򀀀Ƭƭ󿿿򀀀򀀀ƮƮ򀀀򀃚򀀀Ưư󿿿򀀀򀀀ƱƲ򀀀򀃙򀀀Ƴƶ󿿿򀀀򀀀ƷƷ򀀀򀃛򀀀Ƹƹ󿿿򀀀򀀀Ƽƽ󿿿򀀀򀀀ƿƿ򀀸򀀀򀀸ǄǄ򀀀򀀂򀀁ǅǅ񿿿򀀁򀀀ǆǆ񿿾򀀀񿿿ǇǇ򀀀򀀂򀀁ǈǈ񿿿򀀁򀀀ǉǉ񿿾򀀀񿿿ǊǊ򀀀򀀂򀀁ǋǋ񿿿򀀁򀀀ǌǌ񿿾򀀀񿿿Ǎǜ󿿿򀀀򀀀ǝǝ񿾱򀀀񿾱Ǟǯ󿿿򀀀򀀀ǱǱ򀀀򀀂򀀁ǲǲ񿿿򀀁򀀀ǳǳ񿿾򀀀񿿿Ǵǵ󿿿򀀀򀀀ǶǶ򀀀񿾟򀀀ǷǷ򀀀񿿈򀀀Ǹȟ󿿿򀀀򀀀ȠȠ򀀀񿽾򀀀Ȣȳ󿿿򀀀򀀀ȺȺ򀀀򂨫򀀀Ȼȼ󿿿򀀀򀀀ȽȽ򀀀񿽝򀀀ȾȾ򀀀򂨨򀀀ȿɀ򂨿򀀀򂨿Ɂɂ󿿿򀀀򀀀ɃɃ򀀀񿼽򀀀ɄɄ򀀀򀁅򀀀ɅɅ򀀀򀁇򀀀Ɇɏ󿿿򀀀򀀀ɐɐ򂨟򀀀򂨟ɑɑ򂨜򀀀򂨜ɒɒ򂨞򀀀򂨞ɓɓ񿼮򀀀񿼮ɔɔ񿼲򀀀񿼲ɖɗ񿼳򀀀񿼳əə񿼶򀀀񿼶ɛɛ񿼵򀀀񿼵ɜɜ򊕏򀀀򊕏ɠɠ񿼳򀀀񿼳ɡɡ򊕋򀀀򊕋ɣɣ񿼱򀀀񿼱ɤɤ򊕧򀀀򊕧ɥɥ򊔨򀀀򊔨ɦɦ򊕄򀀀򊕄ɨɨ񿼯򀀀񿼯ɩɩ񿼭򀀀񿼭ɪɪ򊕄򀀀򊕄ɫɫ򂧷򀀀򂧷ɬɬ򊕁򀀀򊕁ɯɯ񿼭򀀀񿼭ɱɱ򂧽򀀀򂧽ɲɲ񿼫򀀀񿼫ɵɵ񿼪򀀀񿼪ɽɽ򂧧򀀀򂧧ʀʀ񿼦򀀀񿼦ʂʂ򊕃򀀀򊕃ʃʃ񿼦򀀀񿼦ʇʇ򊔪򀀀򊔪ʈʈ񿼦򀀀񿼦ʉʉ񿾻򀀀񿾻ʊʋ񿼧򀀀񿼧ʌʌ񿾹򀀀񿾹ʒʒ񿼥򀀀񿼥ʝʝ򊔕򀀀򊔕ʞʞ򊔒򀀀򊔒ͅͅ򀁔򀀀򀁔Ͱͳ󿿿򀀀򀀀Ͷͷ󿿿򀀀򀀀ͻͽ򀂂򀀀򀂂ͿͿ򀀀򀁴򀀀ΆΆ򀀀򀀦򀀀ΈΊ򀀀򀀥򀀀ΌΌ򀀀򀁀򀀀ΎΏ򀀀򀀿򀀀ΑΡ򀀀򀀠򀀀ΣΫ򀀀򀀠򀀀άά񿿚򀀀񿿚έί񿿛򀀀񿿛αρ񿿠򀀀񿿠ςς񿿡򀀀񿿡σϋ񿿠򀀀񿿠όό񿿀򀀀񿿀ύώ񿿁򀀀񿿁ϏϏ򀀀򀀈򀀀ϐϐ񿿂򀀀񿿂ϑϑ񿿇򀀀񿿇ϕϕ񿿑򀀀񿿑ϖϖ񿿊򀀀񿿊ϗϗ񿿸򀀀񿿸Ϙϯ󿿿򀀀򀀀ϰϰ񿾪򀀀񿾪ϱϱ񿾰򀀀񿾰ϲϲ򀀇򀀀򀀇ϳϳ񿾌򀀀񿾌ϴϴ򀀀񿿄򀀀ϵϵ񿾠򀀀񿾠Ϸϸ󿿿򀀀򀀀ϹϹ򀀀񿿹򀀀Ϻϻ󿿿򀀀򀀀ϽϿ򀀀񿽾򀀀ЀЏ򀀀򀁐򀀀АЯ򀀀򀀠򀀀ая񿿠򀀀񿿠ѐџ񿾰򀀀񿾰Ѡҁ󿿿򀀀򀀀Ҋҿ󿿿򀀀򀀀ӀӀ򀀀򀀏򀀀Ӂӎ󿿿򀀀򀀀ӏӏ񿿱򀀀񿿱Ӑԯ󿿿򀀀򀀀ԱՖ򀀀򀀰򀀀աֆ񿿐򀀀񿿐ႠჅ򀀀򁱠򀀀ჇჇ򀀀򁱠򀀀ჍჍ򀀀򁱠򀀀აჺ򀯀򀀀򀀀ჽჿ򀯀򀀀򀀀ᎠᏯ򀀀򉟐򀀀ᏰᏵ򀀀򀀈򀀀ᏸᏽ񿿸򀀀񿿸ᲀᲀ񾞒򀀀񾞒ᲁᲁ񾞓򀀀񾞓ᲂᲂ񾞜򀀀񾞜ᲃᲄ񾞞򀀀񾞞ᲅᲅ񾞝򀀀񾞝ᲆᲆ񾞤򀀀񾞤ᲇᲇ񾟛򀀀񾟛ᲈᲈ򈧂򀀀򈧂Ᲊᲊ󿿿򀀀򀀀ᲐᲺ򀀀񿑀򀀀ᲽᲿ򀀀񿑀򀀀ᵹᵹ򈨄򀀀򈨄ᵽᵽ򀻦򀀀򀻦ᶎᶎ򈨸򀀀򈨸Ḁẕ󿿿򀀀򀀀ẛẛ񿿅򀀀񿿅ẞẞ򀀀񾉁򀀀Ạỿ󿿿򀀀򀀀ἀἇ򀀈򀀀򀀈ἈἏ򀀀񿿸򀀀ἐἕ򀀈򀀀򀀈ἘἝ򀀀񿿸򀀀ἠἧ򀀈򀀀򀀈ἨἯ򀀀񿿸򀀀ἰἷ򀀈򀀀򀀈ἸἿ򀀀񿿸򀀀ὀὅ򀀈򀀀򀀈ὈὍ򀀀񿿸򀀀ὑὑ򀀈򀀀򀀈ὓὓ򀀈򀀀򀀈ὕὕ򀀈򀀀򀀈ὗὗ򀀈򀀀򀀈ὙὙ򀀀񿿸򀀀ὛὛ򀀀񿿸򀀀ὝὝ򀀀񿿸򀀀ὟὟ򀀀񿿸򀀀ὠὧ򀀈򀀀򀀈ὨὯ򀀀񿿸򀀀ὰά򀁊򀀀򀁊ὲή򀁖򀀀򀁖ὶί򀁤򀀀򀁤ὸό򀂀򀀀򀂀ὺύ򀁰򀀀򀁰ὼώ򀁾򀀀򀁾ᾀᾇ򀀈򀀀򀀈ᾈᾏ򀀀񿿸򀀀ᾐᾗ򀀈򀀀򀀈ᾘᾟ򀀀񿿸򀀀ᾠᾧ򀀈򀀀򀀈ᾨᾯ򀀀񿿸򀀀ᾰᾱ򀀈򀀀򀀈ᾳᾳ򀀉򀀀򀀉ᾸᾹ򀀀񿿸򀀀ᾺΆ򀀀񿾶򀀀ᾼᾼ򀀀񿿷򀀀ιι񾏛򀀀񾏛ῃῃ򀀉򀀀򀀉ῈΉ򀀀񿾪򀀀ῌῌ򀀀񿿷򀀀ῐῑ򀀈򀀀򀀈ῘῙ򀀀񿿸򀀀ῚΊ򀀀񿾜򀀀ῠῡ򀀈򀀀򀀈ῥῥ򀀇򀀀򀀇ῨῩ򀀀񿿸򀀀ῪΎ򀀀񿾐򀀀ῬῬ򀀀񿿹򀀀ῳῳ򀀉򀀀򀀉ῸΌ򀀀񿾀򀀀ῺΏ򀀀񿾂򀀀ῼῼ򀀀񿿷򀀀ΩΩ򀀀񾊣򀀀KK򀀀񽽁򀀀ÅÅ򀀀񽾺򀀀ℲℲ򀀀򀀜򀀀ⅎⅎ񿿤򀀀񿿤ⅠⅯ򀀀򀀐򀀀ⅰⅿ񿿰򀀀񿿰Ↄↄ󿿿򀀀򀀀ⒶⓏ򀀀򀀚򀀀ⓐⓩ񿿦򀀀񿿦ⰀⰯ򀀀򀀰򀀀ⰰⱟ񿿐򀀀񿿐Ⱡⱡ󿿿򀀀򀀀ⱢⱢ򀀀񽘉򀀀ⱣⱣ򀀀񿄚򀀀ⱤⱤ򀀀񽘙򀀀ⱥⱥ񽗕򀀀񽗕ⱦⱦ񽗘򀀀񽗘Ⱨⱬ󿿿򀀀򀀀ⱭⱭ򀀀񽗤򀀀ⱮⱮ򀀀񽘃򀀀ⱯⱯ򀀀񽗡򀀀ⱰⱰ򀀀񽗢򀀀Ⱳⱳ󿿿򀀀򀀀Ⱶⱶ󿿿򀀀򀀀ⱾⱿ򀀀񽗁򀀀Ⲁⳣ󿿿򀀀򀀀Ⳬⳮ󿿿򀀀򀀀Ⳳⳳ󿿿򀀀򀀀ⴀⴥ񾎠򀀀񾎠ⴧⴧ񾎠򀀀񾎠ⴭⴭ񾎠򀀀񾎠Ꙁꙭ󿿿򀀀򀀀Ꚁꚛ󿿿򀀀򀀀Ꜣꜯ󿿿򀀀򀀀Ꜳꝯ󿿿򀀀򀀀Ꝺꝼ󿿿򀀀򀀀ꝽꝽ򀀀񷗼򀀀Ꝿꞇ󿿿򀀀򀀀Ꞌꞌ󿿿򀀀򀀀ꞍꞍ򀀀񵫘򀀀Ꞑꞓ󿿿򀀀򀀀ꞔꞔ򀀰򀀀򀀰Ꞗꞩ󿿿򀀀򀀀ꞪꞪ򀀀񵪼򀀀ꞫꞫ򀀀񵪱򀀀ꞬꞬ򀀀񵪵򀀀ꞭꞭ򀀀񵪿򀀀ꞮꞮ򀀀񵪼򀀀ꞰꞰ򀀀񵫮򀀀ꞱꞱ򀀀񵫖򀀀ꞲꞲ򀀀񵫫򀀀ꞳꞳ򀀀򀎠򀀀Ꞵꟃ󿿿򀀀򀀀ꟄꟄ򀀀񿿐򀀀ꟅꟅ򀀀񵪽򀀀ꟆꟆ򀀀񷗈򀀀Ꟈꟊ󿿿򀀀򀀀ꟋꟋ򀀀񵪙򀀀Ꟍꟛ󿿿򀀀򀀀ꟜꟜ򀀀񵦿򀀀Ꟶꟶ󿿿򀀀򀀀ꭓꭓ񿱠򀀀񿱠ꭰꮿ񶠰򀀀񶠰ＡＺ򀀀򀀠򀀀ａｚ񿿠򀀀񿿠𐐀𐐧򀀀򀀨򀀀𐐨𐑏񿿘򀀀񿿘𐒰𐓓򀀀򀀨򀀀𐓘𐓻񿿘򀀀񿿘𐕰𐕺򀀀򀀧򀀀𐕼𐖊򀀀򀀧򀀀𐖌𐖒򀀀򀀧򀀀𐖔𐖕򀀀򀀧򀀀𐖗𐖡񿿙򀀀񿿙𐖣𐖱񿿙򀀀񿿙𐖳𐖹񿿙򀀀񿿙𐖻𐖼񿿙򀀀񿿙𐲀𐲲򀀀򀁀򀀀𐳀𐳲񿿀򀀀񿿀𐵐𐵥򀀀򀀠򀀀𐵰𐶅񿿠򀀀񿿠𑢠𑢿򀀀򀀠򀀀𑣀𑣟񿿠򀀀񿿠𖹀𖹟򀀀򀀠򀀀𖹠𖹿񿿠򀀀񿿠𖺠𖺸򀀀򀀛򀀀𖺻𖻓񿿥򀀀񿿥𞤀𞤡򀀀򀀢򀀀𞤢𞥃񿿞򀀀񿿞"))))
+(DTypeSig false "specialRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "specialRows" () (EApp (EVar "stringToChars") (ELit (LString "ͼ\u{02}SS󿿿;\u{02}Ss󿿿Ӂ\u{02}i̇󿿿Ԥ\u{02}ʼN󿿿Ԧ\u{02}ʼN󿿿߀\u{02}J̌󿿿߂\u{02}J̌󿿿เ\u{03}Ϊ́โ\u{03}Ϊ́ເ\u{03}Ϋ́ໂ\u{03}Ϋ́ᘜ\u{02}ԵՒ󿿿ᘞ\u{02}Եւ󿿿穘\u{02}H̱󿿿穚\u{02}H̱󿿿穜\u{02}T̈󿿿穞\u{02}T̈󿿿穠\u{02}W̊󿿿穢\u{02}W̊󿿿穤\u{02}Y̊󿿿穦\u{02}Y̊󿿿穨\u{02}Aʾ󿿿穪\u{02}Aʾ󿿿絀\u{02}Υ̓󿿿終\u{02}Υ̓󿿿絈\u{03}Υ̓̀絊\u{03}Υ̓̀結\u{03}Υ̓́絒\u{03}Υ̓́絘\u{03}Υ̓͂絚\u{03}Υ̓͂縀\u{02}ἈΙ󿿿縄\u{02}ἉΙ󿿿縈\u{02}ἊΙ󿿿縌\u{02}ἋΙ󿿿縐\u{02}ἌΙ󿿿縔\u{02}ἍΙ󿿿縘\u{02}ἎΙ󿿿縜\u{02}ἏΙ󿿿縠\u{02}ἈΙ󿿿縤\u{02}ἉΙ󿿿縨\u{02}ἊΙ󿿿縬\u{02}ἋΙ󿿿縰\u{02}ἌΙ󿿿縴\u{02}ἍΙ󿿿縸\u{02}ἎΙ󿿿縼\u{02}ἏΙ󿿿繀\u{02}ἨΙ󿿿繄\u{02}ἩΙ󿿿繈\u{02}ἪΙ󿿿繌\u{02}ἫΙ󿿿繐\u{02}ἬΙ󿿿織\u{02}ἭΙ󿿿繘\u{02}ἮΙ󿿿繜\u{02}ἯΙ󿿿繠\u{02}ἨΙ󿿿繤\u{02}ἩΙ󿿿繨\u{02}ἪΙ󿿿繬\u{02}ἫΙ󿿿繰\u{02}ἬΙ󿿿繴\u{02}ἭΙ󿿿繸\u{02}ἮΙ󿿿繼\u{02}ἯΙ󿿿纀\u{02}ὨΙ󿿿纄\u{02}ὩΙ󿿿纈\u{02}ὪΙ󿿿續\u{02}ὫΙ󿿿纐\u{02}ὬΙ󿿿纔\u{02}ὭΙ󿿿纘\u{02}ὮΙ󿿿纜\u{02}ὯΙ󿿿纠\u{02}ὨΙ󿿿纤\u{02}ὩΙ󿿿纨\u{02}ὪΙ󿿿纬\u{02}ὫΙ󿿿纰\u{02}ὬΙ󿿿纴\u{02}ὭΙ󿿿纸\u{02}ὮΙ󿿿纼\u{02}ὯΙ󿿿终\u{02}ᾺΙ󿿿绊\u{02}Ὰͅ󿿿绌\u{02}ΑΙ󿿿绐\u{02}ΆΙ󿿿绒\u{02}Άͅ󿿿绘\u{02}Α͂󿿿绚\u{02}Α͂󿿿络\u{03}Α͂Ι绞\u{03}ᾼ͂绰\u{02}ΑΙ󿿿缈\u{02}ῊΙ󿿿缊\u{02}Ὴͅ󿿿缌\u{02}ΗΙ󿿿缐\u{02}ΉΙ󿿿缒\u{02}Ήͅ󿿿缘\u{02}Η͂󿿿缚\u{02}Η͂󿿿缜\u{03}Η͂Ι缞\u{03}ῌ͂缰\u{02}ΗΙ󿿿罈\u{03}Ϊ̀罊\u{03}Ϊ̀罌\u{03}Ϊ́罎\u{03}Ϊ́罘\u{02}Ι͂󿿿罚\u{02}Ι͂󿿿罜\u{03}Ϊ͂罞\u{03}Ϊ͂羈\u{03}Ϋ̀羊\u{03}Ϋ̀羌\u{03}Ϋ́美\u{03}Ϋ́羐\u{02}Ρ̓󿿿羒\u{02}Ρ̓󿿿羘\u{02}Υ͂󿿿羚\u{02}Υ͂󿿿羜\u{03}Ϋ͂羞\u{03}Ϋ͂翈\u{02}ῺΙ󿿿翊\u{02}Ὼͅ󿿿翌\u{02}ΩΙ󿿿翐\u{02}ΏΙ󿿿習\u{02}Ώͅ󿿿翘\u{02}Ω͂󿿿翚\u{02}Ω͂󿿿翜\u{03}Ω͂Ι翞\u{03}ῼ͂翰\u{02}ΩΙ󿿿𾰀\u{02}FF󿿿𾰂\u{02}Ff󿿿𾰄\u{02}FI󿿿𾰆\u{02}Fi󿿿𾰈\u{02}FL󿿿𾰊\u{02}Fl󿿿𾰌\u{03}FFI𾰎\u{03}Ffi𾰐\u{03}FFL𾰒\u{03}Ffl𾰔\u{02}ST󿿿𾰖\u{02}St󿿿𾰘\u{02}ST󿿿𾰚\u{02}St󿿿𾱌\u{02}ՄՆ󿿿𾱎\u{02}Մն󿿿𾱐\u{02}ՄԵ󿿿𾱒\u{02}Մե󿿿𾱔\u{02}ՄԻ󿿿𾱖\u{02}Մի󿿿𾱘\u{02}ՎՆ󿿿𾱚\u{02}Վն󿿿𾱜\u{02}ՄԽ󿿿𾱞\u{02}Մխ󿿿"))))
+(DTypeSig false "propRows" (TyApp (TyCon "Array") (TyCon "Char")))
+(DFunDef false "propRows" () (EApp (EVar "stringToChars") (ELit (LString "''\u{02}..\u{02}::\u{02}AZ\u{01}^^\u{02}``\u{02}az\u{01}¨¨\u{02}ªª\u{01}­­\u{02}¯¯\u{02}´´\u{02}µµ\u{01}·¸\u{02}ºº\u{01}ÀÖ\u{01}Øö\u{01}øƺ\u{01}Ƽƿ\u{01}Ǆʓ\u{01}ʖʯ\u{01}ʰʸ\u{03}ʹʿ\u{02}ˀˁ\u{03}˂˟\u{02}ˠˤ\u{03}˥̈́\u{02}ͅͅ\u{03}͆ͯ\u{02}Ͱͳ\u{01}ʹ͵\u{02}Ͷͷ\u{01}ͺͺ\u{03}ͻͽ\u{01}ͿͿ\u{01}΄΅\u{02}ΆΆ\u{01}··\u{02}ΈΊ\u{01}ΌΌ\u{01}ΎΡ\u{01}Σϵ\u{01}Ϸҁ\u{01}҃҉\u{02}Ҋԯ\u{01}ԱՖ\u{01}ՙՙ\u{02}՟՟\u{02}ՠֈ\u{01}ֽ֑\u{02}ֿֿ\u{02}ׁׂ\u{02}ׅׄ\u{02}ׇׇ\u{02}״״\u{02}؀؅\u{02}ؚؐ\u{02}؜؜\u{02}ــ\u{02}ًٟ\u{02}ٰٰ\u{02}ۖ۝\u{02}۟ۨ\u{02}۪ۭ\u{02}܏܏\u{02}ܑܑ\u{02}ܰ݊\u{02}ަް\u{02}߫ߵ\u{02}ߺߺ\u{02}߽߽\u{02}ࠖ࠭\u{02}࡙࡛\u{02}࢈࢈\u{02}࢐࢑\u{02}ࢗ࢟\u{02}ࣉं\u{02}ऺऺ\u{02}़़\u{02}ुै\u{02}््\u{02}॑ॗ\u{02}ॢॣ\u{02}ॱॱ\u{02}ঁঁ\u{02}়়\u{02}ুৄ\u{02}্্\u{02}ৢৣ\u{02}৾৾\u{02}ਁਂ\u{02}਼਼\u{02}ੁੂ\u{02}ੇੈ\u{02}ੋ੍\u{02}ੑੑ\u{02}ੰੱ\u{02}ੵੵ\u{02}ઁં\u{02}઼઼\u{02}ુૅ\u{02}ેૈ\u{02}્્\u{02}ૢૣ\u{02}ૺ૿\u{02}ଁଁ\u{02}଼଼\u{02}ିି\u{02}ୁୄ\u{02}୍୍\u{02}୕ୖ\u{02}ୢୣ\u{02}ஂஂ\u{02}ீீ\u{02}்்\u{02}ఀఀ\u{02}ఄఄ\u{02}఼఼\u{02}ాీ\u{02}ెై\u{02}ొ్\u{02}ౕౖ\u{02}ౢౣ\u{02}ಁಁ\u{02}಼಼\u{02}ಿಿ\u{02}ೆೆ\u{02}ೌ್\u{02}ೢೣ\u{02}ഀഁ\u{02}഻഼\u{02}ുൄ\u{02}്്\u{02}ൢൣ\u{02}ඁඁ\u{02}්්\u{02}ිු\u{02}ූූ\u{02}ัั\u{02}ิฺ\u{02}ๆ๎\u{02}ັັ\u{02}ິຼ\u{02}ໆໆ\u{02}່໎\u{02}༘༙\u{02}༵༵\u{02}༷༷\u{02}༹༹\u{02}ཱཾ\u{02}྄ྀ\u{02}྆྇\u{02}ྍྗ\u{02}ྙྼ\u{02}࿆࿆\u{02}ိူ\u{02}ဲ့\u{02}္်\u{02}ွှ\u{02}ၘၙ\u{02}ၞၠ\u{02}ၱၴ\u{02}ႂႂ\u{02}ႅႆ\u{02}ႍႍ\u{02}ႝႝ\u{02}ႠჅ\u{01}ჇჇ\u{01}ჍჍ\u{01}აჺ\u{01}ჼჼ\u{03}ჽჿ\u{01}፝፟\u{02}ᎠᏵ\u{01}ᏸᏽ\u{01}ᜒ᜔\u{02}ᜲᜳ\u{02}ᝒᝓ\u{02}ᝲᝳ\u{02}឴឵\u{02}ិួ\u{02}ំំ\u{02}៉៓\u{02}ៗៗ\u{02}៝៝\u{02}᠋᠏\u{02}ᡃᡃ\u{02}ᢅᢆ\u{02}ᢩᢩ\u{02}ᤠᤢ\u{02}ᤧᤨ\u{02}ᤲᤲ\u{02}᤻᤹\u{02}ᨘᨗ\u{02}ᨛᨛ\u{02}ᩖᩖ\u{02}ᩘᩞ\u{02}᩠᩠\u{02}ᩢᩢ\u{02}ᩥᩬ\u{02}ᩳ᩼\u{02}᩿᩿\u{02}ᪧᪧ\u{02}᪰᫝\u{02}᫠᫫\u{02}ᬀᬃ\u{02}᬴᬴\u{02}ᬶᬺ\u{02}ᬼᬼ\u{02}ᭂᭂ\u{02}᭫᭳\u{02}ᮀᮁ\u{02}ᮢᮥ\u{02}ᮨᮩ\u{02}᮫ᮭ\u{02}᯦᯦\u{02}ᯨᯩ\u{02}ᯭᯭ\u{02}ᯯᯱ\u{02}ᰬᰳ\u{02}ᰶ᰷\u{02}ᱸᱽ\u{02}ᲀᲊ\u{01}ᲐᲺ\u{01}ᲽᲿ\u{01}᳐᳒\u{02}᳔᳠\u{02}᳢᳨\u{02}᳭᳭\u{02}᳴᳴\u{02}᳸᳹\u{02}ᴀᴫ\u{01}ᴬᵪ\u{03}ᵫᵷ\u{01}ᵸᵸ\u{03}ᵹᶚ\u{01}ᶛᶿ\u{03}᷿᷀\u{02}Ḁἕ\u{01}ἘἝ\u{01}ἠὅ\u{01}ὈὍ\u{01}ὐὗ\u{01}ὙὙ\u{01}ὛὛ\u{01}ὝὝ\u{01}Ὗώ\u{01}ᾀᾴ\u{01}ᾶᾼ\u{01}᾽᾽\u{02}ιι\u{01}᾿῁\u{02}ῂῄ\u{01}ῆῌ\u{01}῍῏\u{02}ῐΐ\u{01}ῖΊ\u{01}῝῟\u{02}ῠῬ\u{01}῭`\u{02}ῲῴ\u{01}ῶῼ\u{01}´῾\u{02}​‏\u{02}‘’\u{02}․․\u{02}‧‧\u{02}‪‮\u{02}⁠⁤\u{02}⁦⁯\u{02}ⁱⁱ\u{03}ⁿⁿ\u{03}ₐₜ\u{03}⃐⃰\u{02}ℂℂ\u{01}ℇℇ\u{01}ℊℓ\u{01}ℕℕ\u{01}ℙℝ\u{01}ℤℤ\u{01}ΩΩ\u{01}ℨℨ\u{01}Kℭ\u{01}ℯℴ\u{01}ℹℹ\u{01}ℼℿ\u{01}ⅅⅉ\u{01}ⅎⅎ\u{01}Ⅰⅿ\u{01}Ↄↄ\u{01}Ⓐⓩ\u{01}Ⰰⱻ\u{01}ⱼⱽ\u{03}Ȿⳤ\u{01}Ⳬⳮ\u{01}⳯⳱\u{02}Ⳳⳳ\u{01}ⴀⴥ\u{01}ⴧⴧ\u{01}ⴭⴭ\u{01}ⵯⵯ\u{02}⵿⵿\u{02}ⷠⷿ\u{02}ⸯⸯ\u{02}々々\u{02}〪〭\u{02}〱〵\u{02}〻〻\u{02}゙ゞ\u{02}ーヾ\u{02}ꀕꀕ\u{02}ꓸꓽ\u{02}ꘌꘌ\u{02}Ꙁꙭ\u{01}꙯꙲\u{02}ꙴ꙽\u{02}ꙿꙿ\u{02}Ꚁꚛ\u{01}ꚜꚝ\u{03}ꚞꚟ\u{02}꛰꛱\u{02}꜀꜡\u{02}Ꜣꝯ\u{01}ꝰꝰ\u{03}ꝱꞇ\u{01}ꞈ꞊\u{02}Ꞌꞎ\u{01}ꞐꟜ\u{01}꟱ꟴ\u{03}Ꟶꟶ\u{01}ꟸꟹ\u{03}ꟺꟺ\u{01}ꠂꠂ\u{02}꠆꠆\u{02}ꠋꠋ\u{02}ꠥꠦ\u{02}꠬꠬\u{02}꣄ꣅ\u{02}꣠꣱\u{02}ꣿꣿ\u{02}ꤦ꤭\u{02}ꥇꥑ\u{02}ꦀꦂ\u{02}꦳꦳\u{02}ꦶꦹ\u{02}ꦼꦽ\u{02}ꧏꧏ\u{02}ꧥꧦ\u{02}ꨩꨮ\u{02}ꨱꨲ\u{02}ꨵꨶ\u{02}ꩃꩃ\u{02}ꩌꩌ\u{02}ꩰꩰ\u{02}ꩼꩼ\u{02}ꪰꪰ\u{02}ꪴꪲ\u{02}ꪷꪸ\u{02}ꪾ꪿\u{02}꫁꫁\u{02}ꫝꫝ\u{02}ꫬꫭ\u{02}ꫳꫴ\u{02}꫶꫶\u{02}ꬰꭚ\u{01}꭛꭛\u{02}ꭜꭟ\u{03}ꭠꭨ\u{01}ꭩꭩ\u{03}꭪꭫\u{02}ꭰꮿ\u{01}ꯥꯥ\u{02}ꯨꯨ\u{02}꯭꯭\u{02}ﬀﬆ\u{01}ﬓﬗ\u{01}ﬞﬞ\u{02}﮲﯂\u{02}︀️\u{02}︓︓\u{02}︠︯\u{02}﹒﹒\u{02}﹕﹕\u{02}﻿﻿\u{02}＇＇\u{02}．．\u{02}：：\u{02}ＡＺ\u{01}＾＾\u{02}｀｀\u{02}ａｚ\u{01}ｰｰ\u{02}ﾞﾟ\u{02}￣￣\u{02}￹￻\u{02}𐇽𐇽\u{02}𐋠𐋠\u{02}𐍶𐍺\u{02}𐐀𐑏\u{01}𐒰𐓓\u{01}𐓘𐓻\u{01}𐕰𐕺\u{01}𐕼𐖊\u{01}𐖌𐖒\u{01}𐖔𐖕\u{01}𐖗𐖡\u{01}𐖣𐖱\u{01}𐖳𐖹\u{01}𐖻𐖼\u{01}𐞀𐞀\u{03}𐞁𐞂\u{02}𐞃𐞅\u{03}𐞇𐞰\u{03}𐞲𐞺\u{03}𐨁𐨃\u{02}𐨅𐨆\u{02}𐨌𐨏\u{02}𐨺𐨸\u{02}𐨿𐨿\u{02}𐫦𐫥\u{02}𐲀𐲲\u{01}𐳀𐳲\u{01}𐴤𐴧\u{02}𐵎𐵎\u{02}𐵐𐵥\u{01}𐵩𐵭\u{02}𐵯𐵯\u{02}𐵰𐶅\u{01}𐺫𐺬\u{02}𐻅𐻅\u{02}𐻺𐻿\u{02}𐽆𐽐\u{02}𐾅𐾂\u{02}𑀁𑀁\u{02}𑀸𑁆\u{02}𑁰𑁰\u{02}𑁳𑁴\u{02}𑁿𑂁\u{02}𑂳𑂶\u{02}𑂺𑂹\u{02}𑂽𑂽\u{02}𑃂𑃂\u{02}𑃍𑃍\u{02}𑄀𑄂\u{02}𑄧𑄫\u{02}𑄭𑄴\u{02}𑅳𑅳\u{02}𑆀𑆁\u{02}𑆶𑆾\u{02}𑇉𑇌\u{02}𑇏𑇏\u{02}𑈯𑈱\u{02}𑈴𑈴\u{02}𑈶𑈷\u{02}𑈾𑈾\u{02}𑉁𑉁\u{02}𑋟𑋟\u{02}𑋣𑋪\u{02}𑌀𑌁\u{02}𑌻𑌼\u{02}𑍀𑍀\u{02}𑍦𑍬\u{02}𑍰𑍴\u{02}𑎻𑏀\u{02}𑏎𑏎\u{02}𑏐𑏐\u{02}𑏒𑏒\u{02}𑏡𑏢\u{02}𑐸𑐿\u{02}𑑂𑑄\u{02}𑑆𑑆\u{02}𑑞𑑞\u{02}𑒳𑒸\u{02}𑒺𑒺\u{02}𑒿𑓀\u{02}𑓃𑓂\u{02}𑖲𑖵\u{02}𑖼𑖽\u{02}𑗀𑖿\u{02}𑗜𑗝\u{02}𑘳𑘺\u{02}𑘽𑘽\u{02}𑘿𑙀\u{02}𑚫𑚫\u{02}𑚭𑚭\u{02}𑚰𑚵\u{02}𑚷𑚷\u{02}𑜝𑜝\u{02}𑜟𑜟\u{02}𑜢𑜥\u{02}𑜧𑜫\u{02}𑠯𑠷\u{02}𑠺𑠹\u{02}𑢠𑣟\u{01}𑤻𑤼\u{02}𑤾𑤾\u{02}𑥃𑥃\u{02}𑧔𑧗\u{02}𑧚𑧛\u{02}𑧠𑧠\u{02}𑨁𑨊\u{02}𑨳𑨸\u{02}𑨻𑨾\u{02}𑩇𑩇\u{02}𑩑𑩖\u{02}𑩙𑩛\u{02}𑪊𑪖\u{02}𑪘𑪙\u{02}𑭠𑭠\u{02}𑭢𑭤\u{02}𑭦𑭦\u{02}𑰰𑰶\u{02}𑰸𑰽\u{02}𑰿𑰿\u{02}𑲒𑲧\u{02}𑲪𑲰\u{02}𑲲𑲳\u{02}𑲵𑲶\u{02}𑴱𑴶\u{02}𑴺𑴺\u{02}𑴼𑴽\u{02}𑴿𑵅\u{02}𑵇𑵇\u{02}𑶐𑶑\u{02}𑶕𑶕\u{02}𑶗𑶗\u{02}𑷙𑷙\u{02}𑻳𑻴\u{02}𑼀𑼁\u{02}𑼶𑼺\u{02}𑽀𑽀\u{02}𑽂𑽂\u{02}𑽚𑽚\u{02}𓐰𓑀\u{02}𓑇𓑕\u{02}𖄢\u{02}𖄭𖄯\u{02}𖫰𖫴\u{02}𖬰𖬶\u{02}𖭀𖭃\u{02}𖵀𖵂\u{02}𖵫𖵬\u{02}𖹀𖹿\u{01}𖺠𖺸\u{01}𖺻𖻓\u{01}𖽏𖽏\u{02}𖾏𖾟\u{02}𖿠𖿡\u{02}𖿣𖿤\u{02}𖿲𖿳\u{02}𚿰𚿳\u{02}𚿵𚿻\u{02}𚿽𚿾\u{02}𛲝𛲞\u{02}𛲠𛲣\u{02}𜼀𜼭\u{02}𜼰𜽆\u{02}𝅧𝅩\u{02}𝅳𝆂\u{02}𝆋𝆅\u{02}𝆪𝆭\u{02}𝉂𝉄\u{02}𝐀𝑔\u{01}𝑖𝒜\u{01}𝒞𝒟\u{01}𝒢𝒢\u{01}𝒥𝒦\u{01}𝒩𝒬\u{01}𝒮𝒹\u{01}𝒻𝒻\u{01}𝒽𝓃\u{01}𝓅𝔅\u{01}𝔇𝔊\u{01}𝔍𝔔\u{01}𝔖𝔜\u{01}𝔞𝔹\u{01}𝔻𝔾\u{01}𝕀𝕄\u{01}𝕆𝕆\u{01}𝕊𝕐\u{01}𝕒𝚥\u{01}𝚨𝛀\u{01}𝛂𝛚\u{01}𝛜𝛺\u{01}𝛼𝜔\u{01}𝜖𝜴\u{01}𝜶𝝎\u{01}𝝐𝝮\u{01}𝝰𝞈\u{01}𝞊𝞨\u{01}𝞪𝟂\u{01}𝟄𝟋\u{01}𝨀𝨶\u{02}𝨻𝩬\u{02}𝩵𝩵\u{02}𝪄𝪄\u{02}𝪛𝪟\u{02}𝪡𝪯\u{02}𝼀𝼉\u{01}𝼋𝼞\u{01}𝼥𝼪\u{01}𞀀𞀆\u{02}𞀈𞀘\u{02}𞀛𞀡\u{02}𞀣𞀤\u{02}𞀦𞀪\u{02}𞀰𞁭\u{03}𞂏𞂏\u{02}𞄰𞄽\u{02}𞊮𞊮\u{02}𞋬𞋯\u{02}𞓫𞓯\u{02}𞗯𞗮\u{02}𞛣𞛣\u{02}𞛦𞛦\u{02}𞛮𞛯\u{02}𞛵𞛵\u{02}𞛿𞛿\u{02}𞣐𞣖\u{02}𞤀𞥃\u{01}𞥄𞥋\u{02}🄰🅉\u{01}🅐🅩\u{01}🅰🆉\u{01}🏻🏿\u{02}󠀁󠀁\u{02}󠀠󠁿\u{02}󠄀󠇯\u{02}"))))

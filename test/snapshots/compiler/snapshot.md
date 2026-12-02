@@ -1,5 +1,5 @@
 # META
-source_lines=1512
+source_lines=1518
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText, chopExt, baseOf}
@@ -234,7 +234,7 @@ import string.{
   take,
   drop,
   toInt,
-  toUpper,
+  toUpperAscii,
 }
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
@@ -311,6 +311,12 @@ diagNamesOf secs = map secName (filterList secIsDiag secs)
 -- A stage set is a list of section names.  `[]` means EVERY stage — so the default,
 -- and every existing caller, is unchanged.
 
+-- Comma-separated names as both the `--stages` spec and the `# META` `diagnostics=` line
+-- spell them: each trimmed and upper-cased, blanks dropped.
+commaNames : String -> List String
+commaNames s =
+  s |> split "," |> map (x => toUpperAscii (trim x)) |> filterList (/= "")
+
 -- `--stages parse,desugar,mark` (case-insensitive; `# META` stores the canonical
 -- upper-case form).  An unknown name is a HARD ERROR rather than a silent no-op: a
 -- typo'd stage would otherwise omit the very section the run was meant to check and
@@ -318,7 +324,7 @@ diagNamesOf secs = map secName (filterList secIsDiag secs)
 export
 parseStages : String -> Result String (List String)
 parseStages spec =
-  let names = filterList (/= "") (map (s => toUpper (trim s)) (split "," spec))
+  let names = commaNames spec
   match filterList (n => not (anyList (== n) snapSections)) names
     [] => Ok names
     bad =>
@@ -1286,7 +1292,7 @@ metaDiagsIn : List String -> List String
 metaDiagsIn [] = []
 metaDiagsIn (l :: rest) =
   if startsWith "diagnostics=" l then
-    filterList (/= "") (map (s => toUpper (trim s)) (split "," (drop 12 l)))
+    commaNames (drop 12 l)
   else
     metaDiagsIn rest
 
@@ -1552,7 +1558,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpperAscii" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
 (DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1571,8 +1577,10 @@ mapUnit f (x :: rest) =
 (DFunDef false "secPairs" ((PVar "secs")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EApp (EVar "secName") (EVar "s")) (EApp (EVar "secBody") (EVar "s"))))) (EVar "secs")))
 (DTypeSig false "diagNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "diagNamesOf" ((PVar "secs")) (EApp (EApp (EVar "map") (EVar "secName")) (EApp (EApp (EVar "filterList") (EVar "secIsDiag")) (EVar "secs"))))
+(DTypeSig false "commaNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "commaNames" ((PVar "s")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EApp (EVar "split") (ELit (LString ",")))) (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EVar "toUpperAscii") (EApp (EVar "trim") (EVar "x")))))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))))
 (DTypeSig true "parseStages" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "parseStages" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "toUpper") (EApp (EVar "trim") (EVar "s"))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec"))))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "snapSections"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PVar "bad") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown stage(s): ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "bad")))) (ELit (LString " (known: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "snapSections")))) (ELit (LString ")")))))))))
+(DFunDef false "parseStages" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "commaNames") (EVar "spec"))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "snapSections"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PVar "bad") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown stage(s): ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "bad")))) (ELit (LString " (known: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "snapSections")))) (ELit (LString ")")))))))))
 (DTypeSig false "wants" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wants" ((PList) PWild) (EVar "True"))
 (DFunDef false "wants" ((PVar "sel") (PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "sel")))
@@ -1787,7 +1795,7 @@ mapUnit f (x :: rest) =
 (DFunDef false "metaDiagsOf" ((PVar "secs")) (EApp (EVar "metaDiagsIn") (EApp (EVar "contentLines") (EApp (EApp (EVar "sectionOf") (ELit (LString "META"))) (EVar "secs")))))
 (DTypeSig false "metaDiagsIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "metaDiagsIn" ((PList)) (EListLit))
-(DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "toUpper") (EApp (EVar "trim") (EVar "s"))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
+(DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EVar "commaNames") (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
 (DTypeSig true "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "parseSnapshot" ((PVar "text")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EApp (EApp (EVar "collectSections") (EVar "ls")) (EApp (EVar "metaSourceLines") (EVar "ls"))))))
 (DTypeSig false "metaSourceLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
@@ -1884,7 +1892,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadErrorMessage" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "mustCompile" false) (mem "isFullMatch" false))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpper" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "replaceAll" false) (mem "trim" false) (mem "trimRight" false) (mem "take" false) (mem "drop" false) (mem "toInt" false) (mem "toUpperAscii" false))))
 (DTypeSig true "snapSections" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "snapSections" () (EListLit (ELit (LString "META")) (ELit (LString "SOURCE")) (ELit (LString "TOKENS")) (ELit (LString "COMMENTS")) (ELit (LString "POSITIONS")) (ELit (LString "PARSE")) (ELit (LString "PRINTER")) (ELit (LString "DESUGAR")) (ELit (LString "MARK")) (ELit (LString "TYPES")) (ELit (LString "TYPES_USER")) (ELit (LString "CORE_IR")) (ELit (LString "LLVM")) (ELit (LString "WASM")) (ELit (LString "EVAL")) (ELit (LString "CRASH"))))
 (DTypeSig true "isHeaderLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1903,8 +1911,10 @@ mapUnit f (x :: rest) =
 (DFunDef false "secPairs" ((PVar "secs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EApp (EVar "secName") (EVar "s")) (EApp (EVar "secBody") (EVar "s"))))) (EVar "secs")))
 (DTypeSig false "diagNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "RunSec")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "diagNamesOf" ((PVar "secs")) (EApp (EApp (EMethodRef "map") (EVar "secName")) (EApp (EApp (EVar "filterList") (EVar "secIsDiag")) (EVar "secs"))))
+(DTypeSig false "commaNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "commaNames" ((PVar "s")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "s") (EApp (EVar "split") (ELit (LString ",")))) (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EVar "toUpperAscii") (EApp (EVar "trim") (EVar "x")))))) (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "")))))))
 (DTypeSig true "parseStages" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "parseStages" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "toUpper") (EApp (EVar "trim") (EVar "s"))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "spec"))))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "snapSections"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PVar "bad") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown stage(s): ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "bad")))) (ELit (LString " (known: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "snapSections")))) (ELit (LString ")")))))))))
+(DFunDef false "parseStages" ((PVar "spec")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "commaNames") (EVar "spec"))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "snapSections"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PVar "bad") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown stage(s): ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "bad")))) (ELit (LString " (known: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "snapSections")))) (ELit (LString ")")))))))))
 (DTypeSig false "wants" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wants" ((PList) PWild) (EVar "True"))
 (DFunDef false "wants" ((PVar "sel") (PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "sel")))
@@ -2119,7 +2129,7 @@ mapUnit f (x :: rest) =
 (DFunDef false "metaDiagsOf" ((PVar "secs")) (EApp (EVar "metaDiagsIn") (EApp (EVar "contentLines") (EApp (EApp (EVar "sectionOf") (ELit (LString "META"))) (EVar "secs")))))
 (DTypeSig false "metaDiagsIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "metaDiagsIn" ((PList)) (EListLit))
-(DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "toUpper") (EApp (EVar "trim") (EVar "s"))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
+(DFunDef false "metaDiagsIn" ((PCons (PVar "l") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "diagnostics="))) (EVar "l")) (EApp (EVar "commaNames") (EApp (EApp (EVar "drop") (ELit (LInt 12))) (EVar "l"))) (EApp (EVar "metaDiagsIn") (EVar "rest"))))
 (DTypeSig true "parseSnapshot" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "parseSnapshot" ((PVar "text")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "splitNl") (EVar "text"))) (DoExpr (EApp (EApp (EVar "collectSections") (EVar "ls")) (EApp (EVar "metaSourceLines") (EVar "ls"))))))
 (DTypeSig false "metaSourceLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))

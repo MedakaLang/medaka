@@ -1,5 +1,5 @@
 # META
-source_lines=1829
+source_lines=1814
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -210,29 +210,33 @@ validateForEmission : Backend ->
   CProgram ->
   EmissionValidation
 validateForEmission backend domain requirement plan cp =
-  match emissionDefects backend domain requirement plan cp
+  match planDefects backend domain requirement plan cp
     [] =>
-      let names = match domain
-        PreludeFreeRuntime => []
-        LoadedRuntimeExterns decls => map (d => d.edName) decls
-      match missingCatalogRows names
-        [] => EmissionValidation {
-          defects = [],
-          externFindings = validateExterns backend [] cp,
-        }
-        missing => EmissionValidation {
-          defects = [CoreDefect (missingRowsMessage missing)],
-          externFindings = [],
-        }
+      let walk = walkProgram backend cp
+      match bodyDefects backend plan cp walk
+        [] =>
+          let names = match domain
+            PreludeFreeRuntime => []
+            LoadedRuntimeExterns decls => map (d => d.edName) decls
+          match missingCatalogRows names
+            [] => EmissionValidation {
+              defects = [],
+              externFindings = validateExterns walk,
+            }
+            missing => EmissionValidation {
+              defects = [CoreDefect (missingRowsMessage missing)],
+              externFindings = [],
+            }
+        bad => EmissionValidation { defects = bad, externFindings = [] }
     bad => EmissionValidation { defects = bad, externFindings = [] }
 
-emissionDefects : Backend ->
+planDefects : Backend ->
   RuntimeExternDomain ->
   ManifestRequirement ->
   EmitPlan ->
   CProgram ->
   List CoreDefect
-emissionDefects backend domain requirement plan cp =
+planDefects backend domain requirement plan cp =
   if backendName plan.target /= backendName backend then
     [
       CoreDefect
@@ -254,19 +258,23 @@ emissionDefects backend domain requirement plan cp =
       () => validateRequirementProjection backend plan,
       () => validateGlobalInit cp plan.globalInit,
       () => validatePhysicalDemand backend plan cp,
-      () => validateRecords cp,
-      () => validateBinderStamps cp,
-      () => validateSymbolOrigins cp,
-      () =>
-        validateScalarOperators cp
-          ++ validateCalls cp
-          ++ validateImplSymbols cp
-          ++ validateMethodContexts cp
-          ++ validateDispatchEvidence cp
-          ++ validateMethodResults plan cp,
-      () => validateTails cp,
-      () => validateMethodTables backend plan cp,
     ]
+
+bodyDefects : Backend -> EmitPlan -> CProgram -> Walk -> List CoreDefect
+bodyDefects backend plan cp walk = firstShapeDefect [
+  () => validateRecords walk,
+  () => validateBinderStamps cp,
+  () => validateSymbolOrigins cp,
+  () =>
+    validateScalarOperators walk
+      ++ validateCalls cp walk
+      ++ validateImplSymbols cp
+      ++ validateMethodContexts cp walk
+      ++ validateDispatchEvidence walk
+      ++ validateMethodResults plan cp walk,
+  () => validateTails cp,
+  () => validateMethodTables backend plan cp,
+]
 
 validatePlanImplGroups : CProgram -> EmitPlan -> List String
 validatePlanImplGroups (CProgram _ _ _ impls _ _) plan =
@@ -460,25 +468,14 @@ export
 isUnprovidedOn : Backend -> String -> Bool
 isUnprovidedOn backend name = isSome (unprovidedOn backend name)
 
--- Every free reference to a runtime extern `backend` does not lower, one
--- finding per distinct extern, in the order of first reference.  The target
--- check refuses every built-in a program reaches that is `NotProvided` on the
--- profile's column (`profileColumn`), so a finding for a program that check
--- admitted under that profile is a compiler bug.
--- `runtimeExterns` names the externs the entry declared from
--- `stdlib/runtime.mdk`; a name among them with no catalog row is an internal
--- error, raised before the program is read.
-validateExterns : Backend -> List String -> CProgram -> List ExternFinding
-validateExterns backend runtimeExterns prog =
-  refuseMissingRows runtimeExterns
-  match walkProgram backend prog
-    Walk _ found _ _ _ _ _ _ => reverseL found
+-- One finding per distinct unsupported extern, in first-reference order.
+validateExterns : Walk -> List ExternFinding
+validateExterns (Walk _ found _ _ _ _ _ _) = reverseL found
 
 -- One line per record node whose ordinals the emitters cannot trust, in
 -- program order; empty for a well-stamped program.
-validateRecords : CProgram -> List String
-validateRecords prog = match walkProgram LlvmBackend prog
-  Walk _ _ bad _ _ _ _ _ => reverseL bad
+validateRecords : Walk -> List String
+validateRecords (Walk _ _ bad _ _ _ _ _) = reverseL bad
 
 export
 renderRecordRefusal : List String -> String
@@ -486,16 +483,14 @@ renderRecordRefusal bad = joinWith "\n" bad
 
 -- One line per application whose mode its head's defined arity contradicts, in
 -- program order; empty for a well-stamped program.
-validateCalls : CProgram -> List String
-validateCalls (prog@(CProgram _ _ _ impls _ _)) =
-  match walkProgram LlvmBackend prog
-    Walk _ _ _ _ bad _ _ _ => reverseL bad ++ splitGroupFaults impls omEmpty []
+validateCalls : CProgram -> Walk -> List String
+validateCalls (CProgram _ _ _ impls _ _) (Walk _ _ _ _ bad _ _ _) =
+  reverseL bad ++ splitGroupFaults impls omEmpty []
 
 -- One line per `CBinPrim` whose non-empty scalar tag is not licensed for its
 -- operator, in program order. An empty tag makes no scalar claim.
-validateScalarOperators : CProgram -> List String
-validateScalarOperators prog = match walkProgram LlvmBackend prog
-  Walk _ _ _ bad _ _ _ _ => reverseL bad
+validateScalarOperators : Walk -> List String
+validateScalarOperators (Walk _ _ _ bad _ _ _ _) = reverseL bad
 
 -- The entries of one method and route word are the clauses of one define, which
 -- takes one parameter count, so an entry whose value arity differs from the
@@ -518,8 +513,8 @@ splitGroupFaults ((ent@(CImplEntry method _ _ body)) :: rest) seen acc =
 
 -- Signature facts are complete for every emitted method and preserve the plan's
 -- qualified keys. Callback positions are strictly increasing value positions.
-validateMethodResults : EmitPlan -> CProgram -> List String
-validateMethodResults plan (prog@(CProgram _ _ _ impls _ facts)) =
+validateMethodResults : EmitPlan -> CProgram -> Walk -> List String
+validateMethodResults plan (CProgram _ _ _ impls _ facts) (Walk _ _ _ _ _ _ _ refs) =
   let index = indexMethodResults facts.factMethodResults
   let rowsBad = methodResultRows facts.factMethodResults omEmpty []
   let keys idx =
@@ -537,9 +532,7 @@ validateMethodResults plan (prog@(CProgram _ _ _ impls _ facts)) =
       []
     else
       ["method result: emit plan index disagrees with declaration facts"]
-  let refsBad = match walkProgram LlvmBackend prog
-    Walk _ _ _ _ _ _ _ bad => reverseL bad
-  rowsBad ++ planBad ++ refsBad ++ flatMap (entryMethodResult index) impls
+  rowsBad ++ planBad ++ reverseL refs ++ flatMap (entryMethodResult index) impls
 
 methodResultMatches : OrdMap (OrdMap MethodResultFact) ->
   MethodResultFact ->
@@ -627,16 +620,14 @@ noteMethodResult (Ctx _ _ _ _ _ facts _ _) method iface (Walk seen found bad sca
 
 -- One line per method occurrence or impl entry whose dictionaries disagree with
 -- the method's declared context (see the header), in program order.
-validateMethodContexts : CProgram -> List String
-validateMethodContexts (prog@(CProgram _ _ _ impls mctx facts)) =
-  match walkProgram LlvmBackend prog
-    Walk _ _ _ _ _ bad _ _ =>
-      reverseL bad
-        ++ flatMap
-          (entryContextFaults
-            (omFromPairs mctx omEmpty)
-            (omFromPairs facts.factRequires omEmpty))
-          impls
+validateMethodContexts : CProgram -> Walk -> List String
+validateMethodContexts (CProgram _ _ _ impls mctx facts) (Walk _ _ _ _ _ bad _ _) =
+  reverseL bad
+    ++ flatMap
+      (entryContextFaults
+        (omFromPairs mctx omEmpty)
+        (omFromPairs facts.factRequires omEmpty))
+      impls
 
 entryContextFaults : OrdMap Int -> OrdMap Int -> CImplEntry -> List String
 entryContextFaults table reqs (CImplEntry method _ _ (CImplTagged tag key iface _ _ pats _)) =
@@ -778,11 +769,6 @@ missingRowsMessage missing =
 
 quoteName : String -> String
 quoteName n = "'" ++ n ++ "'"
-
-refuseMissingRows : List String -> Unit
-refuseMissingRows names = match missingCatalogRows names
-  [] => ()
-  missing => panic (missingRowsMessage missing)
 
 -- One line per finding: what the build refuses, and why the backend does not
 -- lower the extern.
@@ -1134,9 +1120,8 @@ scalarComparisonOperator _ = False
 
 -- One line per way a dispatch node's evidence fails to denote a dictionary its
 -- callee binds (see the header).
-validateDispatchEvidence : CProgram -> List String
-validateDispatchEvidence prog = match walkProgram LlvmBackend prog
-  Walk _ _ _ _ _ _ bad _ => reverseL bad
+validateDispatchEvidence : Walk -> List String
+validateDispatchEvidence (Walk _ _ _ _ _ _ bad _) = reverseL bad
 
 -- The leading `$dict` parameters of each top-level binding's first clause.
 -- [acc] already holds the linked library's counts, which a binding of the
@@ -1866,9 +1851,11 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig true "coreDefectMessage" (TyFun (TyCon "CoreDefect") (TyCon "String")))
 (DFunDef false "coreDefectMessage" ((PCon "CoreDefect" (PVar "message"))) (EVar "message"))
 (DTypeSig true "validateForEmission" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyCon "EmissionValidation")))))))
-(DFunDef false "validateForEmission" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "emissionDefects") (EVar "backend")) (EVar "domain")) (EVar "requirement")) (EVar "plan")) (EVar "cp")) (arm (PList) () (EBlock (DoLet false false (PVar "names") (EMatch (EVar "domain") (arm (PCon "PreludeFreeRuntime") () (EListLit)) (arm (PCon "LoadedRuntimeExterns" (PVar "decls")) () (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "edName"))) (EVar "decls"))))) (DoExpr (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit)) (fa "externFindings" (EApp (EApp (EApp (EVar "validateExterns") (EVar "backend")) (EListLit)) (EVar "cp")))))) (arm (PVar "missing") () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit (EApp (EVar "CoreDefect") (EApp (EVar "missingRowsMessage") (EVar "missing"))))) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit)))))))
-(DTypeSig false "emissionDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CoreDefect"))))))))
-(DFunDef false "emissionDefects" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EIf (EBinOp "/=" (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")) (EApp (EVar "backendName") (EVar "backend"))) (EListLit (EApp (EVar "CoreDefect") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: emit plan was built for the ")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")))) (ELit (LString " backend but the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " emitter received it"))))) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EListLit (EApp (EVar "CoreDefect") (EVar "message")))) (arm (PCon "None") () (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateManifestCarriage") (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateConstructorFacts") (EVar "cp")) (EFieldAccess (EVar "plan") "constructorFacts"))) (ELam ((PLit LUnit)) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "defects"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "cp")) (EVar "identity")))))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validatePlanImplGroups") (EVar "cp")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EVar "validateExternMetadata") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EVar "validateExternRequirements") (EVar "backend")) (EVar "domain")) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateRequirementProjection") (EVar "backend")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateGlobalInit") (EVar "cp")) (EFieldAccess (EVar "plan") "globalInit"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validatePhysicalDemand") (EVar "backend")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "cp")) (EApp (EVar "validateCalls") (EVar "cp"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EVar "validateMethodContexts") (EVar "cp"))) (EApp (EVar "validateDispatchEvidence") (EVar "cp"))) (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp")))))))))
+(DFunDef false "validateForEmission" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "planDefects") (EVar "backend")) (EVar "domain")) (EVar "requirement")) (EVar "plan")) (EVar "cp")) (arm (PList) () (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EVar "walkProgram") (EVar "backend")) (EVar "cp"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "bodyDefects") (EVar "backend")) (EVar "plan")) (EVar "cp")) (EVar "walk")) (arm (PList) () (EBlock (DoLet false false (PVar "names") (EMatch (EVar "domain") (arm (PCon "PreludeFreeRuntime") () (EListLit)) (arm (PCon "LoadedRuntimeExterns" (PVar "decls")) () (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "edName"))) (EVar "decls"))))) (DoExpr (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit)) (fa "externFindings" (EApp (EVar "validateExterns") (EVar "walk")))))) (arm (PVar "missing") () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit (EApp (EVar "CoreDefect") (EApp (EVar "missingRowsMessage") (EVar "missing"))))) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit)))))))
+(DTypeSig false "planDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CoreDefect"))))))))
+(DFunDef false "planDefects" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EIf (EBinOp "/=" (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")) (EApp (EVar "backendName") (EVar "backend"))) (EListLit (EApp (EVar "CoreDefect") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: emit plan was built for the ")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")))) (ELit (LString " backend but the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " emitter received it"))))) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EListLit (EApp (EVar "CoreDefect") (EVar "message")))) (arm (PCon "None") () (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateManifestCarriage") (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateConstructorFacts") (EVar "cp")) (EFieldAccess (EVar "plan") "constructorFacts"))) (ELam ((PLit LUnit)) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EVar "defects"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EVar "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "cp")) (EVar "identity")))))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validatePlanImplGroups") (EVar "cp")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EVar "validateExternMetadata") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EVar "validateExternRequirements") (EVar "backend")) (EVar "domain")) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateRequirementProjection") (EVar "backend")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateGlobalInit") (EVar "cp")) (EFieldAccess (EVar "plan") "globalInit"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validatePhysicalDemand") (EVar "backend")) (EVar "plan")) (EVar "cp")))))))))
+(DTypeSig false "bodyDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "CoreDefect")))))))
+(DFunDef false "bodyDefects" ((PVar "backend") (PVar "plan") (PVar "cp") (PVar "walk")) (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "walk"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "walk")) (EApp (EApp (EVar "validateCalls") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EApp (EVar "validateMethodContexts") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateDispatchEvidence") (EVar "walk"))) (EApp (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")) (EVar "walk")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp"))))))
 (DTypeSig false "validatePlanImplGroups" (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validatePlanImplGroups" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PVar "plan")) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "plan") "implGroups")))
 (DTypeSig true "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1915,21 +1902,21 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "notProvidedOf" (PWild) (EVar "None"))
 (DTypeSig true "isUnprovidedOn" (TyFun (TyCon "Backend") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isUnprovidedOn" ((PVar "backend") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "unprovidedOn") (EVar "backend")) (EVar "name"))))
-(DTypeSig false "validateExterns" (TyFun (TyCon "Backend") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "ExternFinding"))))))
-(DFunDef false "validateExterns" ((PVar "backend") (PVar "runtimeExterns") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "refuseMissingRows") (EVar "runtimeExterns"))) (DoExpr (EMatch (EApp (EApp (EVar "walkProgram") (EVar "backend")) (EVar "prog")) (arm (PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "found")))))))
-(DTypeSig false "validateRecords" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateRecords" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateExterns" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "ExternFinding"))))
+(DFunDef false "validateExterns" ((PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "found")))
+(DTypeSig false "validateRecords" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateRecords" ((PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig true "renderRecordRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderRecordRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
-(DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateCalls" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild) () (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))))
-(DTypeSig false "validateScalarOperators" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateScalarOperators" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild (PVar "bad") PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "validateCalls" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))
+(DTypeSig false "validateScalarOperators" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateScalarOperators" ((PCon "Walk" PWild PWild PWild (PVar "bad") PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig false "splitGroupFaults" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "splitGroupFaults" ((PList) PWild (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
 (DFunDef false "splitGroupFaults" ((PCons (PAs "ent" (PCon "CImplEntry" (PVar "method") PWild PWild (PVar "body"))) (PVar "rest")) (PVar "seen") (PVar "acc")) (EBlock (DoLet false false (PTuple (PVar "key") (PVar "n")) (EApp (EVar "entryArityRow") (EVar "ent"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "seen")) (arm (PCon "Some" (PVar "k")) () (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EVar "seen")) (EVar "acc")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EVar "seen")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "call: impl entry takes ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " value parameters, the first entry of its group "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EApp (EVar "implBodyTag") (EVar "body")))) (ELit (LString "]"))) (EVar "acc"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "n")) (EVar "seen"))) (EVar "acc")))))))
-(DTypeSig false "validateMethodResults" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "validateMethodResults" ((PVar "plan") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexMethodResults") (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "rowsBad") (EApp (EApp (EApp (EVar "methodResultRows") (EFieldAccess (EVar "facts") "factMethodResults")) (EVar "omEmpty")) (EListLit))) (DoLet false true (PVar "keys") (ELam ((PVar "idx")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "iface")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "iface")) (EVar "m")))) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "idx"))))))) (EApp (EVar "omKeys") (EVar "idx"))))) (DoLet false false (PVar "planBad") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "keys") (EVar "index")) (EApp (EVar "keys") (EFieldAccess (EVar "plan") "methodResults"))) (EApp (EApp (EVar "all") (EApp (EVar "methodResultMatches") (EFieldAccess (EVar "plan") "methodResults"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (EListLit) (EListLit (ELit (LString "method result: emit plan index disagrees with declaration facts"))))) (DoLet false false (PVar "refsBad") (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild PWild PWild (PVar "bad")) () (EApp (EVar "reverseL") (EVar "bad"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "rowsBad") (EVar "planBad")) (EVar "refsBad")) (EApp (EApp (EVar "flatMap") (EApp (EVar "entryMethodResult") (EVar "index"))) (EVar "impls"))))))
+(DTypeSig false "validateMethodResults" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "validateMethodResults" ((PVar "plan") (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")) (PCon "Walk" PWild PWild PWild PWild PWild PWild PWild (PVar "refs"))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexMethodResults") (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "rowsBad") (EApp (EApp (EApp (EVar "methodResultRows") (EFieldAccess (EVar "facts") "factMethodResults")) (EVar "omEmpty")) (EListLit))) (DoLet false true (PVar "keys") (ELam ((PVar "idx")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "iface")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "iface")) (EVar "m")))) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "idx"))))))) (EApp (EVar "omKeys") (EVar "idx"))))) (DoLet false false (PVar "planBad") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "keys") (EVar "index")) (EApp (EVar "keys") (EFieldAccess (EVar "plan") "methodResults"))) (EApp (EApp (EVar "all") (EApp (EVar "methodResultMatches") (EFieldAccess (EVar "plan") "methodResults"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (EListLit) (EListLit (ELit (LString "method result: emit plan index disagrees with declaration facts"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "rowsBad") (EVar "planBad")) (EApp (EVar "reverseL") (EVar "refs"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "entryMethodResult") (EVar "index"))) (EVar "impls"))))))
 (DTypeSig false "methodResultMatches" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "MethodResultFact"))) (TyFun (TyCon "MethodResultFact") (TyCon "Bool"))))
 (DFunDef false "methodResultMatches" ((PVar "index") (PVar "row")) (EBinOp "==" (EApp (EApp (EApp (EVar "lookupMethodResult") (EVar "index")) (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method")) (EApp (EVar "Some") (EVar "row"))))
 (DTypeSig false "methodResultRows" (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1948,8 +1935,8 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "noteMethodResult" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Walk") (TyCon "Walk"))))))
 (DFunDef false "noteMethodResult" (PWild PWild (PLit (LString "")) (PVar "w")) (EVar "w"))
 (DFunDef false "noteMethodResult" ((PCon "Ctx" PWild PWild PWild PWild PWild (PVar "facts") PWild PWild) (PVar "method") (PVar "iface") (PCon "Walk" (PVar "seen") (PVar "found") (PVar "bad") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "bad")) (EVar "scalar")) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EBinOp "++" (EApp (EApp (EApp (EVar "missingMethodResult") (EFieldAccess (EVar "facts") "efMethods")) (EVar "iface")) (EVar "method")) (EVar "results"))))
-(DTypeSig false "validateMethodContexts" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateMethodContexts" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")))) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild (PVar "bad") PWild PWild) () (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "entryContextFaults") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factRequires")) (EVar "omEmpty")))) (EVar "impls"))))))
+(DTypeSig false "validateMethodContexts" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "validateMethodContexts" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PCon "Walk" PWild PWild PWild PWild PWild (PVar "bad") PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "entryContextFaults") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factRequires")) (EVar "omEmpty")))) (EVar "impls"))))
 (DTypeSig false "entryContextFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "entryContextFaults" ((PVar "table") (PVar "reqs") (PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild (PVar "pats") PWild))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "table")) (EVar "iface")) (EVar "method"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "reqs")))) (DoLet false false (PVar "n") (EApp (EApp (EApp (EVar "leadingMethodDicts") (EVar "method")) (ELit (LInt 0))) (EVar "pats"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "k")) (EBinOp "==" (EVar "n") (EBinOp "+" (EVar "k") (EVar "r")))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: impl entry opens with ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " `$dict_"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "_k` parameters, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " and its instance requires "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "r")))) (ELit (LString " [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]"))))))))
 (DFunDef false "entryContextFaults" ((PVar "table") PWild (PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") PWild PWild PWild (PVar "pats") PWild))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "table")) (EVar "iface")) (EVar "method"))) (DoLet false false (PVar "n") (EApp (EApp (EApp (EVar "leadingMethodDicts") (EVar "method")) (ELit (LInt 0))) (EVar "pats"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: default entry opens with ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " `$dict_"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "_k` parameters, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " and a receiver [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]"))))))))
@@ -1986,8 +1973,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "missingRowsMessage" ((PVar "missing")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "quoteName")) (EVar "missing")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: runtime extern ")) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString " has no row in the extern catalog (compiler/backend/extern_catalog.mdk)"))))))
 (DTypeSig false "quoteName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "quoteName" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EVar "n")) (ELit (LString "'"))))
-(DTypeSig false "refuseMissingRows" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
-(DFunDef false "refuseMissingRows" ((PVar "names")) (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "missing") () (EApp (EVar "panic") (EApp (EVar "missingRowsMessage") (EVar "missing"))))))
 (DTypeSig true "renderExternFinding" (TyFun (TyCon "ExternFinding") (TyCon "String")))
 (DFunDef false "renderExternFinding" ((PCon "ExternFinding" (PVar "name") (PVar "backend") (PVar "kind") (PVar "why") (PVar "binding"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString ": runtime extern '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is not available on the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " backend ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ") [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))))
 (DTypeSig true "renderExternRefusal" (TyFun (TyApp (TyCon "List") (TyCon "ExternFinding")) (TyCon "String")))
@@ -2111,8 +2096,8 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "scalarComparisonOperator" ((PLit (LString "<="))) (EVar "True"))
 (DFunDef false "scalarComparisonOperator" ((PLit (LString ">="))) (EVar "True"))
 (DFunDef false "scalarComparisonOperator" (PWild) (EVar "False"))
-(DTypeSig false "validateDispatchEvidence" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateDispatchEvidence" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild PWild (PVar "bad") PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateDispatchEvidence" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateDispatchEvidence" ((PCon "Walk" PWild PWild PWild PWild PWild PWild (PVar "bad") PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig false "dictParamCounts" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "dictParamCounts" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "dictParamCounts" ((PCons (PCon "CBind" (PVar "name") (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "dictParamCounts") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "leadingDictParams") (EVar "pats"))) (EVar "acc"))))
@@ -2366,9 +2351,11 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig true "coreDefectMessage" (TyFun (TyCon "CoreDefect") (TyCon "String")))
 (DFunDef false "coreDefectMessage" ((PCon "CoreDefect" (PVar "message"))) (EVar "message"))
 (DTypeSig true "validateForEmission" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyCon "EmissionValidation")))))))
-(DFunDef false "validateForEmission" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "emissionDefects") (EVar "backend")) (EVar "domain")) (EVar "requirement")) (EVar "plan")) (EVar "cp")) (arm (PList) () (EBlock (DoLet false false (PVar "names") (EMatch (EVar "domain") (arm (PCon "PreludeFreeRuntime") () (EListLit)) (arm (PCon "LoadedRuntimeExterns" (PVar "decls")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "edName"))) (EVar "decls"))))) (DoExpr (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit)) (fa "externFindings" (EApp (EApp (EApp (EVar "validateExterns") (EVar "backend")) (EListLit)) (EVar "cp")))))) (arm (PVar "missing") () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit (EApp (EVar "CoreDefect") (EApp (EVar "missingRowsMessage") (EVar "missing"))))) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit)))))))
-(DTypeSig false "emissionDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CoreDefect"))))))))
-(DFunDef false "emissionDefects" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EIf (EBinOp "/=" (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")) (EApp (EVar "backendName") (EVar "backend"))) (EListLit (EApp (EVar "CoreDefect") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: emit plan was built for the ")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")))) (ELit (LString " backend but the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " emitter received it"))))) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EListLit (EApp (EVar "CoreDefect") (EVar "message")))) (arm (PCon "None") () (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateManifestCarriage") (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateConstructorFacts") (EVar "cp")) (EFieldAccess (EVar "plan") "constructorFacts"))) (ELam ((PLit LUnit)) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "defects"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "cp")) (EVar "identity")))))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validatePlanImplGroups") (EVar "cp")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EVar "validateExternMetadata") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EVar "validateExternRequirements") (EVar "backend")) (EVar "domain")) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateRequirementProjection") (EVar "backend")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateGlobalInit") (EVar "cp")) (EFieldAccess (EVar "plan") "globalInit"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validatePhysicalDemand") (EVar "backend")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "cp")) (EApp (EVar "validateCalls") (EVar "cp"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EVar "validateMethodContexts") (EVar "cp"))) (EApp (EVar "validateDispatchEvidence") (EVar "cp"))) (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp")))))))))
+(DFunDef false "validateForEmission" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "planDefects") (EVar "backend")) (EVar "domain")) (EVar "requirement")) (EVar "plan")) (EVar "cp")) (arm (PList) () (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EVar "walkProgram") (EVar "backend")) (EVar "cp"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "bodyDefects") (EVar "backend")) (EVar "plan")) (EVar "cp")) (EVar "walk")) (arm (PList) () (EBlock (DoLet false false (PVar "names") (EMatch (EVar "domain") (arm (PCon "PreludeFreeRuntime") () (EListLit)) (arm (PCon "LoadedRuntimeExterns" (PVar "decls")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EFieldAccess (EVar "d") "edName"))) (EVar "decls"))))) (DoExpr (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit)) (fa "externFindings" (EApp (EVar "validateExterns") (EVar "walk")))))) (arm (PVar "missing") () (ERecordCreate "EmissionValidation" ((fa "defects" (EListLit (EApp (EVar "CoreDefect") (EApp (EVar "missingRowsMessage") (EVar "missing"))))) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit))))))))) (arm (PVar "bad") () (ERecordCreate "EmissionValidation" ((fa "defects" (EVar "bad")) (fa "externFindings" (EListLit)))))))
+(DTypeSig false "planDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CoreDefect"))))))))
+(DFunDef false "planDefects" ((PVar "backend") (PVar "domain") (PVar "requirement") (PVar "plan") (PVar "cp")) (EIf (EBinOp "/=" (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")) (EApp (EVar "backendName") (EVar "backend"))) (EListLit (EApp (EVar "CoreDefect") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: emit plan was built for the ")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EFieldAccess (EVar "plan") "target")))) (ELit (LString " backend but the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " emitter received it"))))) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EListLit (EApp (EVar "CoreDefect") (EVar "message")))) (arm (PCon "None") () (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateManifestCarriage") (EVar "requirement")) (EVar "plan")) (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateConstructorFacts") (EVar "cp")) (EFieldAccess (EVar "plan") "constructorFacts"))) (ELam ((PLit LUnit)) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EVar "defects"))) (arm (PCon "Ok" (PVar "identity")) () (EApp (EApp (EMethodRef "map") (EVar "renderIdentityDefect")) (EApp (EApp (EVar "validateIdentityPlan") (EVar "cp")) (EVar "identity")))))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validatePlanImplGroups") (EVar "cp")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EVar "validateExternMetadata") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EVar "validateExternRequirements") (EVar "backend")) (EVar "domain")) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateRequirementProjection") (EVar "backend")) (EVar "plan"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "validateGlobalInit") (EVar "cp")) (EFieldAccess (EVar "plan") "globalInit"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validatePhysicalDemand") (EVar "backend")) (EVar "plan")) (EVar "cp")))))))))
+(DTypeSig false "bodyDefects" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "CoreDefect")))))))
+(DFunDef false "bodyDefects" ((PVar "backend") (PVar "plan") (PVar "cp") (PVar "walk")) (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "walk"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "walk")) (EApp (EApp (EVar "validateCalls") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EApp (EVar "validateMethodContexts") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateDispatchEvidence") (EVar "walk"))) (EApp (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")) (EVar "walk")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp"))))))
 (DTypeSig false "validatePlanImplGroups" (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validatePlanImplGroups" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PVar "plan")) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "plan") "implGroups")))
 (DTypeSig true "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2415,21 +2402,21 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "notProvidedOf" (PWild) (EVar "None"))
 (DTypeSig true "isUnprovidedOn" (TyFun (TyCon "Backend") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isUnprovidedOn" ((PVar "backend") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "unprovidedOn") (EVar "backend")) (EVar "name"))))
-(DTypeSig false "validateExterns" (TyFun (TyCon "Backend") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "ExternFinding"))))))
-(DFunDef false "validateExterns" ((PVar "backend") (PVar "runtimeExterns") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "refuseMissingRows") (EVar "runtimeExterns"))) (DoExpr (EMatch (EApp (EApp (EVar "walkProgram") (EVar "backend")) (EVar "prog")) (arm (PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "found")))))))
-(DTypeSig false "validateRecords" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateRecords" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateExterns" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "ExternFinding"))))
+(DFunDef false "validateExterns" ((PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "found")))
+(DTypeSig false "validateRecords" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateRecords" ((PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig true "renderRecordRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "renderRecordRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
-(DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateCalls" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild) () (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))))
-(DTypeSig false "validateScalarOperators" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateScalarOperators" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild (PVar "bad") PWild PWild PWild PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "validateCalls" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))
+(DTypeSig false "validateScalarOperators" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateScalarOperators" ((PCon "Walk" PWild PWild PWild (PVar "bad") PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig false "splitGroupFaults" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "splitGroupFaults" ((PList) PWild (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
 (DFunDef false "splitGroupFaults" ((PCons (PAs "ent" (PCon "CImplEntry" (PVar "method") PWild PWild (PVar "body"))) (PVar "rest")) (PVar "seen") (PVar "acc")) (EBlock (DoLet false false (PTuple (PVar "key") (PVar "n")) (EApp (EVar "entryArityRow") (EVar "ent"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "seen")) (arm (PCon "Some" (PVar "k")) () (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EVar "seen")) (EVar "acc")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EVar "seen")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "call: impl entry takes ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " value parameters, the first entry of its group "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EApp (EVar "implBodyTag") (EVar "body")))) (ELit (LString "]"))) (EVar "acc"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "n")) (EVar "seen"))) (EVar "acc")))))))
-(DTypeSig false "validateMethodResults" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "validateMethodResults" ((PVar "plan") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexMethodResults") (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "rowsBad") (EApp (EApp (EApp (EVar "methodResultRows") (EFieldAccess (EVar "facts") "factMethodResults")) (EVar "omEmpty")) (EListLit))) (DoLet false true (PVar "keys") (ELam ((PVar "idx")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "iface")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "iface")) (EVar "m")))) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "idx"))))))) (EApp (EVar "omKeys") (EVar "idx"))))) (DoLet false false (PVar "planBad") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "keys") (EMethodRef "index")) (EApp (EVar "keys") (EFieldAccess (EVar "plan") "methodResults"))) (EApp (EApp (EDictApp "all") (EApp (EVar "methodResultMatches") (EFieldAccess (EVar "plan") "methodResults"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (EListLit) (EListLit (ELit (LString "method result: emit plan index disagrees with declaration facts"))))) (DoLet false false (PVar "refsBad") (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild PWild PWild (PVar "bad")) () (EApp (EVar "reverseL") (EVar "bad"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "rowsBad") (EVar "planBad")) (EVar "refsBad")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "entryMethodResult") (EMethodRef "index"))) (EVar "impls"))))))
+(DTypeSig false "validateMethodResults" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "validateMethodResults" ((PVar "plan") (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")) (PCon "Walk" PWild PWild PWild PWild PWild PWild PWild (PVar "refs"))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexMethodResults") (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "rowsBad") (EApp (EApp (EApp (EVar "methodResultRows") (EFieldAccess (EVar "facts") "factMethodResults")) (EVar "omEmpty")) (EListLit))) (DoLet false true (PVar "keys") (ELam ((PVar "idx")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "iface")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "iface")) (EVar "m")))) (EApp (EVar "omKeys") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "idx"))))))) (EApp (EVar "omKeys") (EVar "idx"))))) (DoLet false false (PVar "planBad") (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "keys") (EMethodRef "index")) (EApp (EVar "keys") (EFieldAccess (EVar "plan") "methodResults"))) (EApp (EApp (EDictApp "all") (EApp (EVar "methodResultMatches") (EFieldAccess (EVar "plan") "methodResults"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (EListLit) (EListLit (ELit (LString "method result: emit plan index disagrees with declaration facts"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "rowsBad") (EVar "planBad")) (EApp (EVar "reverseL") (EVar "refs"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "entryMethodResult") (EMethodRef "index"))) (EVar "impls"))))))
 (DTypeSig false "methodResultMatches" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "MethodResultFact"))) (TyFun (TyCon "MethodResultFact") (TyCon "Bool"))))
 (DFunDef false "methodResultMatches" ((PVar "index") (PVar "row")) (EBinOp "==" (EApp (EApp (EApp (EVar "lookupMethodResult") (EMethodRef "index")) (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method")) (EApp (EVar "Some") (EVar "row"))))
 (DTypeSig false "methodResultRows" (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2448,8 +2435,8 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "noteMethodResult" (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Walk") (TyCon "Walk"))))))
 (DFunDef false "noteMethodResult" (PWild PWild (PLit (LString "")) (PVar "w")) (EVar "w"))
 (DFunDef false "noteMethodResult" ((PCon "Ctx" PWild PWild PWild PWild PWild (PVar "facts") PWild PWild) (PVar "method") (PVar "iface") (PCon "Walk" (PVar "seen") (PVar "found") (PVar "bad") (PVar "scalar") (PVar "calls") (PVar "ctxs") (PVar "evs") (PVar "results"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Walk") (EVar "seen")) (EVar "found")) (EVar "bad")) (EVar "scalar")) (EVar "calls")) (EVar "ctxs")) (EVar "evs")) (EBinOp "++" (EApp (EApp (EApp (EVar "missingMethodResult") (EFieldAccess (EVar "facts") "efMethods")) (EVar "iface")) (EVar "method")) (EVar "results"))))
-(DTypeSig false "validateMethodContexts" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateMethodContexts" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")))) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild (PVar "bad") PWild PWild) () (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "entryContextFaults") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factRequires")) (EVar "omEmpty")))) (EVar "impls"))))))
+(DTypeSig false "validateMethodContexts" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "validateMethodContexts" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PCon "Walk" PWild PWild PWild PWild PWild (PVar "bad") PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "entryContextFaults") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factRequires")) (EVar "omEmpty")))) (EVar "impls"))))
 (DTypeSig false "entryContextFaults" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "entryContextFaults" ((PVar "table") (PVar "reqs") (PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") PWild PWild (PVar "pats") PWild))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "table")) (EVar "iface")) (EVar "method"))) (DoLet false false (PVar "r") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "reqs")))) (DoLet false false (PVar "n") (EApp (EApp (EApp (EVar "leadingMethodDicts") (EVar "method")) (ELit (LInt 0))) (EVar "pats"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "k")) (EBinOp "==" (EVar "n") (EBinOp "+" (EVar "k") (EVar "r")))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: impl entry opens with ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " `$dict_"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "_k` parameters, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " and its instance requires "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "r")))) (ELit (LString " [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]"))))))))
 (DFunDef false "entryContextFaults" ((PVar "table") PWild (PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" (PVar "iface") (PVar "tag") PWild PWild PWild (PVar "pats") PWild))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EApp (EVar "declaredMethodContext") (EVar "table")) (EVar "iface")) (EVar "method"))) (DoLet false false (PVar "n") (EApp (EApp (EApp (EVar "leadingMethodDicts") (EVar "method")) (ELit (LInt 0))) (EVar "pats"))) (DoExpr (EIf (EBinOp "==" (EVar "n") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method context: default entry opens with ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " `$dict_"))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "_k` parameters, `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` declares "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " and a receiver [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]"))))))))
@@ -2486,8 +2473,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "missingRowsMessage" ((PVar "missing")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "quoteName")) (EVar "missing")))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: runtime extern ")) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString " has no row in the extern catalog (compiler/backend/extern_catalog.mdk)"))))))
 (DTypeSig false "quoteName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "quoteName" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EVar "n")) (ELit (LString "'"))))
-(DTypeSig false "refuseMissingRows" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))
-(DFunDef false "refuseMissingRows" ((PVar "names")) (EMatch (EApp (EVar "missingCatalogRows") (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "missing") () (EApp (EVar "panic") (EApp (EVar "missingRowsMessage") (EVar "missing"))))))
 (DTypeSig true "renderExternFinding" (TyFun (TyCon "ExternFinding") (TyCon "String")))
 (DFunDef false "renderExternFinding" ((PCon "ExternFinding" (PVar "name") (PVar "backend") (PVar "kind") (PVar "why") (PVar "binding"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString ": runtime extern '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is not available on the "))) (EApp (EVar "$core.display") (EApp (EVar "backendName") (EVar "backend")))) (ELit (LString " backend ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ") [in "))) (EApp (EVar "$core.display") (EVar "binding"))) (ELit (LString "]"))))
 (DTypeSig true "renderExternRefusal" (TyFun (TyApp (TyCon "List") (TyCon "ExternFinding")) (TyCon "String")))
@@ -2611,8 +2596,8 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "scalarComparisonOperator" ((PLit (LString "<="))) (EVar "True"))
 (DFunDef false "scalarComparisonOperator" ((PLit (LString ">="))) (EVar "True"))
 (DFunDef false "scalarComparisonOperator" (PWild) (EVar "False"))
-(DTypeSig false "validateDispatchEvidence" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "validateDispatchEvidence" ((PVar "prog")) (EMatch (EApp (EApp (EVar "walkProgram") (EVar "LlvmBackend")) (EVar "prog")) (arm (PCon "Walk" PWild PWild PWild PWild PWild PWild (PVar "bad") PWild) () (EApp (EVar "reverseL") (EVar "bad")))))
+(DTypeSig false "validateDispatchEvidence" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "validateDispatchEvidence" ((PCon "Walk" PWild PWild PWild PWild PWild PWild (PVar "bad") PWild)) (EApp (EVar "reverseL") (EVar "bad")))
 (DTypeSig false "dictParamCounts" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "dictParamCounts" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "dictParamCounts" ((PCons (PCon "CBind" (PVar "name") (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "dictParamCounts") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "leadingDictParams") (EVar "pats"))) (EVar "acc"))))

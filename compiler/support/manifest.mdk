@@ -24,7 +24,7 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars, toUpper
+  toChars, toUpperAscii
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -386,7 +386,7 @@ keyText key = match parse "\{key} = \"\""
    "U+001F" -}
 export
 codePointText : Int -> String
-codePointText code = "U+00\{toUpper (escOneHex2 code)}"
+codePointText code = "U+00\{toUpperAscii (escOneHex2 code)}"
 
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason
