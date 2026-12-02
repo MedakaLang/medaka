@@ -169,7 +169,7 @@ import types.tc_global.{
   checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
   numCallObls
 }
-import types.tc_stamp.{InitStep, drainStampQueue, enqueueStampCtx}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
   freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
@@ -3331,19 +3331,19 @@ placeOrderRow older row rows =
 -- published: a check driver has no reader of the evidence table.
 --
 -- The sticky type-error cells are saved before the drain and restored after it, so
--- a recorded interface never carries a drain's diagnostics.  An unkeyed drive
--- (`driveGraphK`) keeps them instead; the two agree because the drain raises none on
--- an accepted program.  The drain's evidence holes are returned, not recorded: a
--- per-module diagnostics list is closed before any drain, so the caller attaches
--- them to it (`attachDrainFindings`).
+-- a recorded interface never carries a drain's diagnostics; the I2 and I3 verdicts
+-- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The drain's evidence holes are
+-- returned, not recorded: a per-module diagnostics list is closed before any drain,
+-- so the caller attaches them to it (`attachDrainFindings`).
 export
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkGraphFinish mctx =
   let savedSticky = mctx.mcGraph.typeErrorsSticky.value
   let savedStickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value
-  let holes = drainStampQueue mctx
+  let (holes, arm) = drainStampQueueArming mctx
   mctx.mcGraph.typeErrorsSticky := savedSticky
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
+  arm ()
   holes
 
 -- The scope invariants of the bodies stamping produced, reported as internal errors.

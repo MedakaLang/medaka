@@ -173,7 +173,7 @@ import types.tc_global.{
   checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
   numCallObls
 }
-import types.tc_stamp.{InitStep, drainStampQueue, enqueueStampCtx}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
   freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
@@ -3335,19 +3335,19 @@ placeOrderRow older row rows =
 -- published: a check driver has no reader of the evidence table.
 --
 -- The sticky type-error cells are saved before the drain and restored after it, so
--- a recorded interface never carries a drain's diagnostics.  An unkeyed drive
--- (`driveGraphK`) keeps them instead; the two agree because the drain raises none on
--- an accepted program.  The drain's evidence holes are returned, not recorded: a
--- per-module diagnostics list is closed before any drain, so the caller attaches
--- them to it (`attachDrainFindings`).
+-- a recorded interface never carries a drain's diagnostics; the I2 and I3 verdicts
+-- are then armed again, as the unkeyed drive's `drainStampQueue` arms them.  The drain's evidence holes are
+-- returned, not recorded: a per-module diagnostics list is closed before any drain,
+-- so the caller attaches them to it (`attachDrainFindings`).
 export
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkGraphFinish mctx =
   let savedSticky = mctx.mcGraph.typeErrorsSticky.value
   let savedStickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value
-  let holes = drainStampQueue mctx
+  let (holes, arm) = drainStampQueueArming mctx
   mctx.mcGraph.typeErrorsSticky := savedSticky
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
+  arm ()
   holes
 
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
@@ -3431,7 +3431,7 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkCallObligationsU" false) (mem "checkSigVarGoals" false) (mem "dedupPredicateSlotsTable" false) (mem "finalizeNumBoundary" false) (mem "liveNumVarGo" false) (mem "funSlotTableAfterPass" false) (mem "numConstrainedIds" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "setModulePredicateSlots" false) (mem "tiedSurvivors" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueue" false) (mem "enqueueStampCtx" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "generalize" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "unifyIn" false) (mem "unifyInto" false) (mem "widenOpenedFor" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkImplOrphans" false) (mem "kindScopeOf" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "fromAstType" false))))
 (DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false) (mem "declareRigidVars" false) (mem "infer" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
@@ -3692,7 +3692,7 @@ reportRefFaults mctx faults =
 (DTypeSig false "placeOrderRow" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "placeOrderRow" ((PVar "older") (PVar "row") (PVar "rows")) (EBlock (DoLet false false (PVar "newer") (EBinOp "-" (EBinOp "-" (EApp (EVar "listLen") (EVar "rows")) (EVar "older")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "newer") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "internal error: an initialisation order row with no slot"))) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "newer")) (EVar "rows")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "newer") (ELit (LInt 1)))) (EVar "rows"))))))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
-(DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "holes") (EApp (EVar "drainStampQueue") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EVar "holes"))))
+(DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PTuple (PVar "holes") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "holes"))))
 (DTypeSig false "groupRefFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "ModuleMarking")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "groupRefFaults" (PWild (PCon "None") PWild PWild) (EListLit))
 (DFunDef false "groupRefFaults" ((PVar "declared") (PCon "Some" PWild) (PVar "members") (PVar "grouped")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "memberRefFaults") (EVar "declared")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "grouped"))))) (EVar "members")))
@@ -3742,7 +3742,7 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkCallObligationsU" false) (mem "checkSigVarGoals" false) (mem "dedupPredicateSlotsTable" false) (mem "finalizeNumBoundary" false) (mem "liveNumVarGo" false) (mem "funSlotTableAfterPass" false) (mem "numConstrainedIds" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "setModulePredicateSlots" false) (mem "tiedSurvivors" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueue" false) (mem "enqueueStampCtx" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "generalize" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "unifyIn" false) (mem "unifyInto" false) (mem "widenOpenedFor" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkImplOrphans" false) (mem "kindScopeOf" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "fromAstType" false))))
 (DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false) (mem "declareRigidVars" false) (mem "infer" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
@@ -4003,7 +4003,7 @@ reportRefFaults mctx faults =
 (DTypeSig false "placeOrderRow" (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "placeOrderRow" ((PVar "older") (PVar "row") (PVar "rows")) (EBlock (DoLet false false (PVar "newer") (EBinOp "-" (EBinOp "-" (EApp (EVar "listLen") (EVar "rows")) (EVar "older")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "newer") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "internal error: an initialisation order row with no slot"))) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "newer")) (EVar "rows")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "newer") (ELit (LInt 1)))) (EVar "rows"))))))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
-(DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PVar "holes") (EApp (EVar "drainStampQueue") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EVar "holes"))))
+(DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PTuple (PVar "holes") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "holes"))))
 (DTypeSig false "groupRefFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "ModuleMarking")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "groupRefFaults" (PWild (PCon "None") PWild PWild) (EListLit))
 (DFunDef false "groupRefFaults" ((PVar "declared") (PCon "Some" PWild) (PVar "members") (PVar "grouped")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "memberRefFaults") (EVar "declared")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "grouped"))))) (EVar "members")))
