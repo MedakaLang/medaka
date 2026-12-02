@@ -842,7 +842,9 @@ both large inputs passed.
 
 The rehearsal with captured callbacks and project imports also ran the million-byte
 fallback parser and a grouped SQLite query with bare `medaka run`. Startup and Fibonacci
-still exceeded their targets in the release archive.
+still exceeded their targets in the release archive. With shared Core validation and resolved
+native frames, those two probes took 154 ms and 67 ms (22.8× native). The archive also
+passed the SQL parser corpus, gzip decompression and a self-hosted typechecker example.
 [Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
