@@ -247,7 +247,9 @@ in doubt, serial.
    inside it bounces the request. Stopgap for MedakaLang/medaka#5518 (`mr.sh
    overlap`); delete this when it closes.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
-   SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
+   SHAs). An MR body or tracking issue quotes a performance figure only from
+   a re-measure at the sprint head (the end review's, or the land-time one); a
+   slice report's figure was taken at its own base and is a lead. Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one
    deletion, and marks each `adopt` or `register`). Do not bring the retro to
    Val. File its `adopt` tool issues yourself, by readback. Then open one

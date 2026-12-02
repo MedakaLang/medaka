@@ -1069,13 +1069,16 @@ noreturn void mdk_oob(void) {
  * length in word 1, bytes at +24.  Unlike mdk_panic there is no 0x01-sentinel branch,
  * because no caller here hands over a pre-formatted diagnostic -- every one passes
  * plain prose, so the coded banner is unconditional. */
-noreturn void mdk_oob_msg(long long w) {
+noreturn void mdk_oob_msg_at(long long w, unsigned long long site) {
   mdk_flush_run_stdout_on_abort();
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
-  mdk_abort_coded(0, "E-INDEX-OOB", "", cell + 24, (size_t)byte_len, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, NULL, &inherited), "E-INDEX-OOB", "", cell + 24, (size_t)byte_len, 0);
   exit(1);
 }
+
+noreturn void mdk_oob_msg(long long w) { mdk_oob_msg_at(w, 0); }
 
 /* Out-of-range `arr[i]` / `arr[i] := v` raised by a container's OWN Index/IndexMut
  * impl, carrying the offending index (#1787).  `idx` is a RAW (already >>1-untagged)
@@ -1103,7 +1106,7 @@ noreturn void mdk_oob_at(long long idx) { mdk_oob_at_at(idx, 0); }
  * `slice [\{lo}..\{hiX - 1}] out of bounds`.  Unlike mdk_oob (whose message carries no
  * number, so it needs no args) exact parity with `run` is cheap here: this is an abort
  * path, so the two extra argument words cost nothing on the hot path. */
-noreturn void mdk_slice_oob(long long lo, long long hi_incl) {
+noreturn void mdk_slice_oob_at(long long lo, long long hi_incl, unsigned long long site) {
   mdk_flush_run_stdout_on_abort();
   struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
   mdk_abuf_str(&a, "slice [");
@@ -1111,9 +1114,12 @@ noreturn void mdk_slice_oob(long long lo, long long hi_incl) {
   mdk_abuf_str(&a, "..");
   mdk_abuf_int(&a, hi_incl);
   mdk_abuf_str(&a, "] out of bounds");
-  mdk_abort_coded(0, "E-SLICE-OOB", a.b, 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, NULL, &inherited), "E-SLICE-OOB", a.b, 0, 0, 0);
   exit(1);
 }
+
+noreturn void mdk_slice_oob(long long lo, long long hi_incl) { mdk_slice_oob_at(lo, hi_incl, 0); }
 
 /* Print an Int.  Matches the tree-walker oracle: Eval.pp_value (VInt n) =
  * string_of_int n, then eval_probe adds a trailing newline. */
@@ -2072,8 +2078,10 @@ static noreturn void mdk_panic_located(long long w, unsigned long long site, con
   mdk_flush_run_stdout_on_abort();
   if (!mdk_active_abort_scope && byte_len > 0 && bytes[0] == '\x01')
     mdk_abort_verbatim(bytes + 1, (size_t)(byte_len - 1));
-  else
-    mdk_abort_coded_source(site, source, "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  else {
+    struct mdk_source_location inherited;
+    mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-PANIC", "", bytes, (size_t)byte_len, 0);
+  }
   exit(1);
 }
 noreturn void mdk_panic_at(long long w, unsigned long long site) {

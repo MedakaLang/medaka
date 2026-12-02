@@ -2205,6 +2205,25 @@ kept = secret
 bitSibling : List SiblingPair
 bitSibling = [SiblingPair { spSibling = "bit_test", spSubject = "bit" }]
 
+test "library check reuse still reports orphan signatures in projects, test siblings and the entry" =
+  let orphan = desugar (parse "orphan : Int\n")
+  let graph = [
+    ("bit", []),
+    ("bit_test", orphan),
+    ("project", orphan),
+    ("entry", orphan),
+  ]
+  let walk = { openWalk [] [] |
+    rwAllowInternal = False,
+    rwTrusted = ["bit", "bit_test", "entry"],
+    rwSibling = bitSibling,
+  }
+  let resolved = resolveGraphWithCheckedLibraries (map fst graph) walk graph
+  let errors = [orphanMessage "orphan"]
+  expectEqual
+    [("bit", []), ("bit_test", errors), ("project", errors), ("entry", errors)]
+    (snd (programView resolved))
+
 test "the entry resolved again is the appended graph resolved whole" =
   let walk = openWalk [] []
   let siblingWalk = { walk | rwSibling = bitSibling }

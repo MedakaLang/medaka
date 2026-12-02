@@ -1,5 +1,5 @@
 # META
-source_lines=2712
+source_lines=2855
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -60,6 +60,7 @@ import driver.package_graph.{
   ShadowOwner(..),
   Shadowed(..),
   Unread(..),
+  GraphReading,
   contextOf,
   declaredContext,
   declaredNamesOf,
@@ -68,8 +69,8 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
+  judgePackageGraphBy,
   packageCacheRoot,
-  packageGraphOf,
   readDepLines,
   readPackageName,
   resolveImport,
@@ -249,8 +250,47 @@ findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
 export
 entrySearchRoots : String -> <IO> List String
 entrySearchRoots entryDir =
-  let projRoot = findProjectRootOrSelf entryDir
+  searchRootsAt entryDir (findProjectRootOrSelf entryDir)
+
+-- The entry search roots of [entryDir] whose project root is [projRoot].
+searchRootsAt : String -> String -> List String
+searchRootsAt entryDir projRoot =
   if projRoot == entryDir then [projRoot] else [entryDir, projRoot]
+
+-- The project one single-document analysis derives once: [dpHome], the
+-- directory the entry's package is found from (`entryDirOf`), and [dpRoot],
+-- the project root found from it (`findProjectRoot`).
+public export data DerivedProject = DerivedProject {
+  dpHome : String,
+  dpRoot : Option String,
+}
+
+-- The project of the entry file [entry] over [stdlibDir]: two walks, which
+-- every question the analysis asks of the home directory then reuses.
+export
+deriveProject : String -> String -> <IO> DerivedProject
+deriveProject stdlibDir entry =
+  let home = entryDirOf stdlibDir entry
+  DerivedProject { dpHome = home, dpRoot = findProjectRoot home }
+
+-- `findProjectRoot` over [project]: the derived root for its home directory,
+-- a walk for any other directory.
+export
+projectRootFrom : DerivedProject -> String -> <IO> Option String
+projectRootFrom project dir =
+  if dir == project.dpHome then project.dpRoot else findProjectRoot dir
+
+-- The directory of [project]: its root, or its home when no manifest holds it
+-- (`findProjectRootOrSelf` of the home).
+export
+projectDirOf : DerivedProject -> String
+projectDirOf project = optionOr project.dpHome project.dpRoot
+
+-- `targetSearchRoots` of the entry [project] derives, over [stdlibDir].
+export
+targetSearchRootsOf : DerivedProject -> String -> List String
+targetSearchRootsOf project stdlibDir =
+  searchRootsAt project.dpHome (projectDirOf project) ++ [stdlibDir]
 
 -- The roots a target file's imports resolve against short of the stdlib: the
 -- entry search roots of the directory its package is found from (see
@@ -461,7 +501,12 @@ entryUnder r entry =
 export
 entryFileOf : List String -> String -> <IO> String
 entryFileOf roots entry =
-  let home = entryDirOfRoots roots entry
+  entryFileFrom (entryDirOfRoots roots entry) roots entry
+
+-- `entryFileOf` for the directory [home] its package is found from.
+export
+entryFileFrom : String -> List String -> String -> <IO> String
+entryFileFrom home roots entry =
   if home == dirOf entry then
     entry
   else
@@ -1788,9 +1833,18 @@ public export data EntryTrust = EntryTrust {
 -- for the entry of a one-module graph, from one walk to the project root.
 export
 entryTrust : String -> String -> <IO> EntryTrust
-entryTrust file stdlibRoot =
+entryTrust file stdlibRoot = entryTrustFrom findProjectRoot file stdlibRoot
+
+-- `entryTrust` finding the project root of the file's directory with
+-- [findRoot].
+export
+entryTrustFrom : (String -> <IO> Option String) ->
+  String ->
+  String ->
+  <IO> EntryTrust
+entryTrustFrom findRoot file stdlibRoot =
   let dir = parentDir file
-  let (cls, granted) = match findProjectRoot dir
+  let (cls, granted) = match findRoot dir
     Some projectRoot => (TrustOwnProject, manifestAllowsInternal projectRoot)
     None => (TrustNoProject, False)
   EntryTrust {
@@ -2459,8 +2513,32 @@ walkFromEntry : ModuleParser ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
-walkFromEntry parseFn read typed roots = do
-  (entry, graph) <- packageGraphOfTyped roots typed
+walkFromEntry parseFn read typed roots =
+  (walkJudged parseFn read typed roots).jwWalked
+
+-- `walkFromEntry` beside the judgement of the load's package graph: the walk's
+-- result has no graph when the walk fails after a valid one.
+walkJudged : ModuleParser ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> JudgedWalk
+walkJudged parseFn read typed roots =
+  let judged = judgeGraphOfTyped roots typed
+  match judged.gjResult
+    Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
+    Ok (entry, graph) => JudgedWalk {
+      jwJudged = judged,
+      jwWalked = walkGraph parseFn read roots entry graph,
+    }
+
+walkGraph : ModuleParser ->
+  (String -> Option String) ->
+  List String ->
+  String ->
+  PackageGraph ->
+  <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
+walkGraph parseFn read roots entry graph =
   let deps = readDeps (findProjectRootOrSelf (parentDir entry))
   let scope = mintScopeOf deps roots
   let spelled = moduleIdOfPath roots entry
@@ -2498,11 +2576,53 @@ export
 packageGraphOfTyped : List String ->
   String ->
   <IO> Result LoadError (String, PackageGraph)
-packageGraphOfTyped roots typed =
-  let entry = entryFileOf roots typed
-  match packageGraphOf entry roots
-    Err errs => Err (LoadPackages errs (packageNotes entry errs))
-    Ok graph => Ok (entry, graph)
+packageGraphOfTyped roots typed = (judgeGraphOfTyped roots typed).gjResult
+
+-- What the judgement of a load's package graph made: what it read, and its
+-- verdict as the load reports it.
+public export data GraphJudged = GraphJudged {
+  gjReading : GraphReading,
+  gjResult : Result LoadError (String, PackageGraph),
+}
+
+-- A walk from the entry beside the judgement of the package graph it ran over.
+data JudgedWalk = JudgedWalk {
+  jwJudged : GraphJudged,
+  jwWalked : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote),
+}
+
+-- What one load made: its result, the text of every file it read by the path it
+-- named the file at, and the judgement of its package graph, whatever the walk
+-- then did.
+public export data JudgedLoad = JudgedLoad {
+  jlResult : Result LoadError (List (String, String, List Decl), List OverrideNote),
+  jlSources : OrdMap String,
+  jlJudged : GraphJudged,
+}
+
+-- `packageGraphOfTyped` beside what the judgement read, on either outcome.
+export
+judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
+judgeGraphOfTyped roots typed =
+  judgeGraphFrom (entryDirOfRoots roots typed) findProjectRoot roots typed
+
+-- `judgeGraphOfTyped` for the directory [home] the package of [typed] is found
+-- from, finding a project root with [findRoot].
+export
+judgeGraphFrom : String ->
+  (String -> <IO> Option String) ->
+  List String ->
+  String ->
+  <IO> GraphJudged
+judgeGraphFrom home findRoot roots typed =
+  let entry = entryFileFrom home roots typed
+  let (reading, verdict) = judgePackageGraphBy findRoot entry roots
+  GraphJudged {
+    gjReading = reading,
+    gjResult = match verdict
+      Err errs => Err (LoadPackages errs (packageNotes entry errs))
+      Ok graph => Ok (entry, graph),
+  }
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.
@@ -2705,15 +2825,38 @@ loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
 loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      parser
+      parseCacheRef
+      read
+      entry
+      roots
+  (load.jlResult, load.jlSources)
+
+-- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
+-- of the load's package graph, whatever the module walk then did.
+export
+loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
+  Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  List String ->
+  <IO> JudgedLoad
+loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry roots =
   let sources = Ref omEmpty
   let parse =
     path src =>
       sources := omInsert path src !sources
       parseCachedWith (parser path) parseCacheRef src
   stageBump "load.cached"
-  let result =
-    finishCachedLoad parseCacheRef (walkFromEntry parse read entry roots)
-  (result, !sources)
+  let walk = walkJudged parse read entry roots
+  let result = finishCachedLoad parseCacheRef walk.jwWalked
+  JudgedLoad {
+    jlResult = result,
+    jlSources = !sources,
+    jlJudged = walk.jwJudged,
+  }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
@@ -2726,7 +2869,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClass" true) (mem "TrustClasses" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
@@ -2766,7 +2909,18 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "findProjectRootOrSelf" ((PVar "startDir")) (EApp (EApp (EVar "optionOr") (EVar "startDir")) (EApp (EVar "findProjectRoot") (EVar "startDir"))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EBlock (DoLet false false (PVar "projRoot") (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))) (DoExpr (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))))
+(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
+(DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "searchRootsAt" ((PVar "entryDir") (PVar "projRoot")) (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))
+(DData Public "DerivedProject" () ((variant "DerivedProject" (ConNamed (field "dpHome" (TyCon "String")) (field "dpRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig true "deriveProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "DerivedProject")))))
+(DFunDef false "deriveProject" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (DoExpr (ERecordCreate "DerivedProject" ((fa "dpHome" (EVar "home")) (fa "dpRoot" (EApp (EVar "findProjectRoot") (EVar "home"))))))))
+(DTypeSig true "projectRootFrom" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "projectRootFrom" ((PVar "project") (PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot") (EApp (EVar "findProjectRoot") (EVar "dir"))))
+(DTypeSig true "projectDirOf" (TyFun (TyCon "DerivedProject") (TyCon "String")))
+(DFunDef false "projectDirOf" ((PVar "project")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot")))
+(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "searchRootsAt") (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EListLit (EVar "stdlibDir"))))
 (DTypeSig true "targetEntryRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EApp (EVar "entrySearchRoots") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))))
 (DTypeSig true "targetSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2806,7 +2960,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "entryUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBinOp "&&" (EBinOp "==" (EVar "r") (ELit (LString "."))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry"))))))
 (DTypeSig true "entryFileOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (DoExpr (EIf (EBinOp "==" (EVar "home") (EApp (EVar "dirOf") (EVar "entry"))) (EVar "entry") (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EApp (EVar "canonicalOrSelf") (EVar "entry"))))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "file")) (arm (PCon "Some" PWild) () (EVar "file")) (arm (PCon "None") () (EVar "entry")))))))))
+(DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EApp (EApp (EApp (EVar "entryFileFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (EVar "roots")) (EVar "entry")))
+(DTypeSig true "entryFileFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "entryFileFrom" ((PVar "home") (PVar "roots") (PVar "entry")) (EIf (EBinOp "==" (EVar "home") (EApp (EVar "dirOf") (EVar "entry"))) (EVar "entry") (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EApp (EVar "canonicalOrSelf") (EVar "entry"))))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "file")) (arm (PCon "Some" PWild) () (EVar "file")) (arm (PCon "None") () (EVar "entry")))))))
 (DData Public "LoadError" () ((variant "LoadMsg" (ConPos (TyCon "String"))) (variant "LoadParseFailed" (ConPos (TyCon "String") (TyCon "String") (TyCon "ParseError"))) (variant "LoadCycle" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadTestImport" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadNotImportable" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadPackages" (ConPos (TyApp (TyCon "List") (TyCon "PackageError")) (TyCon "PackageNotes"))) (variant "LoadImport" (ConPos (TyCon "String") (TyCon "String") (TyCon "ImportTarget") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "ImportNotes")))) ())
 (DData Public "PackageNotes" () ((variant "PackageNotes" (ConNamed (field "pnRootManifest" (TyCon "String")) (field "pnNames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DData Public "ImportNotes" () ((variant "ImportNotes" (ConNamed (field "inModules" (TyApp (TyCon "List") (TyCon "String"))) (field "inDeclarer" (TyApp (TyCon "Option") (TyCon "String"))) (field "inImporter" (TyApp (TyCon "Option") (TyCon "String"))) (field "inManifest" (TyApp (TyCon "Option") (TyCon "String"))) (field "inPath" (TyApp (TyCon "Option") (TyCon "String"))) (field "inRoot" (TyApp (TyCon "Option") (TyCon "String"))) (field "inDeclares" (TyApp (TyCon "List") (TyCon "String"))) (field "inOwner" (TyApp (TyCon "Option") (TyCon "String"))) (field "inRootDir" (TyApp (TyCon "Option") (TyCon "String"))) (field "inHasManifest" (TyCon "Bool")) (field "inRemedy" (TyCon "OtherRemedy"))))) ())
@@ -3083,7 +3239,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "internalTrustedRoots" ((PVar "granted") (PVar "roots") (PVar "stdlibRoot")) (EIf (EVar "granted") (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))))
 (DData Public "EntryTrust" () ((variant "EntryTrust" (ConNamed (field "etTrusted" (TyCon "Bool")) (field "etClass" (TyCon "TrustClass"))))) ())
 (DTypeSig true "entryTrust" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust")))))
-(DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findProjectRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
+(DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EApp (EApp (EApp (EVar "entryTrustFrom") (EVar "findProjectRoot")) (EVar "file")) (EVar "stdlibRoot")))
+(DTypeSig true "entryTrustFrom" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))))
+(DFunDef false "entryTrustFrom" ((PVar "findRoot") (PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
 (DTypeSig true "stdlibOwnedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "stdlibOwnedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
 (DTypeSig false "stdlibTrustedMods" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -3184,11 +3342,22 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "visitModsF" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModsF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "graph") (PVar "roots") (PVar "stack") (PVar "seen0") (PVar "a0") (PVar "importer") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "visited") (PVar "acc") (PList)) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc")))) (clause ((PVar "visited") (PVar "acc") (PCons (PVar "e") (PVar "es"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "e")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PTuple (PVar "v2") (PVar "a2"))) () (EApp (EApp (EApp (EVar "go") (EVar "v2")) (EVar "a2")) (EVar "es"))))))) (EApp (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "a0")) (EVar "xs0"))))
 (DTypeSig false "walkFromEntry" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
-(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EVar "typed"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "entry") (PVar "graph")) () (ELet false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry")))) (ELet false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots")) (ELet false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry")) (ELet false (PVar "target") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EMatch (EApp (EVar "head") (EVar "roots")) (arm (PCon "Some" (PVar "first")) () (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "contextOf") (EVar "graph")) (EVar "first"))) (EVar "spelled"))) (arm (PCon "None") () (EVar "NotFound"))))) (ELet false (PVar "edge") (EMatch (EVar "target") (arm (PCon "Found" (PVar "path") (PVar "root")) () (ERecordCreate "EdgeTo" ((fa "written" (EVar "spelled")) (fa "id" (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (fa "file" (EVar "path")) (fa "contextRoot" (EVar "root")) (fa "homeRoot" (EVar "root"))))) (arm PWild () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "spelled")) (ELit (LString ""))) (EVar "target")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "seen") (PVar "acc"))) (ETuple (EVar "seen") (EVar "acc") (EApp (EVar "overrideNotesOf") (EVar "graph"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))))))))))
+(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parseFn")) (EVar "read")) (EVar "typed")) (EVar "roots")) "jwWalked"))
+(DTypeSig false "walkJudged" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedWalk")))))))
+(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))
+(DTypeSig false "walkGraph" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))
+(DFunDef false "walkGraph" ((PVar "parseFn") (PVar "read") (PVar "roots") (PVar "entry") (PVar "graph")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoLet false false (PVar "target") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EMatch (EApp (EVar "head") (EVar "roots")) (arm (PCon "Some" (PVar "first")) () (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "contextOf") (EVar "graph")) (EVar "first"))) (EVar "spelled"))) (arm (PCon "None") () (EVar "NotFound")))))) (DoLet false false (PVar "edge") (EMatch (EVar "target") (arm (PCon "Found" (PVar "path") (PVar "root")) () (ERecordCreate "EdgeTo" ((fa "written" (EVar "spelled")) (fa "id" (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (fa "file" (EVar "path")) (fa "contextRoot" (EVar "root")) (fa "homeRoot" (EVar "root"))))) (arm PWild () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "spelled")) (ELit (LString ""))) (EVar "target"))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "seen") (PVar "acc"))) (ETuple (EVar "seen") (EVar "acc") (EApp (EVar "overrideNotesOf") (EVar "graph"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge"))))))
 (DTypeSig true "packageFaultsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError"))))))
 (DFunDef false "packageFaultsOf" ((PVar "typed") (PVar "roots")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EVar "typed")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EVar "e")))))
 (DTypeSig true "packageGraphOfTyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyCon "String") (TyCon "PackageGraph")))))))
-(DFunDef false "packageGraphOfTyped" ((PVar "roots") (PVar "typed")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOf") (EVar "entry")) (EVar "roots")) (arm (PCon "Err" (PVar "errs")) () (EApp (EVar "Err") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EApp (EApp (EVar "packageNotes") (EVar "entry")) (EVar "errs"))))) (arm (PCon "Ok" (PVar "graph")) () (EApp (EVar "Ok") (ETuple (EVar "entry") (EVar "graph"))))))))
+(DFunDef false "packageGraphOfTyped" ((PVar "roots") (PVar "typed")) (EFieldAccess (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed")) "gjResult"))
+(DData Public "GraphJudged" () ((variant "GraphJudged" (ConNamed (field "gjReading" (TyCon "GraphReading")) (field "gjResult" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyCon "String") (TyCon "PackageGraph"))))))) ())
+(DData Private "JudgedWalk" () ((variant "JudgedWalk" (ConNamed (field "jwJudged" (TyCon "GraphJudged")) (field "jwWalked" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))) ())
+(DData Public "JudgedLoad" () ((variant "JudgedLoad" (ConNamed (field "jlResult" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))) (field "jlSources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "jlJudged" (TyCon "GraphJudged"))))) ())
+(DTypeSig true "judgeGraphOfTyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "GraphJudged")))))
+(DFunDef false "judgeGraphOfTyped" ((PVar "roots") (PVar "typed")) (EApp (EApp (EApp (EApp (EVar "judgeGraphFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "typed"))) (EVar "findProjectRoot")) (EVar "roots")) (EVar "typed")))
+(DTypeSig true "judgeGraphFrom" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "GraphJudged")))))))
+(DFunDef false "judgeGraphFrom" ((PVar "home") (PVar "findRoot") (PVar "roots") (PVar "typed")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "entryFileFrom") (EVar "home")) (EVar "roots")) (EVar "typed"))) (DoLet false false (PTuple (PVar "reading") (PVar "verdict")) (EApp (EApp (EApp (EVar "judgePackageGraphBy") (EVar "findRoot")) (EVar "entry")) (EVar "roots"))) (DoExpr (ERecordCreate "GraphJudged" ((fa "gjReading" (EVar "reading")) (fa "gjResult" (EMatch (EVar "verdict") (arm (PCon "Err" (PVar "errs")) () (EApp (EVar "Err") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EApp (EApp (EVar "packageNotes") (EVar "entry")) (EVar "errs"))))) (arm (PCon "Ok" (PVar "graph")) () (EApp (EVar "Ok") (ETuple (EVar "entry") (EVar "graph")))))))))))
 (DTypeSig false "finishLoad" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc") (PVar "notes")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
@@ -3223,7 +3392,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
 (DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (EVar "parser")) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EFieldAccess (EVar "load") "jlResult") (EFieldAccess (EVar "load") "jlSources")))))
+(DTypeSig true "loadProgramFilesLocatedCachedSourcesJudgedE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedLoad"))))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesJudgedE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EFieldAccess (EVar "walk") "jwWalked"))) (DoExpr (ERecordCreate "JudgedLoad" ((fa "jlResult" (EVar "result")) (fa "jlSources" (EUnOp "!" (EVar "sources"))) (fa "jlJudged" (EFieldAccess (EVar "walk") "jwJudged")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
@@ -3236,7 +3407,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClass" true) (mem "TrustClasses" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "packageCacheRoot" false) (mem "packageGraphOf" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
+(DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
@@ -3276,7 +3447,18 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "findProjectRootOrSelf" ((PVar "startDir")) (EApp (EApp (EVar "optionOr") (EVar "startDir")) (EApp (EVar "findProjectRoot") (EVar "startDir"))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EBlock (DoLet false false (PVar "projRoot") (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))) (DoExpr (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))))
+(DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
+(DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "searchRootsAt" ((PVar "entryDir") (PVar "projRoot")) (EIf (EBinOp "==" (EVar "projRoot") (EVar "entryDir")) (EListLit (EVar "projRoot")) (EListLit (EVar "entryDir") (EVar "projRoot"))))
+(DData Public "DerivedProject" () ((variant "DerivedProject" (ConNamed (field "dpHome" (TyCon "String")) (field "dpRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig true "deriveProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "DerivedProject")))))
+(DFunDef false "deriveProject" ((PVar "stdlibDir") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "entry"))) (DoExpr (ERecordCreate "DerivedProject" ((fa "dpHome" (EVar "home")) (fa "dpRoot" (EApp (EVar "findProjectRoot") (EVar "home"))))))))
+(DTypeSig true "projectRootFrom" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "projectRootFrom" ((PVar "project") (PVar "dir")) (EIf (EBinOp "==" (EVar "dir") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot") (EApp (EVar "findProjectRoot") (EVar "dir"))))
+(DTypeSig true "projectDirOf" (TyFun (TyCon "DerivedProject") (TyCon "String")))
+(DFunDef false "projectDirOf" ((PVar "project")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "project") "dpHome")) (EFieldAccess (EVar "project") "dpRoot")))
+(DTypeSig true "targetSearchRootsOf" (TyFun (TyCon "DerivedProject") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "targetSearchRootsOf" ((PVar "project") (PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "searchRootsAt") (EFieldAccess (EVar "project") "dpHome")) (EApp (EVar "projectDirOf") (EVar "project"))) (EListLit (EVar "stdlibDir"))))
 (DTypeSig true "targetEntryRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "targetEntryRoots" ((PVar "stdlibDir") (PVar "target")) (EApp (EVar "entrySearchRoots") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))))
 (DTypeSig true "targetSearchRoots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
@@ -3316,7 +3498,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "entryUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "entryUnder" ((PVar "r") (PVar "entry")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/")))) (EVar "entry")) (EBinOp "&&" (EBinOp "==" (EVar "r") (ELit (LString "."))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "entry"))))))
 (DTypeSig true "entryFileOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
-(DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EBlock (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (DoExpr (EIf (EBinOp "==" (EVar "home") (EApp (EVar "dirOf") (EVar "entry"))) (EVar "entry") (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EApp (EVar "canonicalOrSelf") (EVar "entry"))))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "file")) (arm (PCon "Some" PWild) () (EVar "file")) (arm (PCon "None") () (EVar "entry")))))))))
+(DFunDef false "entryFileOf" ((PVar "roots") (PVar "entry")) (EApp (EApp (EApp (EVar "entryFileFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "entry"))) (EVar "roots")) (EVar "entry")))
+(DTypeSig true "entryFileFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
+(DFunDef false "entryFileFrom" ((PVar "home") (PVar "roots") (PVar "entry")) (EIf (EBinOp "==" (EVar "home") (EApp (EVar "dirOf") (EVar "entry"))) (EVar "entry") (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "home"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "baseOf") (EApp (EVar "canonicalOrSelf") (EVar "entry"))))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "file")) (arm (PCon "Some" PWild) () (EVar "file")) (arm (PCon "None") () (EVar "entry")))))))
 (DData Public "LoadError" () ((variant "LoadMsg" (ConPos (TyCon "String"))) (variant "LoadParseFailed" (ConPos (TyCon "String") (TyCon "String") (TyCon "ParseError"))) (variant "LoadCycle" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadTestImport" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadNotImportable" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))) (variant "LoadPackages" (ConPos (TyApp (TyCon "List") (TyCon "PackageError")) (TyCon "PackageNotes"))) (variant "LoadImport" (ConPos (TyCon "String") (TyCon "String") (TyCon "ImportTarget") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyCon "ImportNotes")))) ())
 (DData Public "PackageNotes" () ((variant "PackageNotes" (ConNamed (field "pnRootManifest" (TyCon "String")) (field "pnNames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DData Public "ImportNotes" () ((variant "ImportNotes" (ConNamed (field "inModules" (TyApp (TyCon "List") (TyCon "String"))) (field "inDeclarer" (TyApp (TyCon "Option") (TyCon "String"))) (field "inImporter" (TyApp (TyCon "Option") (TyCon "String"))) (field "inManifest" (TyApp (TyCon "Option") (TyCon "String"))) (field "inPath" (TyApp (TyCon "Option") (TyCon "String"))) (field "inRoot" (TyApp (TyCon "Option") (TyCon "String"))) (field "inDeclares" (TyApp (TyCon "List") (TyCon "String"))) (field "inOwner" (TyApp (TyCon "Option") (TyCon "String"))) (field "inRootDir" (TyApp (TyCon "Option") (TyCon "String"))) (field "inHasManifest" (TyCon "Bool")) (field "inRemedy" (TyCon "OtherRemedy"))))) ())
@@ -3593,7 +3777,9 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DFunDef false "internalTrustedRoots" ((PVar "granted") (PVar "roots") (PVar "stdlibRoot")) (EIf (EVar "granted") (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EBinOp "::" (EVar "stdlibRoot") (EVar "roots"))) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))))
 (DData Public "EntryTrust" () ((variant "EntryTrust" (ConNamed (field "etTrusted" (TyCon "Bool")) (field "etClass" (TyCon "TrustClass"))))) ())
 (DTypeSig true "entryTrust" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust")))))
-(DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findProjectRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
+(DFunDef false "entryTrust" ((PVar "file") (PVar "stdlibRoot")) (EApp (EApp (EApp (EVar "entryTrustFrom") (EVar "findProjectRoot")) (EVar "file")) (EVar "stdlibRoot")))
+(DTypeSig true "entryTrustFrom" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "EntryTrust"))))))
+(DFunDef false "entryTrustFrom" ((PVar "findRoot") (PVar "file") (PVar "stdlibRoot")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "parentDir") (EVar "file"))) (DoLet false false (PTuple (PVar "cls") (PVar "granted")) (EMatch (EApp (EVar "findRoot") (EVar "dir")) (arm (PCon "Some" (PVar "projectRoot")) () (ETuple (EVar "TrustOwnProject") (EApp (EVar "manifestAllowsInternal") (EVar "projectRoot")))) (arm (PCon "None") () (ETuple (EVar "TrustNoProject") (EVar "False"))))) (DoExpr (ERecordCreate "EntryTrust" ((fa "etTrusted" (EBinOp "||" (EApp (EApp (EVar "underDir") (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot"))) (EApp (EVar "canonicalOrSelf") (EVar "file"))) (EApp (EApp (EVar "contains") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EApp (EApp (EVar "internalTrustedRoots") (EVar "granted")) (EListLit (EVar "dir"))) (EVar "stdlibRoot"))))) (fa "etClass" (EVar "cls")))))))
 (DTypeSig true "stdlibOwnedMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "stdlibOwnedMods" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EMatch (EApp (EVar "findProjectRoot") (EApp (EVar "parentDir") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "entry")))) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EApp (EVar "readDeps") (EVar "projectRoot"))) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "stdlibTrustedMods") (EListLit)) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods")))))
 (DTypeSig false "stdlibTrustedMods" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -3694,11 +3880,22 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig false "visitModsF" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleId")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))))))))))
 (DFunDef false "visitModsF" ((PVar "parseFn") (PVar "read") (PVar "scope") (PVar "graph") (PVar "roots") (PVar "stack") (PVar "seen0") (PVar "a0") (PVar "importer") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "visited") (PVar "acc") (PList)) (EApp (EVar "Ok") (ETuple (EVar "visited") (EVar "acc")))) (clause ((PVar "visited") (PVar "acc") (PCons (PVar "e") (PVar "es"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EVar "stack")) (EVar "visited")) (EVar "acc")) (EVar "importer")) (EVar "e")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PTuple (PVar "v2") (PVar "a2"))) () (EApp (EApp (EApp (EVar "go") (EVar "v2")) (EVar "a2")) (EVar "es"))))))) (EApp (EApp (EApp (EVar "go") (EVar "seen0")) (EVar "a0")) (EVar "xs0"))))
 (DTypeSig false "walkFromEntry" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))))))
-(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EVar "typed"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "entry") (PVar "graph")) () (ELet false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry")))) (ELet false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots")) (ELet false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry")) (ELet false (PVar "target") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EMatch (EApp (EVar "head") (EVar "roots")) (arm (PCon "Some" (PVar "first")) () (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "contextOf") (EVar "graph")) (EVar "first"))) (EVar "spelled"))) (arm (PCon "None") () (EVar "NotFound"))))) (ELet false (PVar "edge") (EMatch (EVar "target") (arm (PCon "Found" (PVar "path") (PVar "root")) () (ERecordCreate "EdgeTo" ((fa "written" (EVar "spelled")) (fa "id" (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (fa "file" (EVar "path")) (fa "contextRoot" (EVar "root")) (fa "homeRoot" (EVar "root"))))) (arm PWild () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "spelled")) (ELit (LString ""))) (EVar "target")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "seen") (PVar "acc"))) (ETuple (EVar "seen") (EVar "acc") (EApp (EVar "overrideNotesOf") (EVar "graph"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge")))))))))))))
+(DFunDef false "walkFromEntry" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parseFn")) (EVar "read")) (EVar "typed")) (EVar "roots")) "jwWalked"))
+(DTypeSig false "walkJudged" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedWalk")))))))
+(DFunDef false "walkJudged" ((PVar "parseFn") (PVar "read") (PVar "typed") (PVar "roots")) (EBlock (DoLet false false (PVar "judged") (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EFieldAccess (EVar "judged") "gjResult") (arm (PCon "Err" (PVar "e")) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EVar "Err") (EVar "e")))))) (arm (PCon "Ok" (PTuple (PVar "entry") (PVar "graph"))) () (ERecordCreate "JudgedWalk" ((fa "jwJudged" (EVar "judged")) (fa "jwWalked" (EApp (EApp (EApp (EApp (EApp (EVar "walkGraph") (EVar "parseFn")) (EVar "read")) (EVar "roots")) (EVar "entry")) (EVar "graph"))))))))))
+(DTypeSig false "walkGraph" (TyFun (TyCon "ModuleParser") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))))))
+(DFunDef false "walkGraph" ((PVar "parseFn") (PVar "read") (PVar "roots") (PVar "entry") (PVar "graph")) (EBlock (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "parentDir") (EVar "entry"))))) (DoLet false false (PVar "scope") (EApp (EApp (EVar "mintScopeOf") (EVar "deps")) (EVar "roots"))) (DoLet false false (PVar "spelled") (EApp (EApp (EVar "moduleIdOfPath") (EVar "roots")) (EVar "entry"))) (DoLet false false (PVar "target") (EMatch (EApp (EApp (EVar "entryUnderRoots") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "root"))) () (EApp (EApp (EVar "Found") (EVar "path")) (EVar "root"))) (arm (PCon "None") () (EMatch (EApp (EVar "head") (EVar "roots")) (arm (PCon "Some" (PVar "first")) () (EApp (EApp (EVar "resolveImport") (EApp (EApp (EVar "contextOf") (EVar "graph")) (EVar "first"))) (EVar "spelled"))) (arm (PCon "None") () (EVar "NotFound")))))) (DoLet false false (PVar "edge") (EMatch (EVar "target") (arm (PCon "Found" (PVar "path") (PVar "root")) () (ERecordCreate "EdgeTo" ((fa "written" (EVar "spelled")) (fa "id" (EApp (EApp (EApp (EApp (EVar "mintEntry") (EVar "scope")) (EVar "roots")) (EVar "entry")) (EVar "path"))) (fa "file" (EVar "path")) (fa "contextRoot" (EVar "root")) (fa "homeRoot" (EVar "root"))))) (arm PWild () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "spelled")) (ELit (LString ""))) (EVar "target"))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "seen") (PVar "acc"))) (ETuple (EVar "seen") (EVar "acc") (EApp (EVar "overrideNotesOf") (EVar "graph"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "visitModF") (EVar "parseFn")) (EVar "read")) (EVar "scope")) (EVar "graph")) (EVar "roots")) (EListLit)) (EListLit)) (EListLit)) (ELit (LString ""))) (EVar "edge"))))))
 (DTypeSig true "packageFaultsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "LoadError"))))))
 (DFunDef false "packageFaultsOf" ((PVar "typed") (PVar "roots")) (EMatch (EApp (EApp (EVar "packageGraphOfTyped") (EVar "roots")) (EVar "typed")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EVar "e")))))
 (DTypeSig true "packageGraphOfTyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyCon "String") (TyCon "PackageGraph")))))))
-(DFunDef false "packageGraphOfTyped" ((PVar "roots") (PVar "typed")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EVar "entryFileOf") (EVar "roots")) (EVar "typed"))) (DoExpr (EMatch (EApp (EApp (EVar "packageGraphOf") (EVar "entry")) (EVar "roots")) (arm (PCon "Err" (PVar "errs")) () (EApp (EVar "Err") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EApp (EApp (EVar "packageNotes") (EVar "entry")) (EVar "errs"))))) (arm (PCon "Ok" (PVar "graph")) () (EApp (EVar "Ok") (ETuple (EVar "entry") (EVar "graph"))))))))
+(DFunDef false "packageGraphOfTyped" ((PVar "roots") (PVar "typed")) (EFieldAccess (EApp (EApp (EVar "judgeGraphOfTyped") (EVar "roots")) (EVar "typed")) "gjResult"))
+(DData Public "GraphJudged" () ((variant "GraphJudged" (ConNamed (field "gjReading" (TyCon "GraphReading")) (field "gjResult" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyCon "String") (TyCon "PackageGraph"))))))) ())
+(DData Private "JudgedWalk" () ((variant "JudgedWalk" (ConNamed (field "jwJudged" (TyCon "GraphJudged")) (field "jwWalked" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))) ())
+(DData Public "JudgedLoad" () ((variant "JudgedLoad" (ConNamed (field "jlResult" (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))) (field "jlSources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "jlJudged" (TyCon "GraphJudged"))))) ())
+(DTypeSig true "judgeGraphOfTyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "GraphJudged")))))
+(DFunDef false "judgeGraphOfTyped" ((PVar "roots") (PVar "typed")) (EApp (EApp (EApp (EApp (EVar "judgeGraphFrom") (EApp (EApp (EVar "entryDirOfRoots") (EVar "roots")) (EVar "typed"))) (EVar "findProjectRoot")) (EVar "roots")) (EVar "typed")))
+(DTypeSig true "judgeGraphFrom" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "GraphJudged")))))))
+(DFunDef false "judgeGraphFrom" ((PVar "home") (PVar "findRoot") (PVar "roots") (PVar "typed")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "entryFileFrom") (EVar "home")) (EVar "roots")) (EVar "typed"))) (DoLet false false (PTuple (PVar "reading") (PVar "verdict")) (EApp (EApp (EApp (EVar "judgePackageGraphBy") (EVar "findRoot")) (EVar "entry")) (EVar "roots"))) (DoExpr (ERecordCreate "GraphJudged" ((fa "gjReading" (EVar "reading")) (fa "gjResult" (EMatch (EVar "verdict") (arm (PCon "Err" (PVar "errs")) () (EApp (EVar "Err") (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EApp (EApp (EVar "packageNotes") (EVar "entry")) (EVar "errs"))))) (arm (PCon "Ok" (PVar "graph")) () (EApp (EVar "Ok") (ETuple (EVar "entry") (EVar "graph")))))))))))
 (DTypeSig false "finishLoad" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyCon "ModuleId")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote"))))))
 (DFunDef false "finishLoad" ((PCon "Ok" (PTuple PWild (PVar "acc") (PVar "notes")))) (EBlock (DoLet false false PWild (EApp (EVar "settleLoad") (EVar "acc"))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishLoad" ((PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
@@ -3733,4 +3930,6 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesE" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyCon "OrdMap") (TyCon "String")))))))))
 (DFunDef false "loadProgramFilesLocatedCachedSourcesE" ((PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EApp (EVar "withoutNotes") (EVar "result")) (EVar "sources")))))
 (DTypeSig true "loadProgramFilesLocatedCachedSourcesNotesE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))))))))
-(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EApp (EApp (EApp (EApp (EVar "walkFromEntry") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots")))) (DoExpr (ETuple (EVar "result") (EUnOp "!" (EVar "sources"))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesNotesE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (EVar "parser")) (EVar "parseCacheRef")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoExpr (ETuple (EFieldAccess (EVar "load") "jlResult") (EFieldAccess (EVar "load") "jlSources")))))
+(DTypeSig true "loadProgramFilesLocatedCachedSourcesJudgedE" (TyFun (TyCon "ModuleParser") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "JudgedLoad"))))))))
+(DFunDef false "loadProgramFilesLocatedCachedSourcesJudgedE" ((PVar "parser") (PVar "parseCacheRef") (PVar "read") (PVar "entry") (PVar "roots")) (EBlock (DoLet false false (PVar "sources") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "sources")) (EApp (EApp (EApp (EVar "omInsert") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "sources"))))) (DoExpr (EApp (EApp (EApp (EVar "parseCachedWith") (EApp (EVar "parser") (EVar "path"))) (EVar "parseCacheRef")) (EVar "src")))))) (DoExpr (EApp (EVar "stageBump") (ELit (LString "load.cached")))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EVar "walkJudged") (EVar "parse")) (EVar "read")) (EVar "entry")) (EVar "roots"))) (DoLet false false (PVar "result") (EApp (EApp (EVar "finishCachedLoad") (EVar "parseCacheRef")) (EFieldAccess (EVar "walk") "jwWalked"))) (DoExpr (ERecordCreate "JudgedLoad" ((fa "jlResult" (EVar "result")) (fa "jlSources" (EUnOp "!" (EVar "sources"))) (fa "jlJudged" (EFieldAccess (EVar "walk") "jwJudged")))))))

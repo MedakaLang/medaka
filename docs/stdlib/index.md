@@ -426,6 +426,14 @@ Scoped binary file access with explicit read and write failures.
 - [`withReader`](file.md#withreader)
 - [`withWriter`](file.md#withwriter)
 
+## [`file_mode`](file_mode.md)
+
+Owner-only file permissions and private file writes.
+
+- [`ownerOnlyMode`](file_mode.md#owneronlymode)
+- [`isPrivateMode`](file_mode.md#isprivatemode)
+- [`writeFilePrivate`](file_mode.md#writefileprivate)
+
 ## [`fs`](fs.md)
 
 Filesystem helpers built on the host file primitives.
@@ -665,13 +673,13 @@ Signed 64-bit integers, the `I64` type.
 
 Output to standard error, debug printing, and helpers for files and the environment.
 
+- [`ownerOnlyMode`](io.md#owneronlymode)
+- [`isPrivateMode`](io.md#isprivatemode)
+- [`writeFilePrivate`](io.md#writefileprivate)
 - [`eprint`](io.md#eprint)
 - [`eprintln`](io.md#eprintln)
 - [`inspect`](io.md#inspect)
 - [`readLines`](io.md#readlines)
-- [`ownerOnlyMode`](io.md#owneronlymode)
-- [`isPrivateMode`](io.md#isprivatemode)
-- [`writeFilePrivate`](io.md#writefileprivate)
 - [`runCommandOk`](io.md#runcommandok)
 - [`runVerb`](io.md#runverb)
 - [`getEnvOr`](io.md#getenvor)

@@ -7,7 +7,9 @@
 -- directories, `/p4` of which does not exist.  Paths are relative to the
 -- repository root, where `medaka test` runs.
 
-import test.{Expectation(..), expectEach, expectEqual}
+import test.{
+  Expectation(..), expectEach, expectEqual, expectTextContainsAll, fail
+}
 import driver.package_graph.{
   DepChange(..),
   DepEdit(..),
@@ -16,6 +18,7 @@ import driver.package_graph.{
   DepSource(..),
   Facts(..),
   FormFault(..),
+  GraphReading(..),
   ImportTarget(..),
   LineFact(..),
   NewDep(..),
@@ -26,6 +29,7 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unread(..),
   contextOf,
   decide,
   declaredContext,
@@ -33,6 +37,7 @@ import driver.package_graph.{
   findManifestDir,
   gitCacheEntry,
   guessesName,
+  judgePackageGraph,
   lastDepsHeader,
   packageAbove,
   packageGraphOf,
@@ -41,6 +46,7 @@ import driver.package_graph.{
   resolveImport,
   rootName,
   rootOverrides,
+  rootDependent,
   rootPackageDir,
   scanDeps,
   setDependencyLine,
@@ -951,6 +957,8 @@ factsFetched fetched reqs = Facts {
   fUnread = omEmpty,
   fKeyFaults = omEmpty,
   fDirs = omEmpty,
+  fHeld = omEmpty,
+  fRootOnly = [],
 }
 
 -- The lines of each of the packages [ps], from [reqs].
@@ -987,10 +995,14 @@ lineFactOf fetched p i rq =
     lfShadows = None,
   }
 
+-- The decision over [facts], without what it read.
+verdictOf : Facts -> Result (List PackageError) PackageGraph
+verdictOf facts = snd (decide facts)
+
 -- The verdict as a set of faults, line numbers left out: "ok", or one entry per
 -- fault naming the name and the directories it concerns.
 verdict : Facts -> List String
-verdict facts = match decide facts
+verdict facts = match verdictOf facts
   Ok _ => ["ok"]
   Err errs => sortUniqS (map faultKey errs)
 
@@ -1007,7 +1019,7 @@ faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
 
 -- The faults of [facts] other than not-fetched ones, as `verdict` keys them.
 faultsBesidesFetch : Facts -> List String
-faultsBesidesFetch facts = match decide facts
+faultsBesidesFetch facts = match verdictOf facts
   Ok _ => []
   Err errs =>
     errs
@@ -1048,14 +1060,14 @@ prop "the verdict and each package's names do not depend on the order of depende
   let there = factsOf reqs
   let back = factsOf (reverseL reqs)
   verdict there == verdict back
-    && (match (decide there, decide back)
+    && (match (verdictOf there, verdictOf back)
       (Ok g1, Ok g2) =>
         meanings g1 == meanings g2
           && (twoNamesInOneManifest reqs || rootNames g1 == rootNames g2)
       _ => True)
 
 prop "an accepted load gives each name one directory in every package" (raw : List Indices) =
-  match raw |> map requirement |> factsOf |> decide
+  match raw |> map requirement |> factsOf |> verdictOf
     Ok g => all (n => length (directoriesOf g n) <= 1) names
     Err _ => True
 
@@ -1074,7 +1086,7 @@ prop "a name the entry's manifest declares means its directory in every package"
     req "/r" "b" (chosenDir choice.forB),
     req "/r" "c" (chosenDir choice.forC),
   ]
-  match decide (factsOf (chosen ++ map requirement raw))
+  match verdictOf (factsOf (chosen ++ map requirement raw))
     Ok g => all (rq => directoriesOf g rq.rqName == [rq.rqDir]) chosen
     Err errs => any rootFault errs
 
@@ -1088,7 +1100,7 @@ rootFault _ = False
 
 test "the entry manifest's choice replaces a dependency's requirement" =
   let reqs = [req "/r" "a" "/p1", req "/r" "g" "/p3", req "/p1" "g" "/p2"]
-  match decide (factsOf reqs)
+  match verdictOf (factsOf reqs)
     Ok g => expectEach [
       ("one directory", expectEqual ["/p3"] (directoriesOf g "g")),
       (
@@ -1119,7 +1131,7 @@ test "two dependencies requiring one name at two directories are rejected" =
 
 test "a name is known by the nearest manifest's name for its directory" =
   let reqs = [req "/r" "a" "/p1", req "/p1" "far" "/p2", req "/r" "near" "/p2"]
-  match decide (factsOf reqs)
+  match verdictOf (factsOf reqs)
     Ok g => expectEqual (Some "near") (rootName g "/p2")
     Err errs => expectEqual [] errs
 
@@ -1632,3 +1644,270 @@ undoesAdd text e =
     else
       e.deLine - 2
   withoutLines first e.deLine e.deText == text
+
+-- ── what the judgement read ──────────────────────────────────────────────────
+
+-- The judgement of the load of `app/main.mdk` under [dir], after [files] are
+-- written below it, handed to [check].
+judgedTree : String ->
+  List (String, String) ->
+  (GraphReading -> Result (List PackageError) PackageGraph -> Expectation) ->
+  <IO> Expectation
+judgedTree dir files check = match writeTree dir files
+  Err e => fail e
+  Ok _ =>
+    let (reading, verdict) =
+      judgePackageGraph "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+    check reading verdict
+
+-- (manifest, line) of each key fault of [errs]; any other fault is left out.
+keyFaultsAt : List PackageError -> List (String, Option Int)
+keyFaultsAt = flatMap keyFaultAt
+
+keyFaultAt : PackageError -> List (String, Option Int)
+keyFaultAt (ManifestUnread manifest n _) = [(manifest, n)]
+keyFaultAt _ = []
+
+keyReasonOf : PackageError -> List String
+keyReasonOf (ManifestUnread _ _ why) = [why]
+keyReasonOf _ = []
+
+-- The (name, path) of the line a fault names a missing directory of.
+missingDirectoryAt : PackageError -> List (String, String)
+missingDirectoryAt (MissingDirectory l) = [(l.dlName, l.dlPath)]
+missingDirectoryAt _ = []
+
+verdictErrors : Result (List PackageError) PackageGraph -> List PackageError
+verdictErrors (Err errs) = errs
+verdictErrors (Ok _) = []
+
+test "a root alone is the one manifest the graph read" = withScratchDir (dir =>
+  judgedTree
+    dir
+    [("app/medaka.toml", "[package]\nname = \"app\"\n")]
+    (reading verdict => expectEach [
+      (
+        "manifests",
+        expectEqual ["\{dir}/app/medaka.toml"] reading.grManifests,
+      ),
+      ("root-only faults", expectEqual [] reading.grRootFaults),
+      ("valid", expectEqual [] (verdictErrors verdict)),
+    ]))
+
+test "a root and a path dependency are both read, the root first" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
+        ("dep/medaka.toml", ""),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual
+            ["\{dir}/app/medaka.toml", "\{dir}/app/../dep/medaka.toml"]
+            reading.grManifests,
+        ),
+        ("valid", expectEqual [] (verdictErrors verdict)),
+      ]))
+
+test "a dependency directory without a manifest is not read" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
+        ("dep/x.mdk", ""),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual ["\{dir}/app/medaka.toml"] reading.grManifests,
+        ),
+        ("valid", expectEqual [] (verdictErrors verdict)),
+      ]))
+
+test "a dependency manifest that cannot be read is read, with its fault" = withScratchDir
+  (dir => match mkdirAll "\{dir}/dep/medaka.toml"
+    Err e => fail e
+    Ok _ =>
+      judgedTree
+        dir
+        [("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n")]
+        (reading verdict => expectEach [
+          (
+            "manifests",
+            expectEqual
+              [
+                "\{dir}/app/medaka.toml",
+                "\{dir}/app/../dep/medaka.toml",
+              ]
+              reading.grManifests,
+          ),
+          (
+            "the fault, at no line",
+            expectEqual
+              [("\{dir}/app/../dep/medaka.toml", None)]
+              (keyFaultsAt (verdictErrors verdict)),
+          ),
+          (
+            "its reason",
+            expectTextContainsAll
+              ["cannot read the manifest"]
+              (joinWith "\n" (flatMap keyReasonOf (verdictErrors verdict))),
+          ),
+        ]))
+
+test "a graph with a fault still hands back every manifest it read" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        (
+          "app/medaka.toml",
+          "[dependencies]\ngood = \"../good\"\ngone = \"../gone\"\n",
+        ),
+        ("good/medaka.toml", ""),
+      ]
+      (reading verdict => expectEach [
+        (
+          "manifests",
+          expectEqual
+            ["\{dir}/app/medaka.toml", "\{dir}/app/../good/medaka.toml"]
+            reading.grManifests,
+        ),
+        (
+          "the one fault is the missing directory",
+          expectEqual
+            [("gone", "../gone")]
+            (flatMap missingDirectoryAt (verdictErrors verdict)),
+        ),
+      ]))
+
+test "the faults of the root-only keys are the root manifest's alone" = withScratchDir
+  (dir =>
+    judgedTree
+      dir
+      [
+        (
+          "app/medaka.toml",
+          "[dependencies]\ndep = \"../dep\"\n[target]\nprofile = 5\n",
+        ),
+        ("dep/medaka.toml", "[target]\nprofile = 5\n"),
+      ]
+      (reading verdict => expectEach [
+        (
+          "the root's [target] fault",
+          expectEqual
+            [("\{dir}/app/medaka.toml", Some 4)]
+            (keyFaultsAt reading.grRootFaults),
+        ),
+        (
+          "the dependency's [target] line is not judged",
+          expectEqual
+            [("\{dir}/app/medaka.toml", Some 4)]
+            (keyFaultsAt (verdictErrors verdict)),
+        ),
+      ]))
+
+-- ── what depends on the root ─────────────────────────────────────────────────
+
+-- The line `name = "../x"` at line 3 of `/d/medaka.toml`, naming [source].
+depLine : String -> DepSource -> DepLine
+depLine name source = DepLine {
+  dlManifest = "/d/medaka.toml",
+  dlLine = 3,
+  dlName = name,
+  dlPath = "../x",
+  dlSource = source,
+  dlRoot = "/x",
+}
+
+shadowedAs : ShadowOwner -> Shadowed
+shadowedAs owner =
+  Shadowed { shOwner = owner, shKind = ShadowModule, shPath = "/d/m.mdk" }
+
+unread : Unread
+unread = Unread {
+  urManifest = "/d/medaka.toml",
+  urLine = 2,
+  urText = "x = junk",
+  urReason = "not a value",
+  urOpens = None,
+}
+
+test "a fault depends on the root when another root reading its manifest can say otherwise" =
+  let named = depLine "g" PathSource
+  let git = depLine "g" (GitSource "file:///repo" sha)
+  let notAString = NotAString None
+  let row =
+    why err dependent => (why, expectEqual dependent (rootDependent err))
+  expectEach [
+    row
+      "two roots: the root's graph decides who requires a name, and where"
+      (TwoRoots named named)
+      True,
+    row
+      "a shadowed module of the declaring package: searched first, whatever the root"
+      (ShadowingName named (shadowedAs DeclaringPackage))
+      False,
+    row
+      "a shadowed top-level entry of the root package"
+      (ShadowingName named (shadowedAs RootPackage))
+      True,
+    row
+      "a shadowed stdlib module: found only when the root package has no entry of that name"
+      (ShadowingName named (shadowedAs StdlibPackage))
+      True,
+    row
+      "a missing directory: the root may name the line's package, replacing it"
+      (MissingDirectory named)
+      True,
+    row
+      "not a directory: replaced, or a git line clashing in the root's graph"
+      (NotADirectory git)
+      True,
+    row
+      "a named line of a bad form: the root may name it too"
+      (BadForm (depLine "g" (BadSource notAString)) notAString)
+      True,
+    row
+      "a line of a bad form that guesses no name: never replaced"
+      (BadForm (depLine "junk" (BadSource NoEquals)) NoEquals)
+      False,
+    row
+      "not fetched: replaced, or a git line clashing in the root's graph"
+      (NotFetched git)
+      True,
+    row
+      "no cache directory: the root may name the line's package, replacing it"
+      (NoCacheDirectory git)
+      True,
+    row
+      "a line leaving its cache entry: the root may name its package, replacing it"
+      (LeavesEntry named "/cache/pkg/j/\{sha}")
+      True,
+    row "a refused line: read alike by every reader" (UnreadLine unread) False,
+    row
+      "a key's fault: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" (Some 2) "not a string")
+      False,
+    row
+      "an unreadable manifest: read alike by every reader"
+      (ManifestUnread "/d/medaka.toml" None "is a directory")
+      False,
+  ]
+
+test "one dependency's manifest is judged otherwise under a root that names its line" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p4"]
+  expectEach [
+    (
+      "a root that does not name it: the missing directory",
+      expectEqual ["missing /p1/medaka.toml g"] (verdict (factsOf reqs)),
+    ),
+    (
+      "a root that names it: the line is replaced and not judged",
+      expectEqual ["ok"] (verdict (factsOf (reqs ++ [req "/r" "g" "/p3"]))),
+    ),
+  ]

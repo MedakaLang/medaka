@@ -9,9 +9,9 @@ RPAREN
 RBRACE
 NEWLINE
 IMPORT
-IDENT "io"
+IDENT "file_mode"
 DOT_LBRACE
-IDENT "ownerOnlyMode"
+IDENT "writeFilePrivate"
 RBRACE
 NEWLINE
 IMPORT
@@ -999,9 +999,8 @@ INDENT
 LPAREN
 RPAREN
 LARROW
-IDENT "writeFileMode"
+IDENT "writeFilePrivate"
 IDENT "staged"
-IDENT "ownerOnlyMode"
 IDENT "content"
 NEWLINE
 LPAREN

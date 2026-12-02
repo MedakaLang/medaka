@@ -33,7 +33,7 @@ import types.effect_domain.{Param(..), canonParam, isSubTop}
 import types.effect_rows.{Atom, atomConst, atomLabel, atomsNorm, renderAtoms}
 import support.util.{anyList, contains, filterList, joinWith, startsWith}
 import support.char.{isAlnum, isApos, isDigit}
-import string.{stripSuffix, toLowerAscii}
+import string.{stripSuffix, toLower}
 
 -- One declaration diagnostic: its code, where it is reported, its message.
 public export data FfiDiag = FfiDiag DiagCode (Option Loc) String
@@ -229,8 +229,8 @@ ffiNoHostFix p =
   let base = dropTrailingSlash (dropTrailingStar p)
   if contains base ffiHosts then
     "write `<FFI \"\{base}\">` for the `\{base}` host"
-  else if contains (toLowerAscii base) ffiHosts then
-    "host names are lower-case: write `<FFI \"\{toLowerAscii base}\">`"
+  else if contains (toLower base) ffiHosts then
+    "host names are lower-case: write `<FFI \"\{toLower base}\">`"
   else
     "write `<FFI \"c/\{p}\">` for a C library"
 
@@ -338,7 +338,7 @@ paramIsTopDomain _ = False
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomConst" false) (mem "atomLabel" false) (mem "atomsNorm" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
-(DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
+(DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLower" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
 (DTypeSig false "ffiHosts" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "ffiHosts" () (EListLit (ELit (LString "c")) (ELit (LString "js"))))
@@ -389,7 +389,7 @@ paramIsTopDomain _ = False
 (DTypeSig false "ffiNoHostMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "ffiNoHostMsg" ((PVar "n") (PVar "written")) (EBlock (DoLet false false (PVar "fix") (EMatch (EVar "written") (arm (PCon "Some" (PVar "p")) () (EApp (EVar "ffiNoHostFix") (EVar "p"))) (arm (PCon "None") () (ELit (LString "write `<FFI \"c\">` for a C function"))))) (DoLet false false (PVar "shown") (EMatch (EVar "written") (arm (PCon "Some" (PVar "lib")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI \"")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString "\"`")))) (arm (PCon "None") () (ELit (LString "`FFI`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " with no host in its result row; the parameter is a host, `c` or `js`, optionally followed by `/` and a library: "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
 (DTypeSig false "ffiNoHostFix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ffiNoHostFix" ((PVar "p")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "dropTrailingSlash") (EApp (EVar "dropTrailingStar") (EVar "p")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "base")) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "\">` for the `"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "` host"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "toLowerAscii") (EVar "base"))) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (ELit (LString "host names are lower-case: write `<FFI \"")) (EApp (EVar "$core.display") (EApp (EVar "toLowerAscii") (EVar "base")))) (ELit (LString "\">`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"c/")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\">` for a C library"))))))))
+(DFunDef false "ffiNoHostFix" ((PVar "p")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "dropTrailingSlash") (EApp (EVar "dropTrailingStar") (EVar "p")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "base")) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "\">` for the `"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "` host"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "toLower") (EVar "base"))) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (ELit (LString "host names are lower-case: write `<FFI \"")) (EApp (EVar "$core.display") (EApp (EVar "toLower") (EVar "base")))) (ELit (LString "\">`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"c/")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\">` for a C library"))))))))
 (DTypeSig false "dropTrailingStar" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dropTrailingStar" ((PVar "s")) (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "*"))) (EVar "s"))))
 (DTypeSig false "dropTrailingSlash" (TyFun (TyCon "String") (TyCon "String")))
@@ -435,7 +435,7 @@ paramIsTopDomain _ = False
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "atomConst" false) (mem "atomLabel" false) (mem "atomsNorm" false) (mem "renderAtoms" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
-(DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
+(DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLower" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
 (DTypeSig false "ffiHosts" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "ffiHosts" () (EListLit (ELit (LString "c")) (ELit (LString "js"))))
@@ -486,7 +486,7 @@ paramIsTopDomain _ = False
 (DTypeSig false "ffiNoHostMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "ffiNoHostMsg" ((PVar "n") (PVar "written")) (EBlock (DoLet false false (PVar "fix") (EMatch (EVar "written") (arm (PCon "Some" (PVar "p")) () (EApp (EVar "ffiNoHostFix") (EVar "p"))) (arm (PCon "None") () (ELit (LString "write `<FFI \"c\">` for a C function"))))) (DoLet false false (PVar "shown") (EMatch (EVar "written") (arm (PCon "Some" (PVar "lib")) () (EBinOp "++" (EBinOp "++" (ELit (LString "`FFI \"")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString "\"`")))) (arm (PCon "None") () (ELit (LString "`FFI`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " with no host in its result row; the parameter is a host, `c` or `js`, optionally followed by `/` and a library: "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
 (DTypeSig false "ffiNoHostFix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ffiNoHostFix" ((PVar "p")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "dropTrailingSlash") (EApp (EVar "dropTrailingStar") (EVar "p")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "base")) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "\">` for the `"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "` host"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "toLowerAscii") (EVar "base"))) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (ELit (LString "host names are lower-case: write `<FFI \"")) (EApp (EVar "$core.display") (EApp (EVar "toLowerAscii") (EVar "base")))) (ELit (LString "\">`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"c/")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\">` for a C library"))))))))
+(DFunDef false "ffiNoHostFix" ((PVar "p")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "dropTrailingSlash") (EApp (EVar "dropTrailingStar") (EVar "p")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "base")) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"")) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "\">` for the `"))) (EApp (EVar "$core.display") (EVar "base"))) (ELit (LString "` host"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "toLower") (EVar "base"))) (EVar "ffiHosts")) (EBinOp "++" (EBinOp "++" (ELit (LString "host names are lower-case: write `<FFI \"")) (EApp (EVar "$core.display") (EApp (EVar "toLower") (EVar "base")))) (ELit (LString "\">`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "write `<FFI \"c/")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\">` for a C library"))))))))
 (DTypeSig false "dropTrailingStar" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dropTrailingStar" ((PVar "s")) (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "stripSuffix") (ELit (LString "*"))) (EVar "s"))))
 (DTypeSig false "dropTrailingSlash" (TyFun (TyCon "String") (TyCon "String")))

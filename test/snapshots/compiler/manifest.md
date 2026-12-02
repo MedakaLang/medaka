@@ -28,7 +28,7 @@ import toml.{Toml(..), TomlValue(..), parse}
 import list as L
 import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
-  toChars, toUpperAscii
+  toChars, toUpper
 }
 import support.char.{isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
@@ -390,7 +390,7 @@ keyText key = match parse "\{key} = \"\""
    "U+001F" -}
 export
 codePointText : Int -> String
-codePointText code = "U+00\{toUpperAscii (escOneHex2 code)}"
+codePointText code = "U+00\{toUpper (escOneHex2 code)}"
 
 {- | `profile` from the `[target]` section of a manifest's lines, `Ok None`
    when the manifest states no `[target]` key at all, and `Err` with the reason
@@ -531,7 +531,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpper" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
@@ -597,7 +597,7 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "keyText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "keyText" ((PVar "key")) (EMatch (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " = \"\"")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PCon "TString" (PLit (LString ""))))))) ((GBool (EBinOp "==" (EVar "k") (EVar "key")))) (EVar "key")) (arm PWild () (EApp (EVar "display") (EApp (EVar "TString") (EVar "key"))))))
 (DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpperAscii") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EVar "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
 (DTypeSig true "targetLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))
@@ -628,7 +628,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parse" false))))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpperAscii" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "toChars" false) (mem "toUpper" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
@@ -694,7 +694,7 @@ linesOfKey inSection key ls = go "" ls
 (DTypeSig false "keyText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "keyText" ((PVar "key")) (EMatch (EApp (EVar "parse") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " = \"\"")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PVar "k") (PCon "TString" (PLit (LString ""))))))) ((GBool (EBinOp "==" (EVar "k") (EVar "key")))) (EVar "key")) (arm PWild () (EApp (EMethodRef "display") (EApp (EVar "TString") (EVar "key"))))))
 (DTypeSig true "codePointText" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpperAscii") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
+(DFunDef false "codePointText" ((PVar "code")) (EBinOp "++" (EBinOp "++" (ELit (LString "U+00")) (EApp (EVar "$core.display") (EApp (EVar "toUpper") (EApp (EVar "escOneHex2") (EVar "code"))))) (ELit (LString ""))))
 (DTypeSig true "targetProfile" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "targetProfile" ((PVar "ls")) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "inTargetKey")) (EVar "ls")) (arm (PList) () (EApp (EVar "Ok") (EVar "None"))) (arm (PVar "stated") () (EMatch (EApp (EApp (EApp (EVar "firstKey") (ELit (LString "target"))) (ELit (LString "profile"))) (EVar "stated")) (arm (PCon "Some" (PCon "TString" (PVar "p"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "p")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "notAString") (ELit (LString "profile"))) (ELit (LString "a profile name, such as `profile = \"wasmgc/node\"`"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "it states no `profile`; write one, such as `profile = \"wasmgc/node\"`"))))))))
 (DTypeSig true "targetLine" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "Int"))))

@@ -228,7 +228,11 @@ int vm_source_location_tests(void) {
       !trap(fixture(0, "indexErrorAtSite", 1, 0, "b"), "b:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
       !trap(fixture(0, "indexErrorAtSite", 0, 0, "b"), "runtime error [E-INDEX-OOB]: index -3 out of bounds\n")) goto fail;
   for (enum call_route route = native_apply; route <= native_tail_apply; ++route) {
-    if (!trap_via(fixture(0, "indexErrorAtSite", 0, 0, "callback.mdk"), route,
+    if (!trap_via(fixture(0, "panicAt", 0, 0, "callback.mdk"), route,
+                  "library.mdk:17:3: runtime error [E-PANIC]: oops\n") ||
+        !trap_via(fixture(0, "panicAt", 1, 0, "callback.mdk"), route,
+                  "callback.mdk:4294967295:4294967295: runtime error [E-PANIC]: oops\n") ||
+        !trap_via(fixture(0, "indexErrorAtSite", 0, 0, "callback.mdk"), route,
                   "library.mdk:17:3: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
         !trap_via(fixture(0, "indexErrorAtSite", 1, 0, "callback.mdk"), route,
                   "callback.mdk:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||

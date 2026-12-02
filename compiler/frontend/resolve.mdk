@@ -4506,11 +4506,13 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       prog
       (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
   let (env, importErrs) = buildEnvMM scope ps seen prog internalGuard
+  let declErrors =
+    if checked then [] else buildErrors scope preludeDecls ps.psCoreExports prog
   let errs =
     dedupResErrors
       (map
         (privateAmbiguity known subject)
-        (buildErrors scope preludeDecls ps.psCoreExports prog
+        (declErrors
           ++ importErrs
           ++ privilegedReexportErrors known seen subject prog
           ++ (if checked then [] else flatMap (checkDecl env) prog)))
