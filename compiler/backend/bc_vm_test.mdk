@@ -39,7 +39,7 @@ import test.{
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
-import string.{words, toInt, join, contains, replace}
+import string.{words, toInt, join, contains, replace, lines, endsWith}
 import list.{drop, elemIndex, findIndex}
 
 runtimeTypeDecl : Decl -> Bool
@@ -2336,16 +2336,84 @@ main = walk 1000000 + walk 1000001 + userWalk 1000000
       Err message => fail message
       Ok (cp, keys, entry) => expectAll [
         expectEqual 3 (length keys),
-        expectAll
-          (map
-            (opt =>
-              let run = do
-                _ <- buildNativeHalf opt dir "split_run.c" cp
-                boundedVerb (dir ++ "/probe") [
-                  dir ++ "/sample.bco",
-                  display entry,
-                  "0",
-                ]
-              expectEqual (Ok (0, "73\n", "")) run)
-            ["-O0", "-O2"]),
+        splitIntAtBothLevels dir cp entry 73,
       ])
+
+splitIntAtBothLevels : String ->
+  CProgram ->
+  Int ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+splitIntAtBothLevels dir cp entry expected =
+  expectAll
+    (map
+      (opt =>
+        let run = do
+          _ <- buildNativeHalf opt dir "split_run.c" cp
+          boundedVerb (dir ++ "/probe") [
+            dir ++ "/sample.bco",
+            display entry,
+            "0",
+          ]
+        expectEqual (Ok (0, display expected ++ "\n", "")) run)
+      ["-O0", "-O2"])
+
+test "separate environments of a compiled closure transfer a named tail call" = withScratchDir
+  (dir =>
+    let prepared = do
+      cp <- compileCheckedModules [
+        (
+          "lib",
+          """
+public export data Action = Action (Int -> Int)
+export runAction : Action -> Int -> Int
+runAction (Action f) x = f x
+export choose : Action -> Action -> Action
+choose first second = Action (n => if runAction first n == 0 then runAction second n else 73)
+export nested : Int -> Action
+nested offset = Action (x => runAction (Action (y => runAction (Action (z => runAction (Action (w => w + offset)) z)) y)) x)
+export ordinary : Action -> Int -> Int
+ordinary a n = 1 + runAction a n
+""",
+        ),
+        (
+          "sample",
+          """
+import lib.{Action(..), runAction, choose, nested, ordinary}
+go : Int -> Int
+go n = if n == 0 then 23 else runAction (choose (Action (_ => 0)) (Action back)) (n - 1)
+back : Int -> Int
+back n = if n == 0 then 11 else runAction (choose (Action (_ => 0)) (Action go)) (n - 1)
+main = go 250000 + go 250001 + runAction (choose (Action (_ => 1)) (Action (_ => 999))) 0 + runAction (nested 5) 4 + ordinary (nested 4) 5
+""",
+        ),
+      ]
+      object <- mapErr
+        display
+        (emitProgramObjectWithNatives
+          PackedStarts
+          (map (mangledName "lib") [
+            "runAction", "choose", "nested", "ordinary"
+          ])
+          []
+          RawUnchecked
+          "sample"
+          cp
+          (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+      entry <- writeProbeObject dir object
+      Ok (cp, entry)
+    match prepared
+      Err message => fail message
+      Ok (cp, entry) =>
+        let execution = splitIntAtBothLevels dir cp entry 126
+        match readFile (dir ++ "/native.ll")
+          Err reason => fail reason
+          Ok ir =>
+            let registrations =
+              filter
+                (contains "call void @mdk_register_closure_adapters(")
+                (lines ir)
+            expectAll [
+              execution,
+              expectEqual [True] (map (endsWith ", i64 4)") registrations),
+            ])

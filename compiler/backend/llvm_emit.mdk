@@ -198,7 +198,8 @@ import support.util.{
   joinWith,
 }
 import backend.llvm_vm_bridge.{
-  VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback
+  VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback,
+  tailsToExport
 }
 import backend.llvm_preamble.{
   RuntimeDecl(..), declareLine, declareRuntime, ffiRuntimeDecls, preambleLines,
@@ -771,7 +772,17 @@ preludeImplIndexOf ((method, key, symTag) :: rest) acc =
 -- its operands fill those parameters, which the emitter checks from this record.
 data TailDefine = TailDefine String Int Bool
 
-data ClauseReturn = JoinValue | NativeTail TailDefine | VmTransfer
+data ClauseReturn =
+  | JoinValue
+  | NativeTail TailDefine
+  | VmTransfer
+  | PackageTail TailDefine
+
+data PackageCallbacks = PackageCallbacks {
+  targets : OrdMap Int,
+  closures : Ref (OrdMap String),
+  lifted : Ref (List String),
+}
 
 data Emit = Emit {
   input : EmitInput,
@@ -866,6 +877,7 @@ data Emit = Emit {
   -- the trap entries called with a site (`emitTrapCall`), in first-call order,
   -- reversed; each one's `_at` declare is emitted once.
   packageSites : Option (Ref PackageSiteMap),
+  packageCallbacks : Option PackageCallbacks,
   siteTraps : Ref (List String),
   -- A bytecode host reserves the package's file-id range and keeps the
   -- writable site-table symbol expected by earlier ABI-compatible runtimes.
@@ -9240,7 +9252,10 @@ emitLamGo e env pats body =
   let pnames = flatMap patBinders pats
   let captured = keepInEnv env (dedupS (freeVars pnames body))
   let captureWords = capWords e env captured
-  emitLamDefine e env lamName pats captured body
+  match e.packageCallbacks
+    Some callbacks if tailsToExport callbacks.targets body =>
+      emitLiftedTransfer e callbacks env lamName pats captured body
+    _ => emitLamDefine e env lamName pats captured body
   -- S-1-style hoist (mirrors `emitGroupBind`): capture-free ⇒ every cell field
   -- is a compile-time constant, so hoist to an `internal constant` module
   -- global via `emitConstClosure` instead of allocating a fresh cell on every
@@ -9513,6 +9528,85 @@ emitCtorEtaDefine e lamName name arity =
   lamsRef e := lamLines ++ (lamsRef e).value
   endDefine e scope
   bufRef e := saved
+
+emitLiftedTransfer : Emit ->
+  PackageCallbacks ->
+  OrdMap (String, LTy) ->
+  String ->
+  List Pat ->
+  List String ->
+  CExpr ->
+  Unit
+emitLiftedTransfer e callbacks env lamName pats captured body =
+  let raw = LN.llvmName (LN.LVmBridge lamName)
+  let worker = generatedName e LN.GenLambda "package"
+  let arity = lengthS pats
+  let args = wordNames "%arg" arity 0
+  let parameters = closureParamDecls pats
+  let self = TailDefine lamName arity True
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    worker
+    (wordProto (parameters ++ [LlvmParam "i64" "%sink"]))
+  emit e "entry:"
+  let cenv = loadCaptures e env captured 0
+  let penv = paramEnv pats (map (patLTy e) pats) 0
+  let slot = freshReg e
+  emit e "  \{slot} = alloca i64"
+  let endL = "vmend" ++ intToString (freshLocal e)
+  let mode = PackageTail self
+  e.clauseReturn := mode
+  emitTailArm e (envMergeL cenv penv) mode body slot endL (Ref LTInt)
+  emit e (endL ++ ":")
+  let word = freshReg e
+  emit e "  \{word} = load i64, ptr \{slot}"
+  emit e "  ret i64 \{word}"
+  closeDefine e
+  endDefine e scope
+  let wrappers = beginDefine e
+  defineHeader e LiftedDefine lamName (wordProto parameters)
+  emit e "entry:"
+  emitDirectTailCall e self worker ("%clos" :: args ++ ["0"])
+  closeDefine e
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    raw
+    (FuncProto
+      CCall
+      "void"
+      [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+      "")
+  emit e "entry:"
+  emitVmBridgeArguments e args
+  -- Clearing the caller's slot means the worker already wrote a transfer.
+  emit e "  %box = alloca ptr"
+  emit e "  store ptr %out, ptr %box"
+  emit e "  %sink = ptrtoint ptr %box to i64"
+  let call = wordCall e worker ("%clos" :: args ++ ["%sink"])
+  emit e "  %value = \{call}"
+  emit e "  %pending = load ptr, ptr %box"
+  emit e "  %returned = icmp ne ptr %pending, null"
+  emit e "  br i1 %returned, label %value_return, label %transferred"
+  emit e "value_return:"
+  emitVmBridgeValue e "%value"
+  emit e "transferred:"
+  emit e "  ret void"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e wrappers
+  bufRef e := saved
+  let vector = symRef e (LN.llvmName (LN.LVectorCall arity))
+  callbacks.lifted :=
+    "\{liftedAdapterType} { ptr @\{symRef e lamName}, ptr @\{vector}, i64 \{intToString arity}, ptr @\{symRef e raw} }"
+      :: !callbacks.lifted
 
 -- emit a lifted lambda's top-level `define` into the SIDE buffer (LLVM forbids a
 -- nested define).  Swap the main buffer out, emit the define with `emit` (so it
@@ -10532,15 +10626,64 @@ emitTailArm e env0 mode body0 slot endL rty = go env0 body0
       let value _ = emitArmValue e env body slot endL rty
       match (mode, body)
         (NativeTail self, _) => emitTailLeaf e env self body value
-        (VmTransfer, CApp hd _ _) =>
-          let operands = match hd
-            CVar _ _ => closureTailOperands e env body
-            CMethod _ _ => slotTailOperands e env body
-            _ => None
-          match operands
-            Some (closure, arguments) => emitVmTransfer e body closure arguments
-            None => value ()
+        (VmTransfer, CApp _ _ _) => match vmTailOperands e env body
+          Some (closure, arguments) =>
+            emitTransferTo e "%out" body closure arguments
+            emit e "  ret void"
+          None => value ()
+        (PackageTail self, CApp hd _ _) => match vmTailOperands e env body
+          Some (closure, arguments) =>
+            emitPackageTailCall e env self hd body closure arguments
+          None => emitTailLeaf e env self body value
         _ => value ()
+
+vmTailOperands : Emit ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Option (String, List String)
+vmTailOperands e env (body@(CApp (CVar name _) args (CallSite mode _ _))) =
+  match e.packageCallbacks
+    Some callbacks if not (isLocal env name) =>
+      if isExactCall mode
+        && omLookup name callbacks.targets == Some (lengthS args) then
+        Some (exportClosure e callbacks name, emitArgs e env args)
+      else
+        None
+    _ => closureTailOperands e env body
+vmTailOperands e env (body@(CApp (CMethod _ _) _ _)) =
+  slotTailOperands e env body
+vmTailOperands _ _ _ = None
+
+-- Both entries share the body, including every nested lambda and its captures.
+-- The ordinary entry tail-calls its target. The raw entry has a result sink.
+emitPackageTailCall : Emit ->
+  OrdMap (String, LTy) ->
+  TailDefine ->
+  CExpr ->
+  CExpr ->
+  String ->
+  List String ->
+  Unit
+emitPackageTailCall e env self hd body closure arguments =
+  let id = intToString (freshLocal e)
+  let native = "native" ++ id
+  let transfer = "transfer" ++ id
+  let ordinary = freshReg e
+  emit e "  \{ordinary} = icmp eq i64 %sink, 0"
+  emit e "  br i1 \{ordinary}, label %\{native}, label %\{transfer}"
+  emit e (native ++ ":")
+  match hd
+    CVar name _ if not (isLocal env name) =>
+      emitDirectTailCall e self (LN.llvmName (LN.LUserFunction name)) arguments
+    _ => emitApplyAnyRet e (packageCallSite e body) closure arguments
+  emit e (transfer ++ ":")
+  let box = freshReg e
+  let out = freshReg e
+  emit e "  \{box} = inttoptr i64 %sink to ptr"
+  emit e "  \{out} = load ptr, ptr \{box}"
+  emit e "  store ptr null, ptr \{box}"
+  emitTransferTo e out body closure arguments
+  emit e "  ret i64 0"
 
 -- emit the guard tests left-to-right: a `CGBool` tests a Bool (`True` = the word
 -- 3) and branches to `failL` on failure, falling through on success; a
@@ -14194,16 +14337,34 @@ emitImageRows e rowTy entries =
   emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
   symRef e table
 
-emitRegistrationRows : Emit -> String -> String -> List String -> Unit
-emitRegistrationRows _ _ _ [] = ()
-emitRegistrationRows e register rowTy entries =
+liftedAdapterType : String
+liftedAdapterType = "{ ptr, ptr, i64, ptr }"
+
+emitRegistrationRows : Emit ->
+  String ->
+  List (String, String) ->
+  String ->
+  List String ->
+  Unit
+emitRegistrationRows _ _ _ _ [] = ()
+emitRegistrationRows e register prefix rowTy entries =
   let table = emitImageRows e rowTy entries
   emit
     e
-    (rtLine e "" "void" register [
-      ("ptr", "@" ++ table),
-      ("i64", intToString (lengthS entries)),
-    ])
+    (rtLine
+      e
+      ""
+      "void"
+      register
+      (prefix
+        ++ [("ptr", "@" ++ table), ("i64", intToString (lengthS entries))]))
+
+declarePackageRegistration : Emit -> String -> List String -> Unit
+declarePackageRegistration _ _ [] = ()
+declarePackageRegistration e name _ =
+  let decl = RuntimeDecl "" "void" name ["ptr", "ptr", "i64"] ""
+  registerL e (declareRuntime moduleOrigin [decl])
+  emit e (declareLine decl)
 
 emitRegistrationThunk : Emit ->
   List (String, Int) ->
@@ -14211,16 +14372,11 @@ emitRegistrationThunk : Emit ->
   List String ->
   Unit
 emitRegistrationThunk e cells vectors ranges =
-  if isNonEmptyL ranges then
-    let decl =
-      RuntimeDecl
-        ""
-        "void"
-        "mdk_register_package_sites"
-        ["ptr", "ptr", "i64"]
-        ""
-    registerL e (declareRuntime moduleOrigin [decl])
-    emit e (declareLine decl)
+  let lifted = match e.packageCallbacks
+    Some callbacks => reverseL !callbacks.lifted
+    None => []
+  declarePackageRegistration e "mdk_register_closure_adapters" lifted
+  declarePackageRegistration e "mdk_register_package_sites" ranges
   let thunk = generatedName e LN.GenDictCell ""
   let entries =
     map
@@ -14235,17 +14391,26 @@ emitRegistrationThunk e cells vectors ranges =
     thunk
     (FuncProto CCall "void" [] "")
   emit e "entry:"
-  emitRegistrationRows e "mdk_register_static_cells" "{ ptr, i64 }" entries
-  emitRegistrationRows e "mdk_register_tail_vectors" "{ ptr, ptr, i64 }" vectors
-  if isNonEmptyL ranges then
-    let table = emitImageRows e "{ i64, i32, i32 }" ranges
-    emit
-      e
-      (rtLine e "" "void" "mdk_register_package_sites" [
-        ("ptr", "@mdk_vm_export_table"),
-        ("ptr", "@" ++ table),
-        ("i64", intToString (lengthS ranges)),
-      ])
+  emitRegistrationRows e "mdk_register_static_cells" [] "{ ptr, i64 }" entries
+  emitRegistrationRows
+    e
+    "mdk_register_tail_vectors"
+    []
+    "{ ptr, ptr, i64 }"
+    vectors
+  let owner = [("ptr", "@mdk_vm_export_table")]
+  emitRegistrationRows
+    e
+    "mdk_register_closure_adapters"
+    owner
+    liftedAdapterType
+    lifted
+  emitRegistrationRows
+    e
+    "mdk_register_package_sites"
+    owner
+    "{ i64, i32, i32 }"
+    ranges
   emit e "  ret void"
   closeDefine e
   endDefine e scope
@@ -14302,14 +14467,14 @@ emitVmBridgeArguments e = go 0
       emit e "  \{name} = load i64, ptr \{pointer}"
       go (index + 1) rest
 
-emitVmTransfer : Emit -> CExpr -> String -> List String -> Unit
-emitVmTransfer e app closure words =
+emitTransferTo : Emit -> String -> CExpr -> String -> List String -> Unit
+emitTransferTo e out app closure words =
   let count = lengthS words
   let vector = freshReg e
   emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
   storeArgv e vector words 0
   let fields = [
-    ("ptr", "%out"),
+    ("ptr", out),
     ("i64", closure),
     ("i32", intToString count),
     ("ptr", vector),
@@ -14326,7 +14491,6 @@ emitVmTransfer e app closure words =
         "void"
         "mdk_vm_native_transfer_at"
         (fields ++ [("i64", site)]))
-  emit e "  ret void"
 
 emitVmBridgeValue : Emit -> String -> Unit
 emitVmBridgeValue e word =
@@ -14442,7 +14606,10 @@ emitProgramWithVmBridges : List String ->
   CProgram ->
   Result String String
 emitProgramWithVmBridges names =
-  emitVmProgram (not (isEmpty names)) names (_ => ())
+  emitVmProgram
+    (if isEmptyL names then NoRegistration else RegisterCells)
+    names
+    (_ => ())
 
 -- Native packages and embedding objects register their immutable cells before
 -- entry. Whole native programs keep their ordinary dead-stripping behavior.
@@ -14451,7 +14618,7 @@ emitProgramForVmInterop : EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitProgramForVmInterop = emitVmProgram True [] (_ => ())
+emitProgramForVmInterop = emitVmProgram RegisterCells [] (_ => ())
 
 exportBridges : List PackageBinding -> CProgram -> List VmBridge
 exportBridges rows =
@@ -14474,7 +14641,7 @@ emitProgramForVmExports libs input plan cp = do
     Err defects => Err (joinWith "; " defects)
   let bridges = exportBridges rows cp
   emitVmProgramPlanned
-    True
+    RegisterExports
     bridges
     (e => emitExportTable e libs rows instances plan bridges)
     input
@@ -14510,7 +14677,7 @@ emitPackage libs input plan cp = do
   let inits = packageInitialisers libs plan
   let bridges = exportBridges rows cp
   text <- emitVmProgramPlanned
-    True
+    RegisterExports
     bridges
     (e =>
       emitExportTable e libs rows instances plan bridges
@@ -14583,13 +14750,11 @@ emitExportTable : Emit ->
   Unit
 emitExportTable e libs rows instances plan bridges =
   if isEmptyL bridges && isNonEmptyL instances then emitVmBridgeDecls e
-  let bridged = omFromNames (map (b => (b : VmBridge).name) bridges) omEmpty
   let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
   let count = lengthS rows + lengthS instances
   let tableTy = "[\{intToString count} x \{rowTy}]"
   let entries =
-    map (emitExportRow e rowTy bridged) rows
-      ++ map (emitInstanceRow e rowTy) instances
+    map (emitExportRow e rowTy) rows ++ map (emitInstanceRow e rowTy) instances
   setScope e scopeProgram
   registerGlobal e False "mdk_vm_export_table" tableTy
   let linkage = packageLinkage e "constant"
@@ -14622,17 +14787,25 @@ emitExportTable e libs rows instances plan bridges =
 
 -- A function row carries its static closure; a global row the address of the
 -- value's cell, which `mdk_vm_export_init` fills.
-emitExportRow : Emit -> String -> OrdMap Unit -> PackageBinding -> String
-emitExportRow e rowTy bridged row =
+exportClosure : Emit -> PackageCallbacks -> String -> String
+exportClosure e callbacks name = match omLookup name !callbacks.closures
+  Some word => word
+  None =>
+    let (word, _) = emitEtaClosure e name
+    callbacks.closures := omInsert name word !callbacks.closures
+    word
+
+emitExportRow : Emit -> String -> PackageBinding -> String
+emitExportRow e rowTy row =
   setScopeOfBind e row.coreName
   let (arity, payload) = match row.kind
     PackageFunction n =>
-      let (closure, _) = emitEtaClosure e row.coreName
-      let raw =
-        if omHasKey row.coreName bridged then
-          "@" ++ symRef e (LN.llvmName (LN.LVmBridge row.coreName))
-        else
-          "null"
+      let (closure, raw) = match e.packageCallbacks
+        Some callbacks if omHasKey row.coreName callbacks.targets => (
+          exportClosure e callbacks row.coreName,
+          "@" ++ symRef e (LN.llvmName (LN.LVmBridge row.coreName)),
+        )
+        _ => (fst (emitEtaClosure e row.coreName), "null")
       (n, "ptr \{raw}, i64 \{closure}, ptr null")
     PackageGlobal =>
       let cell = symRef e (LN.llvmName (LN.LUserGlobal row.coreName))
@@ -14730,25 +14903,27 @@ emitCString e text =
   emitGlobal e "@\{symRef e sym} = \{constant}"
   "@" ++ symRef e sym
 
-emitVmProgram : Bool ->
+data VmRegistration = NoRegistration | RegisterCells | RegisterExports
+
+emitVmProgram : VmRegistration ->
   List String ->
   (Emit -> Unit) ->
   EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitVmProgram registerCells names extra input plan cp = do
+emitVmProgram registration names extra input plan cp = do
   bridges <- planVmBridges names cp
-  emitVmProgramPlanned registerCells bridges extra input plan cp
+  emitVmProgramPlanned registration bridges extra input plan cp
 
-emitVmProgramPlanned : Bool ->
+emitVmProgramPlanned : VmRegistration ->
   List VmBridge ->
   (Emit -> Unit) ->
   EmitInput ->
   EmitPlan ->
   CProgram ->
   Result String String
-emitVmProgramPlanned registerCells bridges extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+emitVmProgramPlanned registration bridges extra input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   if input.emitHalf /= emitHalfWhole then
     Err "native VM bridges require whole-program emission"
   else do
@@ -14756,8 +14931,18 @@ emitVmProgramPlanned registerCells bridges extra input plan (cp@(CProgram groups
     let cfg = programEmitConfig Strict input plan groups
     let base =
       buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
-    let e =
-      if registerCells then { base | staticCells = Some (Ref []) } else base
+    let callbacks = match (registration, bridges)
+      (RegisterExports, _ :: _) =>
+        let arities =
+          omFromPairs
+            (map (b => ((b : VmBridge).name, b.arity)) bridges)
+            omEmpty
+        Some (PackageCallbacks arities (Ref omEmpty) (Ref []))
+      _ => None
+    let e = match registration
+      NoRegistration => base
+      RegisterCells | RegisterExports =>
+        { base | staticCells = Some (Ref []), packageCallbacks = callbacks }
     let _ = noteUnprovidedExterns e found
     mapErr
       debug
@@ -14900,6 +15085,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
+    packageCallbacks = None,
     packageSites = if packageMode input then Some (Ref BM.Tip) else None,
     siteTraps = Ref [],
     loadsObjects = Ref False,
