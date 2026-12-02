@@ -5,7 +5,7 @@
 -- line exactly when `toml.parse` reads it, the keys are `toml.parse`'s, and the
 -- first refused line is where `toml.parse` fails.
 
-import test.{Expectation(..), expectEach, expectEqual}
+import test.{Expectation, expectEach, expectEqual, fail}
 import test_process.{makeSymlink, withScratchDir}
 import fs.{mkdirAll}
 import support.manifest.{
@@ -514,7 +514,7 @@ manifestFormRow : (String -> <IO, Exec> Result String Unit) ->
   (Bool, String) ->
   <IO, Exec, FileRead, FileWrite> Expectation
 manifestFormRow setup expected = withScratchDir (dir => match setup dir
-  Err e => Fail e "a built entry" "none"
+  Err e => fail e
   Ok _ =>
     expectEqual expected (manifestThere dir, readShape (tryReadManifestAt dir)))
 

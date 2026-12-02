@@ -20,7 +20,10 @@ entry may be of any kind: a file, a link to one, a link that points nowhere or
 loops. A directory holds one when the file exists there or its listing names the
 entry (`manifestThere`, `compiler/support/manifest.mdk:315`), so a link that
 `fileExists` cannot follow is still a manifest, and the walk stops at it; it is not
-skipped for an enclosing manifest above it. The project root of a file is the nearest
+skipped for an enclosing manifest above it. A directory that cannot be listed (its read
+permission is missing) is judged by `fileExists` alone, so a dangling `medaka.toml` link
+inside it reads as absent and the enclosing project's grant applies; only an `lstat` would
+close that. The project root of a file is the nearest
 directory at or above the file's own directory that holds one (`findManifestDir`,
 `compiler/driver/package_graph.mdk:127`; exported to the other verbs as
 `findProjectRoot`, `compiler/driver/loader.mdk:214`). With no manifest above it, a
@@ -89,7 +92,7 @@ are names, `name = "path"` and `lib = "dir"`, and a package or a library may be 
 `allow-internal` or `site-root`. A line there is judged as a dependency or a library line
 only. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrust`, `compiler/driver/loader.mdk:1722`). The same holds
+its manifest says (`projectTrust`, `compiler/driver/loader.mdk`). The same holds
 for `site-root`, `[lint] internal` and `[target]`: in a dependency's manifest a value of any
 of the four is not read, so it is not judged either, where its `[package] name` and its
 `[foreign-libraries]` are judged. `internal` is honoured only inside `[lint]`.
@@ -1539,7 +1542,7 @@ available modules: ...`, with the list of the modules, and a file of another pac
 (probe `t2`) as the `belongs to package` fault of I5. `medaka mcp`'s `medaka_test` returns
 the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a target.
 
-`medaka test` of any file judges the file's package graph first (EM2), before the profile,
+`medaka test` of any file judges the file's package graph first (PK73), before the profile,
 the tools or any engine, whether the file declares no tests, doctests, `test` blocks or
 properties. A fault of the graph (a manifest line that is refused, a key that is not read, a
 `[target]` that cannot be read, a manifest that cannot be read) is printed as `check` prints
@@ -1894,8 +1897,8 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/package_graph.mdk:257` `readPackageName`, `compiler/driver/manifest_keys.mdk:116` `packageNameOf` | `[package] name`: the first `name` key of `[package]`: its string, or the fault of a value that is not one |
 | `compiler/driver/link_libraries.mdk:89` `linkPlanOf`, `:151` `readForeignLibs`, `compiler/driver/manifest_keys.mdk:192` `foreignLibrariesOf` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1653`: the root, then the packages in reach order); only the root's values are directories |
 | `compiler/driver/loader.mdk:1874` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:166` `allowsInternalOf` | `allow-internal`, in no section whose keys are names (`holdsNames`, `compiler/support/manifest.mdk:479`) |
-| `compiler/driver/loader.mdk:1722` `projectTrust`, `:1764` `entryClass`, `:1786` `entryTrusted`, `:1930` `judgedModsGo` | the trust of a module and the class (`TrustClass`, `compiler/frontend/resolve.mdk`) its refusal names. `projectTrust` judges the modules of a load: the stdlib's are trusted, the entry project's own when `manifestAllowsInternal` says so, a dependency's never. `entryClass` and `entryTrusted` give the same verdict for the one file no load read (`medaka test`, the language server, the repl); a file in no project is `TrustNoProject` and trusted only under the stdlib. `judgedModsGo` judges each module by the home root the load recorded, never by its name |
-| `compiler/tools/repl.mdk:198` `judgeReplProject`, `compiler/driver/medaka_cli.mdk:3591` `judgeReplCwd` | the repl's project, the working directory's, judged before the prompt as `check` judges an entry there that imports nothing (`replEntry`, `./repl`): the package graph's faults for it, as `check` spells them (`packageFaultsOf`), the `[target]` profile (`carryManifestProfile`), and the trust bit and class (`entryTrusted`, `entryClass`). The session module (`__repl__`) is trusted only when that project grants `allow-internal = true` or the directory lies under the stdlib; with no project, only the stdlib is trusted |
+| `compiler/driver/loader.mdk` `projectTrust`, `entryTrust`, `judgedModsGo`, `trustedNames` | the trust of a module and the class (`TrustClass`, `compiler/frontend/resolve.mdk`) its refusal names. `projectTrust` judges the modules of a load: the stdlib's are trusted, the entry project's own when `manifestAllowsInternal` says so, a dependency's never. `entryTrust` gives the same verdict for the one file no load read (`medaka test`, the language server, the repl), as an `EntryTrust { etTrusted, etClass }`; a file in no project is `TrustNoProject` and trusted only under the stdlib. `judgedModsGo` judges each module by the home root the load recorded, never by its name, and `trustedNames` keeps the names of the modules it trusts |
+| `compiler/tools/repl.mdk` `judgeReplProject`, `compiler/driver/medaka_cli.mdk` `judgeReplCwd` | the repl's project, the working directory's, judged before the prompt as `check` judges an entry there that imports nothing (`replEntry`, `./repl`): the package graph's faults for it, as `check` spells them (`packageFaultsOf`), the `[target]` profile (`carryManifestProfile`), and the trust verdict (`entryTrust`: `etTrusted` and `etClass`). The session module (`__repl__`) is trusted only when that project grants `allow-internal = true` or the directory lies under the stdlib; with no project, only the stdlib is trusted. The repl's `:type` is judged as a line (a refused name is refused there too), unlike hover and `medaka_type_at`, which stay unguarded |
 | `compiler/driver/loader.mdk:1887` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:130` `siteRootOf` | `site-root`, in no section whose keys are names |
 | `compiler/driver/loader.mdk:1897` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:174` `lintInternalOf` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:144` `targetOf`, `compiler/support/manifest.mdk:418` `targetProfile`, `:449` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:991`) |

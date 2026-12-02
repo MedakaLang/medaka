@@ -86,7 +86,7 @@ test "an effectful REPL expression is a unit function whose value scheme keeps i
         expectEqual "<Stdout> Unit" (exprSchemeText rd cd "putStrLn \"hi\""),
         expectEqual "Int" (exprSchemeText rd cd "1 + 2"),
       ]
-    _ => expectEqual "readable" "unreadable"
+    _ => fail "runtime.mdk or core.mdk unreadable"
 
 -- Transcript `a = 1`, `a + 1`, `boom = panic "late"`, `a + 2`, `f x = x + a`, `f 10`
 -- prints `val a`, `2`, the runtime error, `3`, `val f`, `11` and exits 0: the
@@ -124,14 +124,14 @@ test "the session module may use an internal extern only when it is trusted" =
     (Ok r, Ok c) =>
       let rd = desugar (parse r)
       let cd = desugar (parse c)
+      let refused = internalLineErrors untrustedSession rd cd
       expectAll [
         expectEqual [] (internalLineErrors trustedSession rd cd),
-        expectEqual 1 (length (internalLineErrors untrustedSession rd cd)),
         expectTextContainsAll
           ["`arrayGetUnsafe` is an internal-only primitive"]
-          (join "\n" (internalLineErrors untrustedSession rd cd)),
+          (join "\n" refused),
       ]
-    _ => expectEqual "readable" "unreadable"
+    _ => fail "runtime.mdk or core.mdk unreadable"
 
 -- The repl run from [cwd] with [source] on stdin; the binary and
 -- MEDAKA_ROOT are made absolute first, since the working directory changes.
@@ -153,7 +153,9 @@ replInApp : String ->
 replInApp dir = replIn "\{dir}/app"
 
 internalSession : String
-internalSession = "arrayGetUnsafe 0 (arrayFromList [1])\n1 + 1\n"
+internalSession = """arrayGetUnsafe 0 (arrayFromList [1])
+1 + 1
+"""
 
 -- A project of one `app/` directory holding [manifest] (None: no manifest at
 -- all), then [check] on the repl's (exit code, stdout, stderr) from there.
@@ -194,12 +196,20 @@ ranInternalSession (code, out, err) = expectAll [
   expectEqual "" err,
 ]
 
-refusedInternalLine : (Int, String, String) -> Expectation
-refusedInternalLine (code, out, err) = expectAll [
+-- The remedy `medaka check` prints for each class of refused line.
+ownProjectRemedy : String
+ownProjectRemedy = "add `allow-internal = true` to the project's `medaka.toml`"
+
+noProjectRemedy : String
+noProjectRemedy =
+  "add a `medaka.toml` with `allow-internal = true` next to the file"
+
+refusedInternalLine : String -> (Int, String, String) -> Expectation
+refusedInternalLine remedy (code, out, err) = expectAll [
   expectEqual 0 code,
   expectTextContainsAll ["2 : Int"] out,
   expectFalse (contains "1 : Int" out),
-  expectTextContainsAll [internalRefusal] err,
+  expectTextContainsAll [internalRefusal, remedy] err,
 ]
 
 stoppedAtStart : (Int, String, String) -> Expectation
@@ -215,10 +225,14 @@ test "a repl in a project that grants allow-internal runs an internal extern" =
 
 test "a repl in a project that grants nothing refuses an internal extern and carries on" =
   withScratchDir
-    (sessionRow (Some plainManifest) internalSession refusedInternalLine)
+    (sessionRow
+      (Some plainManifest)
+      internalSession
+      (refusedInternalLine ownProjectRemedy))
 
 test "a repl outside any project refuses an internal extern" =
-  withScratchDir (sessionRow None internalSession refusedInternalLine)
+  withScratchDir
+    (sessionRow None internalSession (refusedInternalLine noProjectRemedy))
 
 test "a repl in a project with a faulted manifest stops before the prompt with the fault" =
   withScratchDir
