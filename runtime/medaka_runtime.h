@@ -33,6 +33,7 @@ int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *
 struct mdk_abort_scope {
   struct mdk_abort_scope *previous;
   const char *envelope, *fallback, *clean;
+  const char *located;
   const char *const *entries;
   uintptr_t source_base;
   size_t source_count;

@@ -910,14 +910,22 @@ static void mdk_abort_write_json_escaped(const char *bytes, size_t blen) {
   mdk_abort_write(bytes + run, blen - run);
 }
 
+static void mdk_abort_write_coordinate(unsigned char slot, const struct mdk_source_location *source) {
+  uint32_t values[] = {source->line - 1, source->column, source->end_line - 1, source->end_column};
+  struct mdk_abort_buf a = MDK_ABORT_BUF_INIT;
+  mdk_abuf_u64(&a, values[slot - 5]);
+  mdk_abort_write(a.b, a.n);
+}
+
 static void mdk_abort_write_template(const char *tmpl, const char *code,
                                      const char *pre, const char *bytes,
                                      size_t blen, const char *post,
-                                     const char *entry) {
+                                     const char *entry, const struct mdk_source_location *source) {
   const char *run = tmpl;
   const char *p = tmpl;
   for (; *p; p++) {
-    if (*p != '\x01' && *p != '\x02' && !(*p == '\x03' && entry)) continue;
+    if (*p != '\x01' && *p != '\x02' && !(*p == '\x03' && entry) &&
+        !(source && *p >= '\x04' && *p <= '\x08')) continue;
     mdk_abort_write(run, (size_t)(p - run));
     if (*p == '\x01') {
       mdk_abort_write(code, strlen(code));
@@ -925,8 +933,12 @@ static void mdk_abort_write_template(const char *tmpl, const char *code,
       mdk_abort_write_json_escaped(pre, strlen(pre));
       if (bytes) mdk_abort_write_json_escaped(bytes, blen);
       if (post) mdk_abort_write_json_escaped(post, strlen(post));
+    } else if (*p == '\x03') {
+      mdk_abort_write_template(entry, code, pre, bytes, blen, post, NULL, source);
+    } else if (*p == '\x04') {
+      mdk_abort_write_json_escaped(source->file, source->file_size);
     } else {
-      mdk_abort_write_template(entry, code, pre, bytes, blen, post, NULL);
+      mdk_abort_write_coordinate((unsigned char)*p, source);
     }
     run = p + 1;
   }
@@ -945,17 +957,25 @@ static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site
     atomic_signal_fence(memory_order_seq_cst);
     const char *entry = scope->fallback;
     uintptr_t address = (uintptr_t)source;
-    if (source && address >= scope->source_base) {
+    const struct mdk_source_location *range = NULL;
+    struct mdk_source_location resolved;
+    if (scope->located) {
+      if (!source && site && mdk_packed_site_source(site, &resolved)) source = &resolved;
+      if (source && source->file && source->line && source->end_line) {
+        entry = scope->located;
+        range = source;
+      }
+    } else if (source && address >= scope->source_base) {
       uintptr_t offset = address - scope->source_base;
       if (offset % sizeof(*source) == 0 && offset / sizeof(*source) < scope->source_count)
         entry = scope->entries[offset / sizeof(*source)];
     }
-    mdk_abort_write_template(scope->envelope, code, pre, bytes, blen, post, entry);
+    mdk_abort_write_template(scope->envelope, code, pre, bytes, blen, post, entry, range);
     mdk_abort_write("\n", 1);
     return;
   }
   if (tmpl) {
-    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post, NULL);
+    mdk_abort_write_template(tmpl, code, pre, bytes, blen, post, NULL, NULL);
     mdk_abort_write("\n", 1);
     return;
   }
