@@ -1,5 +1,5 @@
 # META
-source_lines=5768
+source_lines=5759
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1464,27 +1464,18 @@ matchesTag : String -> Value e -> Bool
 matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
 matchesTag _ _ = True
 
--- #1542: stamp `currentEvalFile` from the CALLEE closure's own module for the
--- duration of running its body, restoring the caller's file on ordinary
--- return — the missing push/pop that let a cross-module call inherit
--- whichever file happened to be executing before it.  `env` is the closure's
--- OWN captured env (tagged at buildModInfos with `evalFileTagName`), never
--- the caller's, so this always names the module the body actually LIVES in.
--- A miss (no tag — e.g. a prelude/builtin closure, whose env was never
--- tagged) leaves currentEvalFile untouched, matching today's behavior. Body
--- evaluation is passed as a thunk so the stamp is in effect BEFORE it runs;
--- on a panic (noreturn) the restore below never executes, which is exactly
--- right — the raising file must still be `!currentEvalFile` when
--- `runtimePanic` reads it.
+-- An unlocated library call inherits the caller's site. Returning from a
+-- callback must restore its coordinates along with its file, so a later
+-- pattern failure cannot inherit the previous callback's last expression.
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
-withCallFile env thunk = match lookupEnvOpt env evalFileTagName
-  Some (VString f) =>
-    let saved = !currentEvalFile
-    currentEvalFile := f
-    let r = thunk ()
-    currentEvalFile := saved
-    r
-  _ => thunk ()
+withCallFile env thunk =
+  let file = !currentEvalFile
+  let loc = !currentEvalLoc
+  stampDefiningFile env
+  let value = thunk ()
+  currentEvalFile := file
+  currentEvalLoc := loc
+  value
 
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
@@ -6275,7 +6266,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchesTag" ((PVar "tag") (PCon "VTypedImpl" (PVar "t") (PVar "k") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "tag")) (EBinOp "==" (EVar "k") (EVar "tag"))))
 (DFunDef false "matchesTag" (PWild PWild) (EVar "True"))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EMatch (EApp (EApp (EVar "lookupEnvOpt") (EVar "env")) (EVar "evalFileTagName")) (arm (PCon "Some" (PCon "VString" (PVar "f"))) () (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "currentEvalFile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "f"))) (DoLet false false (PVar "r") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "saved"))) (DoExpr (EVar "r")))) (arm PWild () (EApp (EVar "thunk") (ELit LUnit)))))
+(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
 (DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
@@ -8141,7 +8132,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "matchesTag" ((PVar "tag") (PCon "VTypedImpl" (PVar "t") (PVar "k") PWild PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "tag")) (EBinOp "==" (EVar "k") (EVar "tag"))))
 (DFunDef false "matchesTag" (PWild PWild) (EVar "True"))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EMatch (EApp (EApp (EVar "lookupEnvOpt") (EVar "env")) (EVar "evalFileTagName")) (arm (PCon "Some" (PCon "VString" (PVar "f"))) () (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "currentEvalFile"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "f"))) (DoLet false false (PVar "r") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "saved"))) (DoExpr (EVar "r")))) (arm PWild () (EApp (EVar "thunk") (ELit LUnit)))))
+(DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
 (DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
