@@ -1025,6 +1025,10 @@ table = [
     "i132_importer_alias_record_head_through_plain_hub/bare.mdk"
     "The same alias binds no bare `R`, so beside `import e.{R}` the bare head is e's record on every engine: 1"
     "1\n",
+  accepts
+    "i133_importer_alias_shared_ctor_rebind/main.mdk"
+    "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
+    "no\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
