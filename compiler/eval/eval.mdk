@@ -1460,27 +1460,18 @@ matchesTag : String -> Value e -> Bool
 matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
 matchesTag _ _ = True
 
--- #1542: stamp `currentEvalFile` from the CALLEE closure's own module for the
--- duration of running its body, restoring the caller's file on ordinary
--- return — the missing push/pop that let a cross-module call inherit
--- whichever file happened to be executing before it.  `env` is the closure's
--- OWN captured env (tagged at buildModInfos with `evalFileTagName`), never
--- the caller's, so this always names the module the body actually LIVES in.
--- A miss (no tag — e.g. a prelude/builtin closure, whose env was never
--- tagged) leaves currentEvalFile untouched, matching today's behavior. Body
--- evaluation is passed as a thunk so the stamp is in effect BEFORE it runs;
--- on a panic (noreturn) the restore below never executes, which is exactly
--- right — the raising file must still be `!currentEvalFile` when
--- `runtimePanic` reads it.
+-- An unlocated library call inherits the caller's site. Returning from a
+-- callback must restore its coordinates along with its file, so a later
+-- pattern failure cannot inherit the previous callback's last expression.
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
-withCallFile env thunk = match lookupEnvOpt env evalFileTagName
-  Some (VString f) =>
-    let saved = !currentEvalFile
-    currentEvalFile := f
-    let r = thunk ()
-    currentEvalFile := saved
-    r
-  _ => thunk ()
+withCallFile env thunk =
+  let file = !currentEvalFile
+  let loc = !currentEvalLoc
+  stampDefiningFile env
+  let value = thunk ()
+  currentEvalFile := file
+  currentEvalLoc := loc
+  value
 
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
