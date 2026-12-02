@@ -208,10 +208,10 @@ foldExprSites visit (EBlock stmts) acc = foldStmtsSites visit stmts acc
 foldExprSites visit (EDo _ stmts) acc = foldStmtsSites visit stmts acc
 foldExprSites visit (EStringInterp parts) acc = foldInterpSites visit parts acc
 foldExprSites visit (EGuards arms) acc = foldGuardArmsSites visit arms acc
-foldExprSites visit (ERecordCreate _ fs) acc = foldFieldsSites visit fs acc
+foldExprSites visit (ERecordCreate _ _ fs) acc = foldFieldsSites visit fs acc
 foldExprSites visit (ERecordUpdate e0 fs ev) acc =
   visit ev ShapeHead "" (foldFieldsSites visit fs (foldExprSites visit e0 acc))
-foldExprSites visit (EVariantUpdate _ e0 fs) acc =
+foldExprSites visit (EVariantUpdate _ _ e0 fs) acc =
   foldFieldsSites visit fs (foldExprSites visit e0 acc)
 foldExprSites visit (EMapLit _ kvs) acc = foldKvsSites visit kvs acc
 foldExprSites visit (ESetLit _ es) acc = foldExprsSites visit es acc

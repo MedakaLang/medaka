@@ -840,12 +840,12 @@ patBoundNames p = patNamesOnto p []
 
 patNamesOnto : Pat -> List String -> List String
 patNamesOnto (PVar x _ _) names = x :: names
-patNamesOnto (PCon _ ps | PTuple ps | PList ps) names =
+patNamesOnto (PCon _ _ ps | PTuple ps | PList ps) names =
   patListNamesOnto ps names
 patNamesOnto (PCons h t) names = patNamesOnto h (patNamesOnto t names)
 patNamesOnto (PAs x _ _ p) names = x :: patNamesOnto p names
 patNamesOnto (POr (p :: _) | PAnn p _) names = patNamesOnto p names
-patNamesOnto (PRec _ fields _) names = recPatNamesOnto fields names
+patNamesOnto (PRec _ _ fields _) names = recPatNamesOnto fields names
 patNamesOnto (PWild | PLit _ | PRng _ _ _ | POr []) names = names
 
 patListNamesOnto : List Pat -> List String -> List String
@@ -873,11 +873,11 @@ patBinders p = bindersOnto p []
 
 bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
 bindersOnto (PVar x _ b) acc = (x, b) :: acc
-bindersOnto (PCon _ ps | PTuple ps | PList ps) acc = bindersListOnto ps acc
+bindersOnto (PCon _ _ ps | PTuple ps | PList ps) acc = bindersListOnto ps acc
 bindersOnto (PCons h t) acc = bindersOnto h (bindersOnto t acc)
 bindersOnto (PAs x _ b p) acc = (x, b) :: bindersOnto p acc
 bindersOnto (POr (p :: _) | PAnn p _) acc = bindersOnto p acc
-bindersOnto (PRec _ fields _) acc = recBindersOnto fields acc
+bindersOnto (PRec _ _ fields _) acc = recBindersOnto fields acc
 bindersOnto (PWild | PLit _ | PRng _ _ _ | POr []) acc = acc
 
 bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
@@ -902,12 +902,12 @@ patBindings = patBoundNames
 export
 patHasOr : Pat -> Bool
 patHasOr (POr _) = True
-patHasOr (PCon _ ps) = any patHasOr ps
+patHasOr (PCon _ _ ps) = any patHasOr ps
 patHasOr (PCons a b) = patHasOr a || patHasOr b
 patHasOr (PTuple ps) = any patHasOr ps
 patHasOr (PList ps) = any patHasOr ps
 patHasOr (PAs _ _ _ p) = patHasOr p
-patHasOr (PRec _ fields _) = any recFieldHasOr fields
+patHasOr (PRec _ _ fields _) = any recFieldHasOr fields
 patHasOr (PAnn p _) = patHasOr p
 patHasOr (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
@@ -915,13 +915,13 @@ patHasOr (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 export
 patHasAnnot : Pat -> Bool
 patHasAnnot (PAnn _ _) = True
-patHasAnnot (PCon _ ps) = any patHasAnnot ps
+patHasAnnot (PCon _ _ ps) = any patHasAnnot ps
 patHasAnnot (PCons a b) = patHasAnnot a || patHasAnnot b
 patHasAnnot (PTuple ps) = any patHasAnnot ps
 patHasAnnot (PList ps) = any patHasAnnot ps
 patHasAnnot (PAs _ _ _ p) = patHasAnnot p
 patHasAnnot (POr ps) = any patHasAnnot ps
-patHasAnnot (PRec _ fields _) = any recFieldHasAnnot fields
+patHasAnnot (PRec _ _ fields _) = any recFieldHasAnnot fields
 patHasAnnot (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 recFieldHasAnnot : RecPatField -> Bool
@@ -932,13 +932,13 @@ recFieldHasAnnot _ = False
 export
 patAnnotTys : Pat -> List Ty
 patAnnotTys (PAnn p t) = t :: patAnnotTys p
-patAnnotTys (PCon _ ps) = flatMap patAnnotTys ps
+patAnnotTys (PCon _ _ ps) = flatMap patAnnotTys ps
 patAnnotTys (PCons a b) = patAnnotTys a ++ patAnnotTys b
 patAnnotTys (PTuple ps) = flatMap patAnnotTys ps
 patAnnotTys (PList ps) = flatMap patAnnotTys ps
 patAnnotTys (PAs _ _ _ p) = patAnnotTys p
 patAnnotTys (POr ps) = flatMap patAnnotTys ps
-patAnnotTys (PRec _ fields _) = flatMap recFieldAnnotTys fields
+patAnnotTys (PRec _ _ fields _) = flatMap recFieldAnnotTys fields
 patAnnotTys (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
 recFieldAnnotTys : RecPatField -> List Ty
@@ -962,12 +962,12 @@ orCandidates p = if patHasOr p then orExpand p else [p]
 export
 orCount : Pat -> Int
 orCount (POr ps) = fold (n p => satAdd n (orCount p)) 0 ps
-orCount (PCon _ ps) = orCountProduct ps
+orCount (PCon _ _ ps) = orCountProduct ps
 orCount (PCons h t) = satMul (orCount h) (orCount t)
 orCount (PTuple ps) = orCountProduct ps
 orCount (PList ps) = orCountProduct ps
 orCount (PAs _ _ _ p) = orCount p
-orCount (PRec _ fields _) = fold (n f => satMul n (recFieldCount f)) 1 fields
+orCount (PRec _ _ fields _) = fold (n f => satMul n (recFieldCount f)) 1 fields
 orCount (PAnn p _) = orCount p
 orCount (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = 1
 
@@ -991,15 +991,15 @@ satMul a b = min orCountCeiling (a * b)
 
 orExpand : Pat -> List Pat
 orExpand (POr ps) = flatMap orExpand ps
-orExpand (PCon c ps) = map (PCon c) (orProduct ps)
+orExpand (PCon c org ps) = map (PCon c org) (orProduct ps)
 orExpand (PCons h t) =
   let ts = orExpand t
   flatMap (h2 => map (PCons h2) ts) (orExpand h)
 orExpand (PTuple ps) = map PTuple (orProduct ps)
 orExpand (PList ps) = map PList (orProduct ps)
 orExpand (PAs x l bid p) = map (PAs x l bid) (orExpand p)
-orExpand (PRec c fields open) =
-  map (fs => PRec c fs open) (recFieldProduct fields)
+orExpand (PRec c org fields open) =
+  map (fs => PRec c org fs open) (recFieldProduct fields)
 orExpand (PAnn p t) = map (q => PAnn q t) (orExpand p)
 orExpand p = [p]
 
@@ -1684,7 +1684,7 @@ public export data Pat =
   | PVar String Loc BinderId
   | PWild
   | PLit Lit
-  | PCon String (List Pat)
+  | PCon String TyConOrigin (List Pat)
   | PCons Pat Pat
   | PTuple (List Pat)
   | PList (List Pat)
@@ -1694,7 +1694,7 @@ public export data Pat =
   -- first alternative.
   | POr (List Pat)
   | PRng Lit Lit Bool
-  | PRec String (List RecPatField) Bool
+  | PRec String TyConOrigin (List RecPatField) Bool
   -- `(p : T)` in a binding LHS (a lambda parameter, a do-bind or guard-bind
   -- pattern): matches what [p] matches, and the value has the written type.
   -- The parser builds it (`exprToPat`) so the printer and the tools keep the
@@ -1824,7 +1824,7 @@ public export data Expr =
   | EDo Bool (List DoStmt)
   | EStringInterp (List InterpPart)
   | EGuards (List GuardArm)
-  | ERecordCreate String (List FieldAssign)
+  | ERecordCreate String TyConOrigin (List FieldAssign)
   -- functional record update `{ base | f = v … }`.  The trailing `EvId` names
   -- the site whose published head is the resolved record head of the receiver
   -- (stamped by inferRecordUpdate; "" = unknown), owner-qualified and read exactly
@@ -1833,7 +1833,7 @@ public export data Expr =
   -- alone, so an emitter that guesses the record from the first update label
   -- writes the wrong slot.  sexp and the printer ignore the id.
   | ERecordUpdate Expr (List FieldAssign) EvId
-  | EVariantUpdate String Expr (List FieldAssign)
+  | EVariantUpdate String TyConOrigin Expr (List FieldAssign)
   | EMapLit String (List (Expr, Expr))
   | ESetLit String (List Expr)
   -- `x@subpat` in a binding LHS (lambda/do-bind param): the parser emits EAsPat,
@@ -2924,17 +2924,17 @@ mapTyInExpr f (EStringInterp parts) =
 mapTyInExpr f (EGuards arms) =
   let (as2, c) = mapGuardArmsB f arms
   (EGuards as2, c)
-mapTyInExpr f (ERecordCreate n fs) =
+mapTyInExpr f (ERecordCreate n org fs) =
   let (fs2, c) = mapFieldAssignsB f fs
-  (ERecordCreate n fs2, c)
+  (ERecordCreate n org fs2, c)
 mapTyInExpr f (ERecordUpdate e0 fs r) =
   let (e0b, c1) = mapTyInExpr f e0
   let (fs2, c2) = mapFieldAssignsB f fs
   (ERecordUpdate e0b fs2 r, c1 || c2)
-mapTyInExpr f (EVariantUpdate cn e0 fs) =
+mapTyInExpr f (EVariantUpdate cn org e0 fs) =
   let (e0b, c1) = mapTyInExpr f e0
   let (fs2, c2) = mapFieldAssignsB f fs
-  (EVariantUpdate cn e0b fs2, c1 || c2)
+  (EVariantUpdate cn org e0b fs2, c1 || c2)
 mapTyInExpr f (EMapLit n kvs) =
   let (kvs2, c) = mapKvsB f kvs
   (EMapLit n kvs2, c)
@@ -2983,9 +2983,9 @@ mapAnnotsInPat f (PAnn p t) =
   let (p2, c1) = mapAnnotsInPat f p
   let (t2, c2) = mapTyFull f t
   (PAnn p2 t2, c1 || c2)
-mapAnnotsInPat f (PCon c ps) =
+mapAnnotsInPat f (PCon c org ps) =
   let (ps2, ch) = mapAnnotsInPats f ps
-  (PCon c ps2, ch)
+  (PCon c org ps2, ch)
 mapAnnotsInPat f (PCons h t) =
   let (h2, c1) = mapAnnotsInPat f h
   let (t2, c2) = mapAnnotsInPat f t
@@ -3002,9 +3002,9 @@ mapAnnotsInPat f (PAs x l bid p) =
 mapAnnotsInPat f (POr ps) =
   let (ps2, ch) = mapAnnotsInPats f ps
   (POr ps2, ch)
-mapAnnotsInPat f (PRec n fields open) =
+mapAnnotsInPat f (PRec n org fields open) =
   let (fs2, ch) = mapAnnotsInFields f fields
-  (PRec n fs2 open, ch)
+  (PRec n org fs2 open, ch)
 mapAnnotsInPat _ p = (p, False)
 
 mapAnnotsInPats : (Ty -> (Ty, Bool)) -> List Pat -> (List Pat, Bool)

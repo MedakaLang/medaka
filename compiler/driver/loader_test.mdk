@@ -7,13 +7,26 @@
 -- real stdlib pair.  Paths are relative to the repository root, where `medaka test`
 -- runs.
 
-import test.{Expectation(..), expectEach, expectEqual, expectTrue}
+import test.{
+  Expectation(..),
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+}
 import test_process.{makeSymlink, withScratchDir}
 import fs.{mkdirAll}
 import list.{get, last, nub, nubBy, sort, take}
 import string.{split, stripPrefix}
 import driver.loader.{
+  DerivedProject(..),
+  EntryTrust(..),
+  GraphJudged(..),
+  OverrideNote(..),
   contextRootOf,
+  loadProgramFilesLocatedCachedSourcesJudgedE,
+  overrideNotesOf,
   slashToDot,
   siblingSubjectId,
   loadErrorMessage,
@@ -30,7 +43,18 @@ import driver.loader.{
   mintScopeOf,
   mintImported,
   readDeps,
+  deriveProject,
+  entryFileFrom,
+  entryFileOf,
+  entryTrust,
+  entryTrustFrom,
+  judgeGraphFrom,
+  judgeGraphOfTyped,
+  projectRootFrom,
+  targetSearchRoots,
+  targetSearchRootsOf,
 }
+import frontend.resolve.{TrustClass(..)}
 import driver.loader.{PackageNotes(..), packageErrorText}
 import driver.package_graph.{
   DepLine(..),
@@ -44,6 +68,8 @@ import driver.package_graph.{
   resolveImport,
 }
 import frontend.ast.{Loc(..), ModuleId(..), moduleKey}
+import frontend.parser.{parseLocatedResult}
+import support.ordmap.{omEmpty}
 import support.manifest.{Opener(..)}
 import support.path.{dirOf, relativeBetween, stripMdk, canonicalOrSelf}
 import support.content_digest.{sha256Hex}
@@ -1040,3 +1066,189 @@ test "a fault prints no control byte: the key a multi-line opener opens and a de
         (faultText (badLine "d.e" DottedName)),
     ),
   ]
+
+-- ── the graph's judgement beside a load ──────────────────────────────────────
+
+-- `app` replaces `alpha`'s requirement of `gamma`, and its entry imports a
+-- module no root holds, so the module walk fails after a valid graph.
+test "a load whose module walk fails hands back the valid graph's note" = withScratchDir
+  (dir =>
+    let files = [
+      (
+        "app/medaka.toml",
+        "[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+      ),
+      (
+        "app/main.mdk",
+        """import absent_module
+main = 1
+""",
+      ),
+      ("alpha/medaka.toml", "[dependencies]\ngamma = \"../gamma1\"\n"),
+      ("gamma1/medaka.toml", ""),
+      ("gamma2/medaka.toml", ""),
+    ]
+    let written =
+      forEach
+        ((path, text) => do
+          _ <- mkdirAll (dirOf "\{dir}/\{path}")
+          writeFile "\{dir}/\{path}" text)
+        files
+    match written
+      Err e => fail e
+      Ok _ =>
+        let load =
+          loadProgramFilesLocatedCachedSourcesJudgedE
+            (_ src => parseLocatedResult src)
+            (Ref omEmpty)
+            (_ => None)
+            "\{dir}/app/main.mdk"
+            ["\{dir}/app", "stdlib"]
+        let judged = load.jlJudged
+        let notes = match judged.gjResult
+          Ok (_, graph) =>
+            map (n => (n.onFile, n.onLine)) (overrideNotesOf graph)
+          Err _ => []
+        expectEach [
+          (
+            "the module walk failed",
+            match load.jlResult
+              Err e =>
+                expectTextContainsAll ["absent_module"] (loadErrorMessage e)
+              Ok _ => fail "the module walk loaded",
+          ),
+          (
+            "the note of the replaced requirement",
+            expectEqual [("\{dir}/app/../alpha/medaka.toml", 2)] notes,
+          ),
+          (
+            "the manifests read",
+            expectEqual
+              [
+                "\{dir}/app/medaka.toml",
+                "\{dir}/app/../alpha/medaka.toml",
+                "\{dir}/app/../gamma2/medaka.toml",
+              ]
+              judged.gjReading.grManifests,
+          ),
+        ])
+
+-- ── the project one analysis derives ─────────────────────────────────────────
+
+-- Two packages `a` and `b`, a directory `loose` under neither, and in `a/src`
+-- a link to a module of `b`.
+withProjects : (String -> <IO, Exec, FileRead, FileWrite> Expectation) ->
+  <IO, Exec, FileRead, FileWrite> Expectation
+withProjects body = withScratchDir (dir => needs (writeTree dir [
+  ("a/medaka.toml", ""),
+  ("a/src/x.mdk", ""),
+  ("b/medaka.toml", ""),
+  ("b/lib/y.mdk", ""),
+  ("loose/z.mdk", ""),
+]) (_ => match makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
+  Err e => fail e
+  Ok _ => body dir))
+
+-- A derived project that names a root no walk would find, so a row can tell
+-- an answer taken from it from one walked to.
+claimed : String -> DerivedProject
+claimed home = DerivedProject { dpHome = home, dpRoot = Some "claimed" }
+
+test "the finder answers the derived root for the home and walks for any other directory" = withProjects
+  (dir => expectEach [
+    (
+      "the home is not walked",
+      expectEqual
+        (Some "claimed")
+        (projectRootFrom (claimed "\{dir}/loose") "\{dir}/loose"),
+    ),
+    (
+      "another directory is walked",
+      expectEqual
+        (Some "\{dir}/a")
+        (projectRootFrom (claimed "\{dir}/loose") "\{dir}/a/src"),
+    ),
+    (
+      "a directory under no project has no root",
+      expectEqual None (projectRootFrom (claimed "\{dir}/a/src") "\{dir}/loose"),
+    ),
+  ])
+
+-- The home and the root of the project derived for [file] under [dir].
+derivedFor : String -> String -> <IO> (String, Option String)
+derivedFor dir file =
+  let p = deriveProject "\{dir}/stdlib" "\{dir}/\{file}"
+  (p.dpHome, p.dpRoot)
+
+test "a project is derived from the directory its package is found from" = withProjects
+  (dir => expectEach [
+    (
+      "a module of a package",
+      expectEqual
+        ("\{dir}/a/src", Some "\{dir}/a")
+        (derivedFor dir "a/src/x.mdk"),
+    ),
+    (
+      "a module of no package",
+      expectEqual ("\{dir}/loose", None) (derivedFor dir "loose/z.mdk"),
+    ),
+    (
+      "a link into another package",
+      expectEqual
+        ("\{dir}/b/lib", Some "\{dir}/b")
+        (derivedFor dir "a/src/ln.mdk"),
+    ),
+  ])
+
+classText : TrustClass -> String
+classText TrustOwnProject = "own"
+classText TrustDependency = "dependency"
+classText TrustNoProject = "none"
+
+entryOfJudged : GraphJudged -> Option String
+entryOfJudged judged = match judged.gjResult
+  Ok (entry, _) => Some entry
+  Err _ => None
+
+-- What a single document's judgement asks of its project, as the variants
+-- over the project derived once answer it: the trust, the search roots, the
+-- file the load reads and the entry the graph names.
+askedOf : String -> String -> <IO> (String, List String, String, Option String)
+askedOf stdlibDir file =
+  let p = deriveProject stdlibDir file
+  let roots = targetSearchRootsOf p stdlibDir
+  let trust = entryTrustFrom (projectRootFrom p) file stdlibDir
+  let judged = judgeGraphFrom p.dpHome (projectRootFrom p) roots file
+  (
+    "\{trust.etTrusted} \{classText trust.etClass}",
+    roots,
+    entryFileFrom p.dpHome roots file,
+    entryOfJudged judged,
+  )
+
+-- The same four answers from the original exports.
+askedOfOriginals : String ->
+  String ->
+  <IO> (String, List String, String, Option String)
+askedOfOriginals stdlibDir file =
+  let roots = targetSearchRoots stdlibDir file
+  let trust = entryTrust file stdlibDir
+  (
+    "\{trust.etTrusted} \{classText trust.etClass}",
+    roots,
+    entryFileOf roots file,
+    entryOfJudged (judgeGraphOfTyped roots file),
+  )
+
+test "the variants over a derived project answer what their originals answer" = withProjects
+  (dir =>
+    let same =
+      file =>
+        expectEqual
+          (askedOfOriginals "\{dir}/stdlib" "\{dir}/\{file}")
+          (askedOf "\{dir}/stdlib" "\{dir}/\{file}")
+    expectEach [
+      ("a plain directory", same "a/src/x.mdk"),
+      ("a project-less directory", same "loose/z.mdk"),
+      ("a linked entry", same "a/src/ln.mdk"),
+    ])

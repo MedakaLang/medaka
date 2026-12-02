@@ -84,8 +84,9 @@ irrefutablePat : Oracle -> Pat -> Bool
 irrefutablePat _ (PVar _ _ _) = True
 irrefutablePat _ PWild = True
 irrefutablePat orc (PTuple ps) = not (anyList (refutablePat orc) ps)
-irrefutablePat orc (PRec _ fields _) = not (anyList (refutableField orc) fields)
-irrefutablePat orc (PCon c subps) =
+irrefutablePat orc (PRec _ _ fields _) =
+  not (anyList (refutableField orc) fields)
+irrefutablePat orc (PCon c _ subps) =
   ctorIsSingle orc c && not (anyList (refutablePat orc) subps)
 irrefutablePat _ _ = False
 

@@ -1,6 +1,6 @@
 -- SHADOW-SEMANTICS cell I13 provider 2: the interface AND a live impl at the
 -- receiver's head tycon.  Nothing main.mdk imports re-exports either.
-import boxmod.{Box}
+import boxmod.{Box(..)}
 
 export interface Sizeable a where
   size : a -> Int

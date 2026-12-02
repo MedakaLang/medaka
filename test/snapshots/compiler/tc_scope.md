@@ -1,5 +1,5 @@
 # META
-source_lines=2013
+source_lines=2009
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1031,12 +1031,11 @@ aliasMethodKeyRows : String ->
   Loc ->
   List (String, Ident) ->
   List (String, String, String, Ident, Loc)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-aliasMethodKeyRows _ _ _ [] = []
-aliasMethodKeyRows a mid loc ((mname, ident) :: rest) =
-  (qualifiedLocal a mname, mname, mid, ident, loc)
-    :: aliasMethodKeyRows a mid loc rest
+aliasMethodKeyRows a mid loc rows = go rows
+  where
+    go [] = []
+    go ((mname, ident) :: rest) =
+      (qualifiedLocal a mname, mname, mid, ident, loc) :: go rest
 
 -- Group the candidate rows BY KEY.  An OrdMap rather than a per-key `filterList` over
 -- the whole row list: aliases × exported methods is small but the pairwise shape is the
@@ -1507,23 +1506,20 @@ anyMemberBindsCtor n owner xs0 = go xs0
     go [] = False
     go (m :: rest) = memberBindsCtorName n owner m || go rest
 
--- The two spellings that bind a constructor: naming it, or naming its type with `(..)`.
--- The member's ORIGIN spelling is what is compared — `UseMember`'s first field, the name
--- in the EXPORTING module (`useMemberOrigin`) — because the candidate table is keyed by
--- the constructor's DECLARED name and no constructor is ever registered under an alias.
---
--- An earlier version of this comment drew the opposite consequence from the same
--- (correct) premise, claiming that an aliased member `{C as D}` "therefore does not
--- witness".  It is the origin that is compared, so such a member WOULD witness.  The
--- point is moot either way — `import m.{C as D}` is REJECTED upstream ("is a type or
--- constructor and cannot be aliased"), so no aliased constructor member reaches here —
--- but a wrong consequence beside a right premise is exactly the sentence a later reader
--- builds on, so it is corrected rather than deleted.  A WHOLE-MODULE alias is a
--- different statement, decided by `usePathBindsCtor` above and not by this predicate.
+-- A member binds a constructor only with `(..)`: naming its type, or the constructor
+-- itself (`C(..)`).  A plain member binds none, not even one spelled as the member: it names a type,
+-- an interface or a label, and resolve refuses a member naming a constructor alone
+-- (docs/spec/SYNTAX.md, "Modules — import / export"), as
+-- `frontend/visibility.expandMemberNames` states.  The member's ORIGIN spelling is
+-- what is compared — `UseMember`'s first field, the name in the EXPORTING module
+-- (`useMemberOrigin`) — because the candidate table is keyed by the constructor's
+-- DECLARED name and no constructor is ever registered under an alias.  A WHOLE-MODULE
+-- alias is a different statement, decided by `usePathBindsCtor` above and not by this
+-- predicate.
 export
 memberBindsCtorName : String -> String -> UseMember -> Bool
 memberBindsCtorName n owner (UseMember mn ctors _ _) =
-  mn == n || ctors && mn == owner
+  ctors && (mn == owner || mn == n)
 
 -- Does [dep]'s row carry a constructor spelled [n] whose DECLARATION is [ident]?
 --
@@ -2173,8 +2169,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasMethodKeysFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))))
 (DFunDef false "aliasMethodKeysFor" ((PVar "gctx") (PVar "importer") (PVar "a") (PVar "mid") (PVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyRows") (EVar "a")) (EVar "mid")) (EVar "loc")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "importer")) (EVar "mid"))))
 (DTypeSig false "aliasMethodKeyRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))))
-(DFunDef false "aliasMethodKeyRows" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "aliasMethodKeyRows" ((PVar "a") (PVar "mid") (PVar "loc") (PCons (PTuple (PVar "mname") (PVar "ident")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "mname")) (EVar "mname") (EVar "mid") (EVar "ident") (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyRows") (EVar "a")) (EVar "mid")) (EVar "loc")) (EVar "rest"))))
+(DFunDef false "aliasMethodKeyRows" ((PVar "a") (PVar "mid") (PVar "loc") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mname") (PVar "ident")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "mname")) (EVar "mname") (EVar "mid") (EVar "ident") (EVar "loc")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "aliasMethodKeyGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "aliasMethodKeyGroup" ((PList) (PVar "g")) (EVar "g"))
 (DFunDef false "aliasMethodKeyGroup" ((PCons (PVar "r") (PVar "rest")) (PVar "g")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "aliasRowKey") (EVar "r"))) (DoExpr (EApp (EApp (EVar "aliasMethodKeyGroup") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g"))) (EListLit (EVar "r")))) (EVar "g"))))))
@@ -2255,7 +2250,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "anyMemberBindsCtor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyCon "Bool")))))
 (DFunDef false "anyMemberBindsCtor" ((PVar "n") (PVar "owner") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "memberBindsCtorName") (EVar "n")) (EVar "owner")) (EVar "m")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "memberBindsCtorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "Bool")))))
-(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "n")) (EBinOp "&&" (EVar "ctors") (EBinOp "==" (EVar "mn") (EVar "owner")))))
+(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "&&" (EVar "ctors") (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "owner")) (EBinOp "==" (EVar "mn") (EVar "n")))))
 (DTypeSig false "depExportsCtorIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool"))))))
 (DFunDef false "depExportsCtorIdent" ((PVar "gctx") (PVar "dep") (PVar "n") (PVar "ident")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "dep")) (EApp (EApp (EVar "ctorExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "es")) () (EApp (EApp (EApp (EVar "exportsCtorIdentFor") (EVar "n")) (EVar "ident")) (EVar "es")))))
 (DTypeSig false "exportsCtorIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
@@ -2495,8 +2490,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "aliasMethodKeysFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))))
 (DFunDef false "aliasMethodKeysFor" ((PVar "gctx") (PVar "importer") (PVar "a") (PVar "mid") (PVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyRows") (EVar "a")) (EVar "mid")) (EVar "loc")) (EApp (EApp (EApp (EVar "importerMethodRows") (EVar "gctx")) (EVar "importer")) (EVar "mid"))))
 (DTypeSig false "aliasMethodKeyRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))))))))
-(DFunDef false "aliasMethodKeyRows" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "aliasMethodKeyRows" ((PVar "a") (PVar "mid") (PVar "loc") (PCons (PTuple (PVar "mname") (PVar "ident")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "mname")) (EVar "mname") (EVar "mid") (EVar "ident") (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "aliasMethodKeyRows") (EVar "a")) (EVar "mid")) (EVar "loc")) (EVar "rest"))))
+(DFunDef false "aliasMethodKeyRows" ((PVar "a") (PVar "mid") (PVar "loc") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "mname") (PVar "ident")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "mname")) (EVar "mname") (EVar "mid") (EVar "ident") (EVar "loc")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "rows"))))
 (DTypeSig false "aliasMethodKeyGroup" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Ident") (TyCon "Loc")))))))
 (DFunDef false "aliasMethodKeyGroup" ((PList) (PVar "g")) (EVar "g"))
 (DFunDef false "aliasMethodKeyGroup" ((PCons (PVar "r") (PVar "rest")) (PVar "g")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "aliasRowKey") (EVar "r"))) (DoExpr (EApp (EApp (EVar "aliasMethodKeyGroup") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "g"))) (EListLit (EVar "r")))) (EVar "g"))))))
@@ -2577,7 +2571,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "anyMemberBindsCtor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyCon "Bool")))))
 (DFunDef false "anyMemberBindsCtor" ((PVar "n") (PVar "owner") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "memberBindsCtorName") (EVar "n")) (EVar "owner")) (EVar "m")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "memberBindsCtorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "Bool")))))
-(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "n")) (EBinOp "&&" (EVar "ctors") (EBinOp "==" (EVar "mn") (EVar "owner")))))
+(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "&&" (EVar "ctors") (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "owner")) (EBinOp "==" (EVar "mn") (EVar "n")))))
 (DTypeSig false "depExportsCtorIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool"))))))
 (DFunDef false "depExportsCtorIdent" ((PVar "gctx") (PVar "dep") (PVar "n") (PVar "ident")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "dep")) (EApp (EApp (EVar "ctorExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "es")) () (EApp (EApp (EApp (EVar "exportsCtorIdentFor") (EVar "n")) (EVar "ident")) (EVar "es")))))
 (DTypeSig false "exportsCtorIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))

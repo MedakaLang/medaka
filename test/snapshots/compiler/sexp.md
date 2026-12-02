@@ -81,7 +81,7 @@ patSexp : Pat -> String
 patSexp (PVar x _ _) = node "PVar" [escStr x]
 patSexp PWild = "PWild"
 patSexp (PLit l) = node "PLit" [litSexp l]
-patSexp (PCon c ps) = node "PCon" (escStr c :: map patSexp ps)
+patSexp (PCon c _ ps) = node "PCon" (escStr c :: map patSexp ps)
 patSexp (PCons a b) = node "PCons" [patSexp a, patSexp b]
 patSexp (PTuple ps) = node "PTuple" (map patSexp ps)
 patSexp (PList ps) = node "PList" (map patSexp ps)
@@ -89,7 +89,7 @@ patSexp (PAs x _ _ q) = node "PAs" [escStr x, patSexp q]
 patSexp (PAnn q t) = node "PAnn" [patSexp q, tySexp t]
 patSexp (POr ps) = node "POr" (map patSexp ps)
 patSexp (PRng lo hi incl) = node "PRng" [litSexp lo, litSexp hi, boolStr incl]
-patSexp (PRec name fields rest) =
+patSexp (PRec name _ fields rest) =
   node "PRec" [escStr name, slist (map recPatFieldSexp fields), boolStr rest]
 
 recPatFieldSexp : RecPatField -> String
@@ -223,11 +223,11 @@ exprSexp (EBlock stmts) = node "EBlock" (map doStmtSexp stmts)
 exprSexp (EDo d stmts) = node (deferNodeName d) (map doStmtSexp stmts)
 exprSexp (EStringInterp parts) = node "EStringInterp" (map interpPartSexp parts)
 exprSexp (EGuards arms) = node "EGuards" (map guardArmSexp arms)
-exprSexp (ERecordCreate n fs) =
+exprSexp (ERecordCreate n _ fs) =
   node "ERecordCreate" [escStr n, slist (map fieldAssignSexp fs)]
 exprSexp (ERecordUpdate e fs _) =
   node "ERecordUpdate" [exprSexp e, slist (map fieldAssignSexp fs)]
-exprSexp (EVariantUpdate c e fs) =
+exprSexp (EVariantUpdate c _ e fs) =
   node "EVariantUpdate" [escStr c, exprSexp e, slist (map fieldAssignSexp fs)]
 exprSexp (EMapLit n kvs) = node "EMapLit" [escStr n, slist (map kvSexp kvs)]
 exprSexp (ESetLit n es) = node "ESetLit" [escStr n, slist (map exprSexp es)]
@@ -456,7 +456,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "patSexp" ((PCon "PVar" (PVar "x") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "PVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
 (DFunDef false "patSexp" ((PCon "PWild")) (ELit (LString "PWild")))
 (DFunDef false "patSexp" ((PCon "PLit" (PVar "l"))) (EApp (EApp (EVar "node") (ELit (LString "PLit"))) (EListLit (EApp (EVar "litSexp") (EVar "l")))))
-(DFunDef false "patSexp" ((PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PCon"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "c")) (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "ps")))))
+(DFunDef false "patSexp" ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PCon"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "c")) (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "ps")))))
 (DFunDef false "patSexp" ((PCon "PCons" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "node") (ELit (LString "PCons"))) (EListLit (EApp (EVar "patSexp") (EVar "a")) (EApp (EVar "patSexp") (EVar "b")))))
 (DFunDef false "patSexp" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PTuple"))) (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "ps"))))
 (DFunDef false "patSexp" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PList"))) (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "ps"))))
@@ -464,7 +464,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "patSexp" ((PCon "PAnn" (PVar "q") (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "PAnn"))) (EListLit (EApp (EVar "patSexp") (EVar "q")) (EApp (EVar "tySexp") (EVar "t")))))
 (DFunDef false "patSexp" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "POr"))) (EApp (EApp (EVar "map") (EVar "patSexp")) (EVar "ps"))))
 (DFunDef false "patSexp" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EVar "node") (ELit (LString "PRng"))) (EListLit (EApp (EVar "litSexp") (EVar "lo")) (EApp (EVar "litSexp") (EVar "hi")) (EApp (EVar "boolStr") (EVar "incl")))))
-(DFunDef false "patSexp" ((PCon "PRec" (PVar "name") (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "node") (ELit (LString "PRec"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "recPatFieldSexp")) (EVar "fields"))) (EApp (EVar "boolStr") (EVar "rest")))))
+(DFunDef false "patSexp" ((PCon "PRec" (PVar "name") PWild (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "node") (ELit (LString "PRec"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "recPatFieldSexp")) (EVar "fields"))) (EApp (EVar "boolStr") (EVar "rest")))))
 (DTypeSig false "recPatFieldSexp" (TyFun (TyCon "RecPatField") (TyCon "String")))
 (DFunDef false "recPatFieldSexp" ((PCon "RecPatField" (PVar "f") PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "node") (ELit (LString "rf"))) (EListLit (EApp (EVar "escStr") (EVar "f")) (EApp (EVar "patSexp") (EVar "p")))))
 (DFunDef false "recPatFieldSexp" ((PCon "RecPatField" (PVar "f") PWild PWild (PCon "None"))) (EApp (EApp (EVar "node") (ELit (LString "rf"))) (EListLit (EApp (EVar "escStr") (EVar "f")) (ELit (LString "None")))))
@@ -542,9 +542,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "node") (EApp (EVar "deferNodeName") (EVar "d"))) (EApp (EApp (EVar "map") (EVar "doStmtSexp")) (EVar "stmts"))))
 (DFunDef false "exprSexp" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "node") (ELit (LString "EStringInterp"))) (EApp (EApp (EVar "map") (EVar "interpPartSexp")) (EVar "parts"))))
 (DFunDef false "exprSexp" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "node") (ELit (LString "EGuards"))) (EApp (EApp (EVar "map") (EVar "guardArmSexp")) (EVar "arms"))))
-(DFunDef false "exprSexp" ((PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "ERecordCreate"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
+(DFunDef false "exprSexp" ((PCon "ERecordCreate" (PVar "n") PWild (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "ERecordCreate"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
 (DFunDef false "exprSexp" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EApp (EApp (EVar "node") (ELit (LString "ERecordUpdate"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
-(DFunDef false "exprSexp" ((PCon "EVariantUpdate" (PVar "c") (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "EVariantUpdate"))) (EListLit (EApp (EVar "escStr") (EVar "c")) (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
+(DFunDef false "exprSexp" ((PCon "EVariantUpdate" (PVar "c") PWild (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "EVariantUpdate"))) (EListLit (EApp (EVar "escStr") (EVar "c")) (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
 (DFunDef false "exprSexp" ((PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "node") (ELit (LString "EMapLit"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "kvSexp")) (EVar "kvs"))))))
 (DFunDef false "exprSexp" ((PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "node") (ELit (LString "ESetLit"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "exprSexp")) (EVar "es"))))))
 (DFunDef false "exprSexp" ((PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "EAsPat"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "exprSexp") (EVar "e")))))
@@ -665,7 +665,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "patSexp" ((PCon "PVar" (PVar "x") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "PVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
 (DFunDef false "patSexp" ((PCon "PWild")) (ELit (LString "PWild")))
 (DFunDef false "patSexp" ((PCon "PLit" (PVar "l"))) (EApp (EApp (EVar "node") (ELit (LString "PLit"))) (EListLit (EApp (EVar "litSexp") (EVar "l")))))
-(DFunDef false "patSexp" ((PCon "PCon" (PVar "c") (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PCon"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "ps")))))
+(DFunDef false "patSexp" ((PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PCon"))) (EBinOp "::" (EApp (EVar "escStr") (EVar "c")) (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "ps")))))
 (DFunDef false "patSexp" ((PCon "PCons" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "node") (ELit (LString "PCons"))) (EListLit (EApp (EVar "patSexp") (EVar "a")) (EApp (EVar "patSexp") (EVar "b")))))
 (DFunDef false "patSexp" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PTuple"))) (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "ps"))))
 (DFunDef false "patSexp" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "PList"))) (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "ps"))))
@@ -673,7 +673,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "patSexp" ((PCon "PAnn" (PVar "q") (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "PAnn"))) (EListLit (EApp (EVar "patSexp") (EVar "q")) (EApp (EVar "tySexp") (EVar "t")))))
 (DFunDef false "patSexp" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "node") (ELit (LString "POr"))) (EApp (EApp (EMethodRef "map") (EVar "patSexp")) (EVar "ps"))))
 (DFunDef false "patSexp" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EVar "node") (ELit (LString "PRng"))) (EListLit (EApp (EVar "litSexp") (EVar "lo")) (EApp (EVar "litSexp") (EVar "hi")) (EApp (EVar "boolStr") (EVar "incl")))))
-(DFunDef false "patSexp" ((PCon "PRec" (PVar "name") (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "node") (ELit (LString "PRec"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "recPatFieldSexp")) (EVar "fields"))) (EApp (EVar "boolStr") (EVar "rest")))))
+(DFunDef false "patSexp" ((PCon "PRec" (PVar "name") PWild (PVar "fields") (PVar "rest"))) (EApp (EApp (EVar "node") (ELit (LString "PRec"))) (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "recPatFieldSexp")) (EVar "fields"))) (EApp (EVar "boolStr") (EVar "rest")))))
 (DTypeSig false "recPatFieldSexp" (TyFun (TyCon "RecPatField") (TyCon "String")))
 (DFunDef false "recPatFieldSexp" ((PCon "RecPatField" (PVar "f") PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "node") (ELit (LString "rf"))) (EListLit (EApp (EVar "escStr") (EVar "f")) (EApp (EVar "patSexp") (EVar "p")))))
 (DFunDef false "recPatFieldSexp" ((PCon "RecPatField" (PVar "f") PWild PWild (PCon "None"))) (EApp (EApp (EVar "node") (ELit (LString "rf"))) (EListLit (EApp (EVar "escStr") (EVar "f")) (ELit (LString "None")))))
@@ -751,9 +751,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "node") (EApp (EVar "deferNodeName") (EVar "d"))) (EApp (EApp (EMethodRef "map") (EVar "doStmtSexp")) (EVar "stmts"))))
 (DFunDef false "exprSexp" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "node") (ELit (LString "EStringInterp"))) (EApp (EApp (EMethodRef "map") (EVar "interpPartSexp")) (EVar "parts"))))
 (DFunDef false "exprSexp" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "node") (ELit (LString "EGuards"))) (EApp (EApp (EMethodRef "map") (EVar "guardArmSexp")) (EVar "arms"))))
-(DFunDef false "exprSexp" ((PCon "ERecordCreate" (PVar "n") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "ERecordCreate"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
+(DFunDef false "exprSexp" ((PCon "ERecordCreate" (PVar "n") PWild (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "ERecordCreate"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
 (DFunDef false "exprSexp" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EApp (EApp (EVar "node") (ELit (LString "ERecordUpdate"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
-(DFunDef false "exprSexp" ((PCon "EVariantUpdate" (PVar "c") (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "EVariantUpdate"))) (EListLit (EApp (EVar "escStr") (EVar "c")) (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
+(DFunDef false "exprSexp" ((PCon "EVariantUpdate" (PVar "c") PWild (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "node") (ELit (LString "EVariantUpdate"))) (EListLit (EApp (EVar "escStr") (EVar "c")) (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "fieldAssignSexp")) (EVar "fs"))))))
 (DFunDef false "exprSexp" ((PCon "EMapLit" (PVar "n") (PVar "kvs"))) (EApp (EApp (EVar "node") (ELit (LString "EMapLit"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "kvSexp")) (EVar "kvs"))))))
 (DFunDef false "exprSexp" ((PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "node") (ELit (LString "ESetLit"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "exprSexp")) (EVar "es"))))))
 (DFunDef false "exprSexp" ((PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "EAsPat"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "exprSexp") (EVar "e")))))

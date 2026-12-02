@@ -24,6 +24,7 @@ import frontend.resolved_check.{
   clauseGlobalFaults,
   clauseOneIn,
   clauseRefFaults,
+  declOriginFaults,
   localGlobalFaults,
   localRefFaults,
   refFaultLoc,
@@ -629,11 +630,11 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- registerSchemeObligations the top-level members' ids.
   let stampRes =
     let (top, ids) = stampTopScope mid prog
-    let reference = match gctx.markSetsRef.value
-      Some ms => ms.msReference mid
-      None => _ => None
+    let (reference, heads) = match gctx.markSetsRef.value
+      Some ms => (ms.msReference mid, ms.msHeadReference mid)
+      None => (_ => None, _ => None)
     beginModuleMarking mctx mid prog top moduleSeed
-    (map (stampDeclWith reference top) prog, ids)
+    (map (stampDeclWith reference heads top) prog, ids)
   let progS = fst stampRes
   -- #907: index name→id as an OrdMap (was a List scanned linearly per rendered
   -- scheme in ownContext / per SCC member in registerSchemeObligations → O(decls²)).
@@ -3383,7 +3384,8 @@ tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
 tailDeclFaults _ (DFunDef _ _ _ _ _ _) = []
 tailDeclFaults _ (DLetGroup _ _) = []
 tailDeclFaults declared (DAttrib _ d) = tailDeclFaults declared d
-tailDeclFaults declared d = localRefFaults d ++ localGlobalFaults declared d
+tailDeclFaults declared d =
+  localRefFaults d ++ localGlobalFaults declared d ++ declOriginFaults d
 
 -- What the graph's declarations answer for [i]; a drive with no mark sets
 -- declares everything.

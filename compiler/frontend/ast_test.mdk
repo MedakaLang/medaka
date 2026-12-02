@@ -2,8 +2,8 @@ import test.{
   expectAll, expectEqual, expectGreaterThan, expectLessThan, expectAtMost
 }
 import frontend.ast.{
-  Pat(..), RecPatField(..), Ty(..), Lit(..), noDeclLoc, noBinderId,
-  patBoundNames, patBindings, recFieldBindings
+  TyConOrigin(..), Pat(..), RecPatField(..), Ty(..), Lit(..), noDeclLoc,
+  noBinderId, patBoundNames, patBindings, recFieldBindings
 }
 
 name : String -> Pat
@@ -19,8 +19,8 @@ test "pattern names preserve source order, puns, aliases and first alternatives"
       (Some (PAs "alias" noDeclLoc noBinderId (name "inner"))),
   ]
   let pattern = PTuple [
-    PRec "R" fields False,
-    PCon "Wrap" [PList [name "item"]],
+    PRec "R" OriginUnresolved fields False,
+    PCon "Wrap" OriginUnresolved [PList [name "item"]],
     PCons (name "head") (name "tail"),
     PAnn (POr [name "choice", name "ignored"]) (TyVar "a"),
     POr [],

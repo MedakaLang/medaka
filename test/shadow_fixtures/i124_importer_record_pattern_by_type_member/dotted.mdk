@@ -1,0 +1,8 @@
+-- The dotted `import a.R` brings the type alone, and the record pattern and
+-- construction through it name a's record: 3
+import a.R
+
+f : R -> Int
+f (R { x }) = x
+
+main = println (f (R { x = 3 }))

@@ -67,7 +67,7 @@ import frontend.ast.{
   MethodDefault(..),
   ImplMethod(..),
   Route(..),
-  TyConOrigin,
+  TyConOrigin(..),
   ifaceIdentity,
   defaultReceiverDict,
   patHasOr,
@@ -249,17 +249,18 @@ lower _ (EIndex _ _) = panic "EIndex is desugared to index before lowering"
 lower _ (ESlice _ _ _ _) = panic "ESlice is desugared to slice before lowering"
 lower facts (EFieldAccess e f ev) =
   CFieldAccess (lower facts e) f (evSiteHeadIn facts.pfEvidence ev) (-1)
-lower facts (ERecordCreate name fields) =
+lower facts (ERecordCreate name _ fields) =
   CRecord name (map (lowerField facts) fields)
 lower facts (ERecordUpdate base fields ev) =
   CRecordUpdate
     (evSiteHeadIn facts.pfEvidence ev)
     (lower facts base)
     (map (lowerField facts) fields)
-lower facts (EVariantUpdate con base fields) =
+lower facts (EVariantUpdate con org base fields) =
   variantUpdateDecision
     (exprStartLoc base)
     con
+    org
     (lower facts base)
     (map (lowerField facts) fields)
 lower facts (EBlock stmts) = CBlock (lowerStmts facts stmts)
@@ -377,10 +378,15 @@ letDecision facts site rawPat scrut body =
 -- `Con`, whose miss is E-VARIANT-UPDATE at [site].  The arm's record pattern is
 -- resolved to a positional one by the record-pattern rewrite; before it the arm
 -- needs a guard, which routes a miss to the same site.
-variantUpdateDecision : Loc -> String -> CExpr -> List CField -> CExpr
-variantUpdateDecision site con base fields =
+variantUpdateDecision : Loc ->
+  String ->
+  TyConOrigin ->
+  CExpr ->
+  List CField ->
+  CExpr
+variantUpdateDecision site con org base fields =
   let temp = CVar variantBaseTemp AGlobal
-  let arms = [CArm (PRec con [] False) [] (CVariantUpdate con temp fields)]
+  let arms = [CArm (PRec con org [] False) [] (CVariantUpdate con temp fields)]
   CLet
     False
     (PVar variantBaseTemp (Loc "" 0 0 0 0) noBinderId)
@@ -521,7 +527,7 @@ patMayFail (PVar _ _ _) = False
 patMayFail (PLit LUnit) = False
 patMayFail (PAs _ _ _ p) = patMayFail p
 patMayFail (PTuple ps) = anyList patMayFail ps
-patMayFail (PLit _ | PCon _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ | PAnn _ _) =
+patMayFail (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   True
 
 -- A block's statements.  A refutable `let` takes the rest of the block as its
@@ -555,13 +561,13 @@ treeablePat : Pat -> Bool
 treeablePat PWild = True
 treeablePat (PVar _ _ _) = True
 treeablePat (PLit _) = True
-treeablePat (PCon _ args) = allList treeablePat args
+treeablePat (PCon _ _ args) = allList treeablePat args
 treeablePat (PCons h t) = treeablePat h && treeablePat t
 treeablePat (PList ps) = allList treeablePat ps
 treeablePat (PTuple ps) = allList treeablePat ps
 treeablePat (PAs _ _ _ p) = treeablePat p
 treeablePat (PRng _ _ _) = True
-treeablePat (PRec _ _ _) = True
+treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 
 compileArms : FailSite -> List Arm -> CTree
@@ -577,8 +583,8 @@ armHasGuard (Arm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
 
 patNeedsGuard : Pat -> Bool
 patNeedsGuard (PRng _ _ _) = True
-patNeedsGuard (PRec _ _ _) = True
-patNeedsGuard (PCon _ args) = anyList patNeedsGuard args
+patNeedsGuard (PRec _ _ _ _) = True
+patNeedsGuard (PCon _ _ args) = anyList patNeedsGuard args
 patNeedsGuard (PCons h t) = patNeedsGuard h || patNeedsGuard t
 patNeedsGuard (PList ps) = anyList patNeedsGuard ps
 patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
@@ -774,14 +780,14 @@ unitName = "__unit__"
 -- each of those erases through here, and a new entry must too.
 eraseBytePat : Pat -> Pat
 eraseBytePat (PLit (LByte n)) = PLit (LInt n)
-eraseBytePat (PCon c ps) = PCon c (map eraseBytePat ps)
+eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
 eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
 eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
 eraseBytePat (PList ps) = PList (map eraseBytePat ps)
 eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
 eraseBytePat (POr ps) = POr (map eraseBytePat ps)
 eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
-eraseBytePat (PRec n fs open) = PRec n (map eraseBytePatField fs) open
+eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
 eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
 
 eraseBytePatField : RecPatField -> RecPatField
@@ -807,18 +813,19 @@ export
 canonPat : Pat -> Pat
 canonPat (PVar _ _ _) = PWild
 canonPat PWild = PWild
-canonPat (PLit (LBool True)) = PCon "True" []
-canonPat (PLit (LBool False)) = PCon "False" []
-canonPat (PLit LUnit) = PCon unitName []
+canonPat (PLit (LBool True)) = PCon "True" OriginBuiltin []
+canonPat (PLit (LBool False)) = PCon "False" OriginBuiltin []
+canonPat (PLit LUnit) = PCon unitName OriginBuiltin []
 canonPat (PLit l) = PLit l
-canonPat (PTuple ps) = PCon tupleName (map canonPat ps)
-canonPat (PCon c args) = PCon c (map canonPat args)
-canonPat (PCons h t) = PCon consName [canonPat h, canonPat t]
-canonPat (PList []) = PCon nilName []
-canonPat (PList (h :: r)) = PCon consName [canonPat h, canonPat (PList r)]
+canonPat (PTuple ps) = PCon tupleName OriginBuiltin (map canonPat ps)
+canonPat (PCon c org args) = PCon c org (map canonPat args)
+canonPat (PCons h t) = PCon consName OriginBuiltin [canonPat h, canonPat t]
+canonPat (PList []) = PCon nilName OriginBuiltin []
+canonPat (PList (h :: r)) =
+  PCon consName OriginBuiltin [canonPat h, canonPat (PList r)]
 canonPat (PAs _ _ _ p) = canonPat p
 canonPat (PRng _ _ _) = PWild
-canonPat (PRec _ _ _) = PWild
+canonPat (PRec _ _ _ _) = PWild
 -- Lowering expands an or-pattern into candidates before any matrix is built;
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
@@ -829,7 +836,7 @@ allWild : List Pat -> Bool
 allWild ps = allList isWildPat ps
 
 rowHasCon : (List Pat, Int) -> Bool
-rowHasCon ((PCon _ _) :: _, _) = True
+rowHasCon ((PCon _ _ _) :: _, _) = True
 rowHasCon _ = False
 
 rowHasLit : (List Pat, Int) -> Bool
@@ -847,7 +854,8 @@ distinctConHeads rows = dedupHeads (colHeads rows) omEmpty
 
 colHeads : List (List Pat, Int) -> List (String, Int)
 colHeads [] = []
-colHeads (((PCon c args) :: _, _) :: rest) = (c, listLen args) :: colHeads rest
+colHeads (((PCon c _ args) :: _, _) :: rest) =
+  (c, listLen args) :: colHeads rest
 colHeads (_ :: rest) = colHeads rest
 
 -- First-seen dedup by constructor name.  `seen` is an `OrdMap`-backed membership
@@ -973,7 +981,7 @@ conBuckets : Int ->
   OrdMap (List (Int, (List Pat, Int))) ->
   OrdMap (List (Int, (List Pat, Int)))
 conBuckets _ [] acc = acc
-conBuckets k (((PCon c args) :: rest, i) :: more) acc =
+conBuckets k (((PCon c _ args) :: rest, i) :: more) acc =
   conBuckets (k + 1) more (pushBucket c (k, (args ++ rest, i)) acc)
 conBuckets k (_ :: more) acc = conBuckets (k + 1) more acc
 
@@ -1177,8 +1185,9 @@ patCanMiss _ (PLit LUnit) = False
 patCanMiss _ (PLit _) = True
 patCanMiss sib (PAs _ _ _ p) = patCanMiss sib p
 patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
-patCanMiss sib (PCon c ps) = ctorHasSibling sib c || anyList (patCanMiss sib) ps
-patCanMiss _ (PRec _ _ _) = False
+patCanMiss sib (PCon c _ ps) =
+  ctorHasSibling sib c || anyList (patCanMiss sib) ps
+patCanMiss _ (PRec _ _ _ _) = False
 patCanMiss _ (PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) = True
 
 ctorHasSibling : OrdMap Bool -> String -> Bool
@@ -1862,17 +1871,16 @@ implEntryMethodName (CImplEntry m _ _ _) = m
 -- dictionary or through no route, an application's result.
 export
 definedArityOf : ArityEnv -> CallScope -> CExpr -> Option Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-definedArityOf env scope (CVar x _) = match omLookup x scope
-  Some local => local
-  None => globalArityOf env x
-definedArityOf (ArityEnv _ _ entries _) _ (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
-  omLookup (entryArityKey name key) entries
-definedArityOf env scope (CDict name routes) =
-  lessDicts (listLen routes) (definedArityOf env scope (CVar name AGlobal))
-definedArityOf _ _ (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
-  None
+definedArityOf (env@(ArityEnv _ _ entries _)) scope expr = go expr
+  where
+    go (CVar x _) = match omLookup x scope
+      Some local => local
+      None => globalArityOf env x
+    go (CMethod name (MethodEvidence _ _ (RKey key _ _) _ _)) =
+      omLookup (entryArityKey name key) entries
+    go (CDict name routes) = lessDicts (listLen routes) (go (CVar name AGlobal))
+    go (CMethod _ _ | CLit _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CStatic _) =
+      None
 
 lessDicts : Int -> Option Int -> Option Int
 lessDicts n (Some k) = Some (k - n)
@@ -2604,13 +2612,13 @@ fieldLabel (Field n _) = n
 -- the single pattern rewrite: a record pattern becomes a positional constructor
 -- pattern over the type's declared field order; recurse into EVERY nested form.
 rewritePat : RecOrders -> Pat -> Pat
-rewritePat fo (PRec name recFields _) = match recLabelsOf fo name
-  Some labels => PCon name (map (recPatForLabel fo recFields) labels)
-  None => PRec name (map (rewriteRecPatField fo) recFields) False
+rewritePat fo (PRec name org recFields _) = match recLabelsOf fo name
+  Some labels => PCon name org (map (recPatForLabel fo recFields) labels)
+  None => PRec name org (map (rewriteRecPatField fo) recFields) False
 -- no declared order found (e.g. an anonymous record with no `data`): leave the
 -- PRec untouched — the emitter's existing gap-path reports it, no silent miscompile.
 
-rewritePat fo (PCon c args) = PCon c (map (rewritePat fo) args)
+rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
 rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
 rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
 rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
@@ -4121,7 +4129,7 @@ nodeTag (ESection _) = "ESection"
 nodeTag (EGuards _) = "EGuards"
 nodeTag (EDo _ _) = "EDo"
 nodeTag (EStringInterp _) = "EStringInterp"
-nodeTag (EVariantUpdate _ _ _) = "EVariantUpdate"
+nodeTag (EVariantUpdate _ _ _ _) = "EVariantUpdate"
 nodeTag (EMapLit _ _) = "EMapLit"
 nodeTag (ESetLit _ _) = "ESetLit"
 nodeTag (EAsPat _ _) = "EAsPat"

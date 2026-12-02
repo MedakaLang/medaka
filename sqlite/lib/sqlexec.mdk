@@ -44,7 +44,7 @@ import lib.sqlstmt.{
 import lib.select.{
   SqlExpr(..), Literal(..), ArithOp(..), Expr, mkE, compileValue
 }
-import lib.mutate.{Assign, insert, update, delete, createTableIn}
+import lib.mutate.{Assign(..), insert, update, delete, createTableIn}
 import list.{reverse}
 
 -- ---------------------------------------------------------------------------

@@ -909,7 +909,7 @@ mapPatBinders (BinderWalk PatternPass f) hint (PVar x l bid) =
   PVar x l (f (PatternBinder hint) x bid)
 mapPatBinders _ _ PWild = PWild
 mapPatBinders _ _ (PLit l) = PLit l
-mapPatBinders f _ (PCon c ps) = PCon c (map (mapPatBinders f None) ps)
+mapPatBinders f _ (PCon c org ps) = PCon c org (map (mapPatBinders f None) ps)
 mapPatBinders f _ (PCons a b) =
   let a2 = mapPatBinders f None a
   PCons a2 (mapPatBinders f None b)
@@ -920,8 +920,8 @@ mapPatBinders (w@(BinderWalk _ f)) _ (PAs x l bid p) =
   PAs x l bid2 (mapPatBinders w None p)
 mapPatBinders _ _ (PRng lo hi incl) = PRng lo hi incl
 mapPatBinders f _ (POr ps) = POr (map (mapPatBinders f None) ps)
-mapPatBinders f _ (PRec name fields rest) =
-  PRec name (map (mapRecFieldBinders f) fields) rest
+mapPatBinders f _ (PRec name org fields rest) =
+  PRec name org (map (mapRecFieldBinders f) fields) rest
 
 mapRecFieldBinders : BinderWalk -> RecPatField -> RecPatField
 mapRecFieldBinders (BinderWalk _ f) (RecPatField n l bid None) =

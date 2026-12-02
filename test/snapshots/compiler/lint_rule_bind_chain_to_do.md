@@ -1,5 +1,5 @@
 # META
-source_lines=191
+source_lines=192
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-bind-chain-to-do: a deep (>=3) Result/Option passthrough-bind `match` pyramid. Rewrite as a `do` block (suggest-only).
@@ -125,7 +125,8 @@ bindChainFailPassthru isResult (Arm p gs body) =
       isNilPCon "None" p && isEVarNamed "None" body)
 
 bindChainOkPat : Bool -> Pat -> Bool
-bindChainOkPat isResult (PCon c [_]) = c == (if isResult then "Ok" else "Some")
+bindChainOkPat isResult (PCon c _ [_]) =
+  c == (if isResult then "Ok" else "Some")
 bindChainOkPat _ _ = False
 
 -- success arm re-wraps with the SAME ctor (`Ok x => Ok (f x)`) — that's a `map`,
@@ -214,7 +215,7 @@ bindChainFinding loc _ = Finding {
 (DTypeSig false "bindChainFailPassthru" (TyFun (TyCon "Bool") (TyFun (TyCon "Arm") (TyCon "Bool"))))
 (DFunDef false "bindChainFailPassthru" ((PVar "isResult") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EIf (EVar "isResult") (EApp (EApp (EVar "matchToMapErrPassthru") (EVar "p")) (EVar "body")) (EBinOp "&&" (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "p")) (EApp (EApp (EVar "isEVarNamed") (ELit (LString "None"))) (EVar "body"))))))
 (DTypeSig false "bindChainOkPat" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool"))))
-(DFunDef false "bindChainOkPat" ((PVar "isResult") (PCon "PCon" (PVar "c") (PList PWild))) (EBinOp "==" (EVar "c") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))))
+(DFunDef false "bindChainOkPat" ((PVar "isResult") (PCon "PCon" (PVar "c") PWild (PList PWild))) (EBinOp "==" (EVar "c") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))))
 (DFunDef false "bindChainOkPat" (PWild PWild) (EVar "False"))
 (DTypeSig false "bindChainRewrap" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "bindChainRewrap" ((PVar "isResult") (PVar "p") (PVar "body")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "matchToMapTransform") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))) (EVar "p")) (EVar "body"))))
@@ -253,7 +254,7 @@ bindChainFinding loc _ = Finding {
 (DTypeSig false "bindChainFailPassthru" (TyFun (TyCon "Bool") (TyFun (TyCon "Arm") (TyCon "Bool"))))
 (DFunDef false "bindChainFailPassthru" ((PVar "isResult") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "gs")) (EIf (EVar "isResult") (EApp (EApp (EVar "matchToMapErrPassthru") (EVar "p")) (EVar "body")) (EBinOp "&&" (EApp (EApp (EVar "isNilPCon") (ELit (LString "None"))) (EVar "p")) (EApp (EApp (EVar "isEVarNamed") (ELit (LString "None"))) (EVar "body"))))))
 (DTypeSig false "bindChainOkPat" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool"))))
-(DFunDef false "bindChainOkPat" ((PVar "isResult") (PCon "PCon" (PVar "c") (PList PWild))) (EBinOp "==" (EVar "c") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))))
+(DFunDef false "bindChainOkPat" ((PVar "isResult") (PCon "PCon" (PVar "c") PWild (PList PWild))) (EBinOp "==" (EVar "c") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))))
 (DFunDef false "bindChainOkPat" (PWild PWild) (EVar "False"))
 (DTypeSig false "bindChainRewrap" (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "bindChainRewrap" ((PVar "isResult") (PVar "p") (PVar "body")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "matchToMapTransform") (EIf (EVar "isResult") (ELit (LString "Ok")) (ELit (LString "Some")))) (EVar "p")) (EVar "body"))))
