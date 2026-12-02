@@ -30,7 +30,7 @@ f : CBind
 f = fun "f" [pat "x"] (var "x")
 
 call : CallMode -> Bool -> String -> List CExpr -> CExpr
-call mode tail name args = CApp (var name) args (CallSite mode tail)
+call mode tail name args = CApp (var name) args (CallSite mode tail noDeclLoc)
 
 program : List CBind -> List CImplEntry -> CProgram
 program binds impls = CProgram binds [] [] impls [] noDeclFacts
@@ -75,9 +75,9 @@ test "ordinary call modes" =
       "nested flattened control"
       ["f"]
       (CApp
-        (CApp (var "f") [unit] (CallSite CallExact False))
+        (CApp (var "f") [unit] (CallSite CallExact False noDeclLoc))
         [unit]
-        (CallSite (CallOver 1) True)),
+        (CallSite (CallOver 1) True noDeclLoc)),
     example "assignment" ["f"] (CBlock [CSAssign "x" (var "f"), CSExpr unit]),
     example "record field" ["f"] (CRecord "R" [CField "x" 0 (var "f")]),
     example
@@ -101,7 +101,7 @@ test "ordinary call modes" =
     example
       "nonvariable head"
       ["f"]
-      (CApp (CTuple [var "f"]) [unit] (CallSite CallDynamic False)),
+      (CApp (CTuple [var "f"]) [unit] (CallSite CallDynamic False noDeclLoc)),
   ]
 
 test "sequential lexical scopes" =
@@ -315,7 +315,7 @@ test "selected control skips operands" =
               (uses
                 ["ctrl"]
                 [ctrl]
-                (CApp app [var "f"] (CallSite (CallOver 1) tail))),
+                (CApp app [var "f"] (CallSite (CallOver 1) tail noDeclLoc))),
           ),
           (
             "outer f retained",
@@ -398,7 +398,7 @@ test "slot-routed methods name no function value" =
       CApp
         (CMethod "f" (MethodEvidence "I" 1 route [] []))
         [unit]
-        (CallSite CallDynamic False)
+        (CallSite CallDynamic False noDeclLoc)
   expectEach [
     ("dictionary parameter", expectEqual [] (uses [] [] (slotted (RDict "d")))),
     (

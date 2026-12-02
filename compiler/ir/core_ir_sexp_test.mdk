@@ -177,11 +177,11 @@ roundTrip body = bodyOf (parseCProgram (cprogramToSexp (programOf body)))
 
 callOf : CallMode -> Bool -> CExpr
 callOf mode tailPos =
-  CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite mode tailPos)
+  CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite mode tailPos noDeclLoc)
 
 -- The mode and tail flag of a parsed application.
 siteOf : Option CExpr -> Option (CallMode, Bool)
-siteOf (Some (CApp _ _ (CallSite mode tailPos))) = Some (mode, tailPos)
+siteOf (Some (CApp _ _ (CallSite mode tailPos _))) = Some (mode, tailPos)
 siteOf _ = None
 
 modeName : Option (CallMode, Bool) -> String

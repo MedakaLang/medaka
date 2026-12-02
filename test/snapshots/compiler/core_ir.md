@@ -1,5 +1,5 @@
 # META
-source_lines=1008
+source_lines=1009
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -226,7 +226,7 @@ public export data CallMode =
 -- `CallOver` the flag means the final application of the result is the tail
 -- call.  The flag is positional only: whether an emitter turns it into a jump
 -- is the emitter's decision.
-public export data CallSite = CallSite CallMode Bool
+public export data CallSite = CallSite CallMode Bool Loc
 
 -- An application whose mode is not decided yet.  A lowering's `stampCallModes`
 -- decides every mode it returns, and an emitter's own rewrites read none.  A
@@ -235,11 +235,12 @@ public export data CallSite = CallSite CallMode Bool
 export
 mkApp : CExpr -> List CExpr -> CExpr
 mkApp f [] = f
-mkApp (CApp f args _) more = CApp f (args ++ more) undecidedCall
+mkApp (CApp f args (CallSite _ _ loc)) more =
+  CApp f (args ++ more) (CallSite CallDynamic False loc)
 mkApp f args = CApp f args undecidedCall
 
 undecidedCall : CallSite
-undecidedCall = CallSite CallDynamic False
+undecidedCall = CallSite CallDynamic False noDeclLoc
 
 -- the leading `$dict_*` parameters dict-passing prepended to a default's clause.
 -- Lives here, not in `core_ir_lower`, so an analysis that only counts them does
@@ -1042,13 +1043,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
-(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool")))) ())
+(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())
 (DTypeSig true "mkApp" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "mkApp" ((PVar "f") (PList)) (EVar "f"))
-(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "undecidedCall")))
+(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "loc"))))
 (DFunDef false "mkApp" ((PVar "f") (PVar "args")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "undecidedCall")))
 (DTypeSig false "undecidedCall" (TyCon "CallSite"))
-(DFunDef false "undecidedCall" () (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")))
+(DFunDef false "undecidedCall" () (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "noDeclLoc")))
 (DTypeSig true "leadingDictParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "leadingDictParams" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x")) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "leadingDictParams") (EVar "rest"))) (ELit (LInt 0))))
 (DFunDef false "leadingDictParams" (PWild) (ELit (LInt 0)))
@@ -1268,13 +1269,13 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "receiverEvidence" ((PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "word") PWild (PVar "sups")) (PVar "prereqs") PWild)) (EApp (EApp (EApp (EVar "RKey") (EVar "word")) (EVar "prereqs")) (EVar "sups")))
 (DFunDef false "receiverEvidence" ((PVar "ev")) (EFieldAccess (EVar "ev") "meDispatch"))
 (DData Public "CallMode" () ((variant "CallExact" (ConPos)) (variant "CallPartial" (ConPos (TyCon "Int"))) (variant "CallOver" (ConPos (TyCon "Int"))) (variant "CallDynamic" (ConPos))) ())
-(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool")))) ())
+(DData Public "CallSite" () ((variant "CallSite" (ConPos (TyCon "CallMode") (TyCon "Bool") (TyCon "Loc")))) ())
 (DTypeSig true "mkApp" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "mkApp" ((PVar "f") (PList)) (EVar "f"))
-(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") PWild) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EVar "undecidedCall")))
+(DFunDef false "mkApp" ((PCon "CApp" (PVar "f") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc"))) (PVar "more")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EBinOp "++" (EVar "args") (EVar "more"))) (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "loc"))))
 (DFunDef false "mkApp" ((PVar "f") (PVar "args")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "undecidedCall")))
 (DTypeSig false "undecidedCall" (TyCon "CallSite"))
-(DFunDef false "undecidedCall" () (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")))
+(DFunDef false "undecidedCall" () (EApp (EApp (EApp (EVar "CallSite") (EVar "CallDynamic")) (EVar "False")) (EVar "noDeclLoc")))
 (DTypeSig true "leadingDictParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "leadingDictParams" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x")) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "leadingDictParams") (EVar "rest"))) (ELit (LInt 0))))
 (DFunDef false "leadingDictParams" (PWild) (ELit (LInt 0)))

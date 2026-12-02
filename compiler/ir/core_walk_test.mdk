@@ -58,7 +58,7 @@ v : String -> CExpr
 v x = CVar x AGlobal
 
 site : CallSite
-site = CallSite CallDynamic False
+site = CallSite CallDynamic False noDeclLoc
 
 evidence : MethodEvidence
 evidence = MethodEvidence {

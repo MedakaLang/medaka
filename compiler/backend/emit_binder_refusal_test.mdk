@@ -73,7 +73,10 @@ program paramRow =
         [
           CClause
             []
-            (CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite CallExact False)),
+            (CApp
+              (CVar "f" AGlobal)
+              [CLit (LInt 1)]
+              (CallSite CallExact False noDeclLoc)),
         ]
         noDeclLoc
         (BinderId "m" 2),

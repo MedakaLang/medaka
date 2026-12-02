@@ -35,7 +35,7 @@ local : String -> CExpr
 local name = CVar name (ALocal 0 0)
 
 undecided : CallSite
-undecided = CallSite CallDynamic False
+undecided = CallSite CallDynamic False noDeclLoc
 
 -- A library function, a library value, a library function returning a closure
 -- over its parameter (its own frame captures nothing), a binding with no
@@ -424,7 +424,7 @@ test "a dead library body aborts naming the binding instead of returning a value
         []
         facts)
   match retained
-    CProgram [CBind "reader" [CClause [_] (CApp (CVar head AGlobal) [CLit (LString message)] (CallSite _ inFunction))] _ _, CBind "answer" [CClause [] (CApp _ _ (CallSite _ inValue))] _ _, CBind "id" [CClause [_] (CLit (LInt 0))] _ _] _ _ _ _ _ => expectAll
+    CProgram [CBind "reader" [CClause [_] (CApp (CVar head AGlobal) [CLit (LString message)] (CallSite _ inFunction _))] _ _, CBind "answer" [CClause [] (CApp _ _ (CallSite _ inValue _))] _ _, CBind "id" [CClause [_] (CLit (LInt 0))] _ _] _ _ _ _ _ => expectAll
       [
         expectEqual (runtimeExternSymbol "panic") head,
         expectTextContainsAll ["reader", "dropped"] message,

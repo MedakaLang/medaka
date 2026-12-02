@@ -149,7 +149,7 @@ droppedTrap name pats =
         (LString
           "library binding \{name} was dropped from the bytecode and reached"),
     ]
-    (CallSite CallDynamic (not (isEmpty pats)))
+    (CallSite CallDynamic (not (isEmpty pats)) noDeclLoc)
 
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.

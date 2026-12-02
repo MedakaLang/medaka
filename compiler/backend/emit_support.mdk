@@ -588,7 +588,7 @@ rngBound _ = 0
 -- head applied to nothing.
 export
 appParts : CExpr -> (CExpr, List CExpr, CallMode)
-appParts (CApp hd args (CallSite mode _)) = (hd, args, mode)
+appParts (CApp hd args (CallSite mode _ _)) = (hd, args, mode)
 appParts (CStatic e) = appParts e
 appParts other = (other, [], CallDynamic)
 
@@ -601,7 +601,7 @@ isExactCall _ = False
 -- lowering flagged from its position (`core_ir_lower.markTailSites`).
 export
 isTailCall : CExpr -> Bool
-isTailCall (CApp _ _ (CallSite _ flag)) = flag
+isTailCall (CApp _ _ (CallSite _ flag _)) = flag
 isTailCall (CStatic e) = isTailCall e
 isTailCall _ = False
 

@@ -333,7 +333,7 @@ test "local same-spelled intToFloat without a runtime fact keeps its closure cal
       (CLam [PVar "x" noDeclLoc (BinderId "numeric" 4)] (CLit (LFloat 40.0)))
       (CBinPrim
         "+"
-        (CApp local [CLit (LInt 41)] (CallSite CallExact False))
+        (CApp local [CLit (LInt 41)] (CallSite CallExact False noDeclLoc))
         (CLit (LFloat 1.0))
         "Float"
         noDeclLoc)

@@ -1361,7 +1361,7 @@ noteCall : Ctx -> CallScope -> CExpr -> List CExpr -> CallSite -> Walk -> Walk
 noteCall ctx _ _ [] _ w = noteCallBad ctx "application with no arguments" w
 noteCall ctx _ (CApp _ _ _) _ _ w =
   noteCallBad ctx "application whose head is an application" w
-noteCall (ctx@(Ctx _ _ env _ _ _ _ _)) scope hd args (CallSite mode _) w =
+noteCall (ctx@(Ctx _ _ env _ _ _ _ _)) scope hd args (CallSite mode _ _) w =
   let n = listLen args
   let arity = definedArityOf env scope hd
   if sameMode (callModeFor arity n) mode then
@@ -1528,7 +1528,7 @@ tailImplBody b (CImplDefault _ tag _ _ _ pats body) acc =
 -- `b` is the top-level binding being read; `tl` is whether `e` is in tail
 -- position.  No catch-all arm.
 tailE : String -> Bool -> CExpr -> List String -> List String
-tailE b tl (CApp f args (CallSite mode flag)) acc =
+tailE b tl (CApp f args (CallSite mode flag _)) acc =
   tailList b args (tailE b False f (tailCallNote b tl f mode flag acc))
 tailE _ _ (CVar _ _) acc = acc
 tailE _ _ (CLit _) acc = acc

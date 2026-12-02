@@ -39,6 +39,9 @@ static object fixture(unsigned op, const char *external, int64_t site, int even,
     cnst(&o, 0); cnst(&o, 1); byte(&o, MDK_BC_EXTERN_CALL); word(&o, 0); word(&o, 2); word(&o, 0); byte(&o, MDK_BC_RETURN);
   } else if (op == MDK_BC_MATCH_FAIL || op == MDK_BC_LET_REFUTED) {
     byte(&o, op); word(&o, 1);
+  } else if (op == MDK_BC_CALL_DYNAMIC_AT || op == MDK_BC_TAIL_DYNAMIC_AT) {
+    cnst(&o, 0); byte(&o, op); word(&o, 0); word(&o, (uint32_t)site);
+    if (op == MDK_BC_CALL_DYNAMIC_AT) byte(&o, MDK_BC_RETURN);
   } else {
     cnst(&o, 0); cnst(&o, 1); byte(&o, op); word(&o, MDK_BC_KIND_INT); word(&o, 1); byte(&o, MDK_BC_RETURN);
   }
@@ -109,6 +112,8 @@ static int trap(object o, const char *expected) {
 int vm_source_location_tests(void) {
   object o = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "魚.mdk"), bad;
   bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) goto fail;
+  if (!rejected(fixture(MDK_BC_CALL_DYNAMIC_AT, NULL, 2, 0, "a"), "source site out of bounds") ||
+      !rejected(fixture(MDK_BC_TAIL_DYNAMIC_AT, NULL, 2, 0, "a"), "source site out of bounds")) goto fail;
   const char *range_error = "source site needs an ordered positive range";
   bad = o; patch_word(&bad, bad.line, 0); if (!rejected(bad, range_error)) goto fail;
   bad = o; patch_word(&bad, bad.line + 8, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;

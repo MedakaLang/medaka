@@ -1,7 +1,58 @@
 #include "budget.h"
 #include <string.h>
+#include <gc.h>
 
 static _Thread_local mdk_vm_budget *active;
+
+/* The sites follow live applications across native callbacks. Tail transfers
+   at one depth replace its entry; returning exposes the enclosing call. */
+static const struct mdk_source_location *call_source(void) {
+  for (const mdk_vm_budget *scope = active; scope; scope = scope->parent) {
+    if (scope->site_count) {
+      const mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
+      return &site->table[site->index];
+    }
+  }
+  return NULL;
+}
+
+int mdk_vm_budget_locate(mdk_vm_budget *scope, size_t depth,
+                         const struct mdk_source_location *table, uint32_t index) {
+  if (!table[index].file) return 1;
+  if (scope->site_count && scope->sites[scope->site_count - 1].depth == depth) {
+    mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
+    site->index = index;
+    site->table = table;
+    return 1;
+  }
+  if (scope->site_count == scope->site_capacity) {
+    size_t capacity = scope->site_capacity ? scope->site_capacity * 2 : 8;
+    if (capacity < scope->site_capacity || capacity > SIZE_MAX / sizeof(*scope->sites)) return 0;
+    mdk_vm_call_site *sites = GC_realloc(scope->sites, capacity * sizeof(*sites));
+    if (!sites) return 0;
+    scope->sites = sites;
+    scope->site_capacity = capacity;
+  }
+  uint32_t caller = 0;
+  if (depth > 1) {
+    mdk_vm_frame *parent = &scope->stack->frames[depth - 2];
+    caller = parent->function;
+    parent->function = MDK_VM_CALL_SITE_FRAME;
+  }
+  /* The collector needs the table base even after a tail call leaves its program. */
+  scope->sites[scope->site_count++] = (mdk_vm_call_site){depth, caller, index, table};
+  return 1;
+}
+
+int mdk_vm_budget_resume(mdk_vm_budget *scope, mdk_vm_frame *frame) {
+  if (!scope->site_count) return 0;
+  mdk_vm_call_site *site = &scope->sites[scope->site_count - 1];
+  if (site->depth != scope->stack->frame_count + 1) return 0;
+  frame->function = site->caller;
+  site->table = NULL;
+  --scope->site_count;
+  return 1;
+}
 
 static size_t ceiling(size_t base, size_t local, size_t parent) {
   return local > parent - base ? parent : base + local;
@@ -31,6 +82,7 @@ int mdk_vm_budget_enter(mdk_vm_budget *scope, mdk_vm_stack *stack,
   }
   stack->word_limit = scope->word_ceiling - scope->word_base;
   stack->frame_limit = scope->frame_ceiling - scope->frame_base;
+  scope->previous_source = mdk_swap_call_source(call_source);
   active = scope;
   return 1;
 }
@@ -62,5 +114,6 @@ void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
     result->peak_words = scope->peak_words - scope->word_base;
     result->peak_frames = scope->peak_frames - scope->frame_base;
   }
+  mdk_swap_call_source(scope->previous_source);
   active = scope->parent;
 }

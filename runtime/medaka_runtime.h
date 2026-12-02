@@ -13,6 +13,9 @@ struct mdk_source_location {
   uint32_t end_line, end_column;
 };
 
+typedef const struct mdk_source_location *(*mdk_call_source_fn)(void);
+mdk_call_source_fn mdk_swap_call_source(mdk_call_source_fn);
+
 /* Linked bytecode owns its extra native file ids and the counted paths in its
    image. Its rows are sorted by id and never overlap the host's file table. */
 struct mdk_site_file { uint32_t id; const unsigned char *path; uint32_t size; };

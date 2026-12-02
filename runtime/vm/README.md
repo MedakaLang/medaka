@@ -468,9 +468,15 @@ on termination. The `panicAt` and `indexErrorAtSite` adapters resolve their tagg
 site argument against the calling object's source table before invoking the
 runtime. Site zero means unknown. Lowering turns source-site literals into local
 IDs, so imported calls retain the originating expression's location.
-Checked unary negation retains the operator expression’s location; errors raised
-while evaluating its operand retain the operand’s location. Fully generic `Index`
-dispatch still lacks sites in Core lowering.
+Checked unary negation retains the operator expression’s location. Errors raised
+while evaluating its operand retain the operand’s location.
+
+Computed calls and dictionary dispatch carry the source range of the application.
+If an index or pattern failure has no site of its own, the VM reports the nearest
+active application with a range. A tail transfer can replace that range, and
+returning restores the caller's range. Partial application activates a range
+when the resulting function receives enough arguments to enter its body.
+Some native library callbacks still lack a range inside the package.
 The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.

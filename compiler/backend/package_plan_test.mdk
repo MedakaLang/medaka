@@ -381,7 +381,10 @@ test "qualified function main is exported while generated lifted functions stay 
   let body =
     CLetGroup
       [local]
-      (CApp (CVar "go" AGlobal) [CVar "p1" AGlobal] (CallSite CallExact True))
+      (CApp
+        (CVar "go" AGlobal)
+        [CVar "p1" AGlobal]
+        (CallSite CallExact True noDeclLoc))
   let cp =
     liftLocalFunctions
       (single [("m_main", ModuleOrigin "m" "main")] [binding "m_main" 1 body])

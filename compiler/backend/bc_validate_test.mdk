@@ -37,6 +37,18 @@ refuses object = match validateObject object
 test "bytecode validator accepts a closed nullary initializer" =
   expectEqual (Ok ()) (validateObject sample)
 
+test "located dynamic calls check the source index for calls and tail transfers" =
+  let call site =
+    withCode [Instruction 0 [0], Instruction 109 [0, site], Instruction 35 []]
+  let tail site = withCode [Instruction 0 [0], Instruction 110 [0, site]]
+  let bad = Err (ValidationFault 0 5 "operand index out of bounds")
+  expectAll [
+    expectEqual (Ok ()) (validateObject (call 0)),
+    expectEqual (Ok ()) (validateObject (tail 0)),
+    expectEqual bad (validateObject (call 1)),
+    expectEqual bad (validateObject (tail 1)),
+  ]
+
 test "local type definitions require a valid owner and unreserved identity" = expectAll
   [
     expectEqual

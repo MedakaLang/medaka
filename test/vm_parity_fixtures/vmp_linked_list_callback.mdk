@@ -1,0 +1,5 @@
+import list as L
+
+main =
+  let positive = (Some x) => x > 0
+  println (L.takeWhile positive [Some 4, None])

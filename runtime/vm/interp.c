@@ -177,6 +177,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_CELL_SET] = &&set_cell, [MDK_BC_SET_REF] = &&set_cell,
     [MDK_BC_CLOSURE] = &&make_closure, [MDK_BC_LOAD_CAPTURE] = &&load_capture,
     [MDK_BC_CALL_DYNAMIC] = &&bytecode_dynamic_call, [MDK_BC_TAIL_DYNAMIC] = &&bytecode_dynamic_call,
+    [MDK_BC_CALL_DYNAMIC_AT] = &&bytecode_dynamic_call, [MDK_BC_TAIL_DYNAMIC_AT] = &&bytecode_dynamic_call,
     [MDK_BC_CALL_PARTIAL] = &&apply_known, [MDK_BC_CALL_OVER] = &&apply_known,
     [MDK_BC_U8_TRUNCATE] = &&integer,
     [MDK_BC_U8_TO_INT] = &&integer,
@@ -248,10 +249,14 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
 next_frame:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
-  if (owner < MDK_VM_RESUME_FRAME) {
+  if (owner < MDK_VM_CALL_SITE_FRAME) {
     function = program->functions + owner;
     pc = (uint32_t)frame->pc;
     goto next_instruction;
+  }
+  if (owner == MDK_VM_CALL_SITE_FRAME) {
+    if (!mdk_vm_budget_resume(&budget, frame)) { reason = "invalid call site continuation"; goto failed; }
+    goto next_frame;
   }
   if (owner == MDK_VM_RESUME_FRAME) {
     frame->function = boundary->function;
@@ -876,7 +881,7 @@ dynamic_call:
     }
     uint32_t target = info.target, saved = info.saved;
     mdk_vm_word callee_closure = info.closure;
-    int tail = opcode == MDK_BC_TAIL_DYNAMIC;
+    int tail = opcode == MDK_BC_TAIL_DYNAMIC || opcode == MDK_BC_TAIL_DYNAMIC_AT;
     if (tail && source != frame->operands) { reason = "tail call leaves operands"; goto failed; }
     if (saved) {
       if (saved > UINT32_MAX - apply_count) { reason = "VM argument count overflow"; goto failed; }
@@ -901,6 +906,8 @@ dynamic_call:
       }
       goto push_to_frame;
     }
+    if ((opcode == MDK_BC_CALL_DYNAMIC_AT || opcode == MDK_BC_TAIL_DYNAMIC_AT) &&
+        !mdk_vm_budget_locate(&budget, stack.frame_count + !tail, program->sites, OPERAND(1))) goto failed;
     size_t base = tail ? frame->base : source;
     if (apply_count > info.arity) {
       size_t count = (size_t)apply_count + 1;
