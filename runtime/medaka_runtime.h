@@ -30,6 +30,7 @@ int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *
 
 /* Report strings and the entry table must remain in malloc-owned storage while
    active: fatal-signal reporting cannot depend on GC reachability. */
+struct mdk_abort_message;
 struct mdk_abort_scope {
   struct mdk_abort_scope *previous;
   const char *envelope, *fallback, *clean;
@@ -37,6 +38,8 @@ struct mdk_abort_scope {
   const char *const *entries;
   uintptr_t source_base;
   size_t source_count;
+  void (*render)(const struct mdk_abort_scope *, unsigned long long,
+                 const struct mdk_source_location *, const struct mdk_abort_message *);
 };
 void mdk_abort_scope_enter(struct mdk_abort_scope *);
 void mdk_abort_scope_leave(struct mdk_abort_scope *);
