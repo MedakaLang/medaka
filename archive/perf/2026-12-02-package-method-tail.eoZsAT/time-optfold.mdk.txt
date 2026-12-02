@@ -1,0 +1,11 @@
+walk : Int -> Int -> Int
+walk n acc = if n == 0 then acc else walk (n - 1) (fold (+) 1 (Some acc))
+main = match args ()
+  [n] =>
+    let count = optionOr 0 (stringToInt n)
+    let start = wallTimeSec ()
+    let answer = walk count 0
+    let end = wallTimeSec ()
+    println answer
+    println (floatToString (end - start))
+  _ => panic "expected length"

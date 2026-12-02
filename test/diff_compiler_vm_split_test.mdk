@@ -1560,3 +1560,39 @@ main = println (isOk (decode (DecoderE (compose (optionOrPanic "bad") (_ => None
           (closed.runCode, closed.runOut, closed.runErr)
           (linked.programStatus, linked.programOutput, linked.programErrors),
       ])
+
+test "compiled package interface methods tail-call bytecode callbacks" = withScratchDir
+  (dir =>
+    let source =
+      """
+step : Int -> Option Int
+step n = if n == 0 then Some 42 else andThen (Some (n - 1)) retry
+retry : Int -> Option Int
+retry n = if n == 0 then Some 23 else orElseWith None (_ => step (n - 1))
+nextResult : Int -> Result String Int
+nextResult n = if n == 0 then Ok 17 else andThen (Ok (n - 1)) nextResult
+nextFold : Int -> Int
+nextFold n = if n == 0 then 11 else fold (_ x => nextFold x) 0 (Some (n - 1))
+throughFlatMap : Int -> Option Int
+throughFlatMap n = if n == 0 then Some 37 else flatMap throughFlatMap (Some (n - 1))
+main =
+  println (optionOr 0 (step 1000000))
+  println (optionOr 0 (step 1000001))
+  println (resultOr 0 (nextResult 1000000))
+  println (nextFold 1000000)
+  println (optionOr 0 (throughFlatMap 1000000))
+  println (optionOr 0 (orElseWith (Some 7) (_ => panic "unused callback")))
+  println (fold (acc x => acc + nextFold x) 8 (Some 3))
+"""
+    let entry = dir ++ "/entry.mdk"
+    let outcome = do
+      _ <- writeFile entry source
+      run <- linkedRun (dir ++ "/methods") entry []
+      Ok (
+        run.programStatus,
+        run.programOutput,
+        run.programErrors,
+        run.instanceKeys > 0,
+        run.implFrames,
+      )
+    expectEqual (Ok (0, "42\n23\n17\n11\n37\n7\n19\n", "", True, 0)) outcome)

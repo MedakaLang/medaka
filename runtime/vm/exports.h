@@ -6,7 +6,10 @@
 typedef struct {
   const char *module, *name;
   uint32_t arity;
-  mdk_vm_native_fn entry;
+  union {
+    mdk_vm_native_fn entry;
+    const mdk_vm_native_fn *slot_entries;
+  };
   mdk_vm_word closure;
   const mdk_vm_word *global;
   const mdk_vm_word *slots;
@@ -16,7 +19,7 @@ typedef struct {
 /* A function exports a raw entry, an ordinary native closure, or both. With
    both, the closure remains the language value and the VM uses the raw entry
    to execute it. A global exports its cell (arity 0). An instance exports
-   its slot closure words (arity 0; the row's name is
+   its slot closure words and optional parallel raw entry pointers (arity 0; the row's name is
    the instance key and its module the owner of the impl). An instance row
    carries the instance's super, `requires` and slot counts; `slots` points at
    `slot_count` closure words (possibly none).

@@ -172,7 +172,13 @@ tail calls, partial application and overapplication use the shared dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
 A row may instead be a dictionary instance: its name is the instance key, its module
 the owner of the impl, and it carries the instance's super, `requires` and slot counts
-and a pointer to the slot closure words. Function references refuse an instance row.
+and a pointer to the slot closure words. If a method tail-calls a callback, the
+compiler also emits a parallel array of raw entries indexed by method slot. Empty
+entries use the ordinary closure. The VM associates each raw entry with its slot
+closure, including when a dictionary or a partial application outlives the loader.
+A compiled function that tail-calls a method through a given dictionary transfers
+to that same slot closure, passing its receiver and witnesses in native ABI order.
+Function references refuse an instance row.
 A dictionary reference (kind 5) names an instance key with its interface and the
 super, `requires` and slot counts the bytecode expects. The loader finds the instance row
 by key, whatever module owns it, and refuses an unknown key or any count that differs

@@ -37,13 +37,14 @@ static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_expor
   if ((count && !exports) || count > SIZE_MAX / sizeof(*exports))
     return "invalid native export table";
   if (!count) return NULL;
+  const size_t max_adapters = (SIZE_MAX - sizeof(struct mdk_vm_adapters)) / sizeof(native_adapter);
   size_t adapters = 0;
   for (size_t i = 0; i < count; ++i) {
     uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
         !*exports[i].name ||
-        (exports[i].entry || exports[i].closure) + !!exports[i].global +
-                !!exports[i].slots != 1 ||
+        ((!exports[i].slots && exports[i].entry) || exports[i].closure) +
+                !!exports[i].global + !!exports[i].slots != 1 ||
         (exports[i].closure && !mdk_vm_native_closure(exports[i].closure, &arity)))
       return "invalid native export";
     if ((exports[i].global || exports[i].slots) && exports[i].arity)
@@ -53,18 +54,33 @@ static const char *prepare(mdk_vm_export_index *index, const mdk_vm_native_expor
       return "invalid native export instance counts";
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
-    if (exports[i].closure && exports[i].entry) ++adapters;
+    size_t added = 0;
+    if (exports[i].slots && exports[i].slot_entries) {
+      for (uint32_t j = 0; j < exports[i].slot_count; ++j) {
+        if (!exports[i].slot_entries[j]) continue;
+        if (!mdk_vm_native_closure(exports[i].slots[j], &arity))
+          return "native slot adapter requires an ordinary closure";
+        ++added;
+      }
+    } else if (exports[i].closure && exports[i].entry) {
+      added = 1;
+    }
+    if (added > max_adapters - adapters) return "native adapter table too large";
+    adapters += added;
   }
   if (adapters) {
-    if (adapters > (SIZE_MAX - sizeof(struct mdk_vm_adapters)) / sizeof(native_adapter))
-      return "native adapter table too large";
     /* Programs retain the index after a loader or session releases its table. */
     struct mdk_vm_adapters *map = GC_malloc(sizeof(*map) + adapters * sizeof(*map->rows));
     if (!map) return "could not allocate native adapter index";
     map->count = adapters;
-    for (size_t i = 0, j = 0; i < count; ++i)
-      if (exports[i].closure && exports[i].entry)
+    for (size_t i = 0, j = 0; i < count; ++i) {
+      if (exports[i].slots && exports[i].slot_entries) {
+        for (uint32_t k = 0; k < exports[i].slot_count; ++k)
+          if (exports[i].slot_entries[k])
+            map->rows[j++] = (native_adapter){exports[i].slots[k], exports[i].slot_entries[k]};
+      } else if (exports[i].closure && exports[i].entry)
         map->rows[j++] = (native_adapter){exports[i].closure, exports[i].entry};
+    }
     qsort(map->rows, adapters, sizeof(*map->rows), compare_adapters);
     for (size_t i = 1; i < adapters; ++i)
       if (map->rows[i].closure == map->rows[i - 1].closure &&

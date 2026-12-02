@@ -472,7 +472,11 @@ The compiler emits both for functions whose clauses return a supported value or
 tail-call a pattern-bound function, including after evaluating another
 callback as an argument. Calls through the ordinary closure use the same
 language value from either engine. The VM reuses its frame for the final
-callback and preserves its application site for diagnostics. Remaining
+callback and preserves its application site for diagnostics. A compiled method
+can publish a raw entry alongside its ordinary slot closure. Forwarders such
+as `flatMap` transfer to the slot selected by the supplied dictionary, so a
+bytecode implementation and an inherited native method both see the receiver
+and witnesses chosen by dispatch. Remaining
 cross-engine tail-call obligations are tracked by MedakaLang/medaka#4789.
 
 Native objects built for VM interoperation register compiler-described static
