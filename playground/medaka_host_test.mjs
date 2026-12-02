@@ -567,6 +567,15 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   const grant = (g) => { env.mdk_grant_reset(); for (const e of g) { for (const b of bytes(e)) env.mdk_grant_push(b); env.mdk_grant_push(-1); } };
   const read = (p) => { env.mdk_path_reset(); for (const b of bytes(p)) env.mdk_path_push(b); return env.mdk_read_file(); };
   const text = () => new TextDecoder().decode(host.resultBuf);
+  const entry = (p) => {
+    grant(cfg);
+    env.mdk_path_reset();
+    for (const b of bytes(p)) env.mdk_path_push(b);
+    return env.mdk_path_entry_exists();
+  };
+  check('(k) host: entry lookup sees a dangling link and a missing name',
+    entry(`${t}/cfg/dangling`) === 1 && entry(`${t}/cfg/missing`) === 0,
+    'expected presence only for the existing entry');
   grant([]);
   const first = read(`${t}/secret.txt`);
   const stale = read(`${t}/secret.txt`);

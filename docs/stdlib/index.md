@@ -1093,6 +1093,7 @@ The host primitives.
 - [`appendFile`](runtime.md#appendfile)
 - [`appendFileExceptStdout`](runtime.md#appendfileexceptstdout)
 - [`fileExists`](runtime.md#fileexists)
+- [`pathEntryExists`](runtime.md#pathentryexists)
 - [`fileMode`](runtime.md#filemode)
 - [`canonicalizePath`](runtime.md#canonicalizepath)
 - [`listDir`](runtime.md#listdir)

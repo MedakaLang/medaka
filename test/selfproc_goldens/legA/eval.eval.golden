@@ -410,6 +410,7 @@ pMonotonicSecIO : Value a -> <Clock | a> Value a
 pOsEntropyBytes : Value a -> <Rand | a> Value a
 pPanic : Value a -> <a> b
 pPanicAt : Value a -> Value a -> <a> b
+pPathEntryExists : Value a -> <FileRead | a> Value a
 pPow : Value a -> Value a -> <a> Value a
 pPutStr : Value a -> <a> Value a
 pPutStrLn : Value a -> <a> Value a

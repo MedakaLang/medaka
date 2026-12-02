@@ -308,16 +308,11 @@ export
 readManifestAt : String -> <IO> Option (List ManifestLine)
 readManifestAt dir = resultOr None (tryReadManifestAt dir)
 
-{- | Whether the directory [dir] holds a manifest: its listing names
-   `medaka.toml`, whatever the entry is.  A dangling link or a link loop is
-   there, though `fileExists` answers `False` for it. -}
+{- | Whether [dir] has a `medaka.toml` entry, including a dangling or looping
+   symbolic link. The read can then report the unreadable manifest. -}
 export
 manifestThere : String -> <IO> Bool
-manifestThere dir =
-  fileExists "\{dir}/medaka.toml"
-    || (match listDir dir
-      Ok names => any (== "medaka.toml") names
-      Err _ => False)
+manifestThere dir = pathEntryExists "\{dir}/medaka.toml"
 
 {- | The lines of `<dir>/medaka.toml`, `Ok None` when [dir] holds no manifest
    (`manifestThere`), and `Err` with the host's reason when it does and the
