@@ -77,6 +77,7 @@ import driver.diagnostics.{
   fileFront,
   FrontOutput(..),
   analyzeProjectKeyedSources,
+  SourcesAnalysis(..),
   loadErrorDiag,
   withOverrideNotes,
   projectEntryAnalysisOr,
@@ -89,27 +90,31 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  LoadError(..), stdlibOwnership, dropPathTriple, entryFileOf,
-  findProjectRootOrSelf, parseCachedLocated, retainParsed,
-  clearLoadedSourceRecords, packageGraphOfTyped, overrideNotesOf,
-  targetSearchRoots, loadErrorMessage, EntryTrust(..), entryTrust
+  LoadError(..), stdlibOwnership, dropPathTriple, entryFileFrom,
+  parseCachedLocated, retainParsed, clearLoadedSourceRecords, GraphJudged,
+  judgeGraphFrom, overrideNotesOf, targetSearchRootsOf, loadErrorMessage,
+  EntryTrust(..), entryTrustFrom, DerivedProject(..), deriveProject,
+  projectDirOf, projectRootFrom
 }
-import driver.package_graph.{entryDirOf, faultSites, faultManifests}
+import driver.package_graph.{
+  PackageError, faultSites, faultManifests, rootDependent
+}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
-import support.path.{canonicalOrSelf, baseName, dirOf}
+import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
+import support.manifest.{manifestThere}
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, closing, publications, fileUri,
-  uriPath, uriSpellings
+  Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
+  fileUri, uriPath, uriSpellings, projectOwners
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
 }
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset, jRangeOfLoc}
-import driver.profile_select.{carryManifestProfile, manifestPathOf}
+import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -145,7 +150,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{partition, sortBy, zipWith}
+import list.{sortBy, take, zipWith}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -825,11 +830,10 @@ projectEntryEnv : String ->
   <IO> Option HoverEnv
 projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
   let rootFile = pathOfUri uri
-  let projectDir = lspProjectDir stdlibDir rootFile
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      projectDir
+      (deriveProject stdlibDir rootFile)
       rootFile
       docs
   map
@@ -842,12 +846,13 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
 -- Unsaved buffers supply their own text. The loader checks its content memo
 -- first, then asks for verified syntax for the exact dependency it read.
 editorProjectLoad : PreludeInputs ->
-  String ->
+  DerivedProject ->
   String ->
   Docs ->
   <IO> ProjectLoad
-editorProjectLoad prelude projectDir rootFile docs =
-  let (entryFile, readIn) = lspEntryRead prelude.pnStdlibDir rootFile
+editorProjectLoad prelude derived rootFile docs =
+  let projectDir = projectDirOf derived
+  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir derived rootFile
   let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
@@ -1713,11 +1718,12 @@ initializeResultFor serverVersion = jObject [
 singleDocumentDiagnostics : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir file decls =
-  let trust = entryTrust file stdlibDir
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir project file decls =
+  let trust = entryTrustFrom (projectRootFrom project) file stdlibDir
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
@@ -1818,9 +1824,10 @@ data Analysis =
 
 -- Run analyzeProject over the graph rooted at the edited file.  `docs` already
 -- holds the just-edited buffer; the read override maps a loader file path back
--- to the Docs buffer for that uri (unsaved buffers shadow disk).  The package
--- graph's faults on a manifest are the project's; every other diagnostic, the
--- at-entry copy included, is the document's.
+-- to the Docs buffer for that uri (unsaved buffers shadow disk).  The judgement
+-- of the package graph the load made is the project's, whether or not the
+-- module walk then failed; every other diagnostic, the at-entry copy included,
+-- is the document's.
 --
 -- Roots mirror the build/run loader (`medaka_cli` runRunCmd): the edited file's
 -- directory first (user modules shadow stdlib), then MEDAKA_ROOT/stdlib so an
@@ -1829,24 +1836,25 @@ data Analysis =
 projectAnalysis : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
+projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
   let rootFile = pathOfUri uri
-  let projectDir = lspProjectDir stdlibDir rootFile
+  let projectDir = projectDirOf derived
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      projectDir
+      derived
       rootFile
       docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
   -- stdlib's modules, and the entry project's own when its manifest grants
   -- `allow-internal`, are trusted; a dependency's never.  The single-document
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
-  let (keyed, results, sources) =
+  let analysed =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
@@ -1856,25 +1864,30 @@ projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs =
       projectDir
       (map
         (b => if fst b == load.plEntry then (rootFile, snd b) else b)
-        results)
-  let (unplaced, documents) =
-    partition (b => baseName (fst b) == "medaka.toml") files
-  let manifests = withFaultLines stdlibDir rootFile unplaced
+        analysed.saDiags)
+  let project = graphStatements (canonicalOrSelf projectDir) analysed.saJudged
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
-    ((report, _), graph) <- keyed
+    ((report, _), graph) <- analysed.saKeyed
     if report.trPartial.paModule == graph.giEntry then
       Some (KeptGraph text graph report.trPartial)
     else
       None
   Analysis
-    [
-      (OwnerProject (canonicalOrSelf projectDir), manifests),
-      (OwnerDoc uri, documents),
-    ]
-    sources
+    (project ++ [(OwnerDoc uri, notStatedBy project files)])
+    analysed.saSources
     kept
+
+-- [files] less those the statements [project] name: the load reports the
+-- graph's faults and notes on the manifests the graph's judgement states.
+notStatedBy : List (Owner, List (String, List Diag)) ->
+  List (String, List Diag) ->
+  List (String, List Diag)
+notStatedBy project files =
+  let stated = omFromNames (flatMap (b => map fst (snd b)) project) omEmpty
+  filter (b => not (omHasKey (fst b) stated)) files
+
 -- A package fault, and an import fault raised in a module of a dependency, are
 -- published on the file they belong to; the document whose load they failed
 -- gets them too, at the start of its first line, because that is the buffer an
@@ -1914,23 +1927,18 @@ outsideProject projectDir file =
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
 -- the file's dir when there's no medaka.toml.
 
--- The directory of the project an open file is loaded in: the one its package is
--- found from (`entryDirOf`), which for a file that is a link into another
--- package is that package's.
-lspProjectDir : String -> String -> <IO> String
-lspProjectDir stdlibDir rootFile =
-  findProjectRootOrSelf (entryDirOf stdlibDir rootFile)
-
 -- The path the project load reads the open file [rootFile] at, and the reader
 -- that answers a path the load names from the open documents of a `Docs`.  An
 -- index or a diagnostic names the file at that path, and its text is the open
--- buffer of [rootFile].
-lspEntryRead : String ->
+-- buffer of [rootFile].  [derived] is the project of [rootFile], derived once
+-- for the request.
+lspEntryReadIn : String ->
+  DerivedProject ->
   String ->
   <IO> (String, Docs -> String -> Option String)
-lspEntryRead stdlibDir rootFile =
+lspEntryReadIn stdlibDir derived rootFile =
   let entryFile =
-    entryFileOf [lspProjectDir stdlibDir rootFile, stdlibDir] rootFile
+    entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
   (
     entryFile,
     docs path =>
@@ -1944,39 +1952,51 @@ bufferPath rootFile entryFile path =
   if path == entryFile then rootFile else path
 
 -- Analyze a freshly-edited buffer under its project's profile and publish
--- what changed: the `[target]` judgement first, then the analysis's.
+-- what changed.  The profile is the one of the project holding the file,
+-- chosen afresh per analysis because one server serves many projects.  A
+-- manifest whose `[target]` cannot be read leaves the file under no profile;
+-- the fault is the package graph's, which the analysis states.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let (target, atDoc) = targetJudgement stdlibDir (pathOfUri uri)
-  let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs
-  publishJudged
-    (docsKeep uri kept docs)
-    sources
-    (target ++ withDocFaults uri atDoc judged)
-
--- The profile this analysis typechecks under is the one of the project holding
--- `file`, chosen afresh per analysis because one server serves many projects.
--- A manifest whose `[target]` cannot be read leaves the file under no profile;
--- the fault is the package graph's, which the analysis publishes on the
--- manifest and the document, so this owner states its manifest clean.
-targetJudgement : String ->
-  String ->
-  <IO> (List (Owner, List (String, List Diag)), List Diag)
-targetJudgement stdlibDir file =
+  let derived = deriveProject stdlibDir (pathOfUri uri)
   bestEffort
     "the package graph states the fault the profile could not be read for"
-    (carryManifestProfile stdlibDir file)
-  match manifestPathOf stdlibDir file
-    None => ([], [])
-    Some path => ([(OwnerTarget (dirOf path), [])], [])
+    (carryManifestProfileIn derived)
+  let (Analysis judged sources kept) =
+    analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs
+  publishJudged (docsKeep uri kept docs) uri sources judged
 
--- Each fault of a failed load's packages as the diagnostic of the manifest it
--- is in, at the start of the line it is at (a `Loc` line counts from 1), or of
--- the manifest alone when the fault has no line.  A fault on two lines is
--- stated on both.  Empty for a load error that is no package fault.
-placedFaults : LoadError -> List (String, Diag)
-placedFaults (LoadPackages errs notes) =
+-- The statements of the package graph judgement [judged] of the project whose
+-- real root directory is [dir].  The project's owner states every manifest the
+-- graph read, `[]` when clean, with the faults any reader of it finds; the
+-- root graph's owner states them with the faults that depend on the root
+-- (`rootDependent`) and the notes of the requirements the root replaced.  The
+-- root-only owner states the root manifest with the faults of the keys only it
+-- is judged for.
+graphStatements : String ->
+  GraphJudged ->
+  <IO> List (Owner, List (String, List Diag))
+graphStatements dir judged =
+  let reading = judged.gjReading
+  let read = map (manifest => (manifest, [])) reading.grManifests
+  let rootOnly = err => elem err reading.grRootFaults
+  let (notes, placed) = match judged.gjResult
+    Ok (_, graph) => (withOverrideNotes (overrideNotesOf graph) read, _ => [])
+    Err fault => (read, keep => diagsByManifest (placedFaults keep fault))
+  let anyReader = err => not (rootOnly err || rootDependent err)
+  [
+    (OwnerProject dir, read ++ placed anyReader),
+    (OwnerRootGraph dir, notes ++ placed rootDependent),
+    (OwnerRootKeys dir, take 1 read ++ placed rootOnly),
+  ]
+
+-- Each fault [keep] picks of a failed load's packages as the diagnostic of
+-- the manifest it is in, at the start of the line it is at (a `Loc` line
+-- counts from 1), or of the manifest alone when the fault has no line.  A
+-- fault on two lines is stated on both.  Empty for a load error that is no
+-- package fault.
+placedFaults : (PackageError -> Bool) -> LoadError -> List (String, Diag)
+placedFaults keep (LoadPackages errs notes) =
   flatMap
     (err =>
       let text = loadErrorMessage (LoadPackages [err] notes)
@@ -1996,68 +2016,12 @@ placedFaults (LoadPackages errs notes) =
                 (Some (Loc manifest line 0 line 0)),
             ))
             sites)
-    errs
-placedFaults _ = []
+    (filter keep errs)
+placedFaults _ _ = []
 
 -- [placed], each diagnostic filed under its manifest on its own.
 diagsByManifest : List (String, Diag) -> List (String, List Diag)
 diagsByManifest = map ((manifest, p) => (manifest, [p]))
-
--- The files a failed load [le] states, given [d] as `loadErrorDiag` read it on
--- [file]: its package faults on their manifests at their lines, anything else
--- as [d] on [file].
-faultFiles : LoadError -> String -> Diag -> List (String, List Diag)
-faultFiles le file d = match placedFaults le
-  [] => [(file, [d])]
-  placed => diagsByManifest placed
-
--- A package fault the project load states on a manifest names no line; the
--- package graph of the project does.
-withFaultLines : String ->
-  String ->
-  List (String, List Diag) ->
-  <IO> List (String, List Diag)
-withFaultLines stdlibDir rootFile manifests =
-  if any (b => any isUnplacedFault (snd b)) manifests then
-    let graph =
-      packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
-    optionOr manifests (placeFaultLines manifests graph)
-  else
-    manifests
-
--- [manifests] with the unplaced package faults of a failed [graph] replaced by
--- its placed ones; `None` when [graph] gives none.
-placeFaultLines : List (String, List Diag) ->
-  Result LoadError a ->
-  Option (List (String, List Diag))
-placeFaultLines manifests (Err le) = match placedFaults le
-  [] => None
-  placed =>
-    let kept =
-      map
-        (b => (fst b, filter (d => not (isUnplacedFault d)) (snd b)))
-        manifests
-    Some (kept ++ diagsByManifest placed)
-placeFaultLines _ (Ok _) = None
-
-isUnplacedFault : Diag -> Bool
-isUnplacedFault (Diag _ (Coded RPackageManifest) _ None _ _) = True
-isUnplacedFault _ = False
-
--- [judged] with [faults] added to what the open document [uri] states.
-withDocFaults : String ->
-  List Diag ->
-  List (Owner, List (String, List Diag)) ->
-  <FileRead> List (Owner, List (String, List Diag))
-withDocFaults _ [] judged = judged
-withDocFaults uri faults judged =
-  map
-    ((owner, files) =>
-      if owner == OwnerDoc uri then
-        (owner, files ++ [(pathOfUri uri, faults)])
-      else
-        (owner, files))
-    judged
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
 -- buffer that does not parse is its parse error and its project's package
@@ -2065,15 +2029,16 @@ withDocFaults uri faults judged =
 analyzeDocument : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
+analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
   let own = ds => [(OwnerDoc uri, [(pathOfUri uri, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
-      let (project, atDoc) = graphJudgement stdlibDir uri text
+      let (project, atDoc) = graphJudgement stdlibDir derived uri text
       Analysis
         (project
           ++ own (parseDiagnosticToDiag "" (parseErrorDiagnostic e) :: atDoc))
@@ -2081,7 +2046,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
         None
     Ok decls =>
       if anyImport decls then
-        projectAnalysis runtimeSrc coreSrc stdlibDir uri text docs
+        projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
@@ -2090,6 +2055,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
             runtimeSrc
             coreSrc
             stdlibDir
+            derived
             (pathOfUri uri)
             decls
         let kept = do
@@ -2098,42 +2064,83 @@ analyzeDocument runtimeSrc coreSrc stdlibDir uri text docs =
             Some (KeptOne text (reportEnv report))
           else
             None
-        let (project, atDoc) = graphJudgement stdlibDir uri text
+        let (project, atDoc) = graphJudgement stdlibDir derived uri text
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
 -- The judgement of the package graph of the project holding a document the
--- project path does not analyse, which is what the project path states for one
--- it does: the project's own owner holds the manifest the faults name, and the
--- document is given the same faults at the start of its first line. A valid
--- graph states the notes of the requirements its root manifest replaced, each
--- on the manifest that holds it, and every other manifest clean.
+-- project path does not analyse, stated as the project path states the one its
+-- load made (`graphStatements`), and the faults the document is given at the
+-- start of its first line.
 graphJudgement : String ->
+  DerivedProject ->
   String ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
-graphJudgement stdlibDir uri text =
+graphJudgement stdlibDir derived uri text =
   let rootFile = pathOfUri uri
-  let owner = OwnerProject (canonicalOrSelf (lspProjectDir stdlibDir rootFile))
-  match packageGraphOfTyped (targetSearchRoots stdlibDir rootFile) rootFile
-    Ok (_, graph) =>
-      ([(owner, withOverrideNotes (overrideNotesOf graph) [])], [])
+  let dir = canonicalOrSelf (projectDirOf derived)
+  let judged =
+    judgeGraphFrom
+      derived.dpHome
+      (projectRootFrom derived)
+      (targetSearchRootsOf derived stdlibDir)
+      rootFile
+  let atDoc = match judged.gjResult
+    Ok _ => []
     Err fault =>
-      let (file, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
-      ([(owner, faultFiles fault file d)], atEntry rootFile False d)
+      let (_, _, d) = loadErrorDiag (Some stdlibDir) text rootFile fault
+      atEntry rootFile False d
+  (graphStatements dir judged, atDoc)
+
+-- The project directory a judgement is the project owner's of.
+projectDirOfJudgement : (Owner, List (String, List Diag)) -> Option String
+projectDirOfJudgement (OwnerProject dir, _) = Some dir
+projectDirOfJudgement _ = None
+
+-- The project the open document [uri] is in now is the one [judged] states.
+-- When it is not the one the document was in, the project it left states
+-- nothing more once its directory holds no manifest: each of its owners is
+-- taken back, ahead of the new judgements.  Asked once per move, of the
+-- directory left.
+leftProject : String ->
+  Ledger ->
+  List (Owner, List (String, List Diag)) ->
+  <IO> (List (Owner, List (String, List Diag)), Ledger)
+leftProject uri ledger judged = match filterMap projectDirOfJudgement judged
+  [] => ([], ledger)
+  dir :: _ =>
+    let (left, homed) = homing uri dir ledger
+    match left
+      Some prev =>
+        if manifestThere prev then
+          ([], homed)
+        else
+          (map (owner => (owner, [])) (projectOwners prev), homed)
+      None => ([], homed)
+
+-- The ledger's key for the file at [path]: its real path, or, when it has none
+-- (a dangling link), its directory's real path joined with its own name, so a
+-- later live file at that path is the same entry.
+ledgerKey : (path : String) -> <FileRead> String
+ledgerKey path = match canonicalizePath path
+  Ok real => real
+  Err _ => joinPath (canonicalOrSelf (dirOf path)) (baseName path)
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
--- path it named each file at.
+-- path it named each file at; [uri] is the document analysed.
 publishJudged : Docs ->
+  String ->
   OrdMap String ->
   List (Owner, List (String, List Diag)) ->
   <IO> Docs
-publishJudged docs sources judged =
+publishJudged docs uri sources judged =
+  let (gone, before) = leftProject uri (docsLedger docs) judged
   let located =
     map
       ((owner, files) =>
-        (owner, map ((path, ds) => (path, canonicalOrSelf path, ds)) files))
-      judged
+        (owner, map ((path, ds) => (path, ledgerKey path, ds)) files))
+      (gone ++ judged)
   let texts =
     fold
       (acc (_, files) =>
@@ -2145,7 +2152,6 @@ publishJudged docs sources judged =
           files)
       omEmpty
       located
-  let before = docsLedger docs
   let after =
     fold
       (ledger (owner, files) =>
@@ -2153,7 +2159,7 @@ publishJudged docs sources judged =
       before
       located
   let (Docs xs _ _ _ _ _ _) = docs
-  let opens = map ((uri, _) => (canonicalOrSelf (pathOfUri uri), uri)) xs
+  let opens = map ((uri, _) => (ledgerKey (pathOfUri uri), uri)) xs
   let (shown, published) = publications before after opens
   publishShown docs texts shown
   docsSetLedger published docs
@@ -2163,7 +2169,7 @@ publishJudged docs sources judged =
 handleDidClose : String -> Docs -> <IO> Docs
 handleDidClose uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
-  let opens = map ((u, _) => (canonicalOrSelf (pathOfUri u), u)) open
+  let opens = map ((u, _) => (ledgerKey (pathOfUri u), u)) open
   let (shown, closed) = closing uri opens ledger
   let docs = Docs open closed (docsRemove uri kept) (docsRemove
     uri
@@ -2350,12 +2356,13 @@ cursorIdentifier src params = do
 projectRefIndexPrepared : String ->
   String ->
   String ->
+  DerivedProject ->
   String ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs =
-  let projectDir = lspProjectDir stdlibDir rootFile
-  let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
+  let projectDir = projectDirOf derived
+  let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
   let rootUri = docsKeyOf rootFile docs
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
@@ -2435,9 +2442,16 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
     None => (JNull, docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
+      let derived = deriveProject stdlibDir rootFile
       let (idx, updated, root) =
-        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
-      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+        projectRefIndexPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          derived
+          rootFile
+          docs
+      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => definitionResultParsed uri src params (match root
           None => parseWithPositionsOpt src
@@ -2606,9 +2620,16 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
     None => (jArray [], docs)
     Some (line, col, _) =>
       let rootFile = pathOfUri uri
+      let derived = deriveProject stdlibDir rootFile
       let (idx, updated, _) =
-        projectRefIndexPrepared runtimeSrc coreSrc stdlibDir rootFile docs
-      let (entryFile, readIn) = lspEntryRead stdlibDir rootFile
+        projectRefIndexPrepared
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          derived
+          rootFile
+          docs
+      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
       let result = match binderAt idx entryFile (line + 1) col
         None => jArray []
         Some key =>
