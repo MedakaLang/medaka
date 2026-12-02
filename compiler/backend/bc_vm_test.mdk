@@ -372,30 +372,27 @@ opcodeSupport dir = match boundedVerb (dir ++ "/probe") ["--supported-opcodes"]
     fail "VM opcode support probe failed (\{code}): \{out}\{err}"
   Err e => fail e
 
+-- Conservative roots from earlier tests can retain a later allocation at the
+-- same address. Observe the result's weak pointer in a fresh process.
+runtimeChecks : String -> List String -> <Exec, IO> Expectation
+runtimeChecks dir environment =
+  let probe = environment ++ [dir ++ "/probe"]
+  expectAll [
+    expectEqual
+      (Ok (0, "", ""))
+      (boundedVerb "env" (probe ++ ["--result-ownership"])),
+    expectEqual
+      (Ok (0, "VM runtime self-tests passed\n", ""))
+      (boundedVerb "env" (probe ++ ["--self-test"])),
+  ]
+
 runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 runSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
     opcodeSupport dir,
-    expectEqual
-      (Ok (
-        0,
-        "VM runtime self-tests passed\n",
-        "",
-      ))
-      (boundedVerb "env" [
-        "-u",
-        "GC_ALL_INTERIOR_POINTERS",
-        dir ++ "/probe",
-        "--self-test",
-      ]),
-    expectEqual
-      (Ok (0, "VM runtime self-tests passed\n", ""))
-      (boundedVerb "env" [
-        "GC_ALL_INTERIOR_POINTERS=1",
-        dir ++ "/probe",
-        "--self-test",
-      ]),
+    runtimeChecks dir ["-u", "GC_ALL_INTERIOR_POINTERS"],
+    runtimeChecks dir ["GC_ALL_INTERIOR_POINTERS=1"],
     expectEqual
       (Ok (
         1,
