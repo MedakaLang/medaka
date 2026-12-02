@@ -65,6 +65,8 @@ import ir.core_ir.{
 import types.runtime_types.{BinderRow(..), RuntimeType, runtimeTypeFromName}
 import map as BM
 import support.util.{reverseL}
+import support.char.{isHexDigit}
+import string.{toIntRadix}
 
 -- ── tokenizer ─────────────────────────────────────────────────────────────────
 
@@ -144,7 +146,7 @@ escPair 't' = "\\t"
 escPair 'r' = "\\r"
 escPair '"' = "\\\""
 escPair '\\' = "\\\\"
-escPair c = charToStr c
+escPair c = "\\" ++ charToStr c
 
 -- ── generic S-expression tree ─────────────────────────────────────────────────
 
@@ -189,11 +191,39 @@ unqFrom cs i lim
   | i >= lim = []
   | otherwise =
     let c = arrayGetUnsafe i cs
-    if c == '\\' && i + 1 < lim then
-      let next = arrayGetUnsafe (i + 1) cs
-      unescOne next :: unqFrom cs (i + 2) lim
+    if c == '\\' && i + 1 < lim then match unescBraced cs i lim
+      Some (str, j) => str :: unqFrom cs j lim
+      None =>
+        let next = arrayGetUnsafe (i + 1) cs
+        unescOne next :: unqFrom cs (i + 2) lim
     else
       charToStr c :: unqFrom cs (i + 1) lim
+
+-- `\u{H...}` at index i (the backslash): the decoded character and the index after the
+-- closing brace.  `None` when malformed (no brace, a non-hex digit, no digits, or not a
+-- scalar value), so the caller keeps the plain one-character decoding.
+unescBraced : Array Char -> Int -> Int -> Option (String, Int)
+unescBraced cs i lim
+  | i + 2 < lim
+    && arrayGetUnsafe (i + 1) cs == 'u'
+    && arrayGetUnsafe (i + 2) cs == '{' =
+    let close = hexRunEnd cs (i + 3) lim
+    if close > i + 3 && close < lim && arrayGetUnsafe close cs == '}' then do
+      code <- toIntRadix 16 (buildSlice cs (i + 3) close)
+      ch <- charFromCode code
+      Some (charToStr ch, close + 1)
+    else
+      None
+  | otherwise = None
+
+-- The index of the first character at or after j that is not a hex digit (lim if none).
+hexRunEnd : Array Char -> Int -> Int -> Int
+hexRunEnd cs j0 lim = go j0
+  where
+    go j
+      | j >= lim = lim
+      | isHexDigit (arrayGetUnsafe j cs) = go (j + 1)
+      | otherwise = j
 
 unescOne : Char -> String
 unescOne 'n' = "\n"
@@ -201,6 +231,7 @@ unescOne 't' = "\t"
 unescOne 'r' = "\r"
 unescOne '"' = "\""
 unescOne '\\' = "\\"
+unescOne '0' = "\0"
 unescOne c = charToStr c
 
 -- ── typed converters: SExp → Core IR types ───────────────────────────────────

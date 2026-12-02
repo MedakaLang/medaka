@@ -1,5 +1,5 @@
 # META
-source_lines=865
+source_lines=896
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -69,6 +69,8 @@ import ir.core_ir.{
 import types.runtime_types.{BinderRow(..), RuntimeType, runtimeTypeFromName}
 import map as BM
 import support.util.{reverseL}
+import support.char.{isHexDigit}
+import string.{toIntRadix}
 
 -- ── tokenizer ─────────────────────────────────────────────────────────────────
 
@@ -148,7 +150,7 @@ escPair 't' = "\\t"
 escPair 'r' = "\\r"
 escPair '"' = "\\\""
 escPair '\\' = "\\\\"
-escPair c = charToStr c
+escPair c = "\\" ++ charToStr c
 
 -- ── generic S-expression tree ─────────────────────────────────────────────────
 
@@ -193,11 +195,39 @@ unqFrom cs i lim
   | i >= lim = []
   | otherwise =
     let c = arrayGetUnsafe i cs
-    if c == '\\' && i + 1 < lim then
-      let next = arrayGetUnsafe (i + 1) cs
-      unescOne next :: unqFrom cs (i + 2) lim
+    if c == '\\' && i + 1 < lim then match unescBraced cs i lim
+      Some (str, j) => str :: unqFrom cs j lim
+      None =>
+        let next = arrayGetUnsafe (i + 1) cs
+        unescOne next :: unqFrom cs (i + 2) lim
     else
       charToStr c :: unqFrom cs (i + 1) lim
+
+-- `\u{H...}` at index i (the backslash): the decoded character and the index after the
+-- closing brace.  `None` when malformed (no brace, a non-hex digit, no digits, or not a
+-- scalar value), so the caller keeps the plain one-character decoding.
+unescBraced : Array Char -> Int -> Int -> Option (String, Int)
+unescBraced cs i lim
+  | i + 2 < lim
+    && arrayGetUnsafe (i + 1) cs == 'u'
+    && arrayGetUnsafe (i + 2) cs == '{' =
+    let close = hexRunEnd cs (i + 3) lim
+    if close > i + 3 && close < lim && arrayGetUnsafe close cs == '}' then do
+      code <- toIntRadix 16 (buildSlice cs (i + 3) close)
+      ch <- charFromCode code
+      Some (charToStr ch, close + 1)
+    else
+      None
+  | otherwise = None
+
+-- The index of the first character at or after j that is not a hex digit (lim if none).
+hexRunEnd : Array Char -> Int -> Int -> Int
+hexRunEnd cs j0 lim = go j0
+  where
+    go j
+      | j >= lim = lim
+      | isHexDigit (arrayGetUnsafe j cs) = go (j + 1)
+      | otherwise = j
 
 unescOne : Char -> String
 unescOne 'n' = "\n"
@@ -205,6 +235,7 @@ unescOne 't' = "\t"
 unescOne 'r' = "\r"
 unescOne '"' = "\""
 unescOne '\\' = "\\"
+unescOne '0' = "\0"
 unescOne c = charToStr c
 
 -- ── typed converters: SExp → Core IR types ───────────────────────────────────
@@ -883,6 +914,8 @@ toManifestString other =
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("string") ((mem "toIntRadix" false))))
 (DData Public "SToken" () ((variant "TOpen" (ConPos)) (variant "TClose" (ConPos)) (variant "TAtom" (ConPos (TyCon "String")))) ())
 (DTypeSig false "tokenize" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SToken"))))
 (DFunDef false "tokenize" ((PVar "s")) (EApp (EApp (EVar "tokFrom") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))
@@ -908,7 +941,7 @@ toManifestString other =
 (DFunDef false "escPair" ((PLit (LChar "r"))) (ELit (LString "\\r")))
 (DFunDef false "escPair" ((PLit (LChar "\""))) (ELit (LString "\\\"")))
 (DFunDef false "escPair" ((PLit (LChar "\\"))) (ELit (LString "\\\\")))
-(DFunDef false "escPair" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
+(DFunDef false "escPair" ((PVar "c")) (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "c"))))
 (DData Public "SExp" () ((variant "SAtom" (ConPos (TyCon "String"))) (variant "SList" (ConPos (TyApp (TyCon "List") (TyCon "SExp"))))) ())
 (DTypeSig false "parseSexp" (TyFun (TyApp (TyCon "List") (TyCon "SToken")) (TyTuple (TyCon "SExp") (TyApp (TyCon "List") (TyCon "SToken")))))
 (DFunDef false "parseSexp" ((PCons (PCon "TOpen") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "children") (PVar "rest2")) (EApp (EVar "parseList") (EVar "rest"))) (DoExpr (ETuple (EApp (EVar "SList") (EVar "children")) (EVar "rest2")))))
@@ -923,13 +956,18 @@ toManifestString other =
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))
 (DTypeSig false "unqFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EMatch (EApp (EApp (EApp (EVar "unescBraced") (EVar "cs")) (EVar "i")) (EVar "lim")) (arm (PCon "Some" (PTuple (PVar "str") (PVar "j"))) () (EBinOp "::" (EVar "str") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EVar "j")) (EVar "lim")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "unescBraced" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
+(DFunDef false "unescBraced" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "lim")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "u")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")) (ELit (LChar "{")))) (EBlock (DoLet false false (PVar "close") (EApp (EApp (EApp (EVar "hexRunEnd") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "lim"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "close") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EBinOp "<" (EVar "close") (EVar "lim"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "close")) (EVar "cs")) (ELit (LChar "}")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "close")))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "charFromCode") (EVar "code"))) (ELam ((PVar "ch")) (EApp (EVar "Some") (ETuple (EApp (EVar "charToStr") (EVar "ch")) (EBinOp "+" (EVar "close") (ELit (LInt 1))))))))) (EVar "None")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "hexRunEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hexRunEnd" ((PVar "cs") (PVar "j0") (PVar "lim")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "lim")) (EVar "lim") (EIf (EApp (EVar "isHexDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "j") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "unescOne" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "unescOne" ((PLit (LChar "n"))) (ELit (LString "\n")))
 (DFunDef false "unescOne" ((PLit (LChar "t"))) (ELit (LString "\t")))
 (DFunDef false "unescOne" ((PLit (LChar "r"))) (ELit (LString "\r")))
 (DFunDef false "unescOne" ((PLit (LChar "\""))) (ELit (LString "\"")))
 (DFunDef false "unescOne" ((PLit (LChar "\\"))) (ELit (LString "\\")))
+(DFunDef false "unescOne" ((PLit (LChar "0"))) (ELit (LString "\0")))
 (DFunDef false "unescOne" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
 (DTypeSig false "toStr" (TyFun (TyCon "SExp") (TyCon "String")))
 (DFunDef false "toStr" ((PCon "SAtom" (PVar "s"))) (EApp (EVar "unquote") (EVar "s")))
@@ -1199,6 +1237,8 @@ toManifestString other =
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
+(DUse false (UseGroup ("string") ((mem "toIntRadix" false))))
 (DData Public "SToken" () ((variant "TOpen" (ConPos)) (variant "TClose" (ConPos)) (variant "TAtom" (ConPos (TyCon "String")))) ())
 (DTypeSig false "tokenize" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SToken"))))
 (DFunDef false "tokenize" ((PVar "s")) (EApp (EApp (EVar "tokFrom") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))))
@@ -1224,7 +1264,7 @@ toManifestString other =
 (DFunDef false "escPair" ((PLit (LChar "r"))) (ELit (LString "\\r")))
 (DFunDef false "escPair" ((PLit (LChar "\""))) (ELit (LString "\\\"")))
 (DFunDef false "escPair" ((PLit (LChar "\\"))) (ELit (LString "\\\\")))
-(DFunDef false "escPair" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
+(DFunDef false "escPair" ((PVar "c")) (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "charToStr") (EVar "c"))))
 (DData Public "SExp" () ((variant "SAtom" (ConPos (TyCon "String"))) (variant "SList" (ConPos (TyApp (TyCon "List") (TyCon "SExp"))))) ())
 (DTypeSig false "parseSexp" (TyFun (TyApp (TyCon "List") (TyCon "SToken")) (TyTuple (TyCon "SExp") (TyApp (TyCon "List") (TyCon "SToken")))))
 (DFunDef false "parseSexp" ((PCons (PCon "TOpen") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "children") (PVar "rest2")) (EApp (EVar "parseList") (EVar "rest"))) (DoExpr (ETuple (EApp (EVar "SList") (EVar "children")) (EVar "rest2")))))
@@ -1239,13 +1279,18 @@ toManifestString other =
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 2))) (EVar "s") (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))
 (DTypeSig false "unqFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "unqFrom" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp ">=" (EVar "i") (EVar "lim")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "lim"))) (EMatch (EApp (EApp (EApp (EVar "unescBraced") (EVar "cs")) (EVar "i")) (EVar "lim")) (arm (PCon "Some" (PTuple (PVar "str") (PVar "j"))) () (EBinOp "::" (EVar "str") (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EVar "j")) (EVar "lim")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EBinOp "::" (EApp (EVar "unescOne") (EVar "next")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "lim"))))))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EApp (EApp (EApp (EVar "unqFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lim")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "unescBraced" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int")))))))
+(DFunDef false "unescBraced" ((PVar "cs") (PVar "i") (PVar "lim")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "lim")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "u")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")) (ELit (LChar "{")))) (EBlock (DoLet false false (PVar "close") (EApp (EApp (EApp (EVar "hexRunEnd") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "lim"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "close") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EBinOp "<" (EVar "close") (EVar "lim"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "close")) (EVar "cs")) (ELit (LChar "}")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "toIntRadix") (ELit (LInt 16))) (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "close")))) (ELam ((PVar "code")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "charFromCode") (EVar "code"))) (ELam ((PVar "ch")) (EApp (EVar "Some") (ETuple (EApp (EVar "charToStr") (EVar "ch")) (EBinOp "+" (EVar "close") (ELit (LInt 1))))))))) (EVar "None")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "hexRunEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "hexRunEnd" ((PVar "cs") (PVar "j0") (PVar "lim")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "lim")) (EVar "lim") (EIf (EApp (EVar "isHexDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "j") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "unescOne" (TyFun (TyCon "Char") (TyCon "String")))
 (DFunDef false "unescOne" ((PLit (LChar "n"))) (ELit (LString "\n")))
 (DFunDef false "unescOne" ((PLit (LChar "t"))) (ELit (LString "\t")))
 (DFunDef false "unescOne" ((PLit (LChar "r"))) (ELit (LString "\r")))
 (DFunDef false "unescOne" ((PLit (LChar "\""))) (ELit (LString "\"")))
 (DFunDef false "unescOne" ((PLit (LChar "\\"))) (ELit (LString "\\")))
+(DFunDef false "unescOne" ((PLit (LChar "0"))) (ELit (LString "\0")))
 (DFunDef false "unescOne" ((PVar "c")) (EApp (EVar "charToStr") (EVar "c")))
 (DTypeSig false "toStr" (TyFun (TyCon "SExp") (TyCon "String")))
 (DFunDef false "toStr" ((PCon "SAtom" (PVar "s"))) (EApp (EVar "unquote") (EVar "s")))
