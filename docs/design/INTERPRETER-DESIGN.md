@@ -847,6 +847,8 @@ native frames, those two probes took 154 ms and 67 ms (22.8× native). The archi
 passed the SQL parser corpus, gzip decompression and a self-hosted typechecker example.
 [Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
 
+Resolving exact native calls at bytecode load time nearly halved the elapsed time for a 256 KiB checksum on two CPUs. The release rehearsal still took 159 ms for four-import startup and 69 ms for Fibonacci 25 (17.3× native). [Checksum comparison](../../archive/perf/2026-12-02-prelinked-native-calls.reysi9oy/REPORT.md) · [Release measurements](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md#release-archive-with-native-calls-resolved-at-load-time).
+
 A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonacci 25
 variant in 17 ms in fresh processes. These timings exclude validating a reusable source
 cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).

@@ -29,3 +29,18 @@ Build `40391c89a2313e07c2c13c75c44704acadc20043` passed the same six bare-run ch
 | Walk 100,000 files | 300.46 ms | | 100,000 entries |
 
 The seven-run medians for startup and Fibonacci were 160.51 ms and 70.10 ms. With this archive, bare run also completed the million-byte parser, the SQLite grouped query and all 137 SQL parser checks. It decompressed a 31,280-byte payload byte-for-byte and reproduced the native Medaka typechecker's output on the polymorphic-let fixture. Each application produced a linked route report.
+
+## Release archive with native calls resolved at load time
+
+Build `6b9c47e7ca49ce24b60c3b4ee23c7a09e709e8b5` passed the same six bare-run checks. The release contained 60 installed interfaces. Its CLI SHA-256 was `a42e495f2b2b844a3b038447920e8c1353c361e4add3d649bdabe14b8db7d314`. The timing method and CPU matched the preceding runs. [Raw samples](prelinked-samples.tsv)
+
+| Workload | Bare run | Reference | Result |
+|---|---:|---:|---|
+| Regex census | 182.72 ms | Python 27.39 ms | 6.67× |
+| TOML grouping | 226.14 ms | Python 42.82 ms | 5.28× |
+| Four-import startup | 158.87 ms | | Target under 100 ms |
+| Fibonacci 25 | 69.32 ms | Native 4.01 ms | 17.3×, target 10× |
+| Reverse one million strings | 237.58 ms | | Length and first string matched |
+| Walk 100,000 files | 336.27 ms | | 100,000 entries |
+
+The startup and Fibonacci medians were 162.07 ms and 74.81 ms over seven fresh processes. The release also passed the five application checks from the preceding build. The bytecode object, validator and instruction-set test suites passed all 52 assertions on each of the VM and native test engines in the rehearsal checkout. Separate two-CPU comparisons measured the effect of resolving calls on a 256 KiB checksum. [Paired checksum measurements](../2026-12-02-prelinked-native-calls.reysi9oy/REPORT.md)
