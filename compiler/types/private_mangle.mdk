@@ -940,10 +940,11 @@ data EntryPass = CtorPass | HeadPass deriving (Eq)
 
 -- In `CtorPass`, the constructors one import binds; in `HeadPass`, the
 -- constructor each type it brings without one spells, `R` of `import m.{R}`,
--- `import m.R`, or `import m.*` and `import m as A` over a module carrying `R`
--- without `(..)`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
--- import table), so resolve admits that spelling only as a record head
--- `R { .. }`, whose type the import names, and the head still needs the symbol.
+-- `import m.R`, or `import m.*` over a module carrying `R` without `(..)`, and
+-- for `import m as A` the same keyed by identity.  Such an import binds no
+-- constructor (docs/spec/SYNTAX.md's import table), so resolve admits that
+-- spelling only as a record head `R { .. }`, whose type the import names, and
+-- the head still needs the symbol.
 -- `ctorImportEntries` ranks those entries after every constructor an import
 -- binds, so they answer no occurrence another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
@@ -974,14 +975,21 @@ useCtorPathEntries ctorExportsPerUnit pass path =
         UseName (_ :: rest@(_ :: _)) if pass == HeadPass =>
           optionOr [] (map headOf (last rest))
         UseName _ => []
-        _ if pass == HeadPass =>
-          flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
-        UseWild _ => flatMap typeCtorEntries typeEntries
         -- `import m as A` binds no bare spelling.  Resolve has shortened every
         -- `A.Ctor` to `Ctor` (#1287) and stamped it with the declaration it
-        -- names, so each ctor m exports is keyed by that identity
-        -- (`renameCtorOcc`); the bare `Ctor` may name another declaration.
+        -- names, so each ctor m exports, and each head of a type m carries
+        -- without its ctor, is keyed by that identity (`renameCtorOcc`); the
+        -- bare `Ctor` may name another declaration.
+        UseAlias _ _ if pass == HeadPass =>
+          flatMap
+            (typeOnlyHeadEntry identCtorEntry ctorExportsPerUnit)
+            typeEntries
         UseAlias _ _ => flatMap ctorIdentEntries typeEntries
+        _ if pass == HeadPass =>
+          flatMap
+            (typeOnlyHeadEntry originCtorEntry ctorExportsPerUnit)
+            typeEntries
+        UseWild _ => flatMap typeCtorEntries typeEntries
 -- `import M.{T(..), …}`: a `(..)` member is a TYPE whose ctors all come in; a
 -- plain member binds none, and gives only its record-head entry.
 
@@ -1056,22 +1064,23 @@ recordHeadEntry : List (String, List (String, String, List String)) ->
 recordHeadEntry ctorExportsPerUnit typeEntries n =
   match bareCtorMemberEntry typeEntries n
     [] => match lookupCtorTypeEntry n typeEntries
-      Some row => typeOnlyHeadEntry ctorExportsPerUnit row
+      Some row => typeOnlyHeadEntry originCtorEntry ctorExportsPerUnit row
       None => []
     entry => entry
 
 -- A row with no constructors, `(T, definer, [])`, gives the head `T` the
--- constructor `T` of type `T` its definer offers.
-typeOnlyHeadEntry : List (String, List (String, String, List String)) ->
+-- constructor `T` of type `T` its definer offers, keyed by [entry].
+typeOnlyHeadEntry : (String -> String -> List (String, String)) ->
+  List (String, List (String, String, List String)) ->
   (String, String, List String) ->
   List (String, String)
-typeOnlyHeadEntry ctorExportsPerUnit (t, definer, []) =
+typeOnlyHeadEntry entry ctorExportsPerUnit (t, definer, []) =
   match lookupCtorExports definer ctorExportsPerUnit
     Some rows => match lookupCtorTypeEntry t rows
-      Some (_, d, cs) if contains t cs => originCtorEntry d t
+      Some (_, d, cs) if contains t cs => entry d t
       _ => []
     None => []
-typeOnlyHeadEntry _ _ = []
+typeOnlyHeadEntry _ _ _ = []
 
 typeCtorEntries : (String, String, List String) -> List (String, String)
 typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors
@@ -1079,10 +1088,10 @@ typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors
 -- A type row's constructors keyed by identity, `<definer>::<ctor>`, a key no
 -- spelling can equal (`ifaceIdentity`).
 ctorIdentEntries : (String, String, List String) -> List (String, String)
-ctorIdentEntries (_, definer, ctors) =
-  map
-    (c => (ifaceIdentity (OriginModule definer) c, mangledName definer c))
-    ctors
+ctorIdentEntries (_, definer, ctors) = flatMap (identCtorEntry definer) ctors
+
+identCtorEntry : String -> String -> List (String, String)
+identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
 
 -- The constructor a rename key names: the key, or an identity key's name.
 keyCtorName : String -> String

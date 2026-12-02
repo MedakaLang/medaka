@@ -212,6 +212,32 @@ byId = Wid
       refName (mangledName "app" "byId") app,
     )
 
+-- A hub carrying the record type `R` without its constructor gives the alias
+-- the head `H.R { .. }` alone; resolve stamps it with rmod's declaration.
+test "an alias of a hub carrying a record type binds its head by identity only" =
+  let stamp d = match (d, mkIdent NsCtor (OriginModule "rmod") "R")
+    (DFunDef p "byId" ps _ site bid, Some i) =>
+      DFunDef p "byId" ps (ERef "R" (Global i)) site bid
+    _ => d
+  let graph = match parseUnits [
+    ("rmod", "public export data R = R { v : Int }\n"),
+    ("hmod", "export import rmod.{R}\n"),
+    ("app", """
+import hmod as H
+bare = R
+byId = R
+"""),
+  ]
+    [lib, hub, (mid, ds)] => [lib, hub, (mid, map stamp ds)]
+    other => other
+  let app = declsOf "app" (snd (mangleUnits [] graph))
+  expectEqual
+    (Some "R", Some "m726d6f64__R")
+    (
+      refName (mangledName "app" "bare") app,
+      refName (mangledName "app" "byId") app,
+    )
+
 test "one-hop re-export resolves to the original definer, not the re-exporter" =
   expectEqual
     (Some "m616d6f64__Wid")
