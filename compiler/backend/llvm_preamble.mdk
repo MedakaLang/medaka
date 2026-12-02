@@ -77,6 +77,8 @@ siteTrapDecls : List RuntimeDecl
 siteTrapDecls = [
   noReturn "mdk_panic_at" ["i64", "i64"],
   noReturn "mdk_oob_at_at" ["i64", "i64"],
+  noReturn "mdk_oob_msg_at" ["i64", "i64"],
+  noReturn "mdk_slice_oob_at" ["i64", "i64", "i64"],
   noReturn "mdk_int_overflow_at" ["i64", "i64", "i64", "i64"],
   noReturn "mdk_mod_zero_at" ["i64"],
   noReturn "mdk_div_zero_at" ["i64"],

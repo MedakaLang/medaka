@@ -2,7 +2,7 @@ import support.util.{fallthroughName}
 import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
 import string.{contains}
 import frontend.ast.{
-  Addr(..), BinderId(..), Lit(..), Pat(..), noBinderId, noDeclLoc
+  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc
 }
 import types.runtime_types.{
   BinderRow(..),
@@ -13,14 +13,17 @@ import types.runtime_types.{
 }
 import ir.constructor_facts.{planConstructors}
 import ir.core_ir.{
-  CArm(..), CExpr(..), CProgram(..), CTree(..), mkApp, noDeclFacts
+  CArm(..), CBind(..), CClause(..), CExpr(..), CProgram(..), CTree(..),
+  CallMode(..), CallSite(..), mkApp, noDeclFacts
 }
+import ir.core_walk.{foldExpr}
 import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
   coreOtherwise,
   coreSize,
+  inheritCalls,
   fallsThrough,
   inlineSmallCalls,
   readsFallthrough,
@@ -788,3 +791,24 @@ test "S0: a lambda, a decision and a list count their nodes" = expectAll [
         (CTLeaf 0))),
   expectEqual 3 (coreSize (CList [CVar "x" AGlobal, CVar "y" AGlobal])),
 ]
+
+test "inlining inherits missing calls only in the current activation" =
+  let outer = Loc "user.mdk" 4 2 4 12
+  let inner = Loc "lib.mdk" 7 3 7 9
+  let call loc =
+    CApp (CVar "f" AGlobal) [CLit (LInt 1)] (CallSite CallExact False loc)
+  let group =
+    CLetGroup
+      [
+        CBind "strict" [CClause [] (call noDeclLoc)] noDeclLoc noBinderId,
+        CBind "later" [CClause [PWild] (call noDeclLoc)] noDeclLoc noBinderId,
+      ]
+      (call noDeclLoc)
+  let body =
+    CTuple [call noDeclLoc, call inner, CLam [PWild] (call noDeclLoc), group]
+  let collect sites expr = match expr
+    CApp _ _ (CallSite _ _ (Loc file _ _ _ _)) => file :: sites
+    _ => sites
+  expectEqual
+    ["user.mdk", "", "user.mdk", "", "lib.mdk", "user.mdk"]
+    (foldExpr collect [] (inheritCalls outer body))
