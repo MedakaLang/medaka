@@ -25,6 +25,8 @@ import eval.eval.{
   installFrameConsts,
   lookupEnv,
   applyValue,
+  narrowMethod,
+  applyOpt,
   pushFrame,
   evalFileTagName,
   lookupEnvOpt,
@@ -452,4 +454,27 @@ test "variable parameters keep curried frames and independent partial applicatio
       (map
         ppValue
         (applyClosure env [PLit (LInt 7)] (ELit LUnit) testLoc (VInt 8))),
+  ]
+
+test "selecting an instance keeps its partial method clauses together" =
+  let env = EvalEnv emptyFacts []
+  let entry key second answer =
+    VTypedImpl
+      "Int"
+      key
+      [0]
+      0
+      (VClosure env [PWild, second] (ELit (LInt answer)) testLoc)
+  let methods = VMulti [
+    entry "selected" (PLit (LInt 1)) 11,
+    entry "other" PWild 99,
+    entry "selected" (PLit (LInt 2)) 12,
+  ]
+  let partial key = applyValue (narrowMethod env "name" methods key) (VInt 0)
+  let selected = partial "selected"
+  expectAll [
+    expectEqual "11" (ppValue (applyValue selected (VInt 1))),
+    expectEqual "12" (ppValue (applyValue selected (VInt 2))),
+    expectEqual None (map ppValue (applyOpt selected (VInt 3))),
+    expectEqual "99" (ppValue (applyValue (partial "other") (VInt 3))),
   ]
