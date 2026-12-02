@@ -1,5 +1,5 @@
 # META
-source_lines=1441
+source_lines=1470
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -8,8 +8,8 @@ stages=DESUGAR,MARK
 -- byte offset would show.
 
 import string.{
-  StrCursor, isSpace, toChars, byteLength, center, countOccurrences, cutBetween,
-  dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
+  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
@@ -995,17 +995,36 @@ test "toUpper of ASCII" =
 
 test "toLower of ASCII" = expectEqual ("hello", 5) (strAndLen (toLower "HeLLo"))
 
-test "toUpper of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("HéLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
+test "toUpper of mixed text uppercases accented letters and keeps other scripts" =
+  expectEqual ("HÉLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
 
-test "toLower of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("École 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
+test "toLower of mixed text lowercases accented capitals and keeps other scripts" =
+  expectEqual ("école 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
 
-test "toUpper of unchanged multibyte text" =
-  expectEqual ("日本語 é 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
+test "toUpper of text with one accented letter and no other case" =
+  expectEqual ("日本語 É 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
 
-test "toLower of unchanged multibyte text" =
-  expectEqual ("日本語ÉÈ", 5) (strAndLen (toLower "日本語ÉÈ"))
+test "toLower of accented capitals after text with no case" =
+  expectEqual ("日本語éè", 5) (strAndLen (toLower "日本語ÉÈ"))
+
+codeAt : Int -> String -> Int
+codeAt i text = charCode (arrayGetUnsafe i (toChars text))
+
+test "toLower gives sigma when the next chunk of the walk holds a cased letter" =
+  let lowered = toLower (repeat (caseChunk - 1) "Α" ++ "ΣΑ")
+  expectEqual 963 (codeAt (caseChunk - 1) lowered)
+
+test "toLower gives final sigma when the cased letter is in the previous chunk" =
+  let lowered = toLower (repeat caseChunk "Α" ++ "Σ")
+  expectEqual 962 (codeAt caseChunk lowered)
+
+test "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" =
+  let text = repeat 2273 "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! "
+  expectEach [
+    ("length", expectEqual 100012 (stringLength text)),
+    ("toUpper", expectEqual 104558 (stringLength (toUpper text))),
+    ("toLower", expectEqual 100012 (stringLength (toLower text))),
+  ]
 
 test "charToStr of an ASCII char" =
   expectEqual ("a", 1) (strAndLen (charToStr 'a'))
@@ -1407,11 +1426,21 @@ prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : Stri
 
 -- # The ASCII case forms
 
-prop "toUpperAscii agrees with toUpper while toUpper is ASCII-only" (s : String) =
-  toUpperAscii s == toUpper s
+-- `Arbitrary String` generates non-ASCII text, so the agreement props map every
+-- code point into the ASCII range first.
+asciiOnly : String -> String
+asciiOnly s =
+  fromChars
+    (map
+      (c =>
+        optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
+      (toList (toChars s)))
 
-prop "toLowerAscii agrees with toLower while toLower is ASCII-only" (s : String) =
-  toLowerAscii s == toLower s
+prop "toUpperAscii agrees with toUpper on ASCII input" (s : String) =
+  toUpperAscii (asciiOnly s) == toUpper (asciiOnly s)
+
+prop "toLowerAscii agrees with toLower on ASCII input" (s : String) =
+  toLowerAscii (asciiOnly s) == toLower (asciiOnly s)
 
 prop "toUpperAscii is idempotent" (s : String) =
   toUpperAscii (toUpperAscii s) == toUpperAscii s
@@ -1445,7 +1474,7 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -1693,10 +1722,15 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "stringConcat of mixed multibyte pieces counts codepoints" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日本😀x")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "stringConcat") (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "😀")) (ELit (LString "x")))))))
 (DTest false "toUpper of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HELLO, WORLD")) (ELit (LInt 12)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "hello, world"))))))
 (DTest false "toLower of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "hello")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "HeLLo"))))))
-(DTest false "toUpper of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HéLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
-(DTest false "toLower of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "École 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
-(DTest false "toUpper of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 é 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
-(DTest false "toLower of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語ÉÈ")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTest false "toUpper of mixed text uppercases accented letters and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HÉLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
+(DTest false "toLower of mixed text lowercases accented capitals and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "école 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
+(DTest false "toUpper of text with one accented letter and no other case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 É 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
+(DTest false "toLower of accented capitals after text with no case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語éè")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTypeSig false "codeAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "codeAt" ((PVar "i") (PVar "text")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EApp (EVar "toChars") (EVar "text")))))
+(DTest false "toLower gives sigma when the next chunk of the walk holds a cased letter" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (ELit (LString "Α"))) (ELit (LString "ΣΑ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 963))) (EApp (EApp (EVar "codeAt") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (EVar "lowered"))))))
+(DTest false "toLower gives final sigma when the cased letter is in the previous chunk" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EVar "caseChunk")) (ELit (LString "Α"))) (ELit (LString "Σ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 962))) (EApp (EApp (EVar "codeAt") (EVar "caseChunk")) (EVar "lowered"))))))
+(DTest false "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 2273))) (ELit (LString "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! ")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "length")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EVar "text")))) (ETuple (ELit (LString "toUpper")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 104558))) (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "text"))))) (ETuple (ELit (LString "toLower")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "text"))))))))))
 (DTest false "charToStr of an ASCII char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "a"))))))
 (DTest false "charToStr of a two-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "é"))))))
 (DTest false "charToStr of a three-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "日"))))))
@@ -1780,8 +1814,10 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))
 (DTest false "equalsIgnoreCaseAscii gives a non-ASCII character only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "é")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "É")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀b")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀é")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "é"))) (ELit (LString "e")))))))
 (DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "eq") (EApp (EVar "toLowerAscii") (EVar "a"))) (EApp (EVar "toLowerAscii") (EVar "b")))))
-(DProp false "toUpperAscii agrees with toUpper while toUpper is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EVar "s")) (EApp (EVar "toUpper") (EVar "s"))))
-(DProp false "toLowerAscii agrees with toLower while toLower is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EVar "s")) (EApp (EVar "toLower") (EVar "s"))))
+(DTypeSig false "asciiOnly" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asciiOnly" ((PVar "s")) (EApp (EVar "fromChars") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "an ASCII code point"))) (EApp (EVar "charFromCode") (EBinOp "%" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s"))))))
+(DProp false "toUpperAscii agrees with toUpper on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toUpper") (EApp (EVar "asciiOnly") (EVar "s")))))
+(DProp false "toLowerAscii agrees with toLower on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toLower") (EApp (EVar "asciiOnly") (EVar "s")))))
 (DProp false "toUpperAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toUpperAscii") (EVar "s"))))
 (DProp false "toLowerAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toLowerAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DProp false "toUpperAscii and toLowerAscii keep the code point length" ((pp "s" (TyCon "String"))) (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "stringLength") (EApp (EVar "toUpperAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s"))) (EApp (EApp (EVar "eq") (EApp (EVar "stringLength") (EApp (EVar "toLowerAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s")))))
@@ -1790,7 +1826,7 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -2038,10 +2074,15 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "stringConcat of mixed multibyte pieces counts codepoints" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日本😀x")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "stringConcat") (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "😀")) (ELit (LString "x")))))))
 (DTest false "toUpper of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HELLO, WORLD")) (ELit (LInt 12)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "hello, world"))))))
 (DTest false "toLower of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "hello")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "HeLLo"))))))
-(DTest false "toUpper of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HéLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
-(DTest false "toLower of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "École 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
-(DTest false "toUpper of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 é 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
-(DTest false "toLower of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語ÉÈ")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTest false "toUpper of mixed text uppercases accented letters and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HÉLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
+(DTest false "toLower of mixed text lowercases accented capitals and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "école 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
+(DTest false "toUpper of text with one accented letter and no other case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 É 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
+(DTest false "toLower of accented capitals after text with no case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語éè")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTypeSig false "codeAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "codeAt" ((PVar "i") (PVar "text")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EApp (EVar "toChars") (EVar "text")))))
+(DTest false "toLower gives sigma when the next chunk of the walk holds a cased letter" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (ELit (LString "Α"))) (ELit (LString "ΣΑ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 963))) (EApp (EApp (EVar "codeAt") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (EVar "lowered"))))))
+(DTest false "toLower gives final sigma when the cased letter is in the previous chunk" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EVar "caseChunk")) (ELit (LString "Α"))) (ELit (LString "Σ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 962))) (EApp (EApp (EVar "codeAt") (EVar "caseChunk")) (EVar "lowered"))))))
+(DTest false "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 2273))) (ELit (LString "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! ")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "length")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EVar "text")))) (ETuple (ELit (LString "toUpper")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 104558))) (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "text"))))) (ETuple (ELit (LString "toLower")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "text"))))))))))
 (DTest false "charToStr of an ASCII char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "a"))))))
 (DTest false "charToStr of a two-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "é"))))))
 (DTest false "charToStr of a three-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "日"))))))
@@ -2125,8 +2166,10 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))
 (DTest false "equalsIgnoreCaseAscii gives a non-ASCII character only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "é")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "É")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀b")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀é")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "é"))) (ELit (LString "e")))))))
 (DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "toLowerAscii") (EVar "a"))) (EApp (EVar "toLowerAscii") (EVar "b")))))
-(DProp false "toUpperAscii agrees with toUpper while toUpper is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EVar "s")) (EApp (EVar "toUpper") (EVar "s"))))
-(DProp false "toLowerAscii agrees with toLower while toLower is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EVar "s")) (EApp (EVar "toLower") (EVar "s"))))
+(DTypeSig false "asciiOnly" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asciiOnly" ((PVar "s")) (EApp (EVar "fromChars") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "an ASCII code point"))) (EApp (EVar "charFromCode") (EBinOp "%" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))))) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s"))))))
+(DProp false "toUpperAscii agrees with toUpper on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toUpper") (EApp (EVar "asciiOnly") (EVar "s")))))
+(DProp false "toLowerAscii agrees with toLower on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toLower") (EApp (EVar "asciiOnly") (EVar "s")))))
 (DProp false "toUpperAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toUpperAscii") (EVar "s"))))
 (DProp false "toLowerAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toLowerAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DProp false "toUpperAscii and toLowerAscii keep the code point length" ((pp "s" (TyCon "String"))) (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EVar "stringLength") (EApp (EVar "toUpperAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "stringLength") (EApp (EVar "toLowerAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s")))))

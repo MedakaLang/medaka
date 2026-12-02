@@ -600,6 +600,8 @@ test/lib_engines_differential  the BODY of the three-engine differential, not a 
                                behavior IS asserted — by the three part gates.
 test/grapheme_conformance_test.mdk  The Makefile target inlang-grapheme-conformance-test runs the Unicode
                                boundary and count corpus in the in-language CI suite.
+test/case_mapping_conformance_test.mdk  The Makefile target inlang-case-mapping-conformance-test runs the
+                               Unicode case-mapping corpus against string.toUpper, toLower and capitalize.
 test/regex_conformance_test.mdk  the RE2/Go conformance table for stdlib/regex.mdk (#2924,
                                S-regex-engine): deliberately not a test/gates.toml `run` target —
                                adding a brand-new gate mid-slice would hit [W-SHARD-DERIVED]'s

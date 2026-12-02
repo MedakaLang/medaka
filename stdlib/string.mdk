@@ -2,9 +2,11 @@
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not
-   grapheme clusters. Character classification and case mapping are ASCII
-   only: a non-ASCII character is never a letter, digit, or space to these
-   functions, and passes through `toUpper` and `toLower` unchanged.
+   grapheme clusters. Character classification is ASCII only: a non-ASCII
+   character is never a letter, digit, or space to these functions. Case
+   mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
+   depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
+   only.
 
    `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
    Use `s == ""` to test whether a string is empty.
@@ -82,12 +84,16 @@ isSpace c =
       || k == 8287
       || k == 12288
 
--- | Whether `c` is an ASCII uppercase letter.
+{- | Whether `c` is an ASCII uppercase letter.
+
+   Non-ASCII letters such as `É` are not, though `toLower` maps them. -}
 export
 isUpper : Char -> Bool
 isUpper c = charIsUpper c
 
--- | Whether `c` is an ASCII lowercase letter.
+{- | Whether `c` is an ASCII lowercase letter.
+
+   Non-ASCII letters such as `é` are not, though `toUpper` maps them. -}
 export
 isLower : Char -> Bool
 isLower c = charIsLower c
@@ -704,16 +710,19 @@ firstSpace a i n
   | isSpace (arrayGetUnsafe i a) = i
   | otherwise = firstSpace a (i + 1) n
 
-{- | The string with every ASCII letter in uppercase.
+{- | The string with every letter in uppercase, by Unicode's full case mapping.
 
-   Other characters are unchanged, so `ß` stays `ß`. Use `toUpperAscii` where
-   ASCII is what you mean.
+   The mapping does not depend on locale, and one letter can become several:
+   `ß` becomes `SS`. Characters without an uppercase form are unchanged. Use
+   `toUpperAscii` to change only the ASCII letters.
 
-   > toUpper "Straße"
-   "STRAßE" -}
+   > toUpper "straße"
+   "STRASSE"
+   > toUpper "héllo"
+   "HÉLLO" -}
 export
 toUpper : String -> String
-toUpper s = stringToUpper s
+toUpper s = if isAsciiText s then stringToUpper s else mapAll 0 s
 
 {- | The string with every lowercase ASCII letter in uppercase.
 
@@ -725,16 +734,20 @@ export
 toUpperAscii : String -> String
 toUpperAscii s = stringToUpper s
 
-{- | The string with every ASCII letter in lowercase.
+{- | The string with every letter in lowercase, by Unicode's full case mapping.
 
-   Other characters are unchanged. Use `toLowerAscii` where ASCII is what you
-   mean.
+   The mapping does not depend on locale. `Σ` becomes the final form `ς` at
+   the end of a word and `σ` elsewhere, so `toLower (a ++ b)` can differ from
+   `toLower a ++ toLower b`. Characters without a lowercase form are
+   unchanged. Use `toLowerAscii` to change only the ASCII letters.
 
+   > toLower "ΟΔΥΣΣΕΥΣ"
+   "οδυσσευς"
    > toLower "HÉLLO"
-   "hÉllo" -}
+   "héllo" -}
 export
 toLower : String -> String
-toLower s = stringToLower s
+toLower s = if isAsciiText s then stringToLower s else mapAll 1 s
 
 {- | The string with every uppercase ASCII letter in lowercase.
 
@@ -798,18 +811,23 @@ export
 asciiLowerCode : Int -> Int
 asciiLowerCode c = c + (if c >= 65 && c <= 90 then 32 else 0)
 
-{- | The string with its first character in uppercase.
+{- | The string with its first character in titlecase and the rest unchanged.
 
-   > capitalize "hello"
-   "Hello" -}
+   Titlecase is Unicode's mapping for the start of a word: it differs from
+   uppercase for digraphs such as `ǆ`, which becomes `ǅ` rather than `Ǆ`, and
+   one character can become several, as `ß` does.
+
+   > capitalize "élan"
+   "Élan"
+   > capitalize "ǆungla"
+   "ǅungla" -}
 export
 capitalize : String -> String
 capitalize s =
   if s == "" then
     ""
   else
-    charToStr (charToUpper (arrayGetUnsafe 0 (toChars (stringSlice 0 1 s))))
-      ++ stringSlice 1 (stringLength s) s
+    mapAll 2 (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
 
 {- | The string with the first occurrence of `old` replaced by `new`.
 
@@ -1404,3 +1422,261 @@ codepointAt s off =
 export
 sliceBetween : StrCursor -> StrCursor -> String
 sliceBetween (StrCursor s a) (StrCursor _ b) = stringSliceBytes a b s
+
+-- Unicode case mapping over the generated tables at the end of this file.
+-- Tables are `Array Char` whose elements are field values, read with `charCode`:
+-- caseRows holds five fields per row (lo, hi, then upper, lower and title deltas
+-- biased by caseBias; a caseAltMark upper field marks an alternating row: even
+-- offsets lowercase to the next code point, odd offsets uppercase and titlecase
+-- to the previous one), specialRows five fields (code point * 4 + kind, length,
+-- three code points), propRows three (lo, hi, bit 1 Cased, bit 2 Case_Ignorable).
+-- Kinds are 0 upper, 1 lower, 2 title.
+--
+-- The walk is chunked: one frame per code point overflows `medaka run` on a long
+-- string, so each inner loop covers at most `caseChunk` code points. Final_Sigma
+-- looks at the whole decoded array, so its context crosses chunk boundaries.
+caseChunk : Int
+caseChunk = 1024
+
+-- The row of caseRows holding cp, or -1.
+caseRowOf : Int -> Int
+caseRowOf cp = go 0 (arrayLength caseRows / 5)
+  where
+    go lo hi =
+      if lo >= hi then
+        0 - 1
+      else
+        let mid = (lo + hi) / 2
+        let base = mid * 5
+        if cp < charCode (arrayGetUnsafe base caseRows) then
+          go lo mid
+        else if cp > charCode (arrayGetUnsafe (base + 1) caseRows) then
+          go (mid + 1) hi
+        else
+          mid
+
+simpleMap : Int -> Int -> Int
+simpleMap kind cp =
+  let r = caseRowOf cp
+  if r < 0 then
+    cp
+  else
+    let base = r * 5
+    let du = charCode (arrayGetUnsafe (base + 2) caseRows)
+    if du == caseAltMark then
+      let even = isEven (cp - charCode (arrayGetUnsafe base caseRows))
+      if kind == 1 then
+        if even then cp + 1 else cp
+      else if even then
+        cp
+      else
+        cp - 1
+    else
+      cp + charCode (arrayGetUnsafe (base + 2 + kind) caseRows) - caseBias
+
+-- The row of specialRows for (cp, kind), or -1.
+specialOf : Int -> Int -> Int
+specialOf kind cp =
+  if cp < specialLo || cp > specialHi then
+    0 - 1
+  else
+    specialGo 0 (arrayLength specialRows / 5) (cp * 4 + kind)
+
+specialGo : Int -> Int -> Int -> Int
+specialGo lo hi key =
+  if lo >= hi then
+    0 - 1
+  else
+    let mid = (lo + hi) / 2
+    let k = charCode (arrayGetUnsafe (mid * 5) specialRows)
+    if key < k then
+      specialGo lo mid key
+    else if key > k then
+      specialGo (mid + 1) hi key
+    else
+      mid
+
+-- Bit 1 Cased, bit 2 Case_Ignorable; 0 when cp is in no row.
+propOf : Int -> Int
+propOf cp = go 0 (arrayLength propRows / 3)
+  where
+    go lo hi =
+      if lo >= hi then
+        0
+      else
+        let mid = (lo + hi) / 2
+        let base = mid * 3
+        if cp < charCode (arrayGetUnsafe base propRows) then
+          go lo mid
+        else if cp > charCode (arrayGetUnsafe (base + 1) propRows) then
+          go (mid + 1) hi
+        else
+          charCode (arrayGetUnsafe (base + 2) propRows)
+
+isCased : Int -> Bool
+isCased cp = propOf cp % 2 == 1
+
+isIgnorable : Int -> Bool
+isIgnorable cp = propOf cp / 2 % 2 == 1
+
+-- Every mapping target is a scalar value, so the None arm keeps the input.
+putCode : Array Char -> Int -> Char -> Int -> Int
+putCode out k orig code =
+  if code == charCode orig then
+    arraySetUnsafe k orig out
+    k + 1
+  else match charFromCode code
+    Some c =>
+      arraySetUnsafe k c out
+      k + 1
+    None =>
+      arraySetUnsafe k orig out
+      k + 1
+
+-- Writes the mapping of chars[i] under kind at out[k]; returns the next k.
+putMapped : Int -> Array Char -> Int -> Array Char -> Int -> Int
+putMapped kind chars i out k =
+  let c = arrayGetUnsafe i chars
+  let cp = charCode c
+  if cp < 128 then
+    putCode out k c (asciiMap kind cp)
+  else if kind == 1 && cp == 931 then
+    putCode out k c (if finalSigma chars i then 962 else 963)
+  else
+    let sp = specialOf kind cp
+    if sp >= 0 then
+      putSpecial out k c (sp * 5)
+    else
+      putCode out k c (simpleMap kind cp)
+
+asciiMap : Int -> Int -> Int
+asciiMap kind cp =
+  if kind == 1 then
+    if cp >= 65 && cp <= 90 then cp + 32 else cp
+  else if cp >= 97 && cp <= 122 then
+    cp - 32
+  else
+    cp
+
+putSpecial : Array Char -> Int -> Char -> Int -> Int
+putSpecial out k orig base =
+  let n = charCode (arrayGetUnsafe (base + 1) specialRows)
+  let k1 = putCode out k orig (charCode (arrayGetUnsafe (base + 2) specialRows))
+  if n < 2 then
+    k1
+  else
+    let k2 =
+      putCode out k1 orig (charCode (arrayGetUnsafe (base + 3) specialRows))
+    if n < 3 then
+      k2
+    else
+      putCode out k2 orig (charCode (arrayGetUnsafe (base + 4) specialRows))
+
+-- Final_Sigma: a cased letter before (skipping case-ignorables), none after.
+finalSigma : Array Char -> Int -> Bool
+finalSigma chars i = casedBefore chars (i - 1) && not (casedAfter chars (i + 1))
+
+-- Scans down from j, one chunk at a time: the first code point that is not
+-- case-ignorable decides.
+casedBefore : Array Char -> Int -> Bool
+casedBefore chars j =
+  if j < 0 then
+    False
+  else
+    let stop = max (j - caseChunk) (0 - 1)
+    let r = scanBefore chars j stop
+    if r == 2 then casedBefore chars stop else r == 1
+
+-- 1 cased, 0 not cased, 2 only case-ignorables down to (not including) stop.
+scanBefore : Array Char -> Int -> Int -> Int
+scanBefore chars first stop = go first
+  where
+    go j =
+      if j <= stop then
+        2
+      else
+        let cp = charCode (arrayGetUnsafe j chars)
+        if isIgnorable cp then go (j - 1) else if isCased cp then 1 else 0
+
+casedAfter : Array Char -> Int -> Bool
+casedAfter chars j =
+  let n = arrayLength chars
+  if j >= n then
+    False
+  else
+    let stop = min (j + caseChunk) n
+    let r = scanAfter chars j stop
+    if r == 2 then casedAfter chars stop else r == 1
+
+scanAfter : Array Char -> Int -> Int -> Int
+scanAfter chars first stop = go first
+  where
+    go j =
+      if j >= stop then
+        2
+      else
+        let cp = charCode (arrayGetUnsafe j chars)
+        if isIgnorable cp then go (j + 1) else if isCased cp then 1 else 0
+
+mapAll : Int -> String -> String
+mapAll kind s =
+  let chars = stringToChars s
+  let n = arrayLength chars
+  let out = arrayMake (n * 3) ' '
+  let k = fillChunks kind chars n out
+  let res = arrayMake k ' '
+  arrayBlit out 0 res 0 k
+  stringFromChars res
+
+-- Maps chars one chunk at a time; returns the output length.
+fillChunks : Int -> Array Char -> Int -> Array Char -> Int
+fillChunks kind chars n out = go 0 0
+  where
+    go i k =
+      if i >= n then
+        k
+      else
+        let end = min (i + caseChunk) n
+        go end (fillFrom kind chars end out i k)
+
+fillFrom : Int -> Array Char -> Int -> Array Char -> Int -> Int -> Int
+fillFrom kind chars end out i0 k0 = go i0 k0
+  where
+    go i k = if i >= end then k else go (i + 1) (putMapped kind chars i out k)
+
+isAsciiText : String -> Bool
+isAsciiText s = stringByteLength s == stringLength s
+
+-- begin generated case data
+
+-- Generated by test/case_fixtures/generate.py from the Unicode Character Database 17.0.0.
+-- Do not edit between the markers; run the script again.
+
+caseBias : Int
+caseBias = 524288
+
+caseAltMark : Int
+caseAltMark = 1048575
+
+specialLo : Int
+specialLo = 223
+
+specialHi : Int
+specialHi = 64279
+
+caseRows : Array Char
+caseRows =
+  stringToChars
+    """\u{41}\u{5A}\u{80000}\u{80020}\u{80000}\u{61}\u{7A}\u{7FFE0}\u{80000}\u{7FFE0}\u{B5}\u{B5}\u{802E7}\u{80000}\u{802E7}\u{C0}\u{D6}\u{80000}\u{80020}\u{80000}\u{D8}\u{DE}\u{80000}\u{80020}\u{80000}\u{E0}\u{F6}\u{7FFE0}\u{80000}\u{7FFE0}\u{F8}\u{FE}\u{7FFE0}\u{80000}\u{7FFE0}\u{FF}\u{FF}\u{80079}\u{80000}\u{80079}\u{100}\u{12F}\u{FFFFF}\u{80000}\u{80000}\u{130}\u{130}\u{80000}\u{7FF39}\u{80000}\u{131}\u{131}\u{7FF18}\u{80000}\u{7FF18}\u{132}\u{137}\u{FFFFF}\u{80000}\u{80000}\u{139}\u{148}\u{FFFFF}\u{80000}\u{80000}\u{14A}\u{177}\u{FFFFF}\u{80000}\u{80000}\u{178}\u{178}\u{80000}\u{7FF87}\u{80000}\u{179}\u{17E}\u{FFFFF}\u{80000}\u{80000}\u{17F}\u{17F}\u{7FED4}\u{80000}\u{7FED4}\u{180}\u{180}\u{800C3}\u{80000}\u{800C3}\u{181}\u{181}\u{80000}\u{800D2}\u{80000}\u{182}\u{185}\u{FFFFF}\u{80000}\u{80000}\u{186}\u{186}\u{80000}\u{800CE}\u{80000}\u{187}\u{188}\u{FFFFF}\u{80000}\u{80000}\u{189}\u{18A}\u{80000}\u{800CD}\u{80000}\u{18B}\u{18C}\u{FFFFF}\u{80000}\u{80000}\u{18E}\u{18E}\u{80000}\u{8004F}\u{80000}\u{18F}\u{18F}\u{80000}\u{800CA}\u{80000}\u{190}\u{190}\u{80000}\u{800CB}\u{80000}\u{191}\u{192}\u{FFFFF}\u{80000}\u{80000}\u{193}\u{193}\u{80000}\u{800CD}\u{80000}\u{194}\u{194}\u{80000}\u{800CF}\u{80000}\u{195}\u{195}\u{80061}\u{80000}\u{80061}\u{196}\u{196}\u{80000}\u{800D3}\u{80000}\u{197}\u{197}\u{80000}\u{800D1}\u{80000}\u{198}\u{199}\u{FFFFF}\u{80000}\u{80000}\u{19A}\u{19A}\u{800A3}\u{80000}\u{800A3}\u{19B}\u{19B}\u{8A641}\u{80000}\u{8A641}\u{19C}\u{19C}\u{80000}\u{800D3}\u{80000}\u{19D}\u{19D}\u{80000}\u{800D5}\u{80000}\u{19E}\u{19E}\u{80082}\u{80000}\u{80082}\u{19F}\u{19F}\u{80000}\u{800D6}\u{80000}\u{1A0}\u{1A5}\u{FFFFF}\u{80000}\u{80000}\u{1A6}\u{1A6}\u{80000}\u{800DA}\u{80000}\u{1A7}\u{1A8}\u{FFFFF}\u{80000}\u{80000}\u{1A9}\u{1A9}\u{80000}\u{800DA}\u{80000}\u{1AC}\u{1AD}\u{FFFFF}\u{80000}\u{80000}\u{1AE}\u{1AE}\u{80000}\u{800DA}\u{80000}\u{1AF}\u{1B0}\u{FFFFF}\u{80000}\u{80000}\u{1B1}\u{1B2}\u{80000}\u{800D9}\u{80000}\u{1B3}\u{1B6}\u{FFFFF}\u{80000}\u{80000}\u{1B7}\u{1B7}\u{80000}\u{800DB}\u{80000}\u{1B8}\u{1B9}\u{FFFFF}\u{80000}\u{80000}\u{1BC}\u{1BD}\u{FFFFF}\u{80000}\u{80000}\u{1BF}\u{1BF}\u{80038}\u{80000}\u{80038}\u{1C4}\u{1C4}\u{80000}\u{80002}\u{80001}\u{1C5}\u{1C5}\u{7FFFF}\u{80001}\u{80000}\u{1C6}\u{1C6}\u{7FFFE}\u{80000}\u{7FFFF}\u{1C7}\u{1C7}\u{80000}\u{80002}\u{80001}\u{1C8}\u{1C8}\u{7FFFF}\u{80001}\u{80000}\u{1C9}\u{1C9}\u{7FFFE}\u{80000}\u{7FFFF}\u{1CA}\u{1CA}\u{80000}\u{80002}\u{80001}\u{1CB}\u{1CB}\u{7FFFF}\u{80001}\u{80000}\u{1CC}\u{1CC}\u{7FFFE}\u{80000}\u{7FFFF}\u{1CD}\u{1DC}\u{FFFFF}\u{80000}\u{80000}\u{1DD}\u{1DD}\u{7FFB1}\u{80000}\u{7FFB1}\u{1DE}\u{1EF}\u{FFFFF}\u{80000}\u{80000}\u{1F1}\u{1F1}\u{80000}\u{80002}\u{80001}\u{1F2}\u{1F2}\u{7FFFF}\u{80001}\u{80000}\u{1F3}\u{1F3}\u{7FFFE}\u{80000}\u{7FFFF}\u{1F4}\u{1F5}\u{FFFFF}\u{80000}\u{80000}\u{1F6}\u{1F6}\u{80000}\u{7FF9F}\u{80000}\u{1F7}\u{1F7}\u{80000}\u{7FFC8}\u{80000}\u{1F8}\u{21F}\u{FFFFF}\u{80000}\u{80000}\u{220}\u{220}\u{80000}\u{7FF7E}\u{80000}\u{222}\u{233}\u{FFFFF}\u{80000}\u{80000}\u{23A}\u{23A}\u{80000}\u{82A2B}\u{80000}\u{23B}\u{23C}\u{FFFFF}\u{80000}\u{80000}\u{23D}\u{23D}\u{80000}\u{7FF5D}\u{80000}\u{23E}\u{23E}\u{80000}\u{82A28}\u{80000}\u{23F}\u{240}\u{82A3F}\u{80000}\u{82A3F}\u{241}\u{242}\u{FFFFF}\u{80000}\u{80000}\u{243}\u{243}\u{80000}\u{7FF3D}\u{80000}\u{244}\u{244}\u{80000}\u{80045}\u{80000}\u{245}\u{245}\u{80000}\u{80047}\u{80000}\u{246}\u{24F}\u{FFFFF}\u{80000}\u{80000}\u{250}\u{250}\u{82A1F}\u{80000}\u{82A1F}\u{251}\u{251}\u{82A1C}\u{80000}\u{82A1C}\u{252}\u{252}\u{82A1E}\u{80000}\u{82A1E}\u{253}\u{253}\u{7FF2E}\u{80000}\u{7FF2E}\u{254}\u{254}\u{7FF32}\u{80000}\u{7FF32}\u{256}\u{257}\u{7FF33}\u{80000}\u{7FF33}\u{259}\u{259}\u{7FF36}\u{80000}\u{7FF36}\u{25B}\u{25B}\u{7FF35}\u{80000}\u{7FF35}\u{25C}\u{25C}\u{8A54F}\u{80000}\u{8A54F}\u{260}\u{260}\u{7FF33}\u{80000}\u{7FF33}\u{261}\u{261}\u{8A54B}\u{80000}\u{8A54B}\u{263}\u{263}\u{7FF31}\u{80000}\u{7FF31}\u{264}\u{264}\u{8A567}\u{80000}\u{8A567}\u{265}\u{265}\u{8A528}\u{80000}\u{8A528}\u{266}\u{266}\u{8A544}\u{80000}\u{8A544}\u{268}\u{268}\u{7FF2F}\u{80000}\u{7FF2F}\u{269}\u{269}\u{7FF2D}\u{80000}\u{7FF2D}\u{26A}\u{26A}\u{8A544}\u{80000}\u{8A544}\u{26B}\u{26B}\u{829F7}\u{80000}\u{829F7}\u{26C}\u{26C}\u{8A541}\u{80000}\u{8A541}\u{26F}\u{26F}\u{7FF2D}\u{80000}\u{7FF2D}\u{271}\u{271}\u{829FD}\u{80000}\u{829FD}\u{272}\u{272}\u{7FF2B}\u{80000}\u{7FF2B}\u{275}\u{275}\u{7FF2A}\u{80000}\u{7FF2A}\u{27D}\u{27D}\u{829E7}\u{80000}\u{829E7}\u{280}\u{280}\u{7FF26}\u{80000}\u{7FF26}\u{282}\u{282}\u{8A543}\u{80000}\u{8A543}\u{283}\u{283}\u{7FF26}\u{80000}\u{7FF26}\u{287}\u{287}\u{8A52A}\u{80000}\u{8A52A}\u{288}\u{288}\u{7FF26}\u{80000}\u{7FF26}\u{289}\u{289}\u{7FFBB}\u{80000}\u{7FFBB}\u{28A}\u{28B}\u{7FF27}\u{80000}\u{7FF27}\u{28C}\u{28C}\u{7FFB9}\u{80000}\u{7FFB9}\u{292}\u{292}\u{7FF25}\u{80000}\u{7FF25}\u{29D}\u{29D}\u{8A515}\u{80000}\u{8A515}\u{29E}\u{29E}\u{8A512}\u{80000}\u{8A512}\u{345}\u{345}\u{80054}\u{80000}\u{80054}\u{370}\u{373}\u{FFFFF}\u{80000}\u{80000}\u{376}\u{377}\u{FFFFF}\u{80000}\u{80000}\u{37B}\u{37D}\u{80082}\u{80000}\u{80082}\u{37F}\u{37F}\u{80000}\u{80074}\u{80000}\u{386}\u{386}\u{80000}\u{80026}\u{80000}\u{388}\u{38A}\u{80000}\u{80025}\u{80000}\u{38C}\u{38C}\u{80000}\u{80040}\u{80000}\u{38E}\u{38F}\u{80000}\u{8003F}\u{80000}\u{391}\u{3A1}\u{80000}\u{80020}\u{80000}\u{3A3}\u{3AB}\u{80000}\u{80020}\u{80000}\u{3AC}\u{3AC}\u{7FFDA}\u{80000}\u{7FFDA}\u{3AD}\u{3AF}\u{7FFDB}\u{80000}\u{7FFDB}\u{3B1}\u{3C1}\u{7FFE0}\u{80000}\u{7FFE0}\u{3C2}\u{3C2}\u{7FFE1}\u{80000}\u{7FFE1}\u{3C3}\u{3CB}\u{7FFE0}\u{80000}\u{7FFE0}\u{3CC}\u{3CC}\u{7FFC0}\u{80000}\u{7FFC0}\u{3CD}\u{3CE}\u{7FFC1}\u{80000}\u{7FFC1}\u{3CF}\u{3CF}\u{80000}\u{80008}\u{80000}\u{3D0}\u{3D0}\u{7FFC2}\u{80000}\u{7FFC2}\u{3D1}\u{3D1}\u{7FFC7}\u{80000}\u{7FFC7}\u{3D5}\u{3D5}\u{7FFD1}\u{80000}\u{7FFD1}\u{3D6}\u{3D6}\u{7FFCA}\u{80000}\u{7FFCA}\u{3D7}\u{3D7}\u{7FFF8}\u{80000}\u{7FFF8}\u{3D8}\u{3EF}\u{FFFFF}\u{80000}\u{80000}\u{3F0}\u{3F0}\u{7FFAA}\u{80000}\u{7FFAA}\u{3F1}\u{3F1}\u{7FFB0}\u{80000}\u{7FFB0}\u{3F2}\u{3F2}\u{80007}\u{80000}\u{80007}\u{3F3}\u{3F3}\u{7FF8C}\u{80000}\u{7FF8C}\u{3F4}\u{3F4}\u{80000}\u{7FFC4}\u{80000}\u{3F5}\u{3F5}\u{7FFA0}\u{80000}\u{7FFA0}\u{3F7}\u{3F8}\u{FFFFF}\u{80000}\u{80000}\u{3F9}\u{3F9}\u{80000}\u{7FFF9}\u{80000}\u{3FA}\u{3FB}\u{FFFFF}\u{80000}\u{80000}\u{3FD}\u{3FF}\u{80000}\u{7FF7E}\u{80000}\u{400}\u{40F}\u{80000}\u{80050}\u{80000}\u{410}\u{42F}\u{80000}\u{80020}\u{80000}\u{430}\u{44F}\u{7FFE0}\u{80000}\u{7FFE0}\u{450}\u{45F}\u{7FFB0}\u{80000}\u{7FFB0}\u{460}\u{481}\u{FFFFF}\u{80000}\u{80000}\u{48A}\u{4BF}\u{FFFFF}\u{80000}\u{80000}\u{4C0}\u{4C0}\u{80000}\u{8000F}\u{80000}\u{4C1}\u{4CE}\u{FFFFF}\u{80000}\u{80000}\u{4CF}\u{4CF}\u{7FFF1}\u{80000}\u{7FFF1}\u{4D0}\u{52F}\u{FFFFF}\u{80000}\u{80000}\u{531}\u{556}\u{80000}\u{80030}\u{80000}\u{561}\u{586}\u{7FFD0}\u{80000}\u{7FFD0}\u{10A0}\u{10C5}\u{80000}\u{81C60}\u{80000}\u{10C7}\u{10C7}\u{80000}\u{81C60}\u{80000}\u{10CD}\u{10CD}\u{80000}\u{81C60}\u{80000}\u{10D0}\u{10FA}\u{80BC0}\u{80000}\u{80000}\u{10FD}\u{10FF}\u{80BC0}\u{80000}\u{80000}\u{13A0}\u{13EF}\u{80000}\u{897D0}\u{80000}\u{13F0}\u{13F5}\u{80000}\u{80008}\u{80000}\u{13F8}\u{13FD}\u{7FFF8}\u{80000}\u{7FFF8}\u{1C80}\u{1C80}\u{7E792}\u{80000}\u{7E792}\u{1C81}\u{1C81}\u{7E793}\u{80000}\u{7E793}\u{1C82}\u{1C82}\u{7E79C}\u{80000}\u{7E79C}\u{1C83}\u{1C84}\u{7E79E}\u{80000}\u{7E79E}\u{1C85}\u{1C85}\u{7E79D}\u{80000}\u{7E79D}\u{1C86}\u{1C86}\u{7E7A4}\u{80000}\u{7E7A4}\u{1C87}\u{1C87}\u{7E7DB}\u{80000}\u{7E7DB}\u{1C88}\u{1C88}\u{889C2}\u{80000}\u{889C2}\u{1C89}\u{1C8A}\u{FFFFF}\u{80000}\u{80000}\u{1C90}\u{1CBA}\u{80000}\u{7F440}\u{80000}\u{1CBD}\u{1CBF}\u{80000}\u{7F440}\u{80000}\u{1D79}\u{1D79}\u{88A04}\u{80000}\u{88A04}\u{1D7D}\u{1D7D}\u{80EE6}\u{80000}\u{80EE6}\u{1D8E}\u{1D8E}\u{88A38}\u{80000}\u{88A38}\u{1E00}\u{1E95}\u{FFFFF}\u{80000}\u{80000}\u{1E9B}\u{1E9B}\u{7FFC5}\u{80000}\u{7FFC5}\u{1E9E}\u{1E9E}\u{80000}\u{7E241}\u{80000}\u{1EA0}\u{1EFF}\u{FFFFF}\u{80000}\u{80000}\u{1F00}\u{1F07}\u{80008}\u{80000}\u{80008}\u{1F08}\u{1F0F}\u{80000}\u{7FFF8}\u{80000}\u{1F10}\u{1F15}\u{80008}\u{80000}\u{80008}\u{1F18}\u{1F1D}\u{80000}\u{7FFF8}\u{80000}\u{1F20}\u{1F27}\u{80008}\u{80000}\u{80008}\u{1F28}\u{1F2F}\u{80000}\u{7FFF8}\u{80000}\u{1F30}\u{1F37}\u{80008}\u{80000}\u{80008}\u{1F38}\u{1F3F}\u{80000}\u{7FFF8}\u{80000}\u{1F40}\u{1F45}\u{80008}\u{80000}\u{80008}\u{1F48}\u{1F4D}\u{80000}\u{7FFF8}\u{80000}\u{1F51}\u{1F51}\u{80008}\u{80000}\u{80008}\u{1F53}\u{1F53}\u{80008}\u{80000}\u{80008}\u{1F55}\u{1F55}\u{80008}\u{80000}\u{80008}\u{1F57}\u{1F57}\u{80008}\u{80000}\u{80008}\u{1F59}\u{1F59}\u{80000}\u{7FFF8}\u{80000}\u{1F5B}\u{1F5B}\u{80000}\u{7FFF8}\u{80000}\u{1F5D}\u{1F5D}\u{80000}\u{7FFF8}\u{80000}\u{1F5F}\u{1F5F}\u{80000}\u{7FFF8}\u{80000}\u{1F60}\u{1F67}\u{80008}\u{80000}\u{80008}\u{1F68}\u{1F6F}\u{80000}\u{7FFF8}\u{80000}\u{1F70}\u{1F71}\u{8004A}\u{80000}\u{8004A}\u{1F72}\u{1F75}\u{80056}\u{80000}\u{80056}\u{1F76}\u{1F77}\u{80064}\u{80000}\u{80064}\u{1F78}\u{1F79}\u{80080}\u{80000}\u{80080}\u{1F7A}\u{1F7B}\u{80070}\u{80000}\u{80070}\u{1F7C}\u{1F7D}\u{8007E}\u{80000}\u{8007E}\u{1F80}\u{1F87}\u{80008}\u{80000}\u{80008}\u{1F88}\u{1F8F}\u{80000}\u{7FFF8}\u{80000}\u{1F90}\u{1F97}\u{80008}\u{80000}\u{80008}\u{1F98}\u{1F9F}\u{80000}\u{7FFF8}\u{80000}\u{1FA0}\u{1FA7}\u{80008}\u{80000}\u{80008}\u{1FA8}\u{1FAF}\u{80000}\u{7FFF8}\u{80000}\u{1FB0}\u{1FB1}\u{80008}\u{80000}\u{80008}\u{1FB3}\u{1FB3}\u{80009}\u{80000}\u{80009}\u{1FB8}\u{1FB9}\u{80000}\u{7FFF8}\u{80000}\u{1FBA}\u{1FBB}\u{80000}\u{7FFB6}\u{80000}\u{1FBC}\u{1FBC}\u{80000}\u{7FFF7}\u{80000}\u{1FBE}\u{1FBE}\u{7E3DB}\u{80000}\u{7E3DB}\u{1FC3}\u{1FC3}\u{80009}\u{80000}\u{80009}\u{1FC8}\u{1FCB}\u{80000}\u{7FFAA}\u{80000}\u{1FCC}\u{1FCC}\u{80000}\u{7FFF7}\u{80000}\u{1FD0}\u{1FD1}\u{80008}\u{80000}\u{80008}\u{1FD8}\u{1FD9}\u{80000}\u{7FFF8}\u{80000}\u{1FDA}\u{1FDB}\u{80000}\u{7FF9C}\u{80000}\u{1FE0}\u{1FE1}\u{80008}\u{80000}\u{80008}\u{1FE5}\u{1FE5}\u{80007}\u{80000}\u{80007}\u{1FE8}\u{1FE9}\u{80000}\u{7FFF8}\u{80000}\u{1FEA}\u{1FEB}\u{80000}\u{7FF90}\u{80000}\u{1FEC}\u{1FEC}\u{80000}\u{7FFF9}\u{80000}\u{1FF3}\u{1FF3}\u{80009}\u{80000}\u{80009}\u{1FF8}\u{1FF9}\u{80000}\u{7FF80}\u{80000}\u{1FFA}\u{1FFB}\u{80000}\u{7FF82}\u{80000}\u{1FFC}\u{1FFC}\u{80000}\u{7FFF7}\u{80000}\u{2126}\u{2126}\u{80000}\u{7E2A3}\u{80000}\u{212A}\u{212A}\u{80000}\u{7DF41}\u{80000}\u{212B}\u{212B}\u{80000}\u{7DFBA}\u{80000}\u{2132}\u{2132}\u{80000}\u{8001C}\u{80000}\u{214E}\u{214E}\u{7FFE4}\u{80000}\u{7FFE4}\u{2160}\u{216F}\u{80000}\u{80010}\u{80000}\u{2170}\u{217F}\u{7FFF0}\u{80000}\u{7FFF0}\u{2183}\u{2184}\u{FFFFF}\u{80000}\u{80000}\u{24B6}\u{24CF}\u{80000}\u{8001A}\u{80000}\u{24D0}\u{24E9}\u{7FFE6}\u{80000}\u{7FFE6}\u{2C00}\u{2C2F}\u{80000}\u{80030}\u{80000}\u{2C30}\u{2C5F}\u{7FFD0}\u{80000}\u{7FFD0}\u{2C60}\u{2C61}\u{FFFFF}\u{80000}\u{80000}\u{2C62}\u{2C62}\u{80000}\u{7D609}\u{80000}\u{2C63}\u{2C63}\u{80000}\u{7F11A}\u{80000}\u{2C64}\u{2C64}\u{80000}\u{7D619}\u{80000}\u{2C65}\u{2C65}\u{7D5D5}\u{80000}\u{7D5D5}\u{2C66}\u{2C66}\u{7D5D8}\u{80000}\u{7D5D8}\u{2C67}\u{2C6C}\u{FFFFF}\u{80000}\u{80000}\u{2C6D}\u{2C6D}\u{80000}\u{7D5E4}\u{80000}\u{2C6E}\u{2C6E}\u{80000}\u{7D603}\u{80000}\u{2C6F}\u{2C6F}\u{80000}\u{7D5E1}\u{80000}\u{2C70}\u{2C70}\u{80000}\u{7D5E2}\u{80000}\u{2C72}\u{2C73}\u{FFFFF}\u{80000}\u{80000}\u{2C75}\u{2C76}\u{FFFFF}\u{80000}\u{80000}\u{2C7E}\u{2C7F}\u{80000}\u{7D5C1}\u{80000}\u{2C80}\u{2CE3}\u{FFFFF}\u{80000}\u{80000}\u{2CEB}\u{2CEE}\u{FFFFF}\u{80000}\u{80000}\u{2CF2}\u{2CF3}\u{FFFFF}\u{80000}\u{80000}\u{2D00}\u{2D25}\u{7E3A0}\u{80000}\u{7E3A0}\u{2D27}\u{2D27}\u{7E3A0}\u{80000}\u{7E3A0}\u{2D2D}\u{2D2D}\u{7E3A0}\u{80000}\u{7E3A0}\u{A640}\u{A66D}\u{FFFFF}\u{80000}\u{80000}\u{A680}\u{A69B}\u{FFFFF}\u{80000}\u{80000}\u{A722}\u{A72F}\u{FFFFF}\u{80000}\u{80000}\u{A732}\u{A76F}\u{FFFFF}\u{80000}\u{80000}\u{A779}\u{A77C}\u{FFFFF}\u{80000}\u{80000}\u{A77D}\u{A77D}\u{80000}\u{775FC}\u{80000}\u{A77E}\u{A787}\u{FFFFF}\u{80000}\u{80000}\u{A78B}\u{A78C}\u{FFFFF}\u{80000}\u{80000}\u{A78D}\u{A78D}\u{80000}\u{75AD8}\u{80000}\u{A790}\u{A793}\u{FFFFF}\u{80000}\u{80000}\u{A794}\u{A794}\u{80030}\u{80000}\u{80030}\u{A796}\u{A7A9}\u{FFFFF}\u{80000}\u{80000}\u{A7AA}\u{A7AA}\u{80000}\u{75ABC}\u{80000}\u{A7AB}\u{A7AB}\u{80000}\u{75AB1}\u{80000}\u{A7AC}\u{A7AC}\u{80000}\u{75AB5}\u{80000}\u{A7AD}\u{A7AD}\u{80000}\u{75ABF}\u{80000}\u{A7AE}\u{A7AE}\u{80000}\u{75ABC}\u{80000}\u{A7B0}\u{A7B0}\u{80000}\u{75AEE}\u{80000}\u{A7B1}\u{A7B1}\u{80000}\u{75AD6}\u{80000}\u{A7B2}\u{A7B2}\u{80000}\u{75AEB}\u{80000}\u{A7B3}\u{A7B3}\u{80000}\u{803A0}\u{80000}\u{A7B4}\u{A7C3}\u{FFFFF}\u{80000}\u{80000}\u{A7C4}\u{A7C4}\u{80000}\u{7FFD0}\u{80000}\u{A7C5}\u{A7C5}\u{80000}\u{75ABD}\u{80000}\u{A7C6}\u{A7C6}\u{80000}\u{775C8}\u{80000}\u{A7C7}\u{A7CA}\u{FFFFF}\u{80000}\u{80000}\u{A7CB}\u{A7CB}\u{80000}\u{75A99}\u{80000}\u{A7CC}\u{A7DB}\u{FFFFF}\u{80000}\u{80000}\u{A7DC}\u{A7DC}\u{80000}\u{759BF}\u{80000}\u{A7F5}\u{A7F6}\u{FFFFF}\u{80000}\u{80000}\u{AB53}\u{AB53}\u{7FC60}\u{80000}\u{7FC60}\u{AB70}\u{ABBF}\u{76830}\u{80000}\u{76830}\u{FF21}\u{FF3A}\u{80000}\u{80020}\u{80000}\u{FF41}\u{FF5A}\u{7FFE0}\u{80000}\u{7FFE0}\u{10400}\u{10427}\u{80000}\u{80028}\u{80000}\u{10428}\u{1044F}\u{7FFD8}\u{80000}\u{7FFD8}\u{104B0}\u{104D3}\u{80000}\u{80028}\u{80000}\u{104D8}\u{104FB}\u{7FFD8}\u{80000}\u{7FFD8}\u{10570}\u{1057A}\u{80000}\u{80027}\u{80000}\u{1057C}\u{1058A}\u{80000}\u{80027}\u{80000}\u{1058C}\u{10592}\u{80000}\u{80027}\u{80000}\u{10594}\u{10595}\u{80000}\u{80027}\u{80000}\u{10597}\u{105A1}\u{7FFD9}\u{80000}\u{7FFD9}\u{105A3}\u{105B1}\u{7FFD9}\u{80000}\u{7FFD9}\u{105B3}\u{105B9}\u{7FFD9}\u{80000}\u{7FFD9}\u{105BB}\u{105BC}\u{7FFD9}\u{80000}\u{7FFD9}\u{10C80}\u{10CB2}\u{80000}\u{80040}\u{80000}\u{10CC0}\u{10CF2}\u{7FFC0}\u{80000}\u{7FFC0}\u{10D50}\u{10D65}\u{80000}\u{80020}\u{80000}\u{10D70}\u{10D85}\u{7FFE0}\u{80000}\u{7FFE0}\u{118A0}\u{118BF}\u{80000}\u{80020}\u{80000}\u{118C0}\u{118DF}\u{7FFE0}\u{80000}\u{7FFE0}\u{16E40}\u{16E5F}\u{80000}\u{80020}\u{80000}\u{16E60}\u{16E7F}\u{7FFE0}\u{80000}\u{7FFE0}\u{16EA0}\u{16EB8}\u{80000}\u{8001B}\u{80000}\u{16EBB}\u{16ED3}\u{7FFE5}\u{80000}\u{7FFE5}\u{1E900}\u{1E921}\u{80000}\u{80022}\u{80000}\u{1E922}\u{1E943}\u{7FFDE}\u{80000}\u{7FFDE}"""
+
+specialRows : Array Char
+specialRows =
+  stringToChars
+    """\u{37C}\u{2}\u{53}\u{53}\u{FFFFF}\u{37E}\u{2}\u{53}\u{73}\u{FFFFF}\u{4C1}\u{2}\u{69}\u{307}\u{FFFFF}\u{524}\u{2}\u{2BC}\u{4E}\u{FFFFF}\u{526}\u{2}\u{2BC}\u{4E}\u{FFFFF}\u{7C0}\u{2}\u{4A}\u{30C}\u{FFFFF}\u{7C2}\u{2}\u{4A}\u{30C}\u{FFFFF}\u{E40}\u{3}\u{399}\u{308}\u{301}\u{E42}\u{3}\u{399}\u{308}\u{301}\u{EC0}\u{3}\u{3A5}\u{308}\u{301}\u{EC2}\u{3}\u{3A5}\u{308}\u{301}\u{161C}\u{2}\u{535}\u{552}\u{FFFFF}\u{161E}\u{2}\u{535}\u{582}\u{FFFFF}\u{7A58}\u{2}\u{48}\u{331}\u{FFFFF}\u{7A5A}\u{2}\u{48}\u{331}\u{FFFFF}\u{7A5C}\u{2}\u{54}\u{308}\u{FFFFF}\u{7A5E}\u{2}\u{54}\u{308}\u{FFFFF}\u{7A60}\u{2}\u{57}\u{30A}\u{FFFFF}\u{7A62}\u{2}\u{57}\u{30A}\u{FFFFF}\u{7A64}\u{2}\u{59}\u{30A}\u{FFFFF}\u{7A66}\u{2}\u{59}\u{30A}\u{FFFFF}\u{7A68}\u{2}\u{41}\u{2BE}\u{FFFFF}\u{7A6A}\u{2}\u{41}\u{2BE}\u{FFFFF}\u{7D40}\u{2}\u{3A5}\u{313}\u{FFFFF}\u{7D42}\u{2}\u{3A5}\u{313}\u{FFFFF}\u{7D48}\u{3}\u{3A5}\u{313}\u{300}\u{7D4A}\u{3}\u{3A5}\u{313}\u{300}\u{7D50}\u{3}\u{3A5}\u{313}\u{301}\u{7D52}\u{3}\u{3A5}\u{313}\u{301}\u{7D58}\u{3}\u{3A5}\u{313}\u{342}\u{7D5A}\u{3}\u{3A5}\u{313}\u{342}\u{7E00}\u{2}\u{1F08}\u{399}\u{FFFFF}\u{7E04}\u{2}\u{1F09}\u{399}\u{FFFFF}\u{7E08}\u{2}\u{1F0A}\u{399}\u{FFFFF}\u{7E0C}\u{2}\u{1F0B}\u{399}\u{FFFFF}\u{7E10}\u{2}\u{1F0C}\u{399}\u{FFFFF}\u{7E14}\u{2}\u{1F0D}\u{399}\u{FFFFF}\u{7E18}\u{2}\u{1F0E}\u{399}\u{FFFFF}\u{7E1C}\u{2}\u{1F0F}\u{399}\u{FFFFF}\u{7E20}\u{2}\u{1F08}\u{399}\u{FFFFF}\u{7E24}\u{2}\u{1F09}\u{399}\u{FFFFF}\u{7E28}\u{2}\u{1F0A}\u{399}\u{FFFFF}\u{7E2C}\u{2}\u{1F0B}\u{399}\u{FFFFF}\u{7E30}\u{2}\u{1F0C}\u{399}\u{FFFFF}\u{7E34}\u{2}\u{1F0D}\u{399}\u{FFFFF}\u{7E38}\u{2}\u{1F0E}\u{399}\u{FFFFF}\u{7E3C}\u{2}\u{1F0F}\u{399}\u{FFFFF}\u{7E40}\u{2}\u{1F28}\u{399}\u{FFFFF}\u{7E44}\u{2}\u{1F29}\u{399}\u{FFFFF}\u{7E48}\u{2}\u{1F2A}\u{399}\u{FFFFF}\u{7E4C}\u{2}\u{1F2B}\u{399}\u{FFFFF}\u{7E50}\u{2}\u{1F2C}\u{399}\u{FFFFF}\u{7E54}\u{2}\u{1F2D}\u{399}\u{FFFFF}\u{7E58}\u{2}\u{1F2E}\u{399}\u{FFFFF}\u{7E5C}\u{2}\u{1F2F}\u{399}\u{FFFFF}\u{7E60}\u{2}\u{1F28}\u{399}\u{FFFFF}\u{7E64}\u{2}\u{1F29}\u{399}\u{FFFFF}\u{7E68}\u{2}\u{1F2A}\u{399}\u{FFFFF}\u{7E6C}\u{2}\u{1F2B}\u{399}\u{FFFFF}\u{7E70}\u{2}\u{1F2C}\u{399}\u{FFFFF}\u{7E74}\u{2}\u{1F2D}\u{399}\u{FFFFF}\u{7E78}\u{2}\u{1F2E}\u{399}\u{FFFFF}\u{7E7C}\u{2}\u{1F2F}\u{399}\u{FFFFF}\u{7E80}\u{2}\u{1F68}\u{399}\u{FFFFF}\u{7E84}\u{2}\u{1F69}\u{399}\u{FFFFF}\u{7E88}\u{2}\u{1F6A}\u{399}\u{FFFFF}\u{7E8C}\u{2}\u{1F6B}\u{399}\u{FFFFF}\u{7E90}\u{2}\u{1F6C}\u{399}\u{FFFFF}\u{7E94}\u{2}\u{1F6D}\u{399}\u{FFFFF}\u{7E98}\u{2}\u{1F6E}\u{399}\u{FFFFF}\u{7E9C}\u{2}\u{1F6F}\u{399}\u{FFFFF}\u{7EA0}\u{2}\u{1F68}\u{399}\u{FFFFF}\u{7EA4}\u{2}\u{1F69}\u{399}\u{FFFFF}\u{7EA8}\u{2}\u{1F6A}\u{399}\u{FFFFF}\u{7EAC}\u{2}\u{1F6B}\u{399}\u{FFFFF}\u{7EB0}\u{2}\u{1F6C}\u{399}\u{FFFFF}\u{7EB4}\u{2}\u{1F6D}\u{399}\u{FFFFF}\u{7EB8}\u{2}\u{1F6E}\u{399}\u{FFFFF}\u{7EBC}\u{2}\u{1F6F}\u{399}\u{FFFFF}\u{7EC8}\u{2}\u{1FBA}\u{399}\u{FFFFF}\u{7ECA}\u{2}\u{1FBA}\u{345}\u{FFFFF}\u{7ECC}\u{2}\u{391}\u{399}\u{FFFFF}\u{7ED0}\u{2}\u{386}\u{399}\u{FFFFF}\u{7ED2}\u{2}\u{386}\u{345}\u{FFFFF}\u{7ED8}\u{2}\u{391}\u{342}\u{FFFFF}\u{7EDA}\u{2}\u{391}\u{342}\u{FFFFF}\u{7EDC}\u{3}\u{391}\u{342}\u{399}\u{7EDE}\u{3}\u{391}\u{342}\u{345}\u{7EF0}\u{2}\u{391}\u{399}\u{FFFFF}\u{7F08}\u{2}\u{1FCA}\u{399}\u{FFFFF}\u{7F0A}\u{2}\u{1FCA}\u{345}\u{FFFFF}\u{7F0C}\u{2}\u{397}\u{399}\u{FFFFF}\u{7F10}\u{2}\u{389}\u{399}\u{FFFFF}\u{7F12}\u{2}\u{389}\u{345}\u{FFFFF}\u{7F18}\u{2}\u{397}\u{342}\u{FFFFF}\u{7F1A}\u{2}\u{397}\u{342}\u{FFFFF}\u{7F1C}\u{3}\u{397}\u{342}\u{399}\u{7F1E}\u{3}\u{397}\u{342}\u{345}\u{7F30}\u{2}\u{397}\u{399}\u{FFFFF}\u{7F48}\u{3}\u{399}\u{308}\u{300}\u{7F4A}\u{3}\u{399}\u{308}\u{300}\u{7F4C}\u{3}\u{399}\u{308}\u{301}\u{7F4E}\u{3}\u{399}\u{308}\u{301}\u{7F58}\u{2}\u{399}\u{342}\u{FFFFF}\u{7F5A}\u{2}\u{399}\u{342}\u{FFFFF}\u{7F5C}\u{3}\u{399}\u{308}\u{342}\u{7F5E}\u{3}\u{399}\u{308}\u{342}\u{7F88}\u{3}\u{3A5}\u{308}\u{300}\u{7F8A}\u{3}\u{3A5}\u{308}\u{300}\u{7F8C}\u{3}\u{3A5}\u{308}\u{301}\u{7F8E}\u{3}\u{3A5}\u{308}\u{301}\u{7F90}\u{2}\u{3A1}\u{313}\u{FFFFF}\u{7F92}\u{2}\u{3A1}\u{313}\u{FFFFF}\u{7F98}\u{2}\u{3A5}\u{342}\u{FFFFF}\u{7F9A}\u{2}\u{3A5}\u{342}\u{FFFFF}\u{7F9C}\u{3}\u{3A5}\u{308}\u{342}\u{7F9E}\u{3}\u{3A5}\u{308}\u{342}\u{7FC8}\u{2}\u{1FFA}\u{399}\u{FFFFF}\u{7FCA}\u{2}\u{1FFA}\u{345}\u{FFFFF}\u{7FCC}\u{2}\u{3A9}\u{399}\u{FFFFF}\u{7FD0}\u{2}\u{38F}\u{399}\u{FFFFF}\u{7FD2}\u{2}\u{38F}\u{345}\u{FFFFF}\u{7FD8}\u{2}\u{3A9}\u{342}\u{FFFFF}\u{7FDA}\u{2}\u{3A9}\u{342}\u{FFFFF}\u{7FDC}\u{3}\u{3A9}\u{342}\u{399}\u{7FDE}\u{3}\u{3A9}\u{342}\u{345}\u{7FF0}\u{2}\u{3A9}\u{399}\u{FFFFF}\u{3EC00}\u{2}\u{46}\u{46}\u{FFFFF}\u{3EC02}\u{2}\u{46}\u{66}\u{FFFFF}\u{3EC04}\u{2}\u{46}\u{49}\u{FFFFF}\u{3EC06}\u{2}\u{46}\u{69}\u{FFFFF}\u{3EC08}\u{2}\u{46}\u{4C}\u{FFFFF}\u{3EC0A}\u{2}\u{46}\u{6C}\u{FFFFF}\u{3EC0C}\u{3}\u{46}\u{46}\u{49}\u{3EC0E}\u{3}\u{46}\u{66}\u{69}\u{3EC10}\u{3}\u{46}\u{46}\u{4C}\u{3EC12}\u{3}\u{46}\u{66}\u{6C}\u{3EC14}\u{2}\u{53}\u{54}\u{FFFFF}\u{3EC16}\u{2}\u{53}\u{74}\u{FFFFF}\u{3EC18}\u{2}\u{53}\u{54}\u{FFFFF}\u{3EC1A}\u{2}\u{53}\u{74}\u{FFFFF}\u{3EC4C}\u{2}\u{544}\u{546}\u{FFFFF}\u{3EC4E}\u{2}\u{544}\u{576}\u{FFFFF}\u{3EC50}\u{2}\u{544}\u{535}\u{FFFFF}\u{3EC52}\u{2}\u{544}\u{565}\u{FFFFF}\u{3EC54}\u{2}\u{544}\u{53B}\u{FFFFF}\u{3EC56}\u{2}\u{544}\u{56B}\u{FFFFF}\u{3EC58}\u{2}\u{54E}\u{546}\u{FFFFF}\u{3EC5A}\u{2}\u{54E}\u{576}\u{FFFFF}\u{3EC5C}\u{2}\u{544}\u{53D}\u{FFFFF}\u{3EC5E}\u{2}\u{544}\u{56D}\u{FFFFF}"""
+
+propRows : Array Char
+propRows =
+  stringToChars
+    """\u{27}\u{27}\u{2}\u{2E}\u{2E}\u{2}\u{3A}\u{3A}\u{2}\u{41}\u{5A}\u{1}\u{5E}\u{5E}\u{2}\u{60}\u{60}\u{2}\u{61}\u{7A}\u{1}\u{A8}\u{A8}\u{2}\u{AA}\u{AA}\u{1}\u{AD}\u{AD}\u{2}\u{AF}\u{AF}\u{2}\u{B4}\u{B4}\u{2}\u{B5}\u{B5}\u{1}\u{B7}\u{B8}\u{2}\u{BA}\u{BA}\u{1}\u{C0}\u{D6}\u{1}\u{D8}\u{F6}\u{1}\u{F8}\u{1BA}\u{1}\u{1BC}\u{1BF}\u{1}\u{1C4}\u{293}\u{1}\u{296}\u{2AF}\u{1}\u{2B0}\u{2B8}\u{3}\u{2B9}\u{2BF}\u{2}\u{2C0}\u{2C1}\u{3}\u{2C2}\u{2DF}\u{2}\u{2E0}\u{2E4}\u{3}\u{2E5}\u{344}\u{2}\u{345}\u{345}\u{3}\u{346}\u{36F}\u{2}\u{370}\u{373}\u{1}\u{374}\u{375}\u{2}\u{376}\u{377}\u{1}\u{37A}\u{37A}\u{3}\u{37B}\u{37D}\u{1}\u{37F}\u{37F}\u{1}\u{384}\u{385}\u{2}\u{386}\u{386}\u{1}\u{387}\u{387}\u{2}\u{388}\u{38A}\u{1}\u{38C}\u{38C}\u{1}\u{38E}\u{3A1}\u{1}\u{3A3}\u{3F5}\u{1}\u{3F7}\u{481}\u{1}\u{483}\u{489}\u{2}\u{48A}\u{52F}\u{1}\u{531}\u{556}\u{1}\u{559}\u{559}\u{2}\u{55F}\u{55F}\u{2}\u{560}\u{588}\u{1}\u{591}\u{5BD}\u{2}\u{5BF}\u{5BF}\u{2}\u{5C1}\u{5C2}\u{2}\u{5C4}\u{5C5}\u{2}\u{5C7}\u{5C7}\u{2}\u{5F4}\u{5F4}\u{2}\u{600}\u{605}\u{2}\u{610}\u{61A}\u{2}\u{61C}\u{61C}\u{2}\u{640}\u{640}\u{2}\u{64B}\u{65F}\u{2}\u{670}\u{670}\u{2}\u{6D6}\u{6DD}\u{2}\u{6DF}\u{6E8}\u{2}\u{6EA}\u{6ED}\u{2}\u{70F}\u{70F}\u{2}\u{711}\u{711}\u{2}\u{730}\u{74A}\u{2}\u{7A6}\u{7B0}\u{2}\u{7EB}\u{7F5}\u{2}\u{7FA}\u{7FA}\u{2}\u{7FD}\u{7FD}\u{2}\u{816}\u{82D}\u{2}\u{859}\u{85B}\u{2}\u{888}\u{888}\u{2}\u{890}\u{891}\u{2}\u{897}\u{89F}\u{2}\u{8C9}\u{902}\u{2}\u{93A}\u{93A}\u{2}\u{93C}\u{93C}\u{2}\u{941}\u{948}\u{2}\u{94D}\u{94D}\u{2}\u{951}\u{957}\u{2}\u{962}\u{963}\u{2}\u{971}\u{971}\u{2}\u{981}\u{981}\u{2}\u{9BC}\u{9BC}\u{2}\u{9C1}\u{9C4}\u{2}\u{9CD}\u{9CD}\u{2}\u{9E2}\u{9E3}\u{2}\u{9FE}\u{9FE}\u{2}\u{A01}\u{A02}\u{2}\u{A3C}\u{A3C}\u{2}\u{A41}\u{A42}\u{2}\u{A47}\u{A48}\u{2}\u{A4B}\u{A4D}\u{2}\u{A51}\u{A51}\u{2}\u{A70}\u{A71}\u{2}\u{A75}\u{A75}\u{2}\u{A81}\u{A82}\u{2}\u{ABC}\u{ABC}\u{2}\u{AC1}\u{AC5}\u{2}\u{AC7}\u{AC8}\u{2}\u{ACD}\u{ACD}\u{2}\u{AE2}\u{AE3}\u{2}\u{AFA}\u{AFF}\u{2}\u{B01}\u{B01}\u{2}\u{B3C}\u{B3C}\u{2}\u{B3F}\u{B3F}\u{2}\u{B41}\u{B44}\u{2}\u{B4D}\u{B4D}\u{2}\u{B55}\u{B56}\u{2}\u{B62}\u{B63}\u{2}\u{B82}\u{B82}\u{2}\u{BC0}\u{BC0}\u{2}\u{BCD}\u{BCD}\u{2}\u{C00}\u{C00}\u{2}\u{C04}\u{C04}\u{2}\u{C3C}\u{C3C}\u{2}\u{C3E}\u{C40}\u{2}\u{C46}\u{C48}\u{2}\u{C4A}\u{C4D}\u{2}\u{C55}\u{C56}\u{2}\u{C62}\u{C63}\u{2}\u{C81}\u{C81}\u{2}\u{CBC}\u{CBC}\u{2}\u{CBF}\u{CBF}\u{2}\u{CC6}\u{CC6}\u{2}\u{CCC}\u{CCD}\u{2}\u{CE2}\u{CE3}\u{2}\u{D00}\u{D01}\u{2}\u{D3B}\u{D3C}\u{2}\u{D41}\u{D44}\u{2}\u{D4D}\u{D4D}\u{2}\u{D62}\u{D63}\u{2}\u{D81}\u{D81}\u{2}\u{DCA}\u{DCA}\u{2}\u{DD2}\u{DD4}\u{2}\u{DD6}\u{DD6}\u{2}\u{E31}\u{E31}\u{2}\u{E34}\u{E3A}\u{2}\u{E46}\u{E4E}\u{2}\u{EB1}\u{EB1}\u{2}\u{EB4}\u{EBC}\u{2}\u{EC6}\u{EC6}\u{2}\u{EC8}\u{ECE}\u{2}\u{F18}\u{F19}\u{2}\u{F35}\u{F35}\u{2}\u{F37}\u{F37}\u{2}\u{F39}\u{F39}\u{2}\u{F71}\u{F7E}\u{2}\u{F80}\u{F84}\u{2}\u{F86}\u{F87}\u{2}\u{F8D}\u{F97}\u{2}\u{F99}\u{FBC}\u{2}\u{FC6}\u{FC6}\u{2}\u{102D}\u{1030}\u{2}\u{1032}\u{1037}\u{2}\u{1039}\u{103A}\u{2}\u{103D}\u{103E}\u{2}\u{1058}\u{1059}\u{2}\u{105E}\u{1060}\u{2}\u{1071}\u{1074}\u{2}\u{1082}\u{1082}\u{2}\u{1085}\u{1086}\u{2}\u{108D}\u{108D}\u{2}\u{109D}\u{109D}\u{2}\u{10A0}\u{10C5}\u{1}\u{10C7}\u{10C7}\u{1}\u{10CD}\u{10CD}\u{1}\u{10D0}\u{10FA}\u{1}\u{10FC}\u{10FC}\u{3}\u{10FD}\u{10FF}\u{1}\u{135D}\u{135F}\u{2}\u{13A0}\u{13F5}\u{1}\u{13F8}\u{13FD}\u{1}\u{1712}\u{1714}\u{2}\u{1732}\u{1733}\u{2}\u{1752}\u{1753}\u{2}\u{1772}\u{1773}\u{2}\u{17B4}\u{17B5}\u{2}\u{17B7}\u{17BD}\u{2}\u{17C6}\u{17C6}\u{2}\u{17C9}\u{17D3}\u{2}\u{17D7}\u{17D7}\u{2}\u{17DD}\u{17DD}\u{2}\u{180B}\u{180F}\u{2}\u{1843}\u{1843}\u{2}\u{1885}\u{1886}\u{2}\u{18A9}\u{18A9}\u{2}\u{1920}\u{1922}\u{2}\u{1927}\u{1928}\u{2}\u{1932}\u{1932}\u{2}\u{1939}\u{193B}\u{2}\u{1A17}\u{1A18}\u{2}\u{1A1B}\u{1A1B}\u{2}\u{1A56}\u{1A56}\u{2}\u{1A58}\u{1A5E}\u{2}\u{1A60}\u{1A60}\u{2}\u{1A62}\u{1A62}\u{2}\u{1A65}\u{1A6C}\u{2}\u{1A73}\u{1A7C}\u{2}\u{1A7F}\u{1A7F}\u{2}\u{1AA7}\u{1AA7}\u{2}\u{1AB0}\u{1ADD}\u{2}\u{1AE0}\u{1AEB}\u{2}\u{1B00}\u{1B03}\u{2}\u{1B34}\u{1B34}\u{2}\u{1B36}\u{1B3A}\u{2}\u{1B3C}\u{1B3C}\u{2}\u{1B42}\u{1B42}\u{2}\u{1B6B}\u{1B73}\u{2}\u{1B80}\u{1B81}\u{2}\u{1BA2}\u{1BA5}\u{2}\u{1BA8}\u{1BA9}\u{2}\u{1BAB}\u{1BAD}\u{2}\u{1BE6}\u{1BE6}\u{2}\u{1BE8}\u{1BE9}\u{2}\u{1BED}\u{1BED}\u{2}\u{1BEF}\u{1BF1}\u{2}\u{1C2C}\u{1C33}\u{2}\u{1C36}\u{1C37}\u{2}\u{1C78}\u{1C7D}\u{2}\u{1C80}\u{1C8A}\u{1}\u{1C90}\u{1CBA}\u{1}\u{1CBD}\u{1CBF}\u{1}\u{1CD0}\u{1CD2}\u{2}\u{1CD4}\u{1CE0}\u{2}\u{1CE2}\u{1CE8}\u{2}\u{1CED}\u{1CED}\u{2}\u{1CF4}\u{1CF4}\u{2}\u{1CF8}\u{1CF9}\u{2}\u{1D00}\u{1D2B}\u{1}\u{1D2C}\u{1D6A}\u{3}\u{1D6B}\u{1D77}\u{1}\u{1D78}\u{1D78}\u{3}\u{1D79}\u{1D9A}\u{1}\u{1D9B}\u{1DBF}\u{3}\u{1DC0}\u{1DFF}\u{2}\u{1E00}\u{1F15}\u{1}\u{1F18}\u{1F1D}\u{1}\u{1F20}\u{1F45}\u{1}\u{1F48}\u{1F4D}\u{1}\u{1F50}\u{1F57}\u{1}\u{1F59}\u{1F59}\u{1}\u{1F5B}\u{1F5B}\u{1}\u{1F5D}\u{1F5D}\u{1}\u{1F5F}\u{1F7D}\u{1}\u{1F80}\u{1FB4}\u{1}\u{1FB6}\u{1FBC}\u{1}\u{1FBD}\u{1FBD}\u{2}\u{1FBE}\u{1FBE}\u{1}\u{1FBF}\u{1FC1}\u{2}\u{1FC2}\u{1FC4}\u{1}\u{1FC6}\u{1FCC}\u{1}\u{1FCD}\u{1FCF}\u{2}\u{1FD0}\u{1FD3}\u{1}\u{1FD6}\u{1FDB}\u{1}\u{1FDD}\u{1FDF}\u{2}\u{1FE0}\u{1FEC}\u{1}\u{1FED}\u{1FEF}\u{2}\u{1FF2}\u{1FF4}\u{1}\u{1FF6}\u{1FFC}\u{1}\u{1FFD}\u{1FFE}\u{2}\u{200B}\u{200F}\u{2}\u{2018}\u{2019}\u{2}\u{2024}\u{2024}\u{2}\u{2027}\u{2027}\u{2}\u{202A}\u{202E}\u{2}\u{2060}\u{2064}\u{2}\u{2066}\u{206F}\u{2}\u{2071}\u{2071}\u{3}\u{207F}\u{207F}\u{3}\u{2090}\u{209C}\u{3}\u{20D0}\u{20F0}\u{2}\u{2102}\u{2102}\u{1}\u{2107}\u{2107}\u{1}\u{210A}\u{2113}\u{1}\u{2115}\u{2115}\u{1}\u{2119}\u{211D}\u{1}\u{2124}\u{2124}\u{1}\u{2126}\u{2126}\u{1}\u{2128}\u{2128}\u{1}\u{212A}\u{212D}\u{1}\u{212F}\u{2134}\u{1}\u{2139}\u{2139}\u{1}\u{213C}\u{213F}\u{1}\u{2145}\u{2149}\u{1}\u{214E}\u{214E}\u{1}\u{2160}\u{217F}\u{1}\u{2183}\u{2184}\u{1}\u{24B6}\u{24E9}\u{1}\u{2C00}\u{2C7B}\u{1}\u{2C7C}\u{2C7D}\u{3}\u{2C7E}\u{2CE4}\u{1}\u{2CEB}\u{2CEE}\u{1}\u{2CEF}\u{2CF1}\u{2}\u{2CF2}\u{2CF3}\u{1}\u{2D00}\u{2D25}\u{1}\u{2D27}\u{2D27}\u{1}\u{2D2D}\u{2D2D}\u{1}\u{2D6F}\u{2D6F}\u{2}\u{2D7F}\u{2D7F}\u{2}\u{2DE0}\u{2DFF}\u{2}\u{2E2F}\u{2E2F}\u{2}\u{3005}\u{3005}\u{2}\u{302A}\u{302D}\u{2}\u{3031}\u{3035}\u{2}\u{303B}\u{303B}\u{2}\u{3099}\u{309E}\u{2}\u{30FC}\u{30FE}\u{2}\u{A015}\u{A015}\u{2}\u{A4F8}\u{A4FD}\u{2}\u{A60C}\u{A60C}\u{2}\u{A640}\u{A66D}\u{1}\u{A66F}\u{A672}\u{2}\u{A674}\u{A67D}\u{2}\u{A67F}\u{A67F}\u{2}\u{A680}\u{A69B}\u{1}\u{A69C}\u{A69D}\u{3}\u{A69E}\u{A69F}\u{2}\u{A6F0}\u{A6F1}\u{2}\u{A700}\u{A721}\u{2}\u{A722}\u{A76F}\u{1}\u{A770}\u{A770}\u{3}\u{A771}\u{A787}\u{1}\u{A788}\u{A78A}\u{2}\u{A78B}\u{A78E}\u{1}\u{A790}\u{A7DC}\u{1}\u{A7F1}\u{A7F4}\u{3}\u{A7F5}\u{A7F6}\u{1}\u{A7F8}\u{A7F9}\u{3}\u{A7FA}\u{A7FA}\u{1}\u{A802}\u{A802}\u{2}\u{A806}\u{A806}\u{2}\u{A80B}\u{A80B}\u{2}\u{A825}\u{A826}\u{2}\u{A82C}\u{A82C}\u{2}\u{A8C4}\u{A8C5}\u{2}\u{A8E0}\u{A8F1}\u{2}\u{A8FF}\u{A8FF}\u{2}\u{A926}\u{A92D}\u{2}\u{A947}\u{A951}\u{2}\u{A980}\u{A982}\u{2}\u{A9B3}\u{A9B3}\u{2}\u{A9B6}\u{A9B9}\u{2}\u{A9BC}\u{A9BD}\u{2}\u{A9CF}\u{A9CF}\u{2}\u{A9E5}\u{A9E6}\u{2}\u{AA29}\u{AA2E}\u{2}\u{AA31}\u{AA32}\u{2}\u{AA35}\u{AA36}\u{2}\u{AA43}\u{AA43}\u{2}\u{AA4C}\u{AA4C}\u{2}\u{AA70}\u{AA70}\u{2}\u{AA7C}\u{AA7C}\u{2}\u{AAB0}\u{AAB0}\u{2}\u{AAB2}\u{AAB4}\u{2}\u{AAB7}\u{AAB8}\u{2}\u{AABE}\u{AABF}\u{2}\u{AAC1}\u{AAC1}\u{2}\u{AADD}\u{AADD}\u{2}\u{AAEC}\u{AAED}\u{2}\u{AAF3}\u{AAF4}\u{2}\u{AAF6}\u{AAF6}\u{2}\u{AB30}\u{AB5A}\u{1}\u{AB5B}\u{AB5B}\u{2}\u{AB5C}\u{AB5F}\u{3}\u{AB60}\u{AB68}\u{1}\u{AB69}\u{AB69}\u{3}\u{AB6A}\u{AB6B}\u{2}\u{AB70}\u{ABBF}\u{1}\u{ABE5}\u{ABE5}\u{2}\u{ABE8}\u{ABE8}\u{2}\u{ABED}\u{ABED}\u{2}\u{FB00}\u{FB06}\u{1}\u{FB13}\u{FB17}\u{1}\u{FB1E}\u{FB1E}\u{2}\u{FBB2}\u{FBC2}\u{2}\u{FE00}\u{FE0F}\u{2}\u{FE13}\u{FE13}\u{2}\u{FE20}\u{FE2F}\u{2}\u{FE52}\u{FE52}\u{2}\u{FE55}\u{FE55}\u{2}\u{FEFF}\u{FEFF}\u{2}\u{FF07}\u{FF07}\u{2}\u{FF0E}\u{FF0E}\u{2}\u{FF1A}\u{FF1A}\u{2}\u{FF21}\u{FF3A}\u{1}\u{FF3E}\u{FF3E}\u{2}\u{FF40}\u{FF40}\u{2}\u{FF41}\u{FF5A}\u{1}\u{FF70}\u{FF70}\u{2}\u{FF9E}\u{FF9F}\u{2}\u{FFE3}\u{FFE3}\u{2}\u{FFF9}\u{FFFB}\u{2}\u{101FD}\u{101FD}\u{2}\u{102E0}\u{102E0}\u{2}\u{10376}\u{1037A}\u{2}\u{10400}\u{1044F}\u{1}\u{104B0}\u{104D3}\u{1}\u{104D8}\u{104FB}\u{1}\u{10570}\u{1057A}\u{1}\u{1057C}\u{1058A}\u{1}\u{1058C}\u{10592}\u{1}\u{10594}\u{10595}\u{1}\u{10597}\u{105A1}\u{1}\u{105A3}\u{105B1}\u{1}\u{105B3}\u{105B9}\u{1}\u{105BB}\u{105BC}\u{1}\u{10780}\u{10780}\u{3}\u{10781}\u{10782}\u{2}\u{10783}\u{10785}\u{3}\u{10787}\u{107B0}\u{3}\u{107B2}\u{107BA}\u{3}\u{10A01}\u{10A03}\u{2}\u{10A05}\u{10A06}\u{2}\u{10A0C}\u{10A0F}\u{2}\u{10A38}\u{10A3A}\u{2}\u{10A3F}\u{10A3F}\u{2}\u{10AE5}\u{10AE6}\u{2}\u{10C80}\u{10CB2}\u{1}\u{10CC0}\u{10CF2}\u{1}\u{10D24}\u{10D27}\u{2}\u{10D4E}\u{10D4E}\u{2}\u{10D50}\u{10D65}\u{1}\u{10D69}\u{10D6D}\u{2}\u{10D6F}\u{10D6F}\u{2}\u{10D70}\u{10D85}\u{1}\u{10EAB}\u{10EAC}\u{2}\u{10EC5}\u{10EC5}\u{2}\u{10EFA}\u{10EFF}\u{2}\u{10F46}\u{10F50}\u{2}\u{10F82}\u{10F85}\u{2}\u{11001}\u{11001}\u{2}\u{11038}\u{11046}\u{2}\u{11070}\u{11070}\u{2}\u{11073}\u{11074}\u{2}\u{1107F}\u{11081}\u{2}\u{110B3}\u{110B6}\u{2}\u{110B9}\u{110BA}\u{2}\u{110BD}\u{110BD}\u{2}\u{110C2}\u{110C2}\u{2}\u{110CD}\u{110CD}\u{2}\u{11100}\u{11102}\u{2}\u{11127}\u{1112B}\u{2}\u{1112D}\u{11134}\u{2}\u{11173}\u{11173}\u{2}\u{11180}\u{11181}\u{2}\u{111B6}\u{111BE}\u{2}\u{111C9}\u{111CC}\u{2}\u{111CF}\u{111CF}\u{2}\u{1122F}\u{11231}\u{2}\u{11234}\u{11234}\u{2}\u{11236}\u{11237}\u{2}\u{1123E}\u{1123E}\u{2}\u{11241}\u{11241}\u{2}\u{112DF}\u{112DF}\u{2}\u{112E3}\u{112EA}\u{2}\u{11300}\u{11301}\u{2}\u{1133B}\u{1133C}\u{2}\u{11340}\u{11340}\u{2}\u{11366}\u{1136C}\u{2}\u{11370}\u{11374}\u{2}\u{113BB}\u{113C0}\u{2}\u{113CE}\u{113CE}\u{2}\u{113D0}\u{113D0}\u{2}\u{113D2}\u{113D2}\u{2}\u{113E1}\u{113E2}\u{2}\u{11438}\u{1143F}\u{2}\u{11442}\u{11444}\u{2}\u{11446}\u{11446}\u{2}\u{1145E}\u{1145E}\u{2}\u{114B3}\u{114B8}\u{2}\u{114BA}\u{114BA}\u{2}\u{114BF}\u{114C0}\u{2}\u{114C2}\u{114C3}\u{2}\u{115B2}\u{115B5}\u{2}\u{115BC}\u{115BD}\u{2}\u{115BF}\u{115C0}\u{2}\u{115DC}\u{115DD}\u{2}\u{11633}\u{1163A}\u{2}\u{1163D}\u{1163D}\u{2}\u{1163F}\u{11640}\u{2}\u{116AB}\u{116AB}\u{2}\u{116AD}\u{116AD}\u{2}\u{116B0}\u{116B5}\u{2}\u{116B7}\u{116B7}\u{2}\u{1171D}\u{1171D}\u{2}\u{1171F}\u{1171F}\u{2}\u{11722}\u{11725}\u{2}\u{11727}\u{1172B}\u{2}\u{1182F}\u{11837}\u{2}\u{11839}\u{1183A}\u{2}\u{118A0}\u{118DF}\u{1}\u{1193B}\u{1193C}\u{2}\u{1193E}\u{1193E}\u{2}\u{11943}\u{11943}\u{2}\u{119D4}\u{119D7}\u{2}\u{119DA}\u{119DB}\u{2}\u{119E0}\u{119E0}\u{2}\u{11A01}\u{11A0A}\u{2}\u{11A33}\u{11A38}\u{2}\u{11A3B}\u{11A3E}\u{2}\u{11A47}\u{11A47}\u{2}\u{11A51}\u{11A56}\u{2}\u{11A59}\u{11A5B}\u{2}\u{11A8A}\u{11A96}\u{2}\u{11A98}\u{11A99}\u{2}\u{11B60}\u{11B60}\u{2}\u{11B62}\u{11B64}\u{2}\u{11B66}\u{11B66}\u{2}\u{11C30}\u{11C36}\u{2}\u{11C38}\u{11C3D}\u{2}\u{11C3F}\u{11C3F}\u{2}\u{11C92}\u{11CA7}\u{2}\u{11CAA}\u{11CB0}\u{2}\u{11CB2}\u{11CB3}\u{2}\u{11CB5}\u{11CB6}\u{2}\u{11D31}\u{11D36}\u{2}\u{11D3A}\u{11D3A}\u{2}\u{11D3C}\u{11D3D}\u{2}\u{11D3F}\u{11D45}\u{2}\u{11D47}\u{11D47}\u{2}\u{11D90}\u{11D91}\u{2}\u{11D95}\u{11D95}\u{2}\u{11D97}\u{11D97}\u{2}\u{11DD9}\u{11DD9}\u{2}\u{11EF3}\u{11EF4}\u{2}\u{11F00}\u{11F01}\u{2}\u{11F36}\u{11F3A}\u{2}\u{11F40}\u{11F40}\u{2}\u{11F42}\u{11F42}\u{2}\u{11F5A}\u{11F5A}\u{2}\u{13430}\u{13440}\u{2}\u{13447}\u{13455}\u{2}\u{1611E}\u{16129}\u{2}\u{1612D}\u{1612F}\u{2}\u{16AF0}\u{16AF4}\u{2}\u{16B30}\u{16B36}\u{2}\u{16B40}\u{16B43}\u{2}\u{16D40}\u{16D42}\u{2}\u{16D6B}\u{16D6C}\u{2}\u{16E40}\u{16E7F}\u{1}\u{16EA0}\u{16EB8}\u{1}\u{16EBB}\u{16ED3}\u{1}\u{16F4F}\u{16F4F}\u{2}\u{16F8F}\u{16F9F}\u{2}\u{16FE0}\u{16FE1}\u{2}\u{16FE3}\u{16FE4}\u{2}\u{16FF2}\u{16FF3}\u{2}\u{1AFF0}\u{1AFF3}\u{2}\u{1AFF5}\u{1AFFB}\u{2}\u{1AFFD}\u{1AFFE}\u{2}\u{1BC9D}\u{1BC9E}\u{2}\u{1BCA0}\u{1BCA3}\u{2}\u{1CF00}\u{1CF2D}\u{2}\u{1CF30}\u{1CF46}\u{2}\u{1D167}\u{1D169}\u{2}\u{1D173}\u{1D182}\u{2}\u{1D185}\u{1D18B}\u{2}\u{1D1AA}\u{1D1AD}\u{2}\u{1D242}\u{1D244}\u{2}\u{1D400}\u{1D454}\u{1}\u{1D456}\u{1D49C}\u{1}\u{1D49E}\u{1D49F}\u{1}\u{1D4A2}\u{1D4A2}\u{1}\u{1D4A5}\u{1D4A6}\u{1}\u{1D4A9}\u{1D4AC}\u{1}\u{1D4AE}\u{1D4B9}\u{1}\u{1D4BB}\u{1D4BB}\u{1}\u{1D4BD}\u{1D4C3}\u{1}\u{1D4C5}\u{1D505}\u{1}\u{1D507}\u{1D50A}\u{1}\u{1D50D}\u{1D514}\u{1}\u{1D516}\u{1D51C}\u{1}\u{1D51E}\u{1D539}\u{1}\u{1D53B}\u{1D53E}\u{1}\u{1D540}\u{1D544}\u{1}\u{1D546}\u{1D546}\u{1}\u{1D54A}\u{1D550}\u{1}\u{1D552}\u{1D6A5}\u{1}\u{1D6A8}\u{1D6C0}\u{1}\u{1D6C2}\u{1D6DA}\u{1}\u{1D6DC}\u{1D6FA}\u{1}\u{1D6FC}\u{1D714}\u{1}\u{1D716}\u{1D734}\u{1}\u{1D736}\u{1D74E}\u{1}\u{1D750}\u{1D76E}\u{1}\u{1D770}\u{1D788}\u{1}\u{1D78A}\u{1D7A8}\u{1}\u{1D7AA}\u{1D7C2}\u{1}\u{1D7C4}\u{1D7CB}\u{1}\u{1DA00}\u{1DA36}\u{2}\u{1DA3B}\u{1DA6C}\u{2}\u{1DA75}\u{1DA75}\u{2}\u{1DA84}\u{1DA84}\u{2}\u{1DA9B}\u{1DA9F}\u{2}\u{1DAA1}\u{1DAAF}\u{2}\u{1DF00}\u{1DF09}\u{1}\u{1DF0B}\u{1DF1E}\u{1}\u{1DF25}\u{1DF2A}\u{1}\u{1E000}\u{1E006}\u{2}\u{1E008}\u{1E018}\u{2}\u{1E01B}\u{1E021}\u{2}\u{1E023}\u{1E024}\u{2}\u{1E026}\u{1E02A}\u{2}\u{1E030}\u{1E06D}\u{3}\u{1E08F}\u{1E08F}\u{2}\u{1E130}\u{1E13D}\u{2}\u{1E2AE}\u{1E2AE}\u{2}\u{1E2EC}\u{1E2EF}\u{2}\u{1E4EB}\u{1E4EF}\u{2}\u{1E5EE}\u{1E5EF}\u{2}\u{1E6E3}\u{1E6E3}\u{2}\u{1E6E6}\u{1E6E6}\u{2}\u{1E6EE}\u{1E6EF}\u{2}\u{1E6F5}\u{1E6F5}\u{2}\u{1E6FF}\u{1E6FF}\u{2}\u{1E8D0}\u{1E8D6}\u{2}\u{1E900}\u{1E943}\u{1}\u{1E944}\u{1E94B}\u{2}\u{1F130}\u{1F149}\u{1}\u{1F150}\u{1F169}\u{1}\u{1F170}\u{1F189}\u{1}\u{1F3FB}\u{1F3FF}\u{2}\u{E0001}\u{E0001}\u{2}\u{E0020}\u{E007F}\u{2}\u{E0100}\u{E01EF}\u{2}"""
+
+-- end generated case data
