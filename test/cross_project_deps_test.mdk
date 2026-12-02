@@ -6736,7 +6736,11 @@ internalMain = "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
 
 internalTest : String
 internalTest =
-  "import test.{expectEqual}\n\ntest \"unsafe\" = expectEqual 1 (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
+  """
+  import test.{expectEqual}
+
+  test "unsafe" = expectEqual 1 (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))
+  """
 
 -- `x/` holds a granting `medaka.toml`; `x/app` holds the internal-primitive
 -- program and its test, and its `medaka.toml` is a link to [target], made
@@ -6750,6 +6754,14 @@ manifestLinkTree dir target = do
   ]
   spawnOut "ln" ["-s", target, "\{dir}/x/app/medaka.toml"]
 
+depOneTest : String
+depOneTest =
+  """
+  import test.{expectEqual}
+
+  test "one" = expectEqual 1 1
+  """
+
 -- `app/` imports `dep`, whose `medaka.toml` is a link to `nowhere.toml`.
 depDanglingTree : String -> <Exec, IO> Result String String
 depDanglingTree dir = do
@@ -6759,10 +6771,7 @@ depDanglingTree dir = do
       "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n",
     ),
     ("main.mdk", "import dep.m.{two}\n\nmain = println (intToString two)\n"),
-    (
-      "t_test.mdk",
-      "import test.{expectEqual}\n\ntest \"one\" = expectEqual 1 1\n",
-    ),
+    ("t_test.mdk", depOneTest),
   ]
   _ <- putFiles "\{dir}/dep" [("m.mdk", "export\ntwo : Int\ntwo = 2\n")]
   spawnOut "ln" ["-s", "nowhere.toml", "\{dir}/dep/medaka.toml"]
@@ -6899,6 +6908,16 @@ test "manifest: two faults in one manifest are both said, by test and by check" 
     expectAll [
       rejectsSaying cwd "test" "main.mdk" needles,
       rejectsSaying cwd "check" "main.mdk" needles,
+    ]))
+
+test "manifest: a test in a project that grants nothing is refused with the remedy check prints" = withScratchDir
+  (dir => needs (putFiles "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("t_test.mdk", internalTest),
+  ]) (_ =>
+    rejectsSaying "\{dir}/app" "test" "t_test.mdk" [
+      "`arrayGetUnsafe` is an internal-only primitive",
+      "add `allow-internal = true` to the project's `medaka.toml`",
     ]))
 
 test "manifest: the repl stops at start on a manifest it cannot judge, as check says" = withScratchDir
