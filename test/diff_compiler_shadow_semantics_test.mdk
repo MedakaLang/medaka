@@ -981,6 +981,42 @@ table = [
     "i127_importer_ctor_import_through_plain_hub_rejected/main.mdk"
     "A hub that re-exports `R` without `(..)` carries no constructor, so `import h.{R(..)}` is an error naming the hub's `export import` as the remedy, on every verb"
     "write `export import a.{R(..)}` in `h`",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/main.mdk"
+    "L2: `import a as A` binds no bare spelling, so `A.Ref 3` is a's constructor and the bare `Ref 10` the catalog's cell on every engine: 3, 11"
+    "3\n11\n",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/alias_only.mdk"
+    "The same alias with no `A.Ref` written: the bare `Ref 10` is the catalog's cell: 11"
+    "11\n",
+  accepts
+    "i128_importer_alias_ctor_beside_catalog_ref/pattern.mdk"
+    "The same alias with `A.Ref n` matched in a pattern: 4, 11"
+    "4\n11\n",
+  accepts
+    "i129_importer_alias_ctor_beside_record_member/main.mdk"
+    "`import a.{R}` gives the record head `R` a's record and `B.R` is b's constructor `R`, on every engine: 104, x"
+    "104\nx\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/main.mdk"
+    "An alias's record constructor `A.Ref { .. }` is a's and the bare `Ref 10` the catalog's cell: 5, 11"
+    "5\n11\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/hub_alias.mdk"
+    "A hub carrying `Cell(..)` read through `import h as H` binds no bare `Ref`: the catalog's cell, 11"
+    "11\n",
+  accepts
+    "i130_importer_record_ref_ctor_beside_catalog_ref/wildcard.mdk"
+    "A hub carrying `Cell` without `(..)` read through `import k.*` brings no constructor `Ref`: the catalog's cell, 11"
+    "11\n",
+  rejects
+    "i130_importer_record_ref_ctor_beside_catalog_ref/builtin_type.mdk"
+    "A record type spelled `Ref`, which would give its head the catalog's spelling, is refused at its declaration on every verb"
+    "`Ref` is a built-in type",
+  accepts
+    "i131_importer_alias_ctor_colliding_spelling/main.mdk"
+    "An alias's constructor `A.Foo` whose spelling another module also declares keeps its own declaration on every engine: 3, d"
+    "3\nd\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

@@ -1,0 +1,11 @@
+import a as A
+
+show : A.Cell -> Int
+show c = match c
+  A.Ref n => n
+
+main =
+  println (show (A.Ref 3))
+  let r = Ref 10
+  r := 11
+  println !r

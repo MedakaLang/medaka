@@ -136,6 +136,12 @@ import frontend.ast.{
   EvVal(..),
   EvEntry(..),
   EvId(..),
+  TyConOrigin(..),
+  NameRef(..),
+  Ident(..),
+  Ns(..),
+  ifaceIdentity,
+  identOriginFold,
 }
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
@@ -476,10 +482,10 @@ renameUnitEntry (mid, (rm, decls)) = (
 -- elaborated module list they hand the driver, so the bodies have to be renamed by
 -- the same pass, not merely evaluated in a renamed env).
 --
--- The alias-qualified constructor reference (`import m as A` … `A.Ctor`) that used
--- to be the second residual is gone (#1287): resolve now shortens such a reference
--- to the bare ctor name before any tree reaches this pass, so `UseAlias` binds
--- exactly what `UseWild` binds and the arms are written that way.
+-- An alias-qualified constructor reference (`import m as A` … `A.Ctor`) reaches
+-- this pass shortened to `Ctor` (#1287) and stamped with its declaration, so
+-- `UseAlias` keys its constructors by identity (`ctorIdentEntries`) and the
+-- filters below read a key's constructor name (`keyCtorName`).
 --
 -- [siblings] are the graph's (test sibling, subject) pairs: a sibling's unit binds
 -- its subject's constructors through the full view, as `mangleUnitsEvFor` does.
@@ -571,7 +577,8 @@ evalMangleCandidate n = not (isReservedCtor n)
 -- Kept apart from `isReservedCtor`: that is the emitter's fixed-tag set, and
 -- `mangleUnits` must still rename a `Pass`/`Fail` collision on the emit path.
 keepsTestSpelling : (String, String) -> Bool
-keepsTestSpelling (n, target) =
+keepsTestSpelling (key, target) =
+  let n = keyCtorName key
   (n == "Pass" || n == "Fail") && target == mangledName "test" n
 
 mangleCtorModule : OrdMap Unit ->
@@ -596,7 +603,7 @@ mangleCtorUnitU collided ctorExportsPerUnit (mid, decls) =
   if isEmptyL rmList then decls else map (renameDecl (makeRenamePlan rm)) decls
 
 renameKeyCollides : OrdMap Unit -> (String, String) -> Bool
-renameKeyCollides collided (n, _) = omHasKey n collided
+renameKeyCollides collided (key, _) = omHasKey (keyCtorName key) collided
 
 -- ── the export surfaces the three export maps read ───────────────────────────
 -- Every unit's `ModuleExports`, built by the same `frontend.visibility` producer
@@ -965,10 +972,11 @@ useCtorPathEntries ctorExportsPerUnit heads path =
         UseName _ => []
         _ if heads => flatMap (typeOnlyHeadEntry ctorExportsPerUnit) typeEntries
         UseWild _ => flatMap typeCtorEntries typeEntries
-        -- `import m as A`: every ctor m exports is reachable as `A.Ctor`, which
-        -- resolve has already shortened to `Ctor` by the time a tree gets here —
-        -- so the binding set is `UseWild`'s (#1287).
-        UseAlias _ _ => flatMap typeCtorEntries typeEntries
+        -- `import m as A` binds no bare spelling.  Resolve has shortened every
+        -- `A.Ctor` to `Ctor` (#1287) and stamped it with the declaration it
+        -- names, so each ctor m exports is keyed by that identity
+        -- (`renameCtorOcc`); the bare `Ctor` may name another declaration.
+        UseAlias _ _ => flatMap ctorIdentEntries typeEntries
 -- `import M.{T(..), …}`: a `(..)` member is a TYPE whose ctors all come in; a
 -- plain member binds none, and gives only its record-head entry.
 
@@ -1060,6 +1068,20 @@ typeOnlyHeadEntry _ _ = []
 
 typeCtorEntries : (String, String, List String) -> List (String, String)
 typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors
+
+-- A type row's constructors keyed by identity, `<definer>::<ctor>`, a key no
+-- spelling can equal (`ifaceIdentity`).
+ctorIdentEntries : (String, String, List String) -> List (String, String)
+ctorIdentEntries (_, definer, ctors) =
+  map
+    (c => (ifaceIdentity (OriginModule definer) c, mangledName definer c))
+    ctors
+
+-- The constructor a rename key names: the key, or an identity key's name.
+keyCtorName : String -> String
+keyCtorName k = match stringLastIndexOf "::" k
+  Some i => stringSlice (i + 2) (stringLength k) k
+  None => k
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]
@@ -1640,6 +1662,17 @@ renameLetBindDef rm (LetBind n clauses site bid) =
 renameDefName : RenamePlan -> String -> String
 renameDefName rm n = optionOr n (omLookup n rm.globals)
 
+-- A constructor occurrence spelled [n] whose declaration has identity key [key]
+-- (`ctorIdentEntries`) takes the entry for that identity, else its spelling's.
+renameCtorOcc : RenamePlan -> String -> String -> String
+renameCtorOcc rm key n = match omLookup key rm.globals
+  Some n2 => n2
+  None => renameDefName rm n
+
+-- The same for a head whose declaring module is [o].
+renameHead : RenamePlan -> TyConOrigin -> String -> String
+renameHead rm o n = renameCtorOcc rm (ifaceIdentity o n) n
+
 renameIfaceMethod : RenamePlan -> IfaceMethod -> IfaceMethod
 renameIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
 renameIfaceMethod rm (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
@@ -1682,11 +1715,14 @@ renameScoped rm bound (EVar n)
     Some n2 => EVar n2
     None => EVar n
   | otherwise = EVar (renameLocalName rm n)
--- #837: strip the resolve-only binding-id tag, renaming exactly as bare EVar.
-renameScoped rm bound (ERef n _)
-  | not (omHasKey n bound) = match omLookup n rm.globals
-    Some n2 => EVar n2
-    None => EVar n
+-- #837: strip the resolve-only binding-id tag, renaming as bare EVar except that
+-- a constructor reference reads its identity first.
+renameScoped rm bound (ERef n r)
+  | not (omHasKey n bound) = match r
+    Global (Ident NsCtor o c) =>
+      let key = ifaceIdentity (identOriginFold OriginBuiltin OriginModule o) c
+      EVar (renameCtorOcc rm key n)
+    _ => EVar (renameDefName rm n)
   | otherwise = EVar (renameLocalName rm n)
 -- #1292: `EVarAt` is NOT a leaf for the eval-side entry point.  `mangleUnits` runs
 -- PRE-annotate on the emit path, so this arm is dead there — but
@@ -1766,14 +1802,14 @@ renameScoped rm bound (EAnnot e0 t) = EAnnot (renameScoped rm bound e0) t
 renameScoped rm bound (EHeadAnnot e0 t) =
   EHeadAnnot (renameScoped rm bound e0) t
 renameScoped rm bound (ERecordCreate n org fs) =
-  ERecordCreate (renameDefName rm n) org (map (renameField rm bound) fs)
+  ERecordCreate (renameHead rm org n) org (map (renameField rm bound) fs)
 -- the receiver's resolved record name, published by `inferRecordUpdate` under this id
 -- and passed through for the same reason -- see `EFieldAccess` above.
 renameScoped rm bound (ERecordUpdate e0 fs ev) =
   ERecordUpdate (renameScoped rm bound e0) (map (renameField rm bound) fs) ev
 renameScoped rm bound (EVariantUpdate c o e0 fs) =
   EVariantUpdate
-    (renameDefName rm c)
+    (renameHead rm o c)
     o
     (renameScoped rm bound e0)
     (map (renameField rm bound) fs)
@@ -1907,7 +1943,7 @@ patVarsListPM ps = flatMap patBoundNames ps
 -- A renamed record pun becomes explicit without changing its field label.
 renamePat : RenamePlan -> Pat -> Pat
 renamePat rm (PCon n org args) =
-  PCon (renameDefName rm n) org (map (renamePat rm) args)
+  PCon (renameHead rm org n) org (map (renamePat rm) args)
 renamePat rm (PCons h t) = PCons (renamePat rm h) (renamePat rm t)
 renamePat rm (PTuple ps) = PTuple (map (renamePat rm) ps)
 renamePat rm (PList ps) = PList (map (renamePat rm) ps)
@@ -1915,7 +1951,7 @@ renamePat rm (PAs x l bid p) = PAs (renameLocalName rm x) l bid (renamePat rm p)
 renamePat rm (PAnn p t) = PAnn (renamePat rm p) t
 renamePat rm (POr ps) = POr (map (renamePat rm) ps)
 renamePat rm (PRec n org fields open) =
-  PRec (renameDefName rm n) org (map (renameRecPatField rm) fields) open
+  PRec (renameHead rm org n) org (map (renameRecPatField rm) fields) open
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => p` catch-all, for the reason `renameScoped`'s leaf list gives: a new
 -- name-carrying `Pat` constructor would be a SILENT leaf ([T-GLOBAL-TABLE]), and a
