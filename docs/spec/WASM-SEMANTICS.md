@@ -304,7 +304,7 @@ rest, which may hold no `..` and whose first component must be absent; each
 element is canonicalized the same way, and the operation's grant and then each
 active bound of its mode must admit the path. A refusal is the native text:
 an `Err` from a `Result` extern is `ENOTCAPABLE: <path> is outside the granted
-authority ["e1", "e2"]`, and a panic from `fileExists` is the same text without
+authority ["e1", "e2"]`, and a panic from `fileExists` or `pathEntryExists` is the same text without
 the token. The vfs
 supplies `realpath` and `lexists` (`run.js`: `fs.realpathSync.native`, `lstat`;
 `MemoryVfs`: no symbolic links). Both take and return byte strings, one char
@@ -315,7 +315,7 @@ not UTF-8 stay distinct, where text decoded with U+FFFD would make them equal.
 ill-formed subpart as U+FFFD, as native's `mdk_str_lossy` does. A bound entered
 with no grant pushed refuses every path of its mode, as an operation with no
 grant does. A path holding a NUL byte is refused with `Err "EINVAL: …"` before
-the grant is judged (`fileExists` answers `False`), as native does. The known
+the grant is judged (`fileExists` and `pathEntryExists` answer `False`), as native does. The known
 differences from native are two. The worker's vfs has no symbolic links. The
 host measures lengths against Linux's `PATH_MAX`, 4096 bytes, where a native
 build on macOS has 1024.
@@ -323,7 +323,12 @@ The modes follow `runtime/medaka_rt.c`
 (`MDK_CONFINE(path, grant, entry, write)`): `readFile`, `readFileBytes`, `fileMode`,
 `fileExists`, `canonicalizePath`, `listDir` and `statFile` are `(0, 0)`; `writeFile`,
 `appendFile`, `writeFileBytes`, `writeFileMode` and `fsync` are `(0, 1)`; `makeDir`,
-`removeFile` and `removeDir` are `(1, 1)`; `rename` is `(1, 1)` on both paths. Grant and bound state belong to one run:
+`removeFile` and `removeDir` are `(1, 1)`; `rename` is `(1, 1)` on both paths.
+
+`pathEntryExists` uses a read grant and inspects the final directory entry. A dangling or
+looping link is present. A trailing slash or dot requires the preceding directory to resolve.
+
+Grant and bound state belong to one run:
 `reset()` clears them, and a trap ends the run, so a frame a trap unwinds
 through is never seen by a later run. Pinned by the wasm arm of
 `confine_case` in `test/native_fixtures/run.sh` (`lossy_names` for the bytes) and

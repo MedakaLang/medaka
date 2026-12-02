@@ -20,6 +20,8 @@ main =
   println
     "rename: \{tag (rename "/tmp/medaka_engine_fs_unit_a.txt" "/tmp/medaka_engine_fs_unit_b.txt")}"
   println "old name: \{fileExists "/tmp/medaka_engine_fs_unit_a.txt"}"
+  println "removed entry: \{pathEntryExists "/tmp/medaka_engine_fs_unit_a.txt"}"
+  println "present entry: \{pathEntryExists "/tmp/medaka_engine_fs_unit_b.txt"}"
   println "new name: \{got (readFile "/tmp/medaka_engine_fs_unit_b.txt")}"
   println
     "rename missing: \{tag (rename "/tmp/medaka_engine_fs_unit_a.txt" "/tmp/medaka_engine_fs_unit_c.txt")}"

@@ -2572,6 +2572,12 @@ emitFileExtern e env "fileExists" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_file_exists" (i64Ops [p, g]))
     (tagInt e r, LTBool)
   _ => panic "llvm: fileExists takes one argument and its grant"
+emitFileExtern e env "pathEntryExists" args = match emitArgs e env args
+  [p, g] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_path_entry_exists" (i64Ops [p, g]))
+    (tagInt e r, LTBool)
+  _ => panic "llvm: pathEntryExists takes one argument and its grant"
 emitFileExtern e env "canonicalizePath" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e

@@ -197,6 +197,15 @@ fileExists : (path : String) -> <FileRead path> Bool
 
 Whether a path exists.
 
+### `pathEntryExists`
+
+```
+pathEntryExists : (path : String) -> <FileRead path> Bool
+```
+
+Whether the path names a directory entry, including a dangling symbolic
+link. A trailing slash requires the target to be a directory.
+
 ### `fileMode`
 
 ```

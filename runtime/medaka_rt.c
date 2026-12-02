@@ -4327,12 +4327,26 @@ long long mdk_file_mode(long long path, long long grant) {
   return mdk_ok(((((long long)st.st_mode) & 07777) << 1) | 1);
 }
 
-/* fileExists : String -> Bool — raw 0/1, emitter tags via tagInt. */
-long long mdk_file_exists(long long path, long long grant) {
+static long long path_present(long long path, long long grant, int entry) {
   if (mdk_path_has_nul(path)) return 0;
-  long long refused = mdk_confine_bounds(path, grant, 0, 0);
+  const char *name = (const char *)path + 24;
+  /* A trailing slash or dot requires the host to resolve the preceding link. */
+  const char *last = entry ? strrchr(name, '/') : NULL;
+  const char *leaf = last ? last + 1 : name;
+  int inspect_entry = entry && *leaf && strcmp(leaf, ".") != 0;
+  long long refused = mdk_confine_bounds(path, grant, 0, inspect_entry);
   if (refused) mdk_panic(refused);
-  return access((const char *)path + 24, F_OK) == 0 ? 1 : 0;
+  if (!entry) return access(name, F_OK) == 0;
+  struct stat st;
+  return lstat(name, &st) == 0;
+}
+
+long long mdk_file_exists(long long path, long long grant) {
+  return path_present(path, grant, 0);
+}
+
+long long mdk_path_entry_exists(long long path, long long grant) {
+  return path_present(path, grant, 1);
 }
 
 /* canonicalizePath : String -> Result String String — Ok realpath(3) / Err
