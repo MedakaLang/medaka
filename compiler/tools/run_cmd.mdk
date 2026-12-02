@@ -32,7 +32,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetSearchRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
+  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -258,10 +258,10 @@ runInvocation invocation sourcesMatch argv =
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
       carryVerbProfile dieMsg (runTargetFlag argv) stdlibDir target
-      let entryRoots = targetSearchRoots stdlibDir target
-      let roots = match invocation
-        UserRun => entryRoots
-        ProbeBuild { extraRoots } => entryRoots ++ extraRoots
+      let extra = match invocation
+        UserRun => []
+        ProbeBuild { extraRoots } => extraRoots
+      let roots = targetEntryRoots stdlibDir target ++ extra ++ [stdlibDir]
       let allowInternal = runFlagGiven "--allow-internal" argv
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)

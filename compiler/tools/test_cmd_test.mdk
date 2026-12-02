@@ -2083,6 +2083,33 @@ stageProject dir dirs files = do
   else
     Err "mkdir exited \{intToString code}: \{err}"
 
+test "a VM test probe resolves a project module's stdlib import" = withScratchDir
+  (dir => match (stageProject
+    dir
+    ["lib"]
+    [
+      ("medaka.toml", "[package]\nname = \"sample\"\n"),
+      ("lib/sample.mdk", "import string.{trim}\nexport answer s = trim s\n"),
+      (
+        "sample_test.mdk",
+        """import lib.sample.{answer}
+import test.{expectEqual}
+
+test "trim" = expectEqual "ok" (answer " ok ")
+""",
+      ),
+    ])
+    Err e => fail e
+    Ok () => withSpawn (runVerb (medakaBin ()) [
+      "test",
+      "--engines",
+      "vm",
+      "\{dir}/sample_test.mdk",
+    ]) ((code, out, err) => expectAll [
+      labelFail err (expectEqual 0 code),
+      expectTrue (contains "1/1 passed" out),
+    ]))
+
 -- Stage [files] under [dirs], run `medaka test` on [target], and expect exit 1
 -- with each of [needles] on stderr and every check [extra] derives from the
 -- (stdout, stderr) pair.
