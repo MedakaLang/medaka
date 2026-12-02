@@ -1017,6 +1017,14 @@ table = [
     "i131_importer_alias_ctor_colliding_spelling/main.mdk"
     "An alias's constructor `A.Foo` whose spelling another module also declares keeps its own declaration on every engine: 3, d"
     "3\nd\n",
+  accepts
+    "i132_importer_alias_record_head_through_plain_hub/main.mdk"
+    "L2: a hub carrying `R` without `(..)` read through `import h as H` gives the head `H.R` a's record, not the module's own constructor `R`, on every engine: 7"
+    "7\n",
+  accepts
+    "i132_importer_alias_record_head_through_plain_hub/bare.mdk"
+    "The same alias binds no bare `R`, so beside `import e.{R}` the bare head is e's record on every engine: 1"
+    "1\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
