@@ -66,7 +66,7 @@ import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{elaborateModulesWithReport, driveInputsFor}
 import frontend.desugar.{desugarIn}
 import test_process.{underRoot}
-import support.util.{listLen}
+import support.util.{listLen, escStr}
 import list.{sortOn}
 import map as BM
 import string as S
@@ -454,6 +454,58 @@ test "an Int literal survives the round trip, the greatest and least included" =
         expectEqual (Some n) (intOf (roundTrip (CLit (LInt n)))),
       ))
       [greatest, least, 0, 0 - 1])
+
+-- ── String literals holding characters the printer escapes ─────────────────
+
+stringOf : Option CExpr -> Option String
+stringOf (Some (CLit (LString s))) = Some s
+stringOf _ = None
+
+test "a String literal survives the round trip, control and wide characters included" =
+  expectEach
+    (map
+      (s => (
+        escStr s,
+        expectEqual (Some s) (stringOf (roundTrip (CLit (LString s)))),
+      ))
+      [
+        "a\0b",
+        "\u{01}",
+        "\u{02}SS",
+        "\u{1f}",
+        "xy",
+        "line\nbreak \"q\" back\\slash\ttab\r",
+        "é世",
+        "😀x",
+        "",
+      ])
+
+-- A hand-written escape in a dump: [QQQ] in the printed program is replaced by
+-- [escaped], then the program is parsed and its string read back.
+readEscaped : String -> Option String
+readEscaped escaped =
+  let text = cprogramToSexp (programOf (CLit (LString "QQQ")))
+  stringOf (bodyOf (parseCProgram (S.replace "QQQ" escaped text)))
+
+test "a unicode escape reads in either hex case and any width" = expectAll [
+  expectEqual (Some "\u{1f}") (readEscaped "\\u{1f}"),
+  expectEqual (Some "\u{1f}") (readEscaped "\\u{1F}"),
+  expectEqual (Some "\u{02}") (readEscaped "\\u{0002}"),
+  expectEqual (Some "😀") (readEscaped "\\u{1F600}"),
+]
+
+test "a malformed unicode escape reads as plain text without a panic" = expectAll
+  [
+    expectEqual (Some "u{zz}") (readEscaped "\\u{zz}"),
+    expectEqual (Some "u{}") (readEscaped "\\u{}"),
+    expectEqual (Some "u{12") (readEscaped "\\u{12"),
+    expectEqual (Some "u12") (readEscaped "\\u12"),
+    expectEqual (Some "u{D800}") (readEscaped "\\u{D800}"),
+    expectEqual (Some "u{-1}") (readEscaped "\\u{-1}"),
+    expectEqual
+      (Some "u{FFFFFFFFFFFFFFFFFFFF}")
+      (readEscaped "\\u{FFFFFFFFFFFFFFFFFFFF}"),
+  ]
 
 -- ── the engine fixtures, lowered as a build lowers them ─────────────────────
 
