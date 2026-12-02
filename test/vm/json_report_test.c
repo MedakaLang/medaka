@@ -89,10 +89,10 @@ static void child_case(int mode) {
     (void)execute(fixture(kind, mode == 4), nil, mode == 4 ? 3 : 1, reports, fallback, envelope, clean);
     _exit(120);
   }
-  struct mdk_source_location *locations = malloc(2 * sizeof(*locations));
+  const struct mdk_source_location locations[] = {{0}, {"outer.mdk", 9, 2, 3, 2, 4}};
   char **entries = malloc(2 * sizeof(*entries));
   struct mdk_abort_scope outer = {0}, inner = {0};
-  if (!locations || !entries) _exit(121);
+  if (!entries) _exit(121);
   entries[0] = owned("{\"scope\":\"zero\",\"code\":\"\1\",\"msg\":\"\2\"}");
   entries[1] = owned("{\"scope\":\"outer\",\"code\":\"\1\",\"msg\":\"\2\"}");
   outer.envelope = owned("{\"entries\":[\3]}"); outer.fallback = owned("{\"scope\":\"fallback\",\"code\":\"\1\",\"msg\":\"\2\"}");
