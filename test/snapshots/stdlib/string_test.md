@@ -1,5 +1,5 @@
 # META
-source_lines=1441
+source_lines=1708
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -8,14 +8,14 @@ stages=DESUGAR,MARK
 -- byte offset would show.
 
 import string.{
-  StrCursor, isSpace, toChars, byteLength, center, countOccurrences, cutBetween,
-  dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
+  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
   toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight,
   unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix
+  toIntRadix, capitalize
 }
 import math.{floorMod}
 import test.{
@@ -995,17 +995,274 @@ test "toUpper of ASCII" =
 
 test "toLower of ASCII" = expectEqual ("hello", 5) (strAndLen (toLower "HeLLo"))
 
-test "toUpper of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("HéLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
+test "toUpper of mixed text uppercases accented letters and keeps other scripts" =
+  expectEqual ("HÉLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
 
-test "toLower of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("École 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
+test "toLower of mixed text lowercases accented capitals and keeps other scripts" =
+  expectEqual ("école 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
 
-test "toUpper of unchanged multibyte text" =
-  expectEqual ("日本語 é 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
+test "toUpper of text with one accented letter and no other case" =
+  expectEqual ("日本語 É 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
 
-test "toLower of unchanged multibyte text" =
-  expectEqual ("日本語ÉÈ", 5) (strAndLen (toLower "日本語ÉÈ"))
+test "toLower of accented capitals after text with no case" =
+  expectEqual ("日本語éè", 5) (strAndLen (toLower "日本語ÉÈ"))
+
+codeAt : Int -> String -> Int
+codeAt i text = charCode (arrayGetUnsafe i (toChars text))
+
+test "toLower gives sigma when the next chunk of the walk holds a cased letter" =
+  let lowered = toLower (repeat (caseChunk - 1) "Α" ++ "ΣΑ")
+  expectEqual 963 (codeAt (caseChunk - 1) lowered)
+
+test "toLower gives final sigma when the cased letter is in the previous chunk" =
+  let lowered = toLower (repeat caseChunk "Α" ++ "Σ")
+  expectEqual 962 (codeAt caseChunk lowered)
+
+test "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" =
+  let text = repeat 2273 "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! "
+  expectEach [
+    ("length", expectEqual 100012 (stringLength text)),
+    ("toUpper", expectEqual 104558 (stringLength (toUpper text))),
+    ("toLower", expectEqual 100012 (stringLength (toLower text))),
+  ]
+
+test "toUpper maps each code point, expanding the one-to-many cases" = expectEach
+  [
+    (
+      "word with sharp s, one-to-many",
+      expectEqual "STRASSE" (toUpper "straße"),
+    ),
+    ("accented letters in a word", expectEqual "HÉLLO" (toUpper "héllo")),
+    ("sharp s alone", expectEqual "SS" (toUpper "ß")),
+    ("one-to-many: n preceded by apostrophe", expectEqual "ʼN" (toUpper "ŉ")),
+    ("one-to-many: j with caron", expectEqual "J̌" (toUpper "ǰ")),
+    ("ligature fi", expectEqual "FI" (toUpper "ﬁ")),
+    ("ligature ffi", expectEqual "FFI" (toUpper "ﬃ")),
+    ("digraph with caron, lower form", expectEqual "Ǆ" (toUpper "ǆ")),
+    ("digraph with caron, titlecase form", expectEqual "Ǆ" (toUpper "ǅ")),
+    ("dotless i", expectEqual "I" (toUpper "ı")),
+    ("ASCII i", expectEqual "I" (toUpper "i")),
+    ("one code point to three", expectEqual "Ϊ́" (toUpper "ΐ")),
+    ("iota subscript, one to two", expectEqual "ΑΙ" (toUpper "ᾳ")),
+    ("Deseret astral letter", expectEqual "𐐀" (toUpper "𐐨")),
+    ("Adlam astral letter", expectEqual "𞤀" (toUpper "𞤢")),
+    ("combining acute after a letter", expectEqual "É" (toUpper "é")),
+    ("empty string", expectEqual "" (toUpper "")),
+    (
+      "CJK, emoji and digits are unchanged",
+      expectEqual "日本 😀 123" (toUpper "日本 😀 123"),
+    ),
+    (
+      "mixed text with accent and other scripts",
+      expectEqual "HÉLLO 👋 WÖRLD" (toUpper "héllo 👋 wörld"),
+    ),
+    (
+      "ASCII sentence with mixed case",
+      expectEqual "HELLO, MEDAKA" (toUpper "Hello, Medaka"),
+    ),
+    ("run of ligatures", expectEqual "FFFIFLFFIFFLSTST" (toUpper "ﬀﬁﬂﬃﬄﬅﬆ")),
+    ("Georgian Mkhedruli to Mtavruli", expectEqual "Ა" (toUpper "ა")),
+    ("Latin letter with a separate upper form", expectEqual "Ꞔ" (toUpper "ꞔ")),
+    ("titlecase Dz digraph", expectEqual "Ǳ" (toUpper "ǲ")),
+  ]
+
+test "toLower maps each code point, and sigma takes its final form by context" = expectEach
+  [
+    (
+      "accented capital letters in a word",
+      expectEqual "héllo" (toLower "HÉLLO"),
+    ),
+    ("dotted capital I lowers to i and a dot", expectEqual "i̇" (toLower "İ")),
+    ("ASCII capital I", expectEqual "i" (toLower "I")),
+    ("titlecase digraph with caron, lower form", expectEqual "ǆ" (toLower "ǅ")),
+    ("capital digraph with caron, lower form", expectEqual "ǆ" (toLower "Ǆ")),
+    ("Deseret astral capital", expectEqual "𐐨" (toLower "𐐀")),
+    ("Adlam astral capital", expectEqual "𞤢" (toLower "𞤀")),
+    ("combining acute after a capital letter", expectEqual "é" (toLower "É")),
+    ("empty string", expectEqual "" (toLower "")),
+    (
+      "Greek word with medial and final sigma",
+      expectEqual "οδυσσευς" (toLower "ΟΔΥΣΣΕΥΣ"),
+    ),
+    (
+      "lone capital sigma with no letter around it",
+      expectEqual "σ" (toLower "Σ"),
+    ),
+    ("final sigma at the end of a word", expectEqual "ας" (toLower "ΑΣ")),
+    ("final sigma before a full stop", expectEqual "ας." (toLower "ΑΣ.")),
+    (
+      "final sigma before a space and a capital",
+      expectEqual "ας ας" (toLower "ΑΣ ΑΣ"),
+    ),
+    ("medial sigma before a capital alpha", expectEqual "ασα" (toLower "ΑΣΑ")),
+    (
+      "final sigma before a combining accent",
+      expectEqual "ας́" (toLower "ΑΣ́"),
+    ),
+    ("final sigma after a combining accent", expectEqual "άς" (toLower "ΆΣ")),
+    (
+      "medial sigma, a cased letter follows through an accent",
+      expectEqual "ασ́α" (toLower "ΑΣ́Α"),
+    ),
+    (
+      "sigma after a full stop, no cased letter before",
+      expectEqual ".σ" (toLower ".Σ"),
+    ),
+    ("sigma after a digit", expectEqual "1σ" (toLower "1Σ")),
+    ("final sigma before a digit", expectEqual "ας1" (toLower "ΑΣ1")),
+    (
+      "final sigma before an apostrophe at the end",
+      expectEqual "ας'" (toLower "ΑΣ'"),
+    ),
+    (
+      "medial sigma before an apostrophe and a capital",
+      expectEqual "ασ'α" (toLower "ΑΣ'Α"),
+    ),
+    ("lone sigma before a full stop", expectEqual "σ." (toLower "Σ.")),
+    (
+      "medial sigma before a capital alpha, nothing before",
+      expectEqual "σα" (toLower "ΣΑ"),
+    ),
+    ("final sigma before a soft hyphen", expectEqual "ας­" (toLower "ΑΣ­")),
+    ("final sigma after an ASCII letter", expectEqual "aς" (toLower "aΣ")),
+    ("final sigma before an emoji", expectEqual "ας😀" (toLower "ΑΣ😀")),
+    ("capital sharp s lowers to sharp s", expectEqual "ß" (toLower "ẞ")),
+    (
+      "ASCII capital K, the look-alike of the Kelvin sign",
+      expectEqual "k" (toLower "K"),
+    ),
+    (
+      "capital A with ring, the look-alike of the Angstrom sign",
+      expectEqual "å" (toLower "Å"),
+    ),
+    ("two capital sigmas in a row", expectEqual "σς" (toLower "ΣΣ")),
+    ("three capital sigmas in a row", expectEqual "σσς" (toLower "ΣΣΣ")),
+    ("Cherokee capital letter lowers to small", expectEqual "ꮿ" (toLower "Ꮿ")),
+    ("Cherokee small letter is unchanged", expectEqual "ꭰ" (toLower "ꭰ")),
+    (
+      "lowercase sentence is unchanged",
+      expectEqual
+        "the quick brown fox jumps over the lazy dog the fox"
+        (toLower "the quick brown fox jumps over the lazy dog the fox"),
+    ),
+    (
+      "final sigma before a combining ypogegrammeni",
+      expectEqual "αςͅ" (toLower "ΑΣͅ"),
+    ),
+    (
+      "final sigma after a combining ypogegrammeni",
+      expectEqual "ᾳς" (toLower "ᾼΣ"),
+    ),
+    ("Kelvin sign lowers to k", expectEqual "k" (toLower "K")),
+    ("Angstrom sign lowers to a with ring", expectEqual "å" (toLower "Å")),
+  ]
+
+test "capitalize titlecases only the first code point" = expectEach [
+  (
+    "first letter only, sharp s later in the word",
+    expectEqual "Straße" (capitalize "straße"),
+  ),
+  (
+    "sharp s first gives the title form Ss",
+    expectEqual "Ssa" (capitalize "ßa"),
+  ),
+  (
+    "digraph with caron first gives titlecase",
+    expectEqual "ǅungla" (capitalize "ǆungla"),
+  ),
+  (
+    "titlecase digraph is already titlecase",
+    expectEqual "ǅungla" (capitalize "ǅungla"),
+  ),
+  (
+    "capital digraph first gives titlecase",
+    expectEqual "ǅungla" (capitalize "Ǆungla"),
+  ),
+  (
+    "accented letter first gives the capital",
+    expectEqual "Élan" (capitalize "élan"),
+  ),
+  (
+    "ASCII word, first letter capitalized",
+    expectEqual "Hello" (capitalize "hello"),
+  ),
+  ("empty string", expectEqual "" (capitalize "")),
+  (
+    "ligature fi first gives titlecase Fi",
+    expectEqual "Fire" (capitalize "ﬁre"),
+  ),
+  (
+    "n with apostrophe first, two-code-point title form",
+    expectEqual "ʼNa" (capitalize "ŉa"),
+  ),
+  ("dotless i first gives capital I", expectEqual "Ia" (capitalize "ıa")),
+  ("lj digraph first gives titlecase Lj", expectEqual "ǈa" (capitalize "ǉa")),
+  ("nj digraph first gives titlecase Nj", expectEqual "ǋa" (capitalize "ǌa")),
+  ("dz digraph first gives titlecase Dz", expectEqual "ǲa" (capitalize "ǳa")),
+  (
+    "iota subscript first gives its titlecase form",
+    expectEqual "ᾼa" (capitalize "ᾳa"),
+  ),
+  ("astral letter first gives its capital", expectEqual "𐐀a" (capitalize "𐐨a")),
+  (
+    "rest of the word is kept as it is",
+    expectEqual "HELLO" (capitalize "hELLO"),
+  ),
+  (
+    "digit first, the letter after it is not capitalized",
+    expectEqual "1a" (capitalize "1a"),
+  ),
+  (
+    "combining accent after the first letter",
+    expectEqual "Éa" (capitalize "éa"),
+  ),
+  (
+    "Georgian Mkhedruli letter keeps its title form",
+    expectEqual "ა" (capitalize "ა"),
+  ),
+  (
+    "sigma first gives capital sigma, rest kept",
+    expectEqual "Σς" (capitalize "σς"),
+  ),
+]
+
+test "toUpper of toLower is not toUpper: the dotted capital I case" =
+  let s = "İϝl)Ὺ"
+  expectNotEqual (toUpper (toLower s)) (toUpper s)
+
+test "toLower of toUpper is not toLower: the Cyrillic and Greek counterexample" =
+  let s = "ҐέЬΑƅᾴᾲṢ"
+  expectNotEqual (toLower (toUpper s)) (toLower s)
+
+test "toLower does not distribute over concatenation, because final sigma reads what follows" =
+  let a = "ΑΣ"
+  let b = "Α"
+  expectNotEqual (toLower (a ++ b)) (toLower a ++ toLower b)
+
+test "toUpper does not keep the code point length: sharp s becomes two code points" =
+  expectNotEqual (stringLength (toUpper "ß")) (stringLength "ß")
+
+test "toUpper does not keep the byte length: ligature fi is three bytes and becomes two" =
+  expectNotEqual (byteLength (toUpper "ﬁ")) (byteLength "ﬁ")
+
+prop "toUpper is idempotent" (s : String) = toUpper (toUpper s) == toUpper s
+
+prop "toLower is idempotent" (s : String) = toLower (toLower s) == toLower s
+
+prop "capitalize is idempotent" (s : String) =
+  capitalize (capitalize s) == capitalize s
+
+prop "toUpper distributes over concatenation" (a : String) (b : String) =
+  toUpper (a ++ b) == toUpper a ++ toUpper b
+
+prop "toUpper does not shorten a string in code points" (s : String) =
+  stringLength (toUpper s) >= stringLength s
+
+prop "toLower does not shorten a string in code points" (s : String) =
+  stringLength (toLower s) >= stringLength s
+
+prop "capitalize is the first code point capitalized and the rest unchanged" (s : String) =
+  capitalize s == capitalize (take 1 s) ++ drop 1 s
 
 test "charToStr of an ASCII char" =
   expectEqual ("a", 1) (strAndLen (charToStr 'a'))
@@ -1403,15 +1660,25 @@ test "equalsIgnoreCaseAscii gives a non-ASCII character only itself" = expectAll
   ]
 
 prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : String) (b : String) =
-  eq (equalsIgnoreCaseAscii a b) (eq (toLower a) (toLower b))
+  eq (equalsIgnoreCaseAscii a b) (eq (toLowerAscii a) (toLowerAscii b))
 
 -- # The ASCII case forms
 
-prop "toUpperAscii agrees with toUpper while toUpper is ASCII-only" (s : String) =
-  toUpperAscii s == toUpper s
+-- `Arbitrary String` generates non-ASCII text, so the agreement props map every
+-- code point into the ASCII range first.
+asciiOnly : String -> String
+asciiOnly s =
+  fromChars
+    (map
+      (c =>
+        optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
+      (toList (toChars s)))
 
-prop "toLowerAscii agrees with toLower while toLower is ASCII-only" (s : String) =
-  toLowerAscii s == toLower s
+prop "toUpperAscii agrees with toUpper on ASCII input" (s : String) =
+  toUpperAscii (asciiOnly s) == toUpper (asciiOnly s)
+
+prop "toLowerAscii agrees with toLower on ASCII input" (s : String) =
+  toLowerAscii (asciiOnly s) == toLower (asciiOnly s)
 
 prop "toUpperAscii is idempotent" (s : String) =
   toUpperAscii (toUpperAscii s) == toUpperAscii s
@@ -1445,7 +1712,7 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -1693,10 +1960,30 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "stringConcat of mixed multibyte pieces counts codepoints" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日本😀x")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "stringConcat") (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "😀")) (ELit (LString "x")))))))
 (DTest false "toUpper of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HELLO, WORLD")) (ELit (LInt 12)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "hello, world"))))))
 (DTest false "toLower of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "hello")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "HeLLo"))))))
-(DTest false "toUpper of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HéLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
-(DTest false "toLower of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "École 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
-(DTest false "toUpper of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 é 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
-(DTest false "toLower of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語ÉÈ")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTest false "toUpper of mixed text uppercases accented letters and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HÉLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
+(DTest false "toLower of mixed text lowercases accented capitals and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "école 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
+(DTest false "toUpper of text with one accented letter and no other case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 É 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
+(DTest false "toLower of accented capitals after text with no case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語éè")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTypeSig false "codeAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "codeAt" ((PVar "i") (PVar "text")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EApp (EVar "toChars") (EVar "text")))))
+(DTest false "toLower gives sigma when the next chunk of the walk holds a cased letter" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (ELit (LString "Α"))) (ELit (LString "ΣΑ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 963))) (EApp (EApp (EVar "codeAt") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (EVar "lowered"))))))
+(DTest false "toLower gives final sigma when the cased letter is in the previous chunk" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EVar "caseChunk")) (ELit (LString "Α"))) (ELit (LString "Σ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 962))) (EApp (EApp (EVar "codeAt") (EVar "caseChunk")) (EVar "lowered"))))))
+(DTest false "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 2273))) (ELit (LString "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! ")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "length")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EVar "text")))) (ETuple (ELit (LString "toUpper")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 104558))) (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "text"))))) (ETuple (ELit (LString "toLower")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "text"))))))))))
+(DTest false "toUpper maps each code point, expanding the one-to-many cases" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "word with sharp s, one-to-many")) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRASSE"))) (EApp (EVar "toUpper") (ELit (LString "straße"))))) (ETuple (ELit (LString "accented letters in a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HÉLLO"))) (EApp (EVar "toUpper") (ELit (LString "héllo"))))) (ETuple (ELit (LString "sharp s alone")) (EApp (EApp (EVar "expectEqual") (ELit (LString "SS"))) (EApp (EVar "toUpper") (ELit (LString "ß"))))) (ETuple (ELit (LString "one-to-many: n preceded by apostrophe")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ʼN"))) (EApp (EVar "toUpper") (ELit (LString "ŉ"))))) (ETuple (ELit (LString "one-to-many: j with caron")) (EApp (EApp (EVar "expectEqual") (ELit (LString "J̌"))) (EApp (EVar "toUpper") (ELit (LString "ǰ"))))) (ETuple (ELit (LString "ligature fi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FI"))) (EApp (EVar "toUpper") (ELit (LString "ﬁ"))))) (ETuple (ELit (LString "ligature ffi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FFI"))) (EApp (EVar "toUpper") (ELit (LString "ﬃ"))))) (ETuple (ELit (LString "digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǆ"))) (EApp (EVar "toUpper") (ELit (LString "ǆ"))))) (ETuple (ELit (LString "digraph with caron, titlecase form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǆ"))) (EApp (EVar "toUpper") (ELit (LString "ǅ"))))) (ETuple (ELit (LString "dotless i")) (EApp (EApp (EVar "expectEqual") (ELit (LString "I"))) (EApp (EVar "toUpper") (ELit (LString "ı"))))) (ETuple (ELit (LString "ASCII i")) (EApp (EApp (EVar "expectEqual") (ELit (LString "I"))) (EApp (EVar "toUpper") (ELit (LString "i"))))) (ETuple (ELit (LString "one code point to three")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ϊ́"))) (EApp (EVar "toUpper") (ELit (LString "ΐ"))))) (ETuple (ELit (LString "iota subscript, one to two")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ΑΙ"))) (EApp (EVar "toUpper") (ELit (LString "ᾳ"))))) (ETuple (ELit (LString "Deseret astral letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐀"))) (EApp (EVar "toUpper") (ELit (LString "𐐨"))))) (ETuple (ELit (LString "Adlam astral letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𞤀"))) (EApp (EVar "toUpper") (ELit (LString "𞤢"))))) (ETuple (ELit (LString "combining acute after a letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpper") (ELit (LString "é"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "toUpper") (ELit (LString ""))))) (ETuple (ELit (LString "CJK, emoji and digits are unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "日本 😀 123"))) (EApp (EVar "toUpper") (ELit (LString "日本 😀 123"))))) (ETuple (ELit (LString "mixed text with accent and other scripts")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HÉLLO 👋 WÖRLD"))) (EApp (EVar "toUpper") (ELit (LString "héllo 👋 wörld"))))) (ETuple (ELit (LString "ASCII sentence with mixed case")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, MEDAKA"))) (EApp (EVar "toUpper") (ELit (LString "Hello, Medaka"))))) (ETuple (ELit (LString "run of ligatures")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FFFIFLFFIFFLSTST"))) (EApp (EVar "toUpper") (ELit (LString "ﬀﬁﬂﬃﬄﬅﬆ"))))) (ETuple (ELit (LString "Georgian Mkhedruli to Mtavruli")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ა"))) (EApp (EVar "toUpper") (ELit (LString "ა"))))) (ETuple (ELit (LString "Latin letter with a separate upper form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ꞔ"))) (EApp (EVar "toUpper") (ELit (LString "ꞔ"))))) (ETuple (ELit (LString "titlecase Dz digraph")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǳ"))) (EApp (EVar "toUpper") (ELit (LString "ǲ"))))))))
+(DTest false "toLower maps each code point, and sigma takes its final form by context" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "accented capital letters in a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "héllo"))) (EApp (EVar "toLower") (ELit (LString "HÉLLO"))))) (ETuple (ELit (LString "dotted capital I lowers to i and a dot")) (EApp (EApp (EVar "expectEqual") (ELit (LString "i̇"))) (EApp (EVar "toLower") (ELit (LString "İ"))))) (ETuple (ELit (LString "ASCII capital I")) (EApp (EApp (EVar "expectEqual") (ELit (LString "i"))) (EApp (EVar "toLower") (ELit (LString "I"))))) (ETuple (ELit (LString "titlecase digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǆ"))) (EApp (EVar "toLower") (ELit (LString "ǅ"))))) (ETuple (ELit (LString "capital digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǆ"))) (EApp (EVar "toLower") (ELit (LString "Ǆ"))))) (ETuple (ELit (LString "Deseret astral capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐨"))) (EApp (EVar "toLower") (ELit (LString "𐐀"))))) (ETuple (ELit (LString "Adlam astral capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𞤢"))) (EApp (EVar "toLower") (ELit (LString "𞤀"))))) (ETuple (ELit (LString "combining acute after a capital letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toLower") (ELit (LString "É"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "toLower") (ELit (LString ""))))) (ETuple (ELit (LString "Greek word with medial and final sigma")) (EApp (EApp (EVar "expectEqual") (ELit (LString "οδυσσευς"))) (EApp (EVar "toLower") (ELit (LString "ΟΔΥΣΣΕΥΣ"))))) (ETuple (ELit (LString "lone capital sigma with no letter around it")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σ"))) (EApp (EVar "toLower") (ELit (LString "Σ"))))) (ETuple (ELit (LString "final sigma at the end of a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ"))))) (ETuple (ELit (LString "final sigma before a full stop")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας."))) (EApp (EVar "toLower") (ELit (LString "ΑΣ."))))) (ETuple (ELit (LString "final sigma before a space and a capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας ας"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ ΑΣ"))))) (ETuple (ELit (LString "medial sigma before a capital alpha")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασα"))) (EApp (EVar "toLower") (ELit (LString "ΑΣΑ"))))) (ETuple (ELit (LString "final sigma before a combining accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας́"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ́"))))) (ETuple (ELit (LString "final sigma after a combining accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "άς"))) (EApp (EVar "toLower") (ELit (LString "ΆΣ"))))) (ETuple (ELit (LString "medial sigma, a cased letter follows through an accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασ́α"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ́Α"))))) (ETuple (ELit (LString "sigma after a full stop, no cased letter before")) (EApp (EApp (EVar "expectEqual") (ELit (LString ".σ"))) (EApp (EVar "toLower") (ELit (LString ".Σ"))))) (ETuple (ELit (LString "sigma after a digit")) (EApp (EApp (EVar "expectEqual") (ELit (LString "1σ"))) (EApp (EVar "toLower") (ELit (LString "1Σ"))))) (ETuple (ELit (LString "final sigma before a digit")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας1"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ1"))))) (ETuple (ELit (LString "final sigma before an apostrophe at the end")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας'"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ'"))))) (ETuple (ELit (LString "medial sigma before an apostrophe and a capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασ'α"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ'Α"))))) (ETuple (ELit (LString "lone sigma before a full stop")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σ."))) (EApp (EVar "toLower") (ELit (LString "Σ."))))) (ETuple (ELit (LString "medial sigma before a capital alpha, nothing before")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σα"))) (EApp (EVar "toLower") (ELit (LString "ΣΑ"))))) (ETuple (ELit (LString "final sigma before a soft hyphen")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας­"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ­"))))) (ETuple (ELit (LString "final sigma after an ASCII letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "aς"))) (EApp (EVar "toLower") (ELit (LString "aΣ"))))) (ETuple (ELit (LString "final sigma before an emoji")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας😀"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ😀"))))) (ETuple (ELit (LString "capital sharp s lowers to sharp s")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLower") (ELit (LString "ẞ"))))) (ETuple (ELit (LString "ASCII capital K, the look-alike of the Kelvin sign")) (EApp (EApp (EVar "expectEqual") (ELit (LString "k"))) (EApp (EVar "toLower") (ELit (LString "K"))))) (ETuple (ELit (LString "capital A with ring, the look-alike of the Angstrom sign")) (EApp (EApp (EVar "expectEqual") (ELit (LString "å"))) (EApp (EVar "toLower") (ELit (LString "Å"))))) (ETuple (ELit (LString "two capital sigmas in a row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σς"))) (EApp (EVar "toLower") (ELit (LString "ΣΣ"))))) (ETuple (ELit (LString "three capital sigmas in a row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σσς"))) (EApp (EVar "toLower") (ELit (LString "ΣΣΣ"))))) (ETuple (ELit (LString "Cherokee capital letter lowers to small")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ꮿ"))) (EApp (EVar "toLower") (ELit (LString "Ꮿ"))))) (ETuple (ELit (LString "Cherokee small letter is unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ꭰ"))) (EApp (EVar "toLower") (ELit (LString "ꭰ"))))) (ETuple (ELit (LString "lowercase sentence is unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "the quick brown fox jumps over the lazy dog the fox"))) (EApp (EVar "toLower") (ELit (LString "the quick brown fox jumps over the lazy dog the fox"))))) (ETuple (ELit (LString "final sigma before a combining ypogegrammeni")) (EApp (EApp (EVar "expectEqual") (ELit (LString "αςͅ"))) (EApp (EVar "toLower") (ELit (LString "ΑΣͅ"))))) (ETuple (ELit (LString "final sigma after a combining ypogegrammeni")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ᾳς"))) (EApp (EVar "toLower") (ELit (LString "ᾼΣ"))))) (ETuple (ELit (LString "Kelvin sign lowers to k")) (EApp (EApp (EVar "expectEqual") (ELit (LString "k"))) (EApp (EVar "toLower") (ELit (LString "K"))))) (ETuple (ELit (LString "Angstrom sign lowers to a with ring")) (EApp (EApp (EVar "expectEqual") (ELit (LString "å"))) (EApp (EVar "toLower") (ELit (LString "Å"))))))))
+(DTest false "capitalize titlecases only the first code point" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "first letter only, sharp s later in the word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Straße"))) (EApp (EVar "capitalize") (ELit (LString "straße"))))) (ETuple (ELit (LString "sharp s first gives the title form Ss")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ssa"))) (EApp (EVar "capitalize") (ELit (LString "ßa"))))) (ETuple (ELit (LString "digraph with caron first gives titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "ǆungla"))))) (ETuple (ELit (LString "titlecase digraph is already titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "ǅungla"))))) (ETuple (ELit (LString "capital digraph first gives titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "Ǆungla"))))) (ETuple (ELit (LString "accented letter first gives the capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Élan"))) (EApp (EVar "capitalize") (ELit (LString "élan"))))) (ETuple (ELit (LString "ASCII word, first letter capitalized")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Hello"))) (EApp (EVar "capitalize") (ELit (LString "hello"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "capitalize") (ELit (LString ""))))) (ETuple (ELit (LString "ligature fi first gives titlecase Fi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Fire"))) (EApp (EVar "capitalize") (ELit (LString "ﬁre"))))) (ETuple (ELit (LString "n with apostrophe first, two-code-point title form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ʼNa"))) (EApp (EVar "capitalize") (ELit (LString "ŉa"))))) (ETuple (ELit (LString "dotless i first gives capital I")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ia"))) (EApp (EVar "capitalize") (ELit (LString "ıa"))))) (ETuple (ELit (LString "lj digraph first gives titlecase Lj")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǈa"))) (EApp (EVar "capitalize") (ELit (LString "ǉa"))))) (ETuple (ELit (LString "nj digraph first gives titlecase Nj")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǋa"))) (EApp (EVar "capitalize") (ELit (LString "ǌa"))))) (ETuple (ELit (LString "dz digraph first gives titlecase Dz")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǲa"))) (EApp (EVar "capitalize") (ELit (LString "ǳa"))))) (ETuple (ELit (LString "iota subscript first gives its titlecase form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ᾼa"))) (EApp (EVar "capitalize") (ELit (LString "ᾳa"))))) (ETuple (ELit (LString "astral letter first gives its capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐀a"))) (EApp (EVar "capitalize") (ELit (LString "𐐨a"))))) (ETuple (ELit (LString "rest of the word is kept as it is")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO"))) (EApp (EVar "capitalize") (ELit (LString "hELLO"))))) (ETuple (ELit (LString "digit first, the letter after it is not capitalized")) (EApp (EApp (EVar "expectEqual") (ELit (LString "1a"))) (EApp (EVar "capitalize") (ELit (LString "1a"))))) (ETuple (ELit (LString "combining accent after the first letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Éa"))) (EApp (EVar "capitalize") (ELit (LString "éa"))))) (ETuple (ELit (LString "Georgian Mkhedruli letter keeps its title form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ა"))) (EApp (EVar "capitalize") (ELit (LString "ა"))))) (ETuple (ELit (LString "sigma first gives capital sigma, rest kept")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Σς"))) (EApp (EVar "capitalize") (ELit (LString "σς"))))))))
+(DTest false "toUpper of toLower is not toUpper: the dotted capital I case" (EBlock (DoLet false false (PVar "s") (ELit (LString "İϝl)Ὺ"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toUpper") (EApp (EVar "toLower") (EVar "s")))) (EApp (EVar "toUpper") (EVar "s"))))))
+(DTest false "toLower of toUpper is not toLower: the Cyrillic and Greek counterexample" (EBlock (DoLet false false (PVar "s") (ELit (LString "ҐέЬΑƅᾴᾲṢ"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toLower") (EApp (EVar "toUpper") (EVar "s")))) (EApp (EVar "toLower") (EVar "s"))))))
+(DTest false "toLower does not distribute over concatenation, because final sigma reads what follows" (EBlock (DoLet false false (PVar "a") (ELit (LString "ΑΣ"))) (DoLet false false (PVar "b") (ELit (LString "Α"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toLower") (EBinOp "++" (EVar "a") (EVar "b")))) (EBinOp "++" (EApp (EVar "toLower") (EVar "a")) (EApp (EVar "toLower") (EVar "b")))))))
+(DTest false "toUpper does not keep the code point length: sharp s becomes two code points" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "stringLength") (EApp (EVar "toUpper") (ELit (LString "ß"))))) (EApp (EVar "stringLength") (ELit (LString "ß")))))
+(DTest false "toUpper does not keep the byte length: ligature fi is three bytes and becomes two" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "byteLength") (EApp (EVar "toUpper") (ELit (LString "ﬁ"))))) (EApp (EVar "byteLength") (ELit (LString "ﬁ")))))
+(DProp false "toUpper is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpper") (EApp (EVar "toUpper") (EVar "s"))) (EApp (EVar "toUpper") (EVar "s"))))
+(DProp false "toLower is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLower") (EApp (EVar "toLower") (EVar "s"))) (EApp (EVar "toLower") (EVar "s"))))
+(DProp false "capitalize is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "capitalize") (EApp (EVar "capitalize") (EVar "s"))) (EApp (EVar "capitalize") (EVar "s"))))
+(DProp false "toUpper distributes over concatenation" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpper") (EBinOp "++" (EVar "a") (EVar "b"))) (EBinOp "++" (EApp (EVar "toUpper") (EVar "a")) (EApp (EVar "toUpper") (EVar "b")))))
+(DProp false "toUpper does not shorten a string in code points" ((pp "s" (TyCon "String"))) (EBinOp ">=" (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "s"))) (EApp (EVar "stringLength") (EVar "s"))))
+(DProp false "toLower does not shorten a string in code points" ((pp "s" (TyCon "String"))) (EBinOp ">=" (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "s"))) (EApp (EVar "stringLength") (EVar "s"))))
+(DProp false "capitalize is the first code point capitalized and the rest unchanged" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "capitalize") (EVar "s")) (EBinOp "++" (EApp (EVar "capitalize") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "s")))))
 (DTest false "charToStr of an ASCII char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "a"))))))
 (DTest false "charToStr of a two-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "é"))))))
 (DTest false "charToStr of a three-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "日"))))))
@@ -1779,9 +2066,11 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "a"))) (ELit (LString "ab")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ab"))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "abc"))) (ELit (LString "abd")))))))
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))
 (DTest false "equalsIgnoreCaseAscii gives a non-ASCII character only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "é")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "É")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀b")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀é")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "é"))) (ELit (LString "e")))))))
-(DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "eq") (EApp (EVar "toLower") (EVar "a"))) (EApp (EVar "toLower") (EVar "b")))))
-(DProp false "toUpperAscii agrees with toUpper while toUpper is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EVar "s")) (EApp (EVar "toUpper") (EVar "s"))))
-(DProp false "toLowerAscii agrees with toLower while toLower is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EVar "s")) (EApp (EVar "toLower") (EVar "s"))))
+(DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "eq") (EApp (EVar "toLowerAscii") (EVar "a"))) (EApp (EVar "toLowerAscii") (EVar "b")))))
+(DTypeSig false "asciiOnly" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asciiOnly" ((PVar "s")) (EApp (EVar "fromChars") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "an ASCII code point"))) (EApp (EVar "charFromCode") (EBinOp "%" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s"))))))
+(DProp false "toUpperAscii agrees with toUpper on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toUpper") (EApp (EVar "asciiOnly") (EVar "s")))))
+(DProp false "toLowerAscii agrees with toLower on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toLower") (EApp (EVar "asciiOnly") (EVar "s")))))
 (DProp false "toUpperAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toUpperAscii") (EVar "s"))))
 (DProp false "toLowerAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toLowerAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DProp false "toUpperAscii and toLowerAscii keep the code point length" ((pp "s" (TyCon "String"))) (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "stringLength") (EApp (EVar "toUpperAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s"))) (EApp (EApp (EVar "eq") (EApp (EVar "stringLength") (EApp (EVar "toLowerAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s")))))
@@ -1790,7 +2079,7 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
@@ -2038,10 +2327,30 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "stringConcat of mixed multibyte pieces counts codepoints" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日本😀x")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "stringConcat") (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "😀")) (ELit (LString "x")))))))
 (DTest false "toUpper of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HELLO, WORLD")) (ELit (LInt 12)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "hello, world"))))))
 (DTest false "toLower of ASCII" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "hello")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "HeLLo"))))))
-(DTest false "toUpper of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HéLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
-(DTest false "toLower of mixed text leaves multibyte codepoints alone" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "École 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
-(DTest false "toUpper of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 é 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
-(DTest false "toLower of unchanged multibyte text" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語ÉÈ")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTest false "toUpper of mixed text uppercases accented letters and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "HÉLLO 日本 😀 ABC")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "héllo 日本 😀 abc"))))))
+(DTest false "toLower of mixed text lowercases accented capitals and keeps other scripts" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "école 日本 😀 abc")) (ELit (LInt 14)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "ÉCOLE 日本 😀 ABC"))))))
+(DTest false "toUpper of text with one accented letter and no other case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語 É 😀")) (ELit (LInt 7)))) (EApp (EVar "strAndLen") (EApp (EVar "toUpper") (ELit (LString "日本語 é 😀"))))))
+(DTest false "toLower of accented capitals after text with no case" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日本語éè")) (ELit (LInt 5)))) (EApp (EVar "strAndLen") (EApp (EVar "toLower") (ELit (LString "日本語ÉÈ"))))))
+(DTypeSig false "codeAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "codeAt" ((PVar "i") (PVar "text")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EApp (EVar "toChars") (EVar "text")))))
+(DTest false "toLower gives sigma when the next chunk of the walk holds a cased letter" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (ELit (LString "Α"))) (ELit (LString "ΣΑ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 963))) (EApp (EApp (EVar "codeAt") (EBinOp "-" (EVar "caseChunk") (ELit (LInt 1)))) (EVar "lowered"))))))
+(DTest false "toLower gives final sigma when the cased letter is in the previous chunk" (EBlock (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EBinOp "++" (EApp (EApp (EVar "repeat") (EVar "caseChunk")) (ELit (LString "Α"))) (ELit (LString "Σ"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 962))) (EApp (EApp (EVar "codeAt") (EVar "caseChunk")) (EVar "lowered"))))))
+(DTest false "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "repeat") (ELit (LInt 2273))) (ELit (LString "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! ")))) (DoExpr (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "length")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EVar "text")))) (ETuple (ELit (LString "toUpper")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 104558))) (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "text"))))) (ETuple (ELit (LString "toLower")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 100012))) (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "text"))))))))))
+(DTest false "toUpper maps each code point, expanding the one-to-many cases" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "word with sharp s, one-to-many")) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRASSE"))) (EApp (EVar "toUpper") (ELit (LString "straße"))))) (ETuple (ELit (LString "accented letters in a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HÉLLO"))) (EApp (EVar "toUpper") (ELit (LString "héllo"))))) (ETuple (ELit (LString "sharp s alone")) (EApp (EApp (EVar "expectEqual") (ELit (LString "SS"))) (EApp (EVar "toUpper") (ELit (LString "ß"))))) (ETuple (ELit (LString "one-to-many: n preceded by apostrophe")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ʼN"))) (EApp (EVar "toUpper") (ELit (LString "ŉ"))))) (ETuple (ELit (LString "one-to-many: j with caron")) (EApp (EApp (EVar "expectEqual") (ELit (LString "J̌"))) (EApp (EVar "toUpper") (ELit (LString "ǰ"))))) (ETuple (ELit (LString "ligature fi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FI"))) (EApp (EVar "toUpper") (ELit (LString "ﬁ"))))) (ETuple (ELit (LString "ligature ffi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FFI"))) (EApp (EVar "toUpper") (ELit (LString "ﬃ"))))) (ETuple (ELit (LString "digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǆ"))) (EApp (EVar "toUpper") (ELit (LString "ǆ"))))) (ETuple (ELit (LString "digraph with caron, titlecase form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǆ"))) (EApp (EVar "toUpper") (ELit (LString "ǅ"))))) (ETuple (ELit (LString "dotless i")) (EApp (EApp (EVar "expectEqual") (ELit (LString "I"))) (EApp (EVar "toUpper") (ELit (LString "ı"))))) (ETuple (ELit (LString "ASCII i")) (EApp (EApp (EVar "expectEqual") (ELit (LString "I"))) (EApp (EVar "toUpper") (ELit (LString "i"))))) (ETuple (ELit (LString "one code point to three")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ϊ́"))) (EApp (EVar "toUpper") (ELit (LString "ΐ"))))) (ETuple (ELit (LString "iota subscript, one to two")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ΑΙ"))) (EApp (EVar "toUpper") (ELit (LString "ᾳ"))))) (ETuple (ELit (LString "Deseret astral letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐀"))) (EApp (EVar "toUpper") (ELit (LString "𐐨"))))) (ETuple (ELit (LString "Adlam astral letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𞤀"))) (EApp (EVar "toUpper") (ELit (LString "𞤢"))))) (ETuple (ELit (LString "combining acute after a letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpper") (ELit (LString "é"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "toUpper") (ELit (LString ""))))) (ETuple (ELit (LString "CJK, emoji and digits are unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "日本 😀 123"))) (EApp (EVar "toUpper") (ELit (LString "日本 😀 123"))))) (ETuple (ELit (LString "mixed text with accent and other scripts")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HÉLLO 👋 WÖRLD"))) (EApp (EVar "toUpper") (ELit (LString "héllo 👋 wörld"))))) (ETuple (ELit (LString "ASCII sentence with mixed case")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, MEDAKA"))) (EApp (EVar "toUpper") (ELit (LString "Hello, Medaka"))))) (ETuple (ELit (LString "run of ligatures")) (EApp (EApp (EVar "expectEqual") (ELit (LString "FFFIFLFFIFFLSTST"))) (EApp (EVar "toUpper") (ELit (LString "ﬀﬁﬂﬃﬄﬅﬆ"))))) (ETuple (ELit (LString "Georgian Mkhedruli to Mtavruli")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ა"))) (EApp (EVar "toUpper") (ELit (LString "ა"))))) (ETuple (ELit (LString "Latin letter with a separate upper form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ꞔ"))) (EApp (EVar "toUpper") (ELit (LString "ꞔ"))))) (ETuple (ELit (LString "titlecase Dz digraph")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ǳ"))) (EApp (EVar "toUpper") (ELit (LString "ǲ"))))))))
+(DTest false "toLower maps each code point, and sigma takes its final form by context" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "accented capital letters in a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "héllo"))) (EApp (EVar "toLower") (ELit (LString "HÉLLO"))))) (ETuple (ELit (LString "dotted capital I lowers to i and a dot")) (EApp (EApp (EVar "expectEqual") (ELit (LString "i̇"))) (EApp (EVar "toLower") (ELit (LString "İ"))))) (ETuple (ELit (LString "ASCII capital I")) (EApp (EApp (EVar "expectEqual") (ELit (LString "i"))) (EApp (EVar "toLower") (ELit (LString "I"))))) (ETuple (ELit (LString "titlecase digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǆ"))) (EApp (EVar "toLower") (ELit (LString "ǅ"))))) (ETuple (ELit (LString "capital digraph with caron, lower form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǆ"))) (EApp (EVar "toLower") (ELit (LString "Ǆ"))))) (ETuple (ELit (LString "Deseret astral capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐨"))) (EApp (EVar "toLower") (ELit (LString "𐐀"))))) (ETuple (ELit (LString "Adlam astral capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𞤢"))) (EApp (EVar "toLower") (ELit (LString "𞤀"))))) (ETuple (ELit (LString "combining acute after a capital letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toLower") (ELit (LString "É"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "toLower") (ELit (LString ""))))) (ETuple (ELit (LString "Greek word with medial and final sigma")) (EApp (EApp (EVar "expectEqual") (ELit (LString "οδυσσευς"))) (EApp (EVar "toLower") (ELit (LString "ΟΔΥΣΣΕΥΣ"))))) (ETuple (ELit (LString "lone capital sigma with no letter around it")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σ"))) (EApp (EVar "toLower") (ELit (LString "Σ"))))) (ETuple (ELit (LString "final sigma at the end of a word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ"))))) (ETuple (ELit (LString "final sigma before a full stop")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας."))) (EApp (EVar "toLower") (ELit (LString "ΑΣ."))))) (ETuple (ELit (LString "final sigma before a space and a capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας ας"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ ΑΣ"))))) (ETuple (ELit (LString "medial sigma before a capital alpha")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασα"))) (EApp (EVar "toLower") (ELit (LString "ΑΣΑ"))))) (ETuple (ELit (LString "final sigma before a combining accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας́"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ́"))))) (ETuple (ELit (LString "final sigma after a combining accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "άς"))) (EApp (EVar "toLower") (ELit (LString "ΆΣ"))))) (ETuple (ELit (LString "medial sigma, a cased letter follows through an accent")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασ́α"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ́Α"))))) (ETuple (ELit (LString "sigma after a full stop, no cased letter before")) (EApp (EApp (EVar "expectEqual") (ELit (LString ".σ"))) (EApp (EVar "toLower") (ELit (LString ".Σ"))))) (ETuple (ELit (LString "sigma after a digit")) (EApp (EApp (EVar "expectEqual") (ELit (LString "1σ"))) (EApp (EVar "toLower") (ELit (LString "1Σ"))))) (ETuple (ELit (LString "final sigma before a digit")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας1"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ1"))))) (ETuple (ELit (LString "final sigma before an apostrophe at the end")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας'"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ'"))))) (ETuple (ELit (LString "medial sigma before an apostrophe and a capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ασ'α"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ'Α"))))) (ETuple (ELit (LString "lone sigma before a full stop")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σ."))) (EApp (EVar "toLower") (ELit (LString "Σ."))))) (ETuple (ELit (LString "medial sigma before a capital alpha, nothing before")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σα"))) (EApp (EVar "toLower") (ELit (LString "ΣΑ"))))) (ETuple (ELit (LString "final sigma before a soft hyphen")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας­"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ­"))))) (ETuple (ELit (LString "final sigma after an ASCII letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "aς"))) (EApp (EVar "toLower") (ELit (LString "aΣ"))))) (ETuple (ELit (LString "final sigma before an emoji")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ας😀"))) (EApp (EVar "toLower") (ELit (LString "ΑΣ😀"))))) (ETuple (ELit (LString "capital sharp s lowers to sharp s")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLower") (ELit (LString "ẞ"))))) (ETuple (ELit (LString "ASCII capital K, the look-alike of the Kelvin sign")) (EApp (EApp (EVar "expectEqual") (ELit (LString "k"))) (EApp (EVar "toLower") (ELit (LString "K"))))) (ETuple (ELit (LString "capital A with ring, the look-alike of the Angstrom sign")) (EApp (EApp (EVar "expectEqual") (ELit (LString "å"))) (EApp (EVar "toLower") (ELit (LString "Å"))))) (ETuple (ELit (LString "two capital sigmas in a row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σς"))) (EApp (EVar "toLower") (ELit (LString "ΣΣ"))))) (ETuple (ELit (LString "three capital sigmas in a row")) (EApp (EApp (EVar "expectEqual") (ELit (LString "σσς"))) (EApp (EVar "toLower") (ELit (LString "ΣΣΣ"))))) (ETuple (ELit (LString "Cherokee capital letter lowers to small")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ꮿ"))) (EApp (EVar "toLower") (ELit (LString "Ꮿ"))))) (ETuple (ELit (LString "Cherokee small letter is unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ꭰ"))) (EApp (EVar "toLower") (ELit (LString "ꭰ"))))) (ETuple (ELit (LString "lowercase sentence is unchanged")) (EApp (EApp (EVar "expectEqual") (ELit (LString "the quick brown fox jumps over the lazy dog the fox"))) (EApp (EVar "toLower") (ELit (LString "the quick brown fox jumps over the lazy dog the fox"))))) (ETuple (ELit (LString "final sigma before a combining ypogegrammeni")) (EApp (EApp (EVar "expectEqual") (ELit (LString "αςͅ"))) (EApp (EVar "toLower") (ELit (LString "ΑΣͅ"))))) (ETuple (ELit (LString "final sigma after a combining ypogegrammeni")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ᾳς"))) (EApp (EVar "toLower") (ELit (LString "ᾼΣ"))))) (ETuple (ELit (LString "Kelvin sign lowers to k")) (EApp (EApp (EVar "expectEqual") (ELit (LString "k"))) (EApp (EVar "toLower") (ELit (LString "K"))))) (ETuple (ELit (LString "Angstrom sign lowers to a with ring")) (EApp (EApp (EVar "expectEqual") (ELit (LString "å"))) (EApp (EVar "toLower") (ELit (LString "Å"))))))))
+(DTest false "capitalize titlecases only the first code point" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "first letter only, sharp s later in the word")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Straße"))) (EApp (EVar "capitalize") (ELit (LString "straße"))))) (ETuple (ELit (LString "sharp s first gives the title form Ss")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ssa"))) (EApp (EVar "capitalize") (ELit (LString "ßa"))))) (ETuple (ELit (LString "digraph with caron first gives titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "ǆungla"))))) (ETuple (ELit (LString "titlecase digraph is already titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "ǅungla"))))) (ETuple (ELit (LString "capital digraph first gives titlecase")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǅungla"))) (EApp (EVar "capitalize") (ELit (LString "Ǆungla"))))) (ETuple (ELit (LString "accented letter first gives the capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Élan"))) (EApp (EVar "capitalize") (ELit (LString "élan"))))) (ETuple (ELit (LString "ASCII word, first letter capitalized")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Hello"))) (EApp (EVar "capitalize") (ELit (LString "hello"))))) (ETuple (ELit (LString "empty string")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "capitalize") (ELit (LString ""))))) (ETuple (ELit (LString "ligature fi first gives titlecase Fi")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Fire"))) (EApp (EVar "capitalize") (ELit (LString "ﬁre"))))) (ETuple (ELit (LString "n with apostrophe first, two-code-point title form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ʼNa"))) (EApp (EVar "capitalize") (ELit (LString "ŉa"))))) (ETuple (ELit (LString "dotless i first gives capital I")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ia"))) (EApp (EVar "capitalize") (ELit (LString "ıa"))))) (ETuple (ELit (LString "lj digraph first gives titlecase Lj")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǈa"))) (EApp (EVar "capitalize") (ELit (LString "ǉa"))))) (ETuple (ELit (LString "nj digraph first gives titlecase Nj")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǋa"))) (EApp (EVar "capitalize") (ELit (LString "ǌa"))))) (ETuple (ELit (LString "dz digraph first gives titlecase Dz")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ǲa"))) (EApp (EVar "capitalize") (ELit (LString "ǳa"))))) (ETuple (ELit (LString "iota subscript first gives its titlecase form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ᾼa"))) (EApp (EVar "capitalize") (ELit (LString "ᾳa"))))) (ETuple (ELit (LString "astral letter first gives its capital")) (EApp (EApp (EVar "expectEqual") (ELit (LString "𐐀a"))) (EApp (EVar "capitalize") (ELit (LString "𐐨a"))))) (ETuple (ELit (LString "rest of the word is kept as it is")) (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO"))) (EApp (EVar "capitalize") (ELit (LString "hELLO"))))) (ETuple (ELit (LString "digit first, the letter after it is not capitalized")) (EApp (EApp (EVar "expectEqual") (ELit (LString "1a"))) (EApp (EVar "capitalize") (ELit (LString "1a"))))) (ETuple (ELit (LString "combining accent after the first letter")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Éa"))) (EApp (EVar "capitalize") (ELit (LString "éa"))))) (ETuple (ELit (LString "Georgian Mkhedruli letter keeps its title form")) (EApp (EApp (EVar "expectEqual") (ELit (LString "ა"))) (EApp (EVar "capitalize") (ELit (LString "ა"))))) (ETuple (ELit (LString "sigma first gives capital sigma, rest kept")) (EApp (EApp (EVar "expectEqual") (ELit (LString "Σς"))) (EApp (EVar "capitalize") (ELit (LString "σς"))))))))
+(DTest false "toUpper of toLower is not toUpper: the dotted capital I case" (EBlock (DoLet false false (PVar "s") (ELit (LString "İϝl)Ὺ"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toUpper") (EApp (EVar "toLower") (EVar "s")))) (EApp (EVar "toUpper") (EVar "s"))))))
+(DTest false "toLower of toUpper is not toLower: the Cyrillic and Greek counterexample" (EBlock (DoLet false false (PVar "s") (ELit (LString "ҐέЬΑƅᾴᾲṢ"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toLower") (EApp (EVar "toUpper") (EVar "s")))) (EApp (EVar "toLower") (EVar "s"))))))
+(DTest false "toLower does not distribute over concatenation, because final sigma reads what follows" (EBlock (DoLet false false (PVar "a") (ELit (LString "ΑΣ"))) (DoLet false false (PVar "b") (ELit (LString "Α"))) (DoExpr (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "toLower") (EBinOp "++" (EVar "a") (EVar "b")))) (EBinOp "++" (EApp (EVar "toLower") (EVar "a")) (EApp (EVar "toLower") (EVar "b")))))))
+(DTest false "toUpper does not keep the code point length: sharp s becomes two code points" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "stringLength") (EApp (EVar "toUpper") (ELit (LString "ß"))))) (EApp (EVar "stringLength") (ELit (LString "ß")))))
+(DTest false "toUpper does not keep the byte length: ligature fi is three bytes and becomes two" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "byteLength") (EApp (EVar "toUpper") (ELit (LString "ﬁ"))))) (EApp (EVar "byteLength") (ELit (LString "ﬁ")))))
+(DProp false "toUpper is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpper") (EApp (EVar "toUpper") (EVar "s"))) (EApp (EVar "toUpper") (EVar "s"))))
+(DProp false "toLower is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLower") (EApp (EVar "toLower") (EVar "s"))) (EApp (EVar "toLower") (EVar "s"))))
+(DProp false "capitalize is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "capitalize") (EApp (EVar "capitalize") (EVar "s"))) (EApp (EVar "capitalize") (EVar "s"))))
+(DProp false "toUpper distributes over concatenation" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpper") (EBinOp "++" (EVar "a") (EVar "b"))) (EBinOp "++" (EApp (EVar "toUpper") (EVar "a")) (EApp (EVar "toUpper") (EVar "b")))))
+(DProp false "toUpper does not shorten a string in code points" ((pp "s" (TyCon "String"))) (EBinOp ">=" (EApp (EVar "stringLength") (EApp (EVar "toUpper") (EVar "s"))) (EApp (EVar "stringLength") (EVar "s"))))
+(DProp false "toLower does not shorten a string in code points" ((pp "s" (TyCon "String"))) (EBinOp ">=" (EApp (EVar "stringLength") (EApp (EVar "toLower") (EVar "s"))) (EApp (EVar "stringLength") (EVar "s"))))
+(DProp false "capitalize is the first code point capitalized and the rest unchanged" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "capitalize") (EVar "s")) (EBinOp "++" (EApp (EVar "capitalize") (EApp (EApp (EVar "take") (ELit (LInt 1))) (EVar "s"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "s")))))
 (DTest false "charToStr of an ASCII char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "a"))))))
 (DTest false "charToStr of a two-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "é"))))))
 (DTest false "charToStr of a three-byte char" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "日")) (ELit (LInt 1)))) (EApp (EVar "strAndLen") (EApp (EVar "charToStr") (ELit (LChar "日"))))))
@@ -2124,9 +2433,11 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DTest false "equalsIgnoreCaseAscii is False for different lengths and letters" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "a"))) (ELit (LString "ab")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "ab"))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString ""))) (ELit (LString "a")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "abc"))) (ELit (LString "abd")))))))
 (DTest false "equalsIgnoreCaseAscii folds only the letters, not the bytes beside them" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "@"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "["))) (ELit (LString "{")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "A"))) (ELit (LString "`")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "Z"))) (ELit (LString "{")))))))
 (DTest false "equalsIgnoreCaseAscii gives a non-ASCII character only itself" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "é")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "É"))) (ELit (LString "É")))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀b")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "aÉ→😀B"))) (ELit (LString "AÉ→😀é")))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (ELit (LString "é"))) (ELit (LString "e")))))))
-(DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "toLower") (EVar "a"))) (EApp (EVar "toLower") (EVar "b")))))
-(DProp false "toUpperAscii agrees with toUpper while toUpper is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EVar "s")) (EApp (EVar "toUpper") (EVar "s"))))
-(DProp false "toLowerAscii agrees with toLower while toLower is ASCII-only" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EVar "s")) (EApp (EVar "toLower") (EVar "s"))))
+(DProp false "equalsIgnoreCaseAscii agrees with comparing the lowered strings" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "a")) (EVar "b"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "toLowerAscii") (EVar "a"))) (EApp (EVar "toLowerAscii") (EVar "b")))))
+(DTypeSig false "asciiOnly" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asciiOnly" ((PVar "s")) (EApp (EVar "fromChars") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "an ASCII code point"))) (EApp (EVar "charFromCode") (EBinOp "%" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))))))) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s"))))))
+(DProp false "toUpperAscii agrees with toUpper on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toUpper") (EApp (EVar "asciiOnly") (EVar "s")))))
+(DProp false "toLowerAscii agrees with toLower on ASCII input" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "asciiOnly") (EVar "s"))) (EApp (EVar "toLower") (EApp (EVar "asciiOnly") (EVar "s")))))
 (DProp false "toUpperAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toUpperAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toUpperAscii") (EVar "s"))))
 (DProp false "toLowerAscii is idempotent" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toLowerAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DProp false "toUpperAscii and toLowerAscii keep the code point length" ((pp "s" (TyCon "String"))) (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EVar "stringLength") (EApp (EVar "toUpperAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s"))) (EApp (EApp (EMethodRef "eq") (EApp (EVar "stringLength") (EApp (EVar "toLowerAscii") (EVar "s")))) (EApp (EVar "stringLength") (EVar "s")))))
