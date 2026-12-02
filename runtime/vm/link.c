@@ -228,6 +228,8 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       ref->native = entry->closure ? entry->closure
                                    : mdk_vm_native_new(p, arity, entry->entry, 0, NULL);
       if (!ref->native) return reject(r, "native closure allocation failed");
+      ref->native_entry = mdk_vm_resolve_native_entry(exports->adapters, ref->native,
+          entry->entry ? entry->entry : mdk_vm_native_closure_call);
     }
     else if (ref->kind == 2) {
       uint32_t length;

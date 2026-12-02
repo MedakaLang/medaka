@@ -171,8 +171,11 @@ When both are present the raw entry applies to that closure identity, including
 when bytecode receives it as a first-class value. Aliases of the same closure
 can share an entry. Before execution, the loader checks for conflicting entries
 on a closure, missing symbols, duplicate identities and arity mismatches. The loader copies the export index for sorting and retains
-program-bound closures rather than the caller's table. Native closures, exact and
-tail calls, partial application and overapplication use the shared dispatcher.
+program-bound closures rather than the caller's table. For each native function
+reference it retains the entry selected by this image. An exact call appends the
+closure to the arguments already on the stack and enters the native frame. An
+exact tail call reuses the caller's frame. Calls through values, partial
+applications and overapplications use the shared dynamic dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
 A row may instead be a dictionary instance: its name is the instance key, its module
 the owner of the impl, and it carries the instance's super, `requires` and slot counts
