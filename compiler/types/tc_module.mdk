@@ -126,7 +126,7 @@ import types.tc_occurrence.{
 }
 import types.tc_init.{
   InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
-  initRulesAndOrder, narrowSolvedSites
+  initRulesAndOrder, narrowSolvedSites, narrowablePart
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -3259,9 +3259,12 @@ data InitRules = CheckRules | OrderOnly
 -- The initialisation step of the module [key] whose check left [bindings], [marked] and
 -- [mctx] (`StampCtx.scInit`): the graph is built now, and the order, with the rules
 -- I2 and I3 under `CheckRules`, is decided in the drain over the graph narrowed by the
--- routes the drain solved (`narrowSolvedSites`).  The step holds the graph, the
--- schemes the purity rule reads and the slot of the module's order row, not the marked
--- tree.  The slot is taken now, so the rows stay in the order the drive closed its
+-- routes the drain solved (`narrowSolvedSites`).  The step holds the part of the graph
+-- that narrowing can change the answer through (`narrowablePart`), the schemes the
+-- purity rule reads and the slot of the module's order row, not the marked tree; with
+-- no such part the answer is decided now and the step holds only it.  Every module's
+-- step lives until the graph-end drain, so what it holds is held for the whole drive.
+-- The slot is taken now, so the rows stay in the order the drive closed its
 -- modules whichever drain fills them.  A violation with no location is reported where
 -- the module's check ended.
 initStepOf : InitRules ->
@@ -3296,12 +3299,16 @@ initStepOf rules key seed bindings marked mctx envs =
   let cross = mctx.mcGraph.crossRun
   let older = listLen cross.initOrdersRef.value
   cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
-  solved =>
-    let narrowed = narrowSolvedSites solved graph
+  let decide g =
     let (violations, order) = match rules
-      CheckRules => initRulesAndOrder purity narrowed
-      OrderOnly => ([], initOrder narrowed)
+      CheckRules => initRulesAndOrder purity g
+      OrderOnly => ([], initOrder g)
     (map (initViolationDiag at) violations, placeOrderRow older (key, order))
+  match narrowablePart graph
+    None =>
+      let decided = decide graph
+      _ => decided
+    Some part => solved => decide (narrowSolvedSites solved part)
 
 -- The diagnostic a violation's rule reports, at the value's binding or else at [at].
 initViolationDiag : Option Loc -> InitViolation -> TcDiag

@@ -793,6 +793,25 @@ narrowSolvedSites solved g =
           g.igraphNodes,
     }
 
+-- The part of [g] that narrowing can change a verdict or the order through: the nodes an
+-- initialised value may reach over any mention, or `None` when none of them has an edge
+-- a dispatch site makes, so that `narrowSolvedSites` keeps every edge they have.
+-- Narrowing only removes edges, so a node no value may reach before it is reached by none
+-- after, and the verdicts and the order depend only on the nodes the values reach
+-- (`orderOf`, `valueReach`).
+export
+narrowablePart : InitGraph -> Option InitGraph
+narrowablePart g =
+  let values = initialisedValues g
+  if omSize g.igraphImplWords == 0 || isEmptyL values then
+    None
+  else
+    let reached = reachedFrom (adjacency g) values g.igraphNodes
+    if any (n => any (m => isSome m.mentionSite) n.inodeMentions) reached then
+      Some ({ g | igraphNodes = reached })
+    else
+      None
+
 -- A site's mentions are adjacent: one reference adds them all.
 narrowMentions : (EvId -> Option (List Route)) ->
   OrdMap (List String) ->

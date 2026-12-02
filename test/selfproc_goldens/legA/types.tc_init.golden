@@ -55,6 +55,7 @@ nameShape : InitWalk -> WalkCtx -> Map String Unit -> String -> Int -> AppShape
 narrowMentions : (EvId -> Option (List Route)) -> Map String (List String) -> List InitMention -> List InitMention
 narrowRun : (EvId -> Option (List Route)) -> Map String (List String) -> EvId -> List InitMention -> List InitMention
 narrowSolvedSites : (EvId -> Option (List Route)) -> InitGraph -> InitGraph
+narrowablePart : InitGraph -> Option InitGraph
 operatorRef : InitWalk -> WalkCtx -> Option EvId -> Option String -> List InitMention -> List InitMention
 orderOf : Option MayReach -> List InitNode -> InitGraph -> List String
 orderOver : Map String Int -> List InitNode -> InitGraph -> List String
