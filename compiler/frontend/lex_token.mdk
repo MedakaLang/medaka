@@ -348,6 +348,7 @@ public export data RawTok =
   | RComment Int Int
   | RClauseNl Int Int
   | RClauseOpen Int Int Int
+  | REnd Int
 
 export
 isNoiseTok : Token -> Bool
