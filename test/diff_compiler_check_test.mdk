@@ -993,11 +993,11 @@ selfNamedRun () = match selfNamedScratch ()
         expectSpawnFailsAll
           (medakaBin ())
           ["check", "\{dir}/use_nt.mdk"]
-          ["unbound variable `NT`"]
+          ["unknown constructor `NT`"]
       let _ = cleanupScratchBestEffort dir
       result
 
-test "a self-named newtype imports as a type and its ctor spelling stays unbound" =
+test "a self-named newtype imports as a type and its ctor spelling stays an unknown constructor" =
   selfNamedRun ()
 
 -- # parse_main — the panicking rejection path

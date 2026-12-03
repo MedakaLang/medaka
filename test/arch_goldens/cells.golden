@@ -9,7 +9,7 @@ frontend.desugar	1
 frontend.desugar_cache	2
 frontend.exhaust	1
 frontend.parse_cache	1
-frontend.resolve	3
+frontend.resolve	1
 support.opcount	2
 support.scc	6
 support.stage_count	2
