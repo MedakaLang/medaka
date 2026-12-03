@@ -1,0 +1,51 @@
+from pathlib import Path
+import struct,re,subprocess as sp,sys,shutil
+r,d,base=map(Path,sys.argv[1:]);s=d.parent;rt=r/'runtime';ir=(d/'cli.ll').read_text();i=re.search(r'^define internal tailcc i64 @\S*'+b'freshBinderId'.hex()+r'\(i64 %arg0\) \{',ir,re.M);assert i
+fn=ir[i.end():ir.index('\n}',i.end())];ctor=int(re.search(r'call ptr @mdk_alloc\(i64 24\)\n  store i64 (\d+)',fn)[1]);sym=re.search(r'load i64, ptr @(mdk.global\.\w+'+b'binderOrdinalRef'.hex()+')',fn)[1]
+del ir
+data=(d/'library-offsets.bin').read_bytes();rows=[list(map(int,l[6:].split(','))) for l in (d/'library-offsets.S').read_text().splitlines() if l.startswith('.long ')]
+def word(p):return struct.unpack_from('<q',data,p)[0]
+def string(p):
+    n=word(p+8);return data[p+24:p+24+n].decode()
+pos=[];nums=[];total=0
+for a,n,refs,nrefs,sizes,ncells,*roots in rows:
+    mid=string(a+roots[0]);starts=len(nums);slot=0
+    if mid.startswith('@desugar:'):
+        module=mid[9:];box=word(a+roots[4]+8);slot=box//8+1
+        origin=word(a+slot*8)//2;count=word(a+slot*8+8)//2
+        at=0;ordinals=[]
+        for (size,) in struct.iter_unpack('<I',data[sizes:sizes+4*ncells]):
+            tag=word(a+at)
+            if tag==ctor:
+                assert size==3,(size,mid)
+                k=word(a+at+16);assert k%2
+                if k>=1:
+                    owner=string(a+word(a+at+8));assert owner==module,(owner,module)
+                    nums.append(at//8+2);ordinals.append(k//2)
+            at+=size*8
+        assert sorted(ordinals)==list(range(origin,origin+count)),(module,origin,count,len(ordinals))
+        total+=count
+    pos.append((starts,len(nums)-starts,slot))
+print('binder header',ctor,'modules',sum(x[2]!=0 for x in pos),'ordinals',total,flush=True)
+deltas='static const unsigned fixpos[]={'+','.join(map(str,nums))+'};\nstatic const unsigned fixrange[][3]={'+','.join('{'+','.join(map(str,row))+'}' for row in pos)+'};\n'
+source=(d/'load.c').read_text()
+i=source.index('static unsigned char *load_entry(');source=source[:i]+deltas+'extern word binder_cell __asm__("'+sym+'");\n'+source[i:]
+i=source.index('  struct {const void *address;')
+source=source[:i]+'''  const unsigned *run=fixrange[e-compact_entries];
+  if(run[2] && !getenv("VM_IMAGE_SKIP_PLACEMENT")){
+    word *v=(word*)arena;
+    word target=((const word*)(intptr_t)binder_cell)[1],base=v[run[2]];
+    if(!(base&1) || !(target&1))abort();
+    word delta=target-base;
+    for(unsigned i=0;i<run[1];i++){
+      unsigned at=fixpos[run[0]+i];
+      if(at>=e->bytes/8 || !(v[at]&1))abort();
+      v[at]+=delta;
+    }
+    v[run[2]]=target;
+    if(getenv("VM_IMAGE_TEST_SHIFT") && run[1])v[fixpos[run[0]]]+=2;
+  }
+'''+source[i:]
+(d/'placed.c').write_text(source)
+out=d/'placed-install';shutil.copytree(d/'bin-install/stdlib',out/'stdlib')
+sp.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),d/'cli.o',base/'package.o',base/'provenance.c',*sorted(base.glob('rt-*.o')),d/'placed.c',d/'library-offsets.o','-Wl,-u,mdk_pkg','-lgc','-lm','-ldl','-o',out/'medaka'],check=True)

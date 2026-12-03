@@ -1,0 +1,45 @@
+from pathlib import Path
+import tempfile,sys,subprocess as sp,statistics,random,time,os,csv
+r,install,dist,fixture,s=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=s,prefix='vm-bare-first-use-'));print(d,flush=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY','VM_IMAGE'))}
+cases={'startup4':(r/'test/stage_count_fixtures/startup4.mdk',d,[],b'hi\n'),'fib0':(fixture/'fib.mdk',d,['0'],b'0\n'),'fib25':(fixture/'fib.mdk',d,['25'],b'75025\n'),'async':(r/'test/engine_fixtures/async_main_dispatch.mdk',d,[],b'start\n[1, 2, 3]\n46\n')}
+for k in ('port_02','port_04'):
+    p=r/'test/vm_split_fixtures'/k;cases[k]=(p/'entry.mdk',p,(p/'args').read_text().splitlines(),(p/'expected.out').read_bytes())
+arms=['previous','no-desugar','ordinary-placement','all']
+def run(k,arm,metric):
+    p,cwd,args,expected=cases[k];env=dict(base);route=d/(k+'-'+arm+'.report')
+    if arm=='ordinary-placement':env['VM_IMAGE_SKIP_PLACEMENT']='1'
+    if arm=='no-desugar':env['VM_IMAGE_SKIP_DESUGAR']='1'
+    if metric=='ins':env['GC_MARKERS']='1'
+    binary=install/'medaka' if arm=='release' else (Path(os.environ['VM_PREVIOUS_CLI']) if arm=='previous' else dist/'medaka')
+    cmd=[binary,'run',p,*args]
+    if arm=='native':cmd=[fixture/'fib-native',*args]
+    if metric=='proof':
+        if arm not in ('release','native'):env['VM_IMAGE_TRACE']='1'
+        env['MEDAKA_VM_LINK_REPORT']=str(route)
+    f=d/'counter'
+    if metric=='ins':cmd=['perf','stat','-x','\t','-e','instructions:u','-o',f,'--',*cmd]
+    start=time.monotonic_ns();proc=sp.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=60)
+    wall=(time.monotonic_ns()-start)/1e6
+    assert (proc.returncode,proc.stdout)==(0,expected),(k,arm,proc)
+    msg=proc.stderr.decode().splitlines();images=[x for x in msg if '-image ' in x]
+    assert images==msg,(k,arm,msg)
+    if metric=='proof':
+        if arm!='native':assert route.read_text().startswith('path=linked ')
+        if arm=='all':assert 'package-image @linked-package' in images
+        if arm=='all' and k=='startup4':assert sum(x.startswith('desugar-image ') for x in images)==11
+        if arm=='all' and k=='startup4':assert sum(x.startswith('facts-image ') for x in images)==11
+    else:assert not msg
+    ins=int(next(l.split('\t')[0] for l in f.read_text().splitlines() if 'instructions:u' in l)) if metric=='ins' else 0
+    return wall,ins,len(images)
+rng=random.Random(8223);obs={};hits={}
+with (d/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','program','arm','metric','total_ms','instructions','hits'])
+    for metric,reps in [('proof',1),('wall',9),('ins',3)]:
+        for i in range(reps):
+            order=[(k,m) for k in cases for m in arms]+[('fib25','native')];rng.shuffle(order)
+            for k,m in order:
+                row=run(k,m,metric);obs.setdefault((k,m,metric),[]).append(row);writer.writerow([i,k,m,metric,*row])
+for k in cases:
+    for m in arms+(['native'] if k=='fib25' else []):
+        rows=obs[k,m,'wall'];print(k,m,'best3',round(min(row[0] for row in rows[:3]),2),'median9',round(statistics.median(row[0] for row in rows),2),'Minstr',round(statistics.median(row[1] for row in obs[k,m,'ins'])/1e6,2),'hits',obs[k,m,'proof'][0][2],flush=True)
