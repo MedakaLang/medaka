@@ -1,5 +1,5 @@
 # META
-source_lines=369
+source_lines=380
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -345,15 +345,26 @@ spellingText : PathSpelling -> String
 spellingText (Plain text) = text
 spellingText (Percent text) = text
 
--- The path of a `file:` URI whose text after the scheme is [rest].
+-- The path of a `file:` URI whose text after the scheme is [whole]: the text
+-- between its authority and its first `?` or `#`, which open the query and the
+-- fragment (RFC 3986 §3); an escaped `%3F` or `%23` is part of the path.
 localPart : String -> Option String
-localPart rest = match stripPrefix "//" rest
+localPart whole = pathAfterAuthority (beforeFirst "#" (beforeFirst "?" whole))
+
+pathAfterAuthority : String -> Option String
+pathAfterAuthority rest = match stripPrefix "//" rest
   None => if startsWith "/" rest then Some rest else None
   Some authorityAndPath => match split "/" authorityAndPath
     host :: segment :: more if host == ""
       || equalsIgnoreCaseAscii host "localhost" =>
       Some ("/" ++ join "/" (segment :: more))
     _ => None
+
+-- The text of [s] before the first occurrence of [mark].
+beforeFirst : String -> String -> String
+beforeFirst mark s = match split mark s
+  before :: _ => before
+  [] => s
 
 -- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
 -- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
@@ -445,7 +456,11 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "spellingText" ((PCon "Plain" (PVar "text"))) (EVar "text"))
 (DFunDef false "spellingText" ((PCon "Percent" (PVar "text"))) (EVar "text"))
 (DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "localPart" ((PVar "whole")) (EApp (EVar "pathAfterAuthority") (EApp (EApp (EVar "beforeFirst") (ELit (LString "#"))) (EApp (EApp (EVar "beforeFirst") (ELit (LString "?"))) (EVar "whole")))))
+(DTypeSig false "pathAfterAuthority" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "pathAfterAuthority" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "beforeFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "beforeFirst" ((PVar "mark") (PVar "s")) (EMatch (EApp (EApp (EVar "split") (EVar "mark")) (EVar "s")) (arm (PCons (PVar "before") PWild) () (EVar "before")) (arm (PList) () (EVar "s"))))
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -526,7 +541,11 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "spellingText" ((PCon "Plain" (PVar "text"))) (EVar "text"))
 (DFunDef false "spellingText" ((PCon "Percent" (PVar "text"))) (EVar "text"))
 (DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "localPart" ((PVar "whole")) (EApp (EVar "pathAfterAuthority") (EApp (EApp (EVar "beforeFirst") (ELit (LString "#"))) (EApp (EApp (EVar "beforeFirst") (ELit (LString "?"))) (EVar "whole")))))
+(DTypeSig false "pathAfterAuthority" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "pathAfterAuthority" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "beforeFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "beforeFirst" ((PVar "mark") (PVar "s")) (EMatch (EApp (EApp (EVar "split") (EVar "mark")) (EVar "s")) (arm (PCons (PVar "before") PWild) () (EVar "before")) (arm (PList) () (EVar "s"))))
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))

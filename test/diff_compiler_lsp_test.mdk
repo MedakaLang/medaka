@@ -5169,6 +5169,47 @@ test "a file://localhost document is analysed in its project, under the URI it w
           ),
         ])
 
+-- A `file:` URI's path ends at its first `?` or `#` (RFC 3986 §3): a query or a
+-- fragment names no file, so the document is its project's file, published
+-- under the URI the client opened it by.
+test "a document whose URI carries a query or a fragment is its file, under the URI it was opened by" = withScratchDir
+  (dir => match layOut "\{dir}/app" [
+    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("util.mdk", plainUtilF),
+    ("main.mdk", utilImportMain),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let spelled = ["?x=1", "#L3"]
+      expectEach
+        (map
+          (suffix =>
+            let uri = "file://\{dir}/app/main.mdk\{suffix}"
+            let (errors, out) = drive [
+              didOpenMsg uri utilImportMain,
+              rpc 2 "textDocument/hover" (posParams uri 2 28),
+              bye,
+            ]
+            match decodeFrames out
+              Err e => (suffix, fail e)
+              Ok objs => (
+                suffix,
+                expectEach [
+                  ("process", expectEqual [] errors),
+                  (
+                    "published clean, once",
+                    expectEqual [[]] (publishedOn objs uri),
+                  ),
+                  (
+                    "hover answers the imported name",
+                    expectTextContainsAll
+                      ["f : Int"]
+                      (optionOr "" (map stringify (resultTo 2 objs))),
+                  ),
+                ],
+              ))
+          spelled))
+
 -- A document whose URI names no local file is in no project: neither the
 -- manifest of the server's directory nor a module beside it is read for it.
 test "a document whose URI names no local file is in no project, whatever the server's directory holds" = withScratchDir
