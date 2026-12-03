@@ -1,0 +1,113 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include "medaka_runtime.h"
+#include "medaka_abi.h"
+
+typedef int64_t word;
+typedef struct { uint32_t start, bytes, refs, nrefs, sizes, ncells, roots[5]; } Entry;
+extern const unsigned char compact_data[];
+extern const size_t compact_count;
+extern const Entry compact_entries[];
+static unsigned char **loaded; static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+
+static int equal_string(word actual, const unsigned char *expected) {
+  const word *a=(const word*)(intptr_t)actual;
+  word n; memcpy(&n,expected+MDK_STRING_BYTE_LENGTH_SLOT*8,8);
+  return n>=0 && a[1]==n && !memcmp((const unsigned char*)a+24,expected+24,(size_t)n);
+}
+static unsigned char *load_entry(const Entry *e) {
+  unsigned char *arena=malloc(e->bytes);if(!arena)return NULL;
+  memcpy(arena,compact_data+e->start,e->bytes);
+  for(unsigned j=0;j<e->nrefs;j++){
+    uint32_t pos;memcpy(&pos,compact_data+e->refs+4*j,4);
+    if(pos>=e->bytes/8)abort();
+    word *v=(word*)(arena+8*pos);if(*v<0 || (uint64_t)*v>=e->bytes || (*v&7))abort();
+    *v=(word)(uintptr_t)(arena+*v);
+  }
+  struct {const void *address;long long size;} *cells=calloc(e->ncells,sizeof(*cells));
+  if(!cells){free(arena);return NULL;}
+  size_t used=0;
+  for(unsigned j=0;j<e->ncells;j++){
+    uint32_t size;memcpy(&size,compact_data+e->sizes+4*j,4);
+    if(!size || size>(e->bytes-used)/8)abort();
+    cells[j].address=arena+used;cells[j].size=size;used+=(size_t)size*8;
+  }
+  if(used!=e->bytes)abort();
+  mdk_register_static_cells(cells,e->ncells); free(cells); return arena;
+}
+extern void *mdk_alloc(long long);
+extern void *mdk_alloc_atomic(long long);
+
+/* A checked interface contains unification cells. Reconstruct the whole
+   graph for each read, including shared occurrences of the same cell. */
+static word fresh_entry(const Entry *e) {
+  const unsigned char *data=compact_data+e->start;
+  word **nodes=mdk_alloc(e->bytes);size_t pos=0;
+  if(!nodes)return 0;
+  for(unsigned j=0;j<e->ncells;j++){
+    uint32_t size;memcpy(&size,compact_data+e->sizes+4*j,4);
+    if(!size || size>(e->bytes-pos)/8)abort();
+    word tag;memcpy(&tag,data+pos,8);
+    size_t n=(size_t)size*8;
+    word *v=(tag==MDK_STR_TAG||tag==MDK_U64_TAG||tag==MDK_I64_TAG||tag==MDK_FLOAT_TAG)?mdk_alloc_atomic(n):mdk_alloc(n);
+    if(!v)return 0;
+    memcpy(v,data+pos,n);nodes[pos/8]=v;pos+=n;
+  }
+  if(pos!=e->bytes)abort();
+  pos=0;unsigned ref=0;
+  for(unsigned j=0;j<e->ncells;j++){
+    uint32_t size;memcpy(&size,compact_data+e->sizes+4*j,4);
+    while(ref<e->nrefs){
+      uint32_t field;memcpy(&field,compact_data+e->refs+4*ref,4);
+      if(field>=pos+size)break;
+      if(field<=pos)abort();
+      word *slot=&nodes[pos][field-pos],off=*slot;
+      if(off<0 || (uint64_t)off>=e->bytes || off%8 || !nodes[off/8])abort();
+      *slot=(word)(uintptr_t)nodes[off/8];ref++;
+    }
+    pos+=size;
+  }
+  if(ref!=e->nrefs)abort();
+  return (word)(uintptr_t)nodes[e->roots[4]/8];
+}
+
+word prepared_syntax(word mid,word compiler,word src,word bytes) {
+  int facts=mid==compiler;
+  int pkg=!strcmp((const char*)(intptr_t)mid+24,"@linked-package");
+  int pre=!strncmp((const char*)(intptr_t)mid+24,"@prelude-",9);
+  int mutable=pre && !strcmp((const char*)(intptr_t)mid+24,"@prelude-facts");
+  if(pre && getenv("VM_IMAGE_SKIP_PRELUDE"))return 0;
+  if(pkg && getenv("VM_IMAGE_SKIP_PACKAGE"))return 0;
+  if(getenv("VM_IMAGE_OFF")!=NULL || (!pre && !pkg && getenv(facts?"VM_IMAGE_SKIP_FACTS":"VM_IMAGE_SKIP_SYNTAX")))return 0;
+  for(size_t j=0;j<compact_count;j++){
+    const Entry *e=&compact_entries[j];const unsigned char *base=compact_data+e->start;
+    if(!equal_string(mid,base+e->roots[0]) || !equal_string(compiler,base+e->roots[1]) || !equal_string(src,base+e->roots[2]) || !equal_string(bytes,base+e->roots[3]))continue;
+    if(facts || mutable){
+      word value=fresh_entry(e);
+      if(value && getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",pre?"prelude":"facts",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
+      return value;
+    }
+    pthread_mutex_lock(&lock);
+    if(!loaded)loaded=calloc(compact_count,sizeof(*loaded));
+    if(loaded && !loaded[j])loaded[j]=load_entry(e);
+    const unsigned char *arena=loaded?loaded[j]:NULL;
+    pthread_mutex_unlock(&lock);
+    if(!arena)return 0;
+    if(getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",pre?"prelude":pkg?"package":facts?"facts":"syntax",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
+    return (word)(uintptr_t)(arena+e->roots[4]);
+  }
+  return 0;
+}
+void capture_tree(word mid,word compiler,word src,word bytes,word result) {}
+word study_facts_slot(word mid,word text,word value) {
+  if(value&1){word found=prepared_syntax(mid,mid,text,text);if(found)return found;}
+  return value;
+}
+
+word study_core_value(word label,word text,word value) {
+  if(value&1) {word found=prepared_syntax(label,text,text,text);return found?found:value;}
+  return value;
+}
