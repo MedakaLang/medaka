@@ -289,9 +289,6 @@ public export data ResError =
   -- effect label name, owning module: `Label(..)` on an effect label — an
   -- effect label has no constructors or fields to bring, unlike a type, so
   -- `(..)` names nothing.  The bare `Label` import (no `(..)`) is unaffected.
-  | AbstractFieldAccess String String (Option Loc)
-  -- type name, field name: a record-pattern field on a type whose fields are not
-  -- in scope because the type was exported abstractly (`export` without `public`)
   | UnknownModule String (Option Loc)
   -- `import` of a module not among known exports
   -- misplaced surface constructs that survive desugar
@@ -470,7 +467,6 @@ resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
 resErrorLoc (AbstractCtorUnbound _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
-resErrorLoc (AbstractFieldAccess _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
 resErrorLoc (NonRecursiveValueLet _ l) = l
 resErrorLoc (DuplicateBinding _ l) = l
@@ -505,18 +501,19 @@ resErrorLoc (ImportOwnName _ l) = l
 -- `List String` (an O(n) `contains` there made resolve O(refs × decls) —
 -- see issue #78). The remaining fields are only ever iterated, never
 -- membership-tested, so they stay plain lists.
--- `fieldOwners` is (field, owner) pairs; `ifaceMethods` is (iface, methods).
+-- `fieldOwnersIdx` maps a field name to its owners in registration order, each
+-- the declaring constructor's name and module (`""` for this module), built once
+-- (`buildFieldOwnerIndex`) so that `ownersOf` is an O(log fields) probe per field
+-- mention (#984); `ifaceMethods` is (iface, methods).
 public export data Env = Env {
   values : OrdMap Unit,
   types : OrdMap Unit,
   ctors : OrdMap Unit,
-  fields : List String,
-  fieldOwners : List (String, String),
-  fieldOwnersIdx : OrdMap (List String),  -- `fieldOwners` indexed by field name (built ONCE, see `buildFieldOwnerIndex`):
-  interfaces : List String,  -- field -> its owners in registration order.  `ownersOf` probes this in
-  ifaceMethods : List (String, List String),  -- O(log fields) instead of the O(fields) linear scan of `fieldOwners` it used
-  effects : List String,  -- to do per field mention — the wide-record resolve quadratic (#984).  The
-  imported : OrdMap Unit,  -- plain `fieldOwners` list is kept only for the rare `ownsAnyField` error path.
+  fieldOwnersIdx : OrdMap (List (String, String)),
+  interfaces : List String,
+  ifaceMethods : List (String, List String),
+  effects : List String,
+  imported : OrdMap Unit,
   importedModuleValues : List (String, List String),
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
@@ -646,16 +643,15 @@ externSpelling _ = []
 
 -- Build the field-name -> owners index from the flat (field, owner) multimap.
 -- Owners are PREPENDED per bucket (O(1)) then every bucket is reversed once
--- (`omMapValues reverseL`), so `ownersOf` yields owners in the SAME registration
--- order the old linear `ownersOf field fieldOwners` scan did — the field-ambiguity
--- diagnostics (`FieldNotInRecord`, and `contains owner owners` in `fieldVerdict`)
--- are therefore byte-identical.  Built ONCE per `Env`; #984.
-buildFieldOwnerIndex : List (String, String) -> OrdMap (List String)
+-- (`omMapValues reverseL`), so `ownersOf` yields owners in registration order.
+-- Built ONCE per `Env`; #984.
+buildFieldOwnerIndex : List (String, (String, String)) ->
+  OrdMap (List (String, String))
 buildFieldOwnerIndex pairs = omMapValues reverseL (indexOwners pairs omEmpty)
 
-indexOwners : List (String, String) ->
-  OrdMap (List String) ->
-  OrdMap (List String)
+indexOwners : List (String, (String, String)) ->
+  OrdMap (List (String, String)) ->
+  OrdMap (List (String, String))
 indexOwners [] m = m
 indexOwners ((f, owner) :: rest) m = match omLookup f m
   Some os => indexOwners rest (omInsert f (owner :: os) m)
@@ -668,7 +664,7 @@ indexOwners ((f, owner) :: rest) m = match omLookup f m
 -- covers `ownersOf` — one counted op per field mention, so the FIXED path reads
 -- LINEAR, while a regression that scans (or returns a superlinear owners list)
 -- lifts the resolve-op ratio superlinear and the gate goes red (#880).
-ownersOf : String -> OrdMap (List String) -> List String
+ownersOf : String -> OrdMap (List (String, String)) -> List (String, String)
 ownersOf field idx =
   opBump ()
   match omLookup field idx
@@ -973,47 +969,55 @@ renderBinderSet : List String -> String
 renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
+-- A record head is a constructor occurrence (`ctorOccurrenceErrs`); an
+-- alias-qualified head over a type its module exports abstractly names the
+-- declaring module as the bare spelling does.
+headCtorErrs : Env -> String -> Option Loc -> List ResError
+headCtorErrs env n cur = match aliasAbstractCtorMod env n
+  Some mid => [AbstractCtorUnbound n (typeDeclarer env mid (dottedBare n)) cur]
+  None => ctorOccurrenceErrs env n cur
+
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields = match ctorOccurrenceErrs env name cur
-  [] => flatMap (checkRecField cur env name) fields
+checkRecPat cur env name fields = match headCtorErrs env name cur
+  [] => flatMap (checkRecField cur env name (headOwner env name)) fields
   -- The fields of a head that names no constructor are not judged against it.
   errs => errs ++ flatMap (recFieldSub cur env) fields
 
-checkRecField : Option Loc -> Env -> String -> RecPatField -> List ResError
-checkRecField cur env owner (f@(RecPatField fname _ _ _)) =
-  fieldCheck cur env owner fname ++ recFieldSub cur env f
+checkRecField : Option Loc ->
+  Env ->
+  String ->
+  (String, String) ->
+  RecPatField ->
+  List ResError
+checkRecField cur env name owner (f@(RecPatField fname _ _ _)) =
+  fieldVerdict cur env name owner fname ++ recFieldSub cur env f
 
-fieldCheck : Option Loc -> Env -> String -> String -> List ResError
-fieldCheck cur env owner fname =
-  let owners = ownersOf fname env.fieldOwnersIdx
-  fieldVerdict cur env owner fname owners
+-- The constructor a bound record head [n] names, as a field owner.  The head is
+-- bound (`ctorOccurrenceErrs` reported nothing), so the scope binds one.
+headOwner : Env -> String -> (String, String)
+headOwner env n = match namespaceBinding env.bareScope NsCtor n
+  Some (Bound RungOwn (Ident _ _ c)) => (c, "")
+  Some (Bound _ (i@(Ident _ _ c))) => (c, identModule i)
+  _ => (n, "")
 
--- No record in scope declares `fname`.  If the pattern head `owner` IS a known
--- type (its head is a bound constructor) yet owns NO fields at all, its fields were
--- never registered — the only way a local record/named-field-variant reaches here
--- with zero owners is that it was exported abstractly (`export` without `public`),
--- whereas a local definition always registers its fields.  Distinguish that case
--- from a genuinely-unknown field with a clearer message.
+-- A field written at a record head is judged against the constructor the head
+-- binds [owner], never against another declaration spelled like it: with no
+-- owner of another spelling, the field is unknown, as it is to a module that
+-- declares the bound constructor alone.
 fieldVerdict : Option Loc ->
   Env ->
   String ->
+  (String, String) ->
   String ->
-  List String ->
   List ResError
-fieldVerdict cur env owner fname [] =
-  if omHasKey owner env.types && not (ownsAnyField owner env.fieldOwners) then
-    [AbstractFieldAccess owner fname cur]
-  else
+fieldVerdict cur env name owner fname =
+  let owners = ownersOf fname env.fieldOwnersIdx
+  if anyList (== owner) owners then
+    []
+  else if all (o => fst o == fst owner) owners then
     [UnknownField fname cur]
-fieldVerdict cur _env owner fname owners =
-  if contains owner owners then [] else [FieldNotInRecord fname owner cur]
-
--- does `owner` own ANY field in the field-owner multimap?
-ownsAnyField : String -> List (String, String) -> Bool
-ownsAnyField _ [] = False
-ownsAnyField owner ((_, o) :: rest)
-  | o == owner = True
-  | otherwise = ownsAnyField owner rest
+  else
+    [FieldNotInRecord fname name cur]
 
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recFieldSub _ _ (RecPatField _ _ _ None) = []
@@ -2070,13 +2074,14 @@ checkRecordCreate cur env scope name fs =
   recCreateHead cur env name fs ++ flatMap (checkFieldAssign cur env scope) fs
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
-recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
-  [] => flatMap (recCreateField cur env name) fs
+recCreateHead cur env name fs = match headCtorErrs env name cur
+  [] =>
+    let owner = headOwner env name
+    flatMap (fa => fieldVerdict cur env name owner (assignedField fa)) fs
   errs => errs
 
-recCreateField : Option Loc -> Env -> String -> FieldAssign -> List ResError
-recCreateField cur env owner (FieldAssign fname _) =
-  fieldVerdict cur env owner fname (ownersOf fname env.fieldOwnersIdx)
+assignedField : FieldAssign -> String
+assignedField (FieldAssign fname _) = fname
 
 -- record update `{ e | f = v, … }`: the receiver's type isn't pinned, so only
 -- flag a field unknown to *every* record (no FieldNotInRecord here)
@@ -2094,12 +2099,9 @@ recUpdateField cur env scope (FieldAssign fname v) =
   checkExpr cur env scope v ++ fieldKnownErr cur env fname
 
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldKnownErr cur env fname =
-  recUpdateVerdict cur fname (ownersOf fname env.fieldOwnersIdx)
-
-recUpdateVerdict : Option Loc -> String -> List String -> List ResError
-recUpdateVerdict cur fname [] = [UnknownField fname cur]
-recUpdateVerdict _ _ _ = []
+fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
+  [] => [UnknownField fname cur]
+  _ => []
 
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkSection _ _ _ (SecBare _) = []
@@ -2422,7 +2424,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
   let pIfaces = whenL seed (interfaceList preludeDecls)
   let pValues = whenL seed (preludeValueNames preludeDecls)
   let pFieldOwners = whenL seed (fieldOwnersOf preludeDecls)
-  let owners = pFieldOwners ++ fieldOwnersOf prog
+  let owners = ownedBy "core" pFieldOwners ++ ownedBy "" (fieldOwnersOf prog)
   let ownValues = userValueNames prog
   let uIfaces = interfaceList prog
   let imported =
@@ -2444,8 +2446,6 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields = map fst owners,
-    fieldOwners = owners,
     fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
     ifaceMethods = pIfaces ++ uIfaces,
@@ -2468,6 +2468,10 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
 whenL : Bool -> List a -> List a
 whenL True xs = xs
 whenL False _ = []
+
+-- (field, constructor) pairs as field owners whose constructors module [m] declares.
+ownedBy : String -> List (String, String) -> List (String, (String, String))
+ownedBy m pairs = map (p => (fst p, (snd p, m))) pairs
 
 -- ── build-time errors: ExternWithBody + DuplicateDefinition ──────────────
 -- S-2: dupSignatureErrors is the unambiguous "two signatures ⇒ two
@@ -3106,8 +3110,6 @@ resErrorSexp (AbstractCtorUnbound n m _) =
   "(AbstractCtorUnbound \{escStr n} \{escStr m})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
-resErrorSexp (AbstractFieldAccess t f _) =
-  "(AbstractFieldAccess \{escStr t} \{escStr f})"
 resErrorSexp (UnknownModule n _) = "(UnknownModule " ++ escStr n ++ ")"
 resErrorSexp (NonRecursiveValueLet n _) =
   "(NonRecursiveValueLet " ++ escStr n ++ ")"
@@ -3351,8 +3353,6 @@ ppResError (PrivilegedReexport n m _) =
   "module `\{m}` does not export `\{n}`, and its test sibling may import it but not re-export it; drop `\{n}` from this `export import` or import it without `export`"
 ppResError (EffectLabelNoMembers n _m _) =
   "`\{n}` is an effect label, not a type, and has no constructors; remove `(..)`"
-ppResError (AbstractFieldAccess t f _) =
-  "`\{t}` is exported abstractly, so its field `\{f}` is not accessible; declare it `public export` to expose its fields"
 ppResError (UnknownModule n _) = "unknown module `\{n}`"
 ppResError (AsPatternMisplaced _) =
   "an `@` as-pattern is only allowed in a binding position: a lambda parameter, a do-block bind or a match pattern"
@@ -3479,7 +3479,6 @@ resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
 resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
-resErrorCode (AbstractFieldAccess _ _ _) = RAbstractField
 resErrorCode (UnknownModule _ _) = RUnknownModule
 resErrorCode (NonRecursiveValueLet _ _) = RNonrecValueLet
 resErrorCode (DuplicateBinding _ _) = RDuplicateBinding
@@ -3675,7 +3674,7 @@ public export data ImportAdds = ImportAdds {
   iaTypes : List String,
   iaCtors : List String,
   iaIfaces : List String,
-  iaFieldOwners : List (String, String),
+  iaFieldOwners : List (String, (String, String)),
   iaErrors : List ResError,
 }
 
@@ -4172,8 +4171,7 @@ realImport known exp path loc =
     iaTypes = boundIn NsType path exp bound,
     iaCtors = boundIn NsCtor path exp bound,
     iaIfaces = boundIn NsIface path exp bound,
-    iaFieldOwners =
-      aliasOwnerPairs path (ownedFieldOwners exp (exportsIn nsFieldOwners exp)),
+    iaFieldOwners = ownedFieldOwners exp (exportsIn nsFieldOwners exp),
     iaErrors = map (withResErrorLoc loc) errs,
   }
 
@@ -4193,24 +4191,21 @@ withResErrorLoc loc (NoExportedConstructors n m None d) =
   NoExportedConstructors n m (Some loc) d
 withResErrorLoc _ e = e
 
--- field-ownership pairs whose owner is an exported type/ctor (copied into scope
--- so field access / record patterns over imported records resolve)
--- Under `import m as A` a record head is spelled `A.Rec` at every use site, so
--- that is the owner `checkRecPat`/`recCreateHead` and the field verdicts compare
--- against.  The BARE pair is kept alongside it, because `checkRecordUpdate`'s
--- owner-agnostic "is this field known to any record at all" verdict reads the
--- same index and must not narrow when a module is imported under an alias.
-aliasOwnerPairs : UsePath -> List (String, String) -> List (String, String)
-aliasOwnerPairs (path@(UseAlias _ _)) owners =
-  owners ++ map (p => (fst p, useLocalName path (snd p))) owners
-aliasOwnerPairs _ owners = owners
-
+-- The field owners whose owner is an exported type or constructor of [exp], each
+-- with the module that declares the constructor, the identity a record head
+-- binds it by; a constructor [exp] withholds is bound by no head and keeps
+-- [exp]'s id.
 ownedFieldOwners : ModuleExports ->
   List (String, String) ->
-  List (String, String)
+  List (String, (String, String))
+ownedFieldOwners _ [] = []
 ownedFieldOwners exp owners =
   let owning = omFromNames (exp.expTypes ++ exp.expCtors) omEmpty
-  filterList (p => omHasKey (snd p) owning) owners
+  let origins = omFromPairs exp.expCtorOrigins omEmpty
+  let declarer c = optionOr exp.modId (omLookup c origins)
+  map
+    (p => (fst p, (snd p, declarer (snd p))))
+    (filterList (p => omHasKey (snd p) owning) owners)
 
 -- iface-method memberships for imported interfaces (so an `impl` of an imported
 -- interface validates against its real method set — Phase 130).
@@ -4390,7 +4385,10 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
   let adds = collectImports known prog
-  let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
+  let owners =
+    ownedBy "core" pFieldOwners
+      ++ ownedBy "" (fieldOwnersOf prog)
+      ++ adds.iaFieldOwners
   let ownValues = userValueNames prog
   let baseIfaces = map fst pIfaces ++ map fst uIfaces ++ adds.iaIfaces
   let impIfaceMethods = importedIfaceMethods known prog
@@ -4416,8 +4414,6 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
-    fields = map fst owners,
-    fieldOwners = owners,
     fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ uIfaces ++ impIfaceMethods,

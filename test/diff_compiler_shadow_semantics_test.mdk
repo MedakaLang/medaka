@@ -967,9 +967,9 @@ table = [
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i123_importer_record_head_by_type_member/contested.mdk"
-    "The head `R` is b's positional constructor, the only constructor `R` in scope, and names no field: one unknown-record error on every verb, never a's record"
-    "unknown record type `R`"
-    "T-UNKNOWN-RECORD",
+    "MedakaLang/medaka#5546: the head `R` is b's positional constructor, the only constructor `R` in scope, and has no field `v`: one resolve error on every verb, never a's record"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
   rejects
     "i124_importer_record_pattern_by_type_member/main.mdk"
     "Through `import a.{R}` the record pattern and the record construction are each an unbound constructor on every verb"
@@ -1139,6 +1139,56 @@ table = [
     "MedakaLang/medaka#5574: a newtype's constructor in a pattern is one resolve error, with no clause-coverage warning beside it"
     "a `newtype` constructor is always module-private; expose it with an accessor function"
     "R-UNKNOWN-CTOR",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/main.mdk"
+    "MedakaLang/medaka#5546: `a.{R(..)}` binds a's constructor and `b.{R}` b's type alone, so the head is a's record on every engine: 7"
+    "7\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor.mdk"
+    "MedakaLang/medaka#5546: the same imports in the other order, the head is still a's record: 7"
+    "7\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor_pattern.mdk"
+    "MedakaLang/medaka#5546: a record pattern and a variant update read a's constructor too: 9"
+    "9\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_beside_wild_record.mdk"
+    "MedakaLang/medaka#5546: `import a.{R}` binds a's type alone and `w.*` w's record constructor `R`, so the head is w's record: 4"
+    "4\n",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/wrong_field.mdk"
+    "MedakaLang/medaka#5546: the head is w's constructor `R`, which has no field `v`; a's record of the same spelling does not answer for it"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/own_positional.mdk"
+    "MedakaLang/medaka#5546: the head is the own positional constructor `R`; an imported record type `R` does not answer for it"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field.mdk"
+    "MedakaLang/medaka#5546: the pattern head is q's positional `Point`, not abs's abstract type of the same spelling: unknown field"
+    "unknown field `x`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field_create.mdk"
+    "MedakaLang/medaka#5546: the construction form of the same head: unknown field"
+    "unknown field `x`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_head.mdk"
+    "MedakaLang/medaka#5546: an alias head over an abstract type names the declaring module, as the bare spelling does"
+    "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_pattern.mdk"
+    "MedakaLang/medaka#5546: the record-pattern form of the same alias head"
+    "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
+    "R-UNKNOWN-CTOR",
+  rejects
+    "i137_importer_record_head_field_reads_bound_ctor/field_less_contested.mdk"
+    "MedakaLang/medaka#5546: a field-less head is p's positional `R`, never a's record: an unknown record on every verb"
+    "unknown record type `R`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1878,6 +1928,12 @@ test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --
     "i136_importer_record_head_is_a_ctor/member_type.mdk",
     "i136_importer_record_head_is_a_ctor/update.mdk",
     "i136_importer_record_head_is_a_ctor/newtype_pattern.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/wrong_field.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/own_positional.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field_create.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_head.mdk",
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_pattern.mdk",
   ]
   expectAll [
     expectEqual

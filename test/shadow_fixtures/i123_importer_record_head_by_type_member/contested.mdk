@@ -1,5 +1,5 @@
 -- The head `R` is b's constructor, the only one in scope; it is positional and
--- names no field, so `R { v = 4 }` is one unknown-record error on every verb
+-- has no field `v`, so `R { v = 4 }` is one unknown-field error on every verb
 import a.{R, getV}
 import b.*
 

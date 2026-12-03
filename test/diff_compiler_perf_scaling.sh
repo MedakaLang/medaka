@@ -332,10 +332,10 @@ MATCHLITS_N="${PERF_MATCHLITS_N:-1000}"
 # not a TIME floor: at 250/500/1000 `manyifaces` clears mark op r1>3 (3.07/3.54) with R=8
 # co-scaling, and `widerecords`'s resolve op is graded as a DETERMINISTIC RATIO in its
 # dedicated block below. Since #984 (ownersOf indexed + `opBump`-counted) its counted
-# resolve signal is the record-resolution `contains owner owners` (3N) PLUS one op per
-# `ownersOf` probe (2N) = 5N+1 = 1251 at N=250 — now OVER OP_FLOOR (was 751/UNDER, when
-# ownersOf was a hand-rolled uncounted scan). Knobs reserved for DEEP/tuning; defaults
-# match the ledgered bands.
+# resolve signal is one op per `ownersOf` probe (2N) = 500 at N=250, UNDER OP_FLOOR, so
+# the dedicated block is the only grade of it (the head-field verdict compares the
+# head's bound constructor with an uncounted `anyList`). Knobs reserved for DEEP/tuning;
+# defaults match the ledgered bands.
 MANYIFACES_N="${PERF_MANYIFACES_N:-$N}"
 WIDERECORDS_N="${PERF_WIDERECORDS_N:-$N}"
 
@@ -1156,8 +1156,9 @@ gen_marksweep() {
 # blind, and the scan called neither util.contains nor util.lookupAssoc so the OP counter
 # was structurally blind too). #984 indexed `fieldOwners` by field name (O(log N) probe,
 # resolve TIME now LINEAR) AND routes each probe through `opBump`, so `ownersOf` is now
-# COUNTED: resolve op = 5N+1 (was 3N+1), a flat r~2.0 that now clears OP_FLOOR at N=250
-# (1251 > 1000). So this shape's resolve-op grade is a GENUINE ownersOf regression
+# COUNTED: resolve op = 2N (one per probe; the head-field verdict's owner comparison is an
+# uncounted `anyList`), a flat r=2.0, under OP_FLOOR at N=250 (500 < 1000), so only the
+# dedicated block grades it. So this shape's resolve-op grade is a GENUINE ownersOf regression
 # detector: a reintroduced per-mention scan (counted per pair) lifts the resolve-op ratio
 # to ~4x and the dedicated block below goes red (proven: reverting #984's index turns
 # resolve op superlinear).
@@ -3492,12 +3493,12 @@ for shape in $SHAPES; do
 
   # ── widerecords resolve-op grade (#883 PR review; #78 P-1 rework; #984) ───────
   # widerecords is a `resolve` op regression-guard, and that reading is the ONLY thing
-  # it grades. Its counted resolve signal since #984 is the record-resolution
-  # `contains owner owners` (fieldVerdict, 3N) PLUS one `opBump` per `ownersOf` index
-  # probe (2N) = 5N+1, LINEAR — 1251 at N=250, now OVER OP_FLOOR (grade_op_stage above
-  # ALSO grades it now; this dedicated block is the resolve-specific ratio guard + the
-  # dead-profiler check). Before #984 `ownersOf` was a hand-rolled uncounted scan and the
-  # signal was just 3N+1 = 751 (UNDER the floor, graded only here); it was even higher
+  # it grades. Its counted resolve signal is one `opBump` per `ownersOf` index probe
+  # (2N), LINEAR — 500 at N=250, UNDER OP_FLOOR, so grade_op_stage above skips it and this
+  # dedicated block is the only grade (the resolve-specific ratio guard + the
+  # dead-profiler check); `fieldVerdict` compares the head's bound constructor with an
+  # uncounted `anyList`. Before #984 `ownersOf` was a hand-rolled uncounted scan and the
+  # signal was a counted `contains`, 3N+1 = 751 (UNDER the floor, graded only here); it was even higher
   # pre-#78 (~2783, of which ~2032 was the incidental local-scope `contains n scope` this
   # same walk ran per reference, drained by #78 P-1 to O(log n) `omHasKey`).
   #
@@ -3538,7 +3539,7 @@ for shape in $SHAPES; do
       continue
     fi
     ops_graded=$((ops_graded+1))
-    printf '%-10s %8s  resolve-ops %s -> %s -> %s  r1=%s r2=%s  (LINEAR — ownersOf indexed+counted (#984) + record-resolution `contains owner owners` held, band N=%s->%s->%s)\n' \
+    printf '%-10s %8s  resolve-ops %s -> %s -> %s  r1=%s r2=%s  (LINEAR — ownersOf indexed+counted (#984), one probe per field mention held, band N=%s->%s->%s)\n' \
       "$shape" "$n1" "$wr_ro1" "$wr_ro2" "$wr_ro3" "$wr_r1" "$wr_r2" "$n1" "$n2" "$n3"
   fi
 

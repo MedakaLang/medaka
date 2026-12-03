@@ -1,0 +1,5 @@
+export data K = K { v : Int } | KZ
+
+export
+mk : Int -> K
+mk n = K { v = n }
