@@ -1,0 +1,4 @@
+-- The public type `P` reaches this file through the hub `h` without `(..)`.
+import h.{P, unP}
+
+main = println (unP (P 3))

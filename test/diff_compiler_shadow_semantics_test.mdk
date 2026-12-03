@@ -1067,6 +1067,51 @@ table = [
     "An imported type `Shape` with no constructor of that spelling leaves the occurrence `Shape` one unknown-constructor resolve error"
     "unknown constructor `Shape`"
     "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/main.mdk"
+    "MedakaLang/medaka#5573: a `newtype` carried by a hub binds no constructor under any import form, so the occurrence `W` is one resolve error with the newtype remedy, as when imported from the declaring module"
+    "a `newtype` constructor is always module-private; expose it with an accessor function"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub.mdk"
+    "MedakaLang/medaka#5573: a public type a hub carries without `(..)` binds no constructor, so the occurrence `P` is one resolve error whose remedy is the import from the declaring module `b`"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_wild.mdk"
+    "MedakaLang/medaka#5573: a wildcard of the hub binds the type and no constructor, so the occurrence `P` has the declaring module's remedy"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_alias.mdk"
+    "MedakaLang/medaka#5573: an alias of the hub binds `H.P` the type and no constructor, so the occurrence `H.P` has the declaring module's remedy"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/abstract_hub.mdk"
+    "MedakaLang/medaka#5573: an abstract type carried by a hub names the module that declares it abstract, not the hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/abstract_direct.mdk"
+    "An abstract type imported from the module that declares it has the same remedy as through a hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_hub.mdk"
+    "MedakaLang/medaka#5544: `Al(..)` over a `type` alias through a hub says the alias has no constructors, and does not tell the hub to re-export `Al(..)`"
+    "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_direct.mdk"
+    "MedakaLang/medaka#5544: `Al(..)` over a `type` alias from its declaring module says the alias has no constructors, not that it is exported abstractly"
+    "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_abstract_hub.mdk"
+    "MedakaLang/medaka#5544: `Q(..)` over an abstract type through a hub names the module that declares it abstract, not the hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`, or remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1790,6 +1835,15 @@ test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --
     "i134_importer_ctor_occurrence_reads_scope/main.mdk",
     "i134_importer_ctor_occurrence_reads_scope/dotted.mdk",
     "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/main.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/data_hub.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_wild.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_alias.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/abstract_hub.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/abstract_direct.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_hub.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_direct.mdk",
+    "i135_importer_ctor_remedy_reads_declaration/member_abstract_hub.mdk",
   ]
   expectAll [
     expectEqual

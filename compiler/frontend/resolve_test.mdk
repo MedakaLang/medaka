@@ -645,7 +645,7 @@ importNamesFromScratch ns path =
   else match findExports (useModId path) importKnown
     None => []
     Some exp =>
-      let (bound, _) = importedNamesMM path exp
+      let (bound, _) = importedNamesMM (_ => None) path exp
       filterNsInSetFor
         path
         (omFromNames (exportsIn ns exp) omEmpty)

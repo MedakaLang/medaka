@@ -405,14 +405,38 @@ export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
 
--- The module that declares type `name`, when this module re-exports it without
--- `(..)`: declared elsewhere and not abstractly, so the declaring module's
--- `public export data` constructors stopped at this module's `export import`.
+-- What a type's declaration makes of its constructors: a `public export data`
+-- exports them, an `export data` withholds them, a `newtype`'s are never
+-- exported, and a `type` alias has none.
+public export data TypeDeclKind =
+  | DeclData
+  | DeclAbstractData
+  | DeclNewtype
+  | DeclAlias
+  deriving (Eq, Debug)
+
+-- The module that declares exported type [name] of [exp] and the kind of
+-- declaration it has there, read from that module's own surface (the surface
+-- of [exp] itself when [exp] declares it, else what [declarer] answers for
+-- the declaring module): a hub's surface says only that it carries the type.
+-- A type in none of the constructor tables of its declaring module is an alias.
+-- `None` when [name] is no type of [exp] or the declaring module has no surface.
 export
-carriedWithoutCtors : ModuleExports -> String -> Option String
-carriedWithoutCtors exp name = match lookupAssoc name exp.expTypeOrigins
-  Some d if d /= exp.modId && not (contains name exp.expAbstractData) => Some d
-  _ => None
+typeDeclOf : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  Option (String, TypeDeclKind)
+typeDeclOf declarer exp name = do
+  d <- lookupAssoc name exp.expTypeOrigins
+  dexp <- if d == exp.modId then Some exp else declarer d
+  Some (d, declKindIn name dexp)
+
+declKindIn : String -> ModuleExports -> TypeDeclKind
+declKindIn name dexp
+  | isNewtypeExport name dexp = DeclNewtype
+  | contains name dexp.expAbstractData = DeclAbstractData
+  | isSome (typeCtorsOf name dexp) = DeclData
+  | otherwise = DeclAlias
 
 -- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
 -- plain (non-newtype) constructor this module exports. Used to refuse a bare

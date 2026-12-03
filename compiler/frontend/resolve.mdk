@@ -136,7 +136,8 @@ import frontend.visibility.{
   findExports,
   isPubExp,
   typeCtorsOf,
-  carriedWithoutCtors,
+  TypeDeclKind(..),
+  typeDeclOf,
   typeOfCtor,
   valueDeclsByName,
   newtypeTypeOfCtor,
@@ -252,9 +253,10 @@ public export data ResError =
   | PrivateNameAccess String String (Option Loc) (Option String)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
-  | NoExportedConstructors String String (Option Loc) (Option String)
-  -- type, owning module (exported abstractly); trailing `Option String` = the
-  -- declaring module, when the owner re-exports the type without `(..)`
+  | NoExportedConstructors String String (Option Loc) (Option (String, TypeDeclKind))
+  -- type, owning module; trailing option = the type's declaring module and
+  -- the kind of declaration it has there (`typeDeclOf`), None when no surface
+  -- of the declaring module is visible
   | NewtypeCtorNotExported String String (Option Loc)
   -- member name as written (the type name for `T(..)`, or the ctor name for a
   -- direct `Ctor` import member), owning module.  A `newtype`'s constructor is
@@ -277,6 +279,9 @@ public export data ResError =
   | NewtypeCtorUnbound String (Option Loc)
   -- ctor spelling: an expression occurrence of a `newtype`'s constructor, which
   -- no import form binds, where the spelling is the imported type's own.
+  | AbstractCtorUnbound String String (Option Loc)
+  -- ctor spelling, declaring module: the same occurrence of a constructor of
+  -- a type its declaring module exports abstractly.
   | PrivilegedReexport String String (Option Loc)
   -- name, subject module: a test sibling's `export import` of its subject
   -- names something the subject does not export, which the sibling sees only
@@ -464,6 +469,7 @@ resErrorLoc (BareCtorImport _ _ l) = l
 resErrorLoc (AbstractCtorImport _ _ _ l) = l
 resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (NewtypeCtorUnbound _ l) = l
+resErrorLoc (AbstractCtorUnbound _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
 resErrorLoc (AbstractFieldAccess _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
@@ -1221,8 +1227,7 @@ checkVar cur env scope n
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
   | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
-  | errs@(_ :: _) <- typeOnlyCtorErrs env n cur = errs
-  | typeSpelledCtor env n = typeSpelledCtorErrs env n cur
+  | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
@@ -1382,13 +1387,20 @@ aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
 
 -- A constructor [n] nothing binds as a value or a constructor, whose type an
--- import names without `(..)`: the error with that import's remedy, else none.
--- Read before `env.imported`, which holds the type's spelling.
+-- import names without `(..)`: the error naming the module that declares the
+-- type, else none.  Read before `env.imported`, which holds the type's spelling.
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
   Some (m, t) if not (omHasKey n env.values || omHasKey n env.ctors) =>
-    [TypeOnlyCtor n t m cur]
+    [TypeOnlyCtor n t (typeDeclarer env m t) cur]
   _ => []
+
+-- The module that declares type [t] as the module [m] exports it; [m] when no
+-- surface says.
+typeDeclarer : Env -> String -> String -> String
+typeDeclarer env m t = match env.exportsOf m
+  Some exp => option m fst (typeDeclOf env.exportsOf exp t)
+  None => m
 
 -- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
 -- own wording (`(..)` import path, #1311) rather than minting a second
@@ -1397,7 +1409,9 @@ typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
 -- was spelled.
 aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [NoExportedConstructors (dottedBare n) mid cur None]
+  Some mid => [
+    NoExportedConstructors (dottedBare n) mid cur (Some (mid, DeclAbstractData)),
+  ]
   None => []
 
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
@@ -1413,28 +1427,52 @@ splitDotted n = match splitOnChar '.' n
   [a, bare] => (a, bare)
   _ => ("", n)
 
--- A constructor-spelled occurrence [n] that only an imported TYPE of that
--- spelling makes `moduleBindsValue` true: the scope binds no constructor
--- (`namespaceBinding`) and no value read as one.
-typeSpelledCtor : Env -> String -> Bool
-typeSpelledCtor env n =
-  spellingNs n == NsCtor
+-- The errors for a constructor occurrence [n] that nothing binds, when an
+-- import names the spelling: the import binds the type alone (a plain member,
+-- a dotted name, or a hub that carries the type without `(..)`) or, for a
+-- spelling no constructor of the type has, binds nothing a constructor could
+-- be.  The remedy is read from the type's declaration (`typeDeclOf`), not
+-- from the surface of the module the import names: a `newtype`'s constructor
+-- has no import form, an abstract type's is withheld by its declaring module,
+-- a public type's is brought by `(..)` on the declaring module.  No error when
+-- the spelling is not such an occurrence.
+unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundCtorErrs env n cur = match typeOnlyCtorErrs env n cur
+  [] if spellingNs n == NsCtor
     && omHasKey n env.imported
     && not (omHasKey n env.values || omHasKey n env.ctors)
-    && isNone (namespaceBinding env.bareScope NsCtor n)
+    && isNone (namespaceBinding env.bareScope NsCtor n) =>
+    typeSpelledCtorErrs env n cur
+  errs => errs
 
--- The error for such an occurrence: a `newtype` constructor has no import form
--- at all, any other imported type simply has no constructor of that spelling.
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs env n cur
-  | anyList
-    (newtypeIn (dottedBare n))
-    (bindingImporters env.bareScope NsType n) = [NewtypeCtorUnbound n cur]
+  | anyList (d => snd d == DeclNewtype) decls = [NewtypeCtorUnbound n cur]
+  | (d, DeclAbstractData) :: _ <- withCtor = [AbstractCtorUnbound n d cur]
+  | (d, DeclData) :: _ <- withCtor = [TypeOnlyCtor n t d cur]
   | otherwise = [UnknownConstructor n cur (suggestCtor n)]
   where
-    newtypeIn t m = match env.exportsOf m
-      Some exp => isNewtypeExport t exp
-      None => False
+    t = dottedBare n
+    decls =
+      flatMap
+        (m => match env.exportsOf m
+          Some exp => match typeDeclOf env.exportsOf exp t
+            Some d => [d]
+            None => []
+          None => [])
+        (bindingImporters env.bareScope NsType n)
+    withCtor = filterList (declaresCtor env t) decls
+
+-- Does the module [d] that declares type [t] as a [kind] give it a constructor
+-- spelled as the type?  A remedy that binds the declared constructors does not
+-- help an occurrence spelled otherwise.
+declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
+declaresCtor env t (d, kind) = match env.exportsOf d
+  Some dexp => match kind
+    DeclData => contains t (optionOr [] (typeCtorsOf t dexp))
+    DeclAbstractData => lookupAssoc t dexp.expAbstractCtors == Some t
+    _ => False
+  None => False
 
 lookupValue : Env -> Scope -> String -> Bool
 lookupValue env scope n = scopeMem n scope || moduleBindsValue env n
@@ -2552,7 +2590,7 @@ coreUseErrorsOf : ModuleExports -> Decl -> List ResError
 coreUseErrorsOf coreExp (DAttrib _ d) = coreUseErrorsOf coreExp d
 coreUseErrorsOf coreExp (DUse _ path loc)
   | useModId path == "core" =
-    let (_, errs) = importedNamesMM path coreExp
+    let (_, errs) = importedNamesMM (_ => None) path coreExp
     map (withResErrorLoc loc) errs
   | otherwise = []
 coreUseErrorsOf _ _ = []
@@ -3125,6 +3163,8 @@ resErrorSexp (AbstractCtorImport n t m _) =
 resErrorSexp (TypeOnlyCtor n t m _) =
   "(TypeOnlyCtor \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (NewtypeCtorUnbound n _) = "(NewtypeCtorUnbound \{escStr n})"
+resErrorSexp (AbstractCtorUnbound n m _) =
+  "(AbstractCtorUnbound \{escStr n} \{escStr m})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
 resErrorSexp (AbstractFieldAccess t f _) =
@@ -3287,6 +3327,16 @@ newtypeCtorRemedy : String
 newtypeCtorRemedy =
   "a `newtype` constructor is always module-private; expose it with an accessor function"
 
+-- The remedy for the constructors of type [t], declared in module [d] as a
+-- [kind], that an import does not bind.
+withheldCtorRemedy : TypeDeclKind -> String -> String -> String
+withheldCtorRemedy DeclNewtype _ _ = newtypeCtorRemedy
+withheldCtorRemedy DeclAbstractData t d =
+  "`\{t}` is exported abstractly by `\{d}`; declare it a `public export data` in `\{d}`"
+withheldCtorRemedy DeclAlias t d =
+  "`\{t}` is a `type` alias declared in `\{d}` and has no constructors"
+withheldCtorRemedy DeclData t d = "write `import \{d}.{\{t}(..)}`"
+
 -- Human-readable message for a ResError.
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
 export
@@ -3337,18 +3387,25 @@ ppResError (PrivateNameAccess n m _ s) = match s
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
 ppResError (NoExportedConstructors n m _ via) = match via
-  Some d =>
+  Some (d, DeclData) =>
     "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
-  None =>
+  Some (d, DeclAbstractData) if d == m =>
     "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
+  Some (d, DeclAlias) =>
+    "`\{n}` exports no constructors from module `\{m}`: \{withheldCtorRemedy DeclAlias n d}; remove `(..)`"
+  Some (d, kind) =>
+    "`\{n}` exports no constructors from module `\{m}`: \{withheldCtorRemedy kind n d}, or remove `(..)`"
+  None => "`\{n}` exports no constructors from module `\{m}`; remove `(..)`"
 ppResError (NewtypeCtorNotExported n _m _) =
   "`\{n}` exports no constructors: \{newtypeCtorRemedy}"
 ppResError (BareCtorImport n t _) =
   "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
 ppResError (TypeOnlyCtor n t m _) =
-  "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; write `import \{m}.{\{t}(..)}`"
+  "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; \{withheldCtorRemedy DeclData t m}"
 ppResError (NewtypeCtorUnbound n _) =
   "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
+ppResError (AbstractCtorUnbound n m _) =
+  "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -3481,6 +3538,7 @@ resErrorCode (BareCtorImport _ _ _) = RBareCtorImport
 resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
 resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
+resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
 resErrorCode (AbstractFieldAccess _ _ _) = RAbstractField
 resErrorCode (UnknownModule _ _) = RUnknownModule
@@ -3605,22 +3663,29 @@ usePathLocsOf (_ :: rest) = usePathLocsOf rest
 -- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
 -- name takes part in the use-time ambiguity checks under the spelling the
 -- author wrote.
-importedNamesMM : UsePath -> ModuleExports -> (List Spelling, List ResError)
-importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
+importedNamesMM : (String -> Option ModuleExports) ->
+  UsePath ->
+  ModuleExports ->
+  (List Spelling, List ResError)
+importedNamesMM declarer path exp =
+  (pathBoundNames path exp, importNameErrors declarer path exp)
 
 -- A wildcard or an alias names no member, so only a dotted name and a member
 -- list can name a private or withheld export.  Privacy is checked against each
 -- member's ORIGIN name, at the member's own Loc.
-importNameErrors : UsePath -> ModuleExports -> List ResError
-importNameErrors (UseName ns) exp = match singleImportName ns
+importNameErrors : (String -> Option ModuleExports) ->
+  UsePath ->
+  ModuleExports ->
+  List ResError
+importNameErrors _ (UseName ns) exp = match singleImportName ns
   Some n => pubErr exp n
   None => []
-importNameErrors (UseGroup _ members) exp =
-  flatMap (expandMemberErrs exp) members
+importNameErrors declarer (UseGroup _ members) exp =
+  flatMap (expandMemberErrs declarer exp) members
     ++ flatMap
       (em => pubErrLoc exp (em.emOrigin, em.emLoc))
       (flatMap (expandMemberNames exp) members)
-importNameErrors _ _ = []
+importNameErrors _ _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
 pubErr exp n =
@@ -3639,8 +3704,11 @@ pubErrLoc exp (n, loc) =
   else
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
 
-expandMemberErrs : ModuleExports -> UseMember -> List ResError
-expandMemberErrs exp (UseMember name False loc _)
+expandMemberErrs : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  UseMember ->
+  List ResError
+expandMemberErrs _ exp (UseMember name False loc _)
   -- a type / interface / effect-label import; see expandMemberNames
   | bindsNonCtorExport exp name = []
   | otherwise = match newtypeTypeOfCtor name exp
@@ -3650,15 +3718,15 @@ expandMemberErrs exp (UseMember name False loc _)
       None => match lookupAssoc name exp.expAbstractCtors
         Some tyName => [AbstractCtorImport name tyName exp.modId (Some loc)]
         None => []
-expandMemberErrs exp (UseMember name True loc _)
+expandMemberErrs declarer exp (UseMember name True loc _)
   | isNewtypeExport name exp =
     [NewtypeCtorNotExported name exp.modId (Some loc)]
   | contains name exp.expEffects =
     [EffectLabelNoMembers name exp.modId (Some loc)]
   | otherwise = match typeCtorsOf name exp
-    None if contains name exp.expTypes =>
-      let via = carriedWithoutCtors exp name
-      [NoExportedConstructors name exp.modId (Some loc) via]
+    None if contains name exp.expTypes => match typeDeclOf declarer exp name
+      Some (d, DeclNewtype) => [NewtypeCtorNotExported name d (Some loc)]
+      via => [NoExportedConstructors name exp.modId (Some loc) via]
     _ => []
 
 -- ── import contributions to the env ────────────────────────────────────────
@@ -4029,7 +4097,7 @@ importNamesIn ns known path =
     []
   else match findExports (useModId path) known
     None => []
-    Some exp => boundIn ns path exp (fst (importedNamesMM path exp))
+    Some exp => boundIn ns path exp (pathBoundNames path exp)
 
 -- Each path with its `importNameOrigins`, computed once for every provenance
 -- built over the same paths and namespace.
@@ -4114,7 +4182,7 @@ oneImport known path loc =
     emptyAdds
   else match findExports mid known
     None => stubOrUnknown known path mid loc
-    Some exp => realImport exp path loc
+    Some exp => realImport known exp path loc
 
 -- module not in `known`: in multi-module mode (known non-empty) this is an
 -- UnknownModule; the first module (known empty) keeps the single-file stub.
@@ -4145,9 +4213,13 @@ stubOrUnknown known path mid loc =
       iaErrors = [],
     }
 
-realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
-realImport exp path loc =
-  let (bound, errs) = importedNamesMM path exp
+realImport : OrdMap ModuleExports ->
+  ModuleExports ->
+  UsePath ->
+  Loc ->
+  ImportAdds
+realImport known exp path loc =
+  let (bound, errs) = importedNamesMM (mid => findExports mid known) path exp
   ImportAdds {
     iaImported = map (sp => sp.spName) bound,
     -- Over a wildcard `export import m.*` chain, `names` and every export set

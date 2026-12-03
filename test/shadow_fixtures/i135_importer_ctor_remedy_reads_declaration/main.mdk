@@ -1,0 +1,4 @@
+-- The newtype `W` reaches this file through the hub `h`, which carries the type and no constructor.
+import h.{W, unW}
+
+main = println (unW (W 3))
