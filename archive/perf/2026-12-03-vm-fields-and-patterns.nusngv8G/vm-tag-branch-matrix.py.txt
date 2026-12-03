@@ -1,0 +1,24 @@
+from pathlib import Path
+import tempfile,sys,subprocess as sp,os,itertools,hashlib
+from vm_tag_branch_object import obj
+base,treatment,s=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=s,prefix='vm-tag-matrix-')); print(d,flush=True)
+cases=list(itertools.product([0,1],[False,True],[0,1,2],[False,True],[0,3]))
+for k in cases:(d/str(k)).write_bytes(obj(*k))
+env={**os.environ,'GC_MARKERS':'1'};outputs={};hashes={}
+for label,rt in [('base',base),('branch',treatment),('no-charge',treatment)]:
+    exe=d/label;sources=sorted((rt/'vm').glob('*.c'))
+    if label=='no-charge':
+        orig=(rt/'vm/interp.c').read_text();i=orig.index('slot_tag_branch:\n');j=orig.index('slot_int_branch:\n',i)
+        target=d/'unchecked-cost.c';target.write_text(orig[:i]+orig[i:j].replace('budget.root->steps += 2;','')+orig[j:])
+        sources=[target if p.name=='interp.c' else p for p in sources]
+    sp.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),'-I'+str(rt/'vm'),s/'vm-tag-branch-matrix.c',*sources,rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c','-lgc','-lm','-ldl','-o',exe],check=True)
+    total=0;mismatch=[]
+    for k in cases:
+        got=sp.run([exe,d/str(k),'85' if k[1] else '15'],env=env,capture_output=True,timeout=60)
+        assert got.returncode==0,(label,k,got.stderr,got.returncode)
+        if label=='base':outputs[k]=got.stdout
+        elif outputs[k]!=got.stdout:mismatch.append(k)
+        total+=len(got.stdout.splitlines())
+    if label=='no-charge':assert mismatch and all(k[2]==0 for k in mismatch),mismatch
+    else:assert not mismatch,mismatch
+    print(label,len(cases),'programs',total,'rows',len(mismatch),'programs differ',flush=True)
