@@ -116,7 +116,7 @@ placeholderMarkSets = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
-  msHeadReference = _ _ => None,
+  msNamespace = _ _ _ => None,
   msDeclared = _ => True,
 }
 

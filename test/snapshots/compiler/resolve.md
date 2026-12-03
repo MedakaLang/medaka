@@ -1,5 +1,5 @@
 # META
-source_lines=6239
+source_lines=6234
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -5079,7 +5079,7 @@ programPreludeNames (ResolvedProgram key rt core mods) = match mods
 -- hides a top-level name, and the module's scope answers last, as a function: a
 -- table per module would copy every import's surface.  The scope answers twice:
 -- an occurrence's spelling in its namespace, and a constructor or record head,
--- which a spelling bound only as a record's type also answers.
+-- which is the namespace answer at `NsCtor`.
 data StampEnv =
   StampEnv (String -> Option NameRef) (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
@@ -5339,8 +5339,8 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
 
 -- Stamps one declaration: [reference] answers a spelling the module's scope binds
 -- (`ScopeAnswers.saReference` at the module's id), [heads] a constructor or record
--- head (`saHeadReference`), [top] the module's own top-level binders
--- (`stampTopScope`).
+-- head (`ScopeAnswers.saNamespace` at `NsCtor`), [top] the module's own top-level
+-- binders (`stampTopScope`).
 export
 stampDeclWith : (String -> Option NameRef) ->
   (String -> Option NameRef) ->
@@ -6206,14 +6206,13 @@ fillIfaceOccOrigin answer _ n o = headOrigin (answer NsIface) n o
 -- so a test sibling reads its subject's private heads as resolve's scope does.
 -- Returns the stamped prelude and the stamped modules.
 export
-stampGraphTyOrigins : (String -> String -> Option NameRef) ->
-  (String -> ScopeAnswer) ->
+stampGraphTyOrigins : (String -> ScopeAnswer) ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
-stampGraphTyOrigins reference answer coreDecls modules =
+stampGraphTyOrigins answer coreDecls modules =
   stageBump "typecheck.drive"
-  let stamp mid prog = stampOneModule mid (reference mid) (answer mid) prog
+  let stamp mid prog = stampOneModule mid (answer mid) prog
   (stamp "core" coreDecls, map (m => (fst m, stamp (fst m) (snd m))) modules)
 
 -- Both identity layers for ONE module, in one place so the prelude pass above and
@@ -6221,13 +6220,9 @@ stampGraphTyOrigins reference answer coreDecls modules =
 -- lockstep hazard, in miniature.  Declarations first, then the occurrence heads
 -- (type AND interface, one walk): the two are independent (the occurrence answers
 -- read spellings, not origins), so the order is for readability only.
-stampOneModule : String ->
-  (String -> Option NameRef) ->
-  ScopeAnswer ->
-  List Decl ->
-  List Decl
-stampOneModule mid reference answer prog =
-  stampTyOriginsWith reference answer (stampDeclOrigins mid prog)
+stampOneModule : String -> ScopeAnswer -> List Decl -> List Decl
+stampOneModule mid answer prog =
+  stampTyOriginsWith (answer NsCtor) answer (stampDeclOrigins mid prog)
 
 -- Attribute one name, declared as `base`, to each of several declaring modules,
 -- each recorded under its own id.
@@ -7734,10 +7729,10 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "mapIfaceOccDeclLocal" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "fillIfaceOccOrigin" (TyFun (TyCon "ScopeAnswer") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
 (DFunDef false "fillIfaceOccOrigin" ((PVar "answer") PWild (PVar "n") (PVar "o")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsIface"))) (EVar "n")) (EVar "o")))
-(DTypeSig true "stampGraphTyOrigins" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))) (TyFun (TyFun (TyCon "String") (TyCon "ScopeAnswer")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "stampGraphTyOrigins" ((PVar "reference") (PVar "answer") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false true (PVar "stamp") (ELam ((PVar "mid")) (ELam ((PVar "prog")) (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "mid")) (EApp (EVar "reference") (EVar "mid"))) (EApp (EVar "answer") (EVar "mid"))) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EVar "stamp") (ELit (LString "core"))) (EVar "coreDecls")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EApp (EVar "stamp") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m")))))) (EVar "modules"))))))
-(DTypeSig false "stampOneModule" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "stampOneModule" ((PVar "mid") (PVar "reference") (PVar "answer") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EVar "reference")) (EVar "answer")) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "stampGraphTyOrigins" (TyFun (TyFun (TyCon "String") (TyCon "ScopeAnswer")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DFunDef false "stampGraphTyOrigins" ((PVar "answer") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false true (PVar "stamp") (ELam ((PVar "mid")) (ELam ((PVar "prog")) (EApp (EApp (EApp (EVar "stampOneModule") (EVar "mid")) (EApp (EVar "answer") (EVar "mid"))) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EVar "stamp") (ELit (LString "core"))) (EVar "coreDecls")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EApp (EVar "stamp") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m")))))) (EVar "modules"))))))
+(DTypeSig false "stampOneModule" (TyFun (TyCon "String") (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampOneModule" ((PVar "mid") (PVar "answer") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EApp (EVar "answer") (EVar "NsCtor"))) (EVar "answer")) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
 (DTypeSig false "addOriginsProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "addOriginsProvenance" ((PVar "acc0") (PVar "n") (PVar "base") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "m")) (EListLit (ETuple (EVar "n") (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))
 # MARK
@@ -9233,9 +9228,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "mapIfaceOccDeclLocal" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "fillIfaceOccOrigin" (TyFun (TyCon "ScopeAnswer") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
 (DFunDef false "fillIfaceOccOrigin" ((PVar "answer") PWild (PVar "n") (PVar "o")) (EApp (EApp (EApp (EVar "headOrigin") (EApp (EVar "answer") (EVar "NsIface"))) (EVar "n")) (EVar "o")))
-(DTypeSig true "stampGraphTyOrigins" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))) (TyFun (TyFun (TyCon "String") (TyCon "ScopeAnswer")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "stampGraphTyOrigins" ((PVar "reference") (PVar "answer") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false true (PVar "stamp") (ELam ((PVar "mid")) (ELam ((PVar "prog")) (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "mid")) (EApp (EVar "reference") (EVar "mid"))) (EApp (EVar "answer") (EVar "mid"))) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EVar "stamp") (ELit (LString "core"))) (EVar "coreDecls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EApp (EVar "stamp") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m")))))) (EVar "modules"))))))
-(DTypeSig false "stampOneModule" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "stampOneModule" ((PVar "mid") (PVar "reference") (PVar "answer") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EVar "reference")) (EVar "answer")) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
+(DTypeSig true "stampGraphTyOrigins" (TyFun (TyFun (TyCon "String") (TyCon "ScopeAnswer")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))
+(DFunDef false "stampGraphTyOrigins" ((PVar "answer") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false true (PVar "stamp") (ELam ((PVar "mid")) (ELam ((PVar "prog")) (EApp (EApp (EApp (EVar "stampOneModule") (EVar "mid")) (EApp (EVar "answer") (EVar "mid"))) (EVar "prog"))))) (DoExpr (ETuple (EApp (EApp (EVar "stamp") (ELit (LString "core"))) (EVar "coreDecls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "fst") (EVar "m")) (EApp (EApp (EVar "stamp") (EApp (EVar "fst") (EVar "m"))) (EApp (EVar "snd") (EVar "m")))))) (EVar "modules"))))))
+(DTypeSig false "stampOneModule" (TyFun (TyCon "String") (TyFun (TyCon "ScopeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "stampOneModule" ((PVar "mid") (PVar "answer") (PVar "prog")) (EApp (EApp (EApp (EVar "stampTyOriginsWith") (EApp (EVar "answer") (EVar "NsCtor"))) (EVar "answer")) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
 (DTypeSig false "addOriginsProvenance" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "addOriginsProvenance" ((PVar "acc0") (PVar "n") (PVar "base") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "addDeclProvenance") (EVar "acc")) (EVar "m")) (EListLit (ETuple (EVar "n") (EApp (EVar "declKey") (ETuple (EVar "m") (EVar "base"))))))) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "xs0"))))

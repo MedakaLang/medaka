@@ -78,8 +78,8 @@ importedCtorN src =
   hmGet "\{nsCtor}\{sep}N" env
 
 -- docs/spec/SYNTAX.md's import table: a plain member or a dotted name binds the
--- type alone, so another import's constructor answers;
--- alone, the member's spelling still reaches its record head.
+-- type alone, so another import's constructor answers, and with no other import
+-- the constructor namespace holds nothing for the spelling.
 test "a plain member or a dotted name binds no constructor over another import's" = expectEach
   [
     (
@@ -116,7 +116,8 @@ import b.*
         (importedCtorN "import a.{N(..)}\n"),
     ),
     (
-      "the member alone, for its record head",
-      expectEqual (Some (mkKey "a" nsCtor "N")) (importedCtorN "import a.{N}\n"),
+      "the member alone",
+      expectEqual None (importedCtorN "import a.{N}\n"),
     ),
+    ("the dotted name alone", expectEqual None (importedCtorN "import a.N\n")),
   ]

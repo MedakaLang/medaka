@@ -687,7 +687,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
-    msHeadReference = scopes.saHeadReference,
+    msNamespace = scopes.saNamespace,
     msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
@@ -781,12 +781,6 @@ scopeAnswersOf rp =
           n => referenceIn (coreScope ()) n
         else
           referenceFrom userScopes mid,
-    saHeadReference =
-      answerFrom
-        scopes
-        (scopeOf => n => referenceOf (namespaceBinding (scopeOf ()) NsCtor n))
-        (_ => None)
-        coreScope,
     saNamespace =
       answerFrom
         scopes
