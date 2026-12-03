@@ -1,5 +1,5 @@
 # META
-source_lines=317
+source_lines=464
 stages=DESUGAR,MARK
 # SOURCE
 {- | Lazy, reusable sequences of values.
@@ -141,6 +141,148 @@ take n source =
     Seq (_ =>
       Core.map ((value, rest) => (value, take (n - 1) rest)) (next source))
 
+{- | A sequence without its first `n` elements.
+
+   A non-positive `n` leaves the sequence whole, and an `n` past the end
+   leaves it empty. The skipped elements are examined when the first element
+   of the result is requested.
+
+   > toList (drop 2 (fromList [1, 2, 3, 4, 5]))
+   [3, 4, 5] -}
+export
+drop : Int -> Seq a -> Seq a
+drop n source = Seq (_ => dropStep n source)
+
+-- The skipped elements are counted off in chunks that double, as `fold` does,
+-- and a chunk never walks past the elements still to skip.
+dropStep : Int -> Seq a -> Option (a, Seq a)
+dropStep n source = if n <= 0 then next source else skipFrom 16 n source
+
+skipFrom : Int -> Int -> Seq a -> Option (a, Seq a)
+skipFrom size remaining source =
+  let count = min size remaining
+  match foldChunk (acc _ => acc) count source ()
+    FoldDone _ => None
+    FoldMore rest _ =>
+      if remaining <= count then
+        next rest
+      else
+        skipFrom (nextChunkSize size) (remaining - count) rest
+
+{- | The longest prefix whose elements all satisfy a predicate.
+
+   The sequence ends at the first element that fails, so it ends an infinite
+   source.
+
+   > toList (takeWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+   [1, 2] -}
+export
+takeWhile : (a -> Bool) -> Seq a -> Seq a
+takeWhile predicate source = Seq (_ => do
+  (value, rest) <- next source
+  if predicate value then Some (value, takeWhile predicate rest) else None)
+
+{- | A sequence without its longest prefix of elements that satisfy a predicate.
+
+   The prefix is examined when the first element of the result is requested.
+
+   > toList (dropWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+   [3, 4, 1] -}
+export
+dropWhile : (a -> Bool) -> Seq a -> Seq a
+dropWhile predicate source =
+  Seq (_ => search (value => not (predicate value)) source)
+
+{- | A sequence of pairs of corresponding elements.
+
+   It is as long as the shorter sequence, so one side may be infinite.
+
+   > toList (zip (fromList [1, 2, 3]) (fromList ["a", "b"]))
+   [(1, "a"), (2, "b")] -}
+export
+zip : Seq a -> Seq b -> Seq (a, b)
+zip xs ys = Seq (_ => do
+  (x, xsRest) <- next xs
+  (y, ysRest) <- next ys
+  Some ((x, y), zip xsRest ysRest))
+
+{- | A sequence of each element paired with its position, counting from `0`.
+
+   > toList (indexed (fromList ["a", "b"]))
+   [(0, "a"), (1, "b")] -}
+export
+indexed : Seq a -> Seq (Int, a)
+indexed source = zip (unfold (i => Some (i, i + 1)) 0) source
+
+{- | A sequence of the running values of a left fold, starting with the seed.
+
+   It is one element longer than a finite source, and it works on an infinite
+   one. The function runs only when the corresponding element is requested.
+
+   > toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+   [0, 1, 3, 6] -}
+export
+scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
+scanLeft f seed source = Seq (_ => Some (seed, scanRest f seed source))
+
+scanRest : (b -> a -> b) -> b -> Seq a -> Seq b
+scanRest f acc source = Seq (_ =>
+  Core.map
+    ((value, rest) =>
+      let acc1 = f acc value
+      (acc1, scanRest f acc1 rest))
+    (next source))
+
+{- | A sequence of consecutive groups of `n` elements, in source order.
+
+   The last group is shorter when the source does not divide evenly. The
+   sequence is empty when `n` is not positive. A group is collected when it is
+   requested.
+
+   > toList (chunks 2 (fromList [1, 2, 3, 4, 5]))
+   [[1, 2], [3, 4], [5]] -}
+export
+chunks : Int -> Seq a -> Seq (List a)
+chunks n source =
+  if n <= 0 then Seq (_ => None) else unfold (chunkStep n) source
+
+-- One chunked pass collects the group in reversed blocks of at most 32
+-- elements, so no list walk is deeper than a block.
+chunkStep : Int -> Seq a -> Option (List a, Seq a)
+chunkStep n source = match foldChunk collectBlock n source ([], [], 0)
+  FoldDone acc => Core.map (group => (group, fromList [])) (finishGroup acc)
+  FoldMore rest acc => Core.map (group => (group, rest)) (finishGroup acc)
+
+collectBlock : (List (List a), List a, Int) -> a -> (List (List a), List a, Int)
+collectBlock (blocks, block, size) x =
+  if size >= 32 then
+    (block :: blocks, [x], 1)
+  else
+    (blocks, x :: block, size + 1)
+
+finishGroup : (List (List a), List a, Int) -> Option (List a)
+finishGroup (blocks, block, size) =
+  if size == 0 then None else Some (blocksToList (block :: blocks))
+
+{- | A sequence of the elements of the sequences a function returns.
+
+   The inner sequences are concatenated in order, and empty ones are skipped.
+   The function runs only when the elements it produces are requested.
+
+   > toList (flatMap (n => fromList [n, n * 10]) (fromList [1, 2]))
+   [1, 10, 2, 20] -}
+export
+flatMap : (a -> Seq b) -> Seq a -> Seq b
+flatMap f source = Seq (_ => flatMapStep f source)
+
+-- `f` is applied once more to the element `search` finds, to read its first
+-- element and the rest of its sequence.
+flatMapStep : (a -> Seq b) -> Seq a -> Option (b, Seq b)
+flatMapStep f source = do
+  (x, rest) <- search (x => isSome (next (f x))) source
+  (y, inner) <- next (f x)
+  Some (y, inner ++ flatMap f rest)
+
 -- # Consumption
 
 {- | The elements of a finite sequence as a list.
@@ -154,7 +296,7 @@ export
 toList : Seq a -> List a
 toList source =
   let blocks = fold (acc block => block :: acc) [] (unfold reversedBlock source)
-  fold (acc block => Core.fold (xs x => x :: xs) acc block) [] (fromList blocks)
+  blocksToList blocks
 
 -- Reversing the order of both the blocks and their elements restores source
 -- order. Each list fold visits at most 32 cells on the evaluator stack.
@@ -163,6 +305,11 @@ reversedBlock source = match foldLeaf (acc x => x :: acc) 32 source []
   FoldDone [] => None
   FoldDone block => Some (block, fromList [])
   FoldMore rest block => Some (block, rest)
+
+-- Blocks arrive newest first, each reversed: the same restoring order.
+blocksToList : List (List a) -> List a
+blocksToList blocks =
+  fold (acc block => Core.fold (xs x => x :: xs) acc block) [] (fromList blocks)
 
 {- | Reduces a finite sequence from left to right.
 
@@ -320,6 +467,7 @@ prop "fromList followed by toList preserves the list" (values : List Int) =
 prop "mapping a finite sequence preserves its length" (values : List Int) =
   length (toList (map (+ 1) (fromList values))) == length values
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("core") "Core"))
 (DData Abstract "Seq" ("a") ((variant "Seq" (ConPos (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))))) ())
 (DTypeSig true "unfold" (TyFun (TyFun (TyVar "s") (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyVar "s")))) (TyFun (TyVar "s") (TyApp (TyCon "Seq") (TyVar "a")))))
@@ -345,10 +493,42 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DFunDef false "filterStep" ((PVar "predicate") (PVar "source")) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (ETuple (EVar "value") (EApp (EApp (EVar "filter") (EVar "predicate")) (EVar "rest"))))) (EApp (EApp (EVar "search") (EVar "predicate")) (EVar "source"))))
 (DTypeSig true "take" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
 (DFunDef false "take" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (ETuple (EVar "value") (EApp (EApp (EVar "take") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "next") (EVar "source")))))))
+(DTypeSig true "drop" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "drop" ((PVar "n") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "dropStep") (EVar "n")) (EVar "source")))))
+(DTypeSig false "dropStep" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))))
+(DFunDef false "dropStep" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "next") (EVar "source")) (EApp (EApp (EApp (EVar "skipFrom") (ELit (LInt 16))) (EVar "n")) (EVar "source"))))
+(DTypeSig false "skipFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))))))
+(DFunDef false "skipFrom" ((PVar "size") (PVar "remaining") (PVar "source")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "min") (EVar "size")) (EVar "remaining"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (ELam ((PVar "acc") PWild) (EVar "acc"))) (EVar "count")) (EVar "source")) (ELit LUnit)) (arm (PCon "FoldDone" PWild) () (EVar "None")) (arm (PCon "FoldMore" (PVar "rest") PWild) () (EIf (EBinOp "<=" (EVar "remaining") (EVar "count")) (EApp (EVar "next") (EVar "rest")) (EApp (EApp (EApp (EVar "skipFrom") (EApp (EVar "nextChunkSize") (EVar "size"))) (EBinOp "-" (EVar "remaining") (EVar "count"))) (EVar "rest"))))))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "takeWhile" ((PVar "predicate") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "value") (PVar "rest")) () (EIf (EApp (EVar "predicate") (EVar "value")) (EApp (EVar "Some") (ETuple (EVar "value") (EApp (EApp (EVar "takeWhile") (EVar "predicate")) (EVar "rest")))) (EVar "None")))))))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "dropWhile" ((PVar "predicate") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "search") (ELam ((PVar "value")) (EApp (EVar "not") (EApp (EVar "predicate") (EVar "value"))))) (EVar "source")))))
+(DTypeSig true "zip" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyFun (TyApp (TyCon "Seq") (TyVar "b")) (TyApp (TyCon "Seq") (TyTuple (TyVar "a") (TyVar "b"))))))
+(DFunDef false "zip" ((PVar "xs") (PVar "ys")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "xs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "xsRest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "ys"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "ysRest")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xsRest")) (EVar "ysRest")))))))))))))))
+(DTypeSig true "indexed" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyTuple (TyCon "Int") (TyVar "a")))))
+(DFunDef false "indexed" ((PVar "source")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "unfold") (ELam ((PVar "i")) (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (ELit (LInt 0)))) (EVar "source")))
+(DTypeSig true "scanLeft" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scanLeft" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
+(DTypeSig false "scanRest" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scanRest" ((PVar "f") (PVar "acc") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc1") (EApp (EApp (EVar "f") (EVar "acc")) (EVar "value"))) (DoExpr (ETuple (EVar "acc1") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "acc1")) (EVar "rest"))))))) (EApp (EVar "next") (EVar "source"))))))
+(DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "chunks" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))) (EApp (EApp (EVar "unfold") (EApp (EVar "chunkStep") (EVar "n"))) (EVar "source"))))
+(DTypeSig false "chunkStep" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))))
+(DFunDef false "chunkStep" ((PVar "n") (PVar "source")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (EVar "collectBlock")) (EVar "n")) (EVar "source")) (ETuple (EListLit) (EListLit) (ELit (LInt 0)))) (arm (PCon "FoldDone" (PVar "acc")) () (EApp (EApp (EVar "Core.map") (ELam ((PVar "group")) (ETuple (EVar "group") (EApp (EVar "fromList") (EListLit))))) (EApp (EVar "finishGroup") (EVar "acc")))) (arm (PCon "FoldMore" (PVar "rest") (PVar "acc")) () (EApp (EApp (EVar "Core.map") (ELam ((PVar "group")) (ETuple (EVar "group") (EVar "rest")))) (EApp (EVar "finishGroup") (EVar "acc"))))))
+(DTypeSig false "collectBlock" (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyFun (TyVar "a") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))))
+(DFunDef false "collectBlock" ((PTuple (PVar "blocks") (PVar "block") (PVar "size")) (PVar "x")) (EIf (EBinOp ">=" (EVar "size") (ELit (LInt 32))) (ETuple (EBinOp "::" (EVar "block") (EVar "blocks")) (EListLit (EVar "x")) (ELit (LInt 1))) (ETuple (EVar "blocks") (EBinOp "::" (EVar "x") (EVar "block")) (EBinOp "+" (EVar "size") (ELit (LInt 1))))))
+(DTypeSig false "finishGroup" (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "finishGroup" ((PTuple (PVar "blocks") (PVar "block") (PVar "size"))) (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "blocksToList") (EBinOp "::" (EVar "block") (EVar "blocks"))))))
+(DTypeSig true "flatMap" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "b"))) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b")))))
+(DFunDef false "flatMap" ((PVar "f") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "flatMapStep") (EVar "f")) (EVar "source")))))
+(DTypeSig false "flatMapStep" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "b"))) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "b") (TyApp (TyCon "Seq") (TyVar "b")))))))
+(DFunDef false "flatMapStep" ((PVar "f") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "search") (ELam ((PVar "x")) (EApp (EVar "isSome") (EApp (EVar "next") (EApp (EVar "f") (EVar "x")))))) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EApp (EVar "f") (EVar "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "inner")) () (EApp (EVar "Some") (ETuple (EVar "y") (EBinOp "++" (EVar "inner") (EApp (EApp (EVar "flatMap") (EVar "f")) (EVar "rest"))))))))))))))
 (DTypeSig true "toList" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "toList" ((PVar "source")) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "block")) (EBinOp "::" (EVar "block") (EVar "acc")))) (EListLit)) (EApp (EApp (EVar "unfold") (EVar "reversedBlock")) (EVar "source")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "block")) (EApp (EApp (EApp (EVar "Core.fold") (ELam ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EVar "acc")) (EVar "block")))) (EListLit)) (EApp (EVar "fromList") (EVar "blocks"))))))
+(DFunDef false "toList" ((PVar "source")) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "block")) (EBinOp "::" (EVar "block") (EVar "acc")))) (EListLit)) (EApp (EApp (EVar "unfold") (EVar "reversedBlock")) (EVar "source")))) (DoExpr (EApp (EVar "blocksToList") (EVar "blocks")))))
 (DTypeSig false "reversedBlock" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))))
 (DFunDef false "reversedBlock" ((PVar "source")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldLeaf") (ELam ((PVar "acc") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "acc")))) (ELit (LInt 32))) (EVar "source")) (EListLit)) (arm (PCon "FoldDone" (PList)) () (EVar "None")) (arm (PCon "FoldDone" (PVar "block")) () (EApp (EVar "Some") (ETuple (EVar "block") (EApp (EVar "fromList") (EListLit))))) (arm (PCon "FoldMore" (PVar "rest") (PVar "block")) () (EApp (EVar "Some") (ETuple (EVar "block") (EVar "rest"))))))
+(DTypeSig false "blocksToList" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "blocksToList" ((PVar "blocks")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "block")) (EApp (EApp (EApp (EVar "Core.fold") (ELam ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EVar "acc")) (EVar "block")))) (EListLit)) (EApp (EVar "fromList") (EVar "blocks"))))
 (DTypeSig true "fold" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "fold" ((PVar "f") (PVar "initial") (PVar "source")) (ELetGroup ((lgb "more" (clause ((PVar "size") (PVar "remaining") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (EVar "f")) (EVar "size")) (EVar "remaining")) (EVar "acc")) (arm (PCon "FoldDone" (PVar "value")) () (EVar "value")) (arm (PCon "FoldMore" (PVar "rest") (PVar "value")) () (EApp (EApp (EApp (EVar "more") (EApp (EVar "nextChunkSize") (EVar "size"))) (EVar "rest")) (EVar "value"))))))) (EApp (EApp (EApp (EVar "more") (ELit (LInt 16))) (EVar "source")) (EVar "initial"))))
 (DData Private "FoldProgress" ("a" "b") ((variant "FoldDone" (ConPos (TyVar "b"))) (variant "FoldMore" (ConPos (TyApp (TyCon "Seq") (TyVar "a")) (TyVar "b")))) ())
@@ -385,6 +565,7 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DProp false "fromList followed by toList preserves the list" ((pp "values" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "fromList") (EVar "values"))) (EVar "values")))
 (DProp false "mapping a finite sequence preserves its length" ((pp "values" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "length") (EApp (EVar "toList") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EVar "fromList") (EVar "values"))))) (EApp (EVar "length") (EVar "values"))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("core") "Core"))
 (DData Abstract "Seq" ("a") ((variant "Seq" (ConPos (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))))) ())
 (DTypeSig true "unfold" (TyFun (TyFun (TyVar "s") (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyVar "s")))) (TyFun (TyVar "s") (TyApp (TyCon "Seq") (TyVar "a")))))
@@ -410,10 +591,42 @@ prop "mapping a finite sequence preserves its length" (values : List Int) =
 (DFunDef false "filterStep" ((PVar "predicate") (PVar "source")) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (ETuple (EVar "value") (EApp (EApp (EVar "filter#shadow") (EVar "predicate")) (EVar "rest"))))) (EApp (EApp (EVar "search") (EVar "predicate")) (EVar "source"))))
 (DTypeSig true "take" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
 (DFunDef false "take" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (ETuple (EVar "value") (EApp (EApp (EVar "take") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EVar "next") (EVar "source")))))))
+(DTypeSig true "drop" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "drop" ((PVar "n") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "dropStep") (EVar "n")) (EVar "source")))))
+(DTypeSig false "dropStep" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a")))))))
+(DFunDef false "dropStep" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "next") (EVar "source")) (EApp (EApp (EApp (EVar "skipFrom") (ELit (LInt 16))) (EVar "n")) (EVar "source"))))
+(DTypeSig false "skipFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Seq") (TyVar "a"))))))))
+(DFunDef false "skipFrom" ((PVar "size") (PVar "remaining") (PVar "source")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EMethodRef "min") (EVar "size")) (EVar "remaining"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (ELam ((PVar "acc") PWild) (EVar "acc"))) (EDictApp "count")) (EVar "source")) (ELit LUnit)) (arm (PCon "FoldDone" PWild) () (EVar "None")) (arm (PCon "FoldMore" (PVar "rest") PWild) () (EIf (EBinOp "<=" (EVar "remaining") (EDictApp "count")) (EApp (EVar "next") (EVar "rest")) (EApp (EApp (EApp (EVar "skipFrom") (EApp (EVar "nextChunkSize") (EVar "size"))) (EBinOp "-" (EVar "remaining") (EDictApp "count"))) (EVar "rest"))))))))
+(DTypeSig true "takeWhile" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "takeWhile" ((PVar "predicate") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "value") (PVar "rest")) () (EIf (EApp (EVar "predicate") (EVar "value")) (EApp (EVar "Some") (ETuple (EVar "value") (EApp (EApp (EVar "takeWhile") (EVar "predicate")) (EVar "rest")))) (EVar "None")))))))))
+(DTypeSig true "dropWhile" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))
+(DFunDef false "dropWhile" ((PVar "predicate") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "search") (ELam ((PVar "value")) (EApp (EVar "not") (EApp (EVar "predicate") (EVar "value"))))) (EVar "source")))))
+(DTypeSig true "zip" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyFun (TyApp (TyCon "Seq") (TyVar "b")) (TyApp (TyCon "Seq") (TyTuple (TyVar "a") (TyVar "b"))))))
+(DFunDef false "zip" ((PVar "xs") (PVar "ys")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "xs"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "xsRest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EVar "ys"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "ysRest")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "x") (EVar "y")) (EApp (EApp (EVar "zip") (EVar "xsRest")) (EVar "ysRest")))))))))))))))
+(DTypeSig true "indexed" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyTuple (TyCon "Int") (TyVar "a")))))
+(DFunDef false "indexed" ((PVar "source")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "unfold") (ELam ((PVar "i")) (EApp (EVar "Some") (ETuple (EVar "i") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (ELit (LInt 0)))) (EVar "source")))
+(DTypeSig true "scanLeft" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scanLeft" ((PVar "f") (PVar "seed") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EVar "Some") (ETuple (EVar "seed") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "seed")) (EVar "source")))))))
+(DTypeSig false "scanRest" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyVar "b"))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b"))))))
+(DFunDef false "scanRest" ((PVar "f") (PVar "acc") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "Core.map") (ELam ((PTuple (PVar "value") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc1") (EApp (EApp (EVar "f") (EVar "acc")) (EVar "value"))) (DoExpr (ETuple (EVar "acc1") (EApp (EApp (EApp (EVar "scanRest") (EVar "f")) (EVar "acc1")) (EVar "rest"))))))) (EApp (EVar "next") (EVar "source"))))))
+(DTypeSig true "chunks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "chunks" ((PVar "n") (PVar "source")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Seq") (ELam (PWild) (EVar "None"))) (EApp (EApp (EVar "unfold") (EApp (EVar "chunkStep") (EVar "n"))) (EVar "source"))))
+(DTypeSig false "chunkStep" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a")))))))
+(DFunDef false "chunkStep" ((PVar "n") (PVar "source")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (EVar "collectBlock")) (EVar "n")) (EVar "source")) (ETuple (EListLit) (EListLit) (ELit (LInt 0)))) (arm (PCon "FoldDone" (PVar "acc")) () (EApp (EApp (EVar "Core.map") (ELam ((PVar "group")) (ETuple (EVar "group") (EApp (EVar "fromList") (EListLit))))) (EApp (EVar "finishGroup") (EVar "acc")))) (arm (PCon "FoldMore" (PVar "rest") (PVar "acc")) () (EApp (EApp (EVar "Core.map") (ELam ((PVar "group")) (ETuple (EVar "group") (EVar "rest")))) (EApp (EVar "finishGroup") (EVar "acc"))))))
+(DTypeSig false "collectBlock" (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyFun (TyVar "a") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))))
+(DFunDef false "collectBlock" ((PTuple (PVar "blocks") (PVar "block") (PVar "size")) (PVar "x")) (EIf (EBinOp ">=" (EVar "size") (ELit (LInt 32))) (ETuple (EBinOp "::" (EVar "block") (EVar "blocks")) (EListLit (EVar "x")) (ELit (LInt 1))) (ETuple (EVar "blocks") (EBinOp "::" (EVar "x") (EVar "block")) (EBinOp "+" (EVar "size") (ELit (LInt 1))))))
+(DTypeSig false "finishGroup" (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyVar "a")))))
+(DFunDef false "finishGroup" ((PTuple (PVar "blocks") (PVar "block") (PVar "size"))) (EIf (EBinOp "==" (EVar "size") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "blocksToList") (EBinOp "::" (EVar "block") (EVar "blocks"))))))
+(DTypeSig true "flatMap" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "b"))) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "b")))))
+(DFunDef false "flatMap" ((PVar "f") (PVar "source")) (EApp (EVar "Seq") (ELam (PWild) (EApp (EApp (EVar "flatMapStep") (EVar "f")) (EVar "source")))))
+(DTypeSig false "flatMapStep" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Seq") (TyVar "b"))) (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "b") (TyApp (TyCon "Seq") (TyVar "b")))))))
+(DFunDef false "flatMapStep" ((PVar "f") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "search") (ELam ((PVar "x")) (EApp (EVar "isSome") (EApp (EVar "next") (EApp (EVar "f") (EVar "x")))))) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "x") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "next") (EApp (EVar "f") (EVar "x")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "y") (PVar "inner")) () (EApp (EVar "Some") (ETuple (EVar "y") (EBinOp "++" (EVar "inner") (EApp (EApp (EVar "flatMap") (EVar "f")) (EVar "rest"))))))))))))))
 (DTypeSig true "toList#shadow" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "toList#shadow" ((PVar "source")) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "acc") (PVar "block")) (EBinOp "::" (EVar "block") (EVar "acc")))) (EListLit)) (EApp (EApp (EVar "unfold") (EVar "reversedBlock")) (EVar "source")))) (DoExpr (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "acc") (PVar "block")) (EApp (EApp (EApp (EVar "Core.fold") (ELam ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EVar "acc")) (EVar "block")))) (EListLit)) (EApp (EVar "fromList") (EVar "blocks"))))))
+(DFunDef false "toList#shadow" ((PVar "source")) (EBlock (DoLet false false (PVar "blocks") (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "acc") (PVar "block")) (EBinOp "::" (EVar "block") (EVar "acc")))) (EListLit)) (EApp (EApp (EVar "unfold") (EVar "reversedBlock")) (EVar "source")))) (DoExpr (EApp (EVar "blocksToList") (EVar "blocks")))))
 (DTypeSig false "reversedBlock" (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))))
 (DFunDef false "reversedBlock" ((PVar "source")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldLeaf") (ELam ((PVar "acc") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "acc")))) (ELit (LInt 32))) (EVar "source")) (EListLit)) (arm (PCon "FoldDone" (PList)) () (EVar "None")) (arm (PCon "FoldDone" (PVar "block")) () (EApp (EVar "Some") (ETuple (EVar "block") (EApp (EVar "fromList") (EListLit))))) (arm (PCon "FoldMore" (PVar "rest") (PVar "block")) () (EApp (EVar "Some") (ETuple (EVar "block") (EVar "rest"))))))
+(DTypeSig false "blocksToList" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "blocksToList" ((PVar "blocks")) (EApp (EApp (EApp (EVar "fold#shadow") (ELam ((PVar "acc") (PVar "block")) (EApp (EApp (EApp (EVar "Core.fold") (ELam ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))) (EVar "acc")) (EVar "block")))) (EListLit)) (EApp (EVar "fromList") (EVar "blocks"))))
 (DTypeSig true "fold#shadow" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Seq") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "fold#shadow" ((PVar "f") (PVar "initial") (PVar "source")) (ELetGroup ((lgb "more" (clause ((PVar "size") (PVar "remaining") (PVar "acc")) (EMatch (EApp (EApp (EApp (EApp (EVar "foldChunk") (EVar "f")) (EVar "size")) (EVar "remaining")) (EVar "acc")) (arm (PCon "FoldDone" (PVar "value")) () (EVar "value")) (arm (PCon "FoldMore" (PVar "rest") (PVar "value")) () (EApp (EApp (EApp (EVar "more") (EApp (EVar "nextChunkSize") (EVar "size"))) (EVar "rest")) (EVar "value"))))))) (EApp (EApp (EApp (EVar "more") (ELit (LInt 16))) (EVar "source")) (EVar "initial"))))
 (DData Private "FoldProgress" ("a" "b") ((variant "FoldDone" (ConPos (TyVar "b"))) (variant "FoldMore" (ConPos (TyApp (TyCon "Seq") (TyVar "a")) (TyVar "b")))) ())
