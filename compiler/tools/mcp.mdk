@@ -81,6 +81,7 @@ import tools.lsp.{
   referencesResult,
   emptyDocs,
   docsPut,
+  mcpDocumentKey,
   uriOfPath,
   responseMsg,
   errorMsg,
@@ -1263,9 +1264,10 @@ referencesParams line col includeDecl = jObject [
 -- at (line, col) to every use across the WHOLE PROJECT (cross-file, unlike
 -- medaka_definition — see #254), via the stateless harness
 -- `tools.lsp.referencesResult`. The buffer is seeded into a single-entry
--- `Docs` table under its own uri (mirrors `typeAtPoint`'s own construction)
--- so the exact requested content is used for THIS file; every other project
--- file is read from disk through the loader's own read-then-disk fallback.
+-- `Docs` table under `mcpDocumentKey path` (the key `typeAtPoint` gives the
+-- same path), which is also the uri the results are named by, so the exact
+-- requested content is used for THIS file; every other project file is read
+-- from disk through the loader's own read-then-disk fallback.
 -- Read-only, intra-project (F1): a stdlib/prelude symbol's uses within the
 -- project are returned, but the index never walks into stdlib bodies, and it
 -- never writes anything. Off any identifier, or a click that resolves to
@@ -1281,13 +1283,14 @@ runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
     Err e => cannotReadFile "medaka_references" path e
     Ok src =>
       let includeDecl = fieldBoolOr "includeDeclaration" True args
-      let docs = docsPut path src emptyDocs
+      let key = mcpDocumentKey path
+      let docs = docsPut key src emptyDocs
       let result =
         referencesResult
           runtimeSrc
           coreSrc
           stdlibDir
-          path
+          key
           src
           (referencesParams line col includeDecl)
           docs
