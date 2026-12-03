@@ -94,10 +94,11 @@ The identity-acquisition function lives in `resolve.mdk` (`:4644`, *"Acquire ide
 whole module GRAPH"*) and is **called through** from typecheck's own preamble. The reason is a
 build-configuration fact, stated first-hand at `compiler/frontend/resolve.mdk:4630-4642`:
 `medaka build` shells out to a separate `medaka_emitter` process whose pipeline
-(`driveModules → runEmitWith → mangleUnits → elaborateModules`) never runs resolve —
-**resolve's resolution pass is DCE'd out of that binary** — so data threaded from a `check`-path
-driver cannot reach it, and identity acquired that way would exist on `check` and not on
-`build`. ⚠️ **Do not record "R is a fiction" or "fold R into K" as a constraint the plan
+(`driveModules → runEmitWith → mangleUnits → elaborateModules`) builds its own resolve:
+the type stamp reads scope answers (`scopeAnswersOf`, `compiler/types/tc_mark.mdk`) built from
+resolve's `NameScope`s, and `build`'s front gate (`compiler/driver/front_gate.mdk`) imports
+`frontend.resolve` — so data threaded from a `check`-path driver cannot reach it, and identity
+acquired that way would exist on `check` and not on `build`. ⚠️ **Do not record "R is a fiction" or "fold R into K" as a constraint the plan
 inherits.** R is reachable by call-through; whether the emitter binary *should* run resolve is
 an owner question (SA-10 Q3). What is settled either way: the ~1,300 stranded lines inside
 typecheck are **#1288's duplicates**, not R (SA-6).
