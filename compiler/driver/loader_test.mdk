@@ -1319,7 +1319,10 @@ textLoadIn : String ->
   String ->
   <Exec, IO, FileWrite> Result String (Int, String, String)
 textLoadIn dir text = do
-  _ <- writeFile "\{dir}/util.mdk" "export\nf : Int\nf = 1\n"
+  _ <- writeFile "\{dir}/util.mdk" """export
+f : Int
+f = 1
+"""
   _ <- writeFile "\{dir}/medaka.toml" "x = junk\n"
   _ <- writeFile "\{dir}/\{textEntry}" text
   boundedVerb "sh" [

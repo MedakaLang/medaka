@@ -1938,34 +1938,58 @@ textAnswer rsrc csrc src =
 textRows : String -> String -> <IO> Expectation
 textRows rsrc csrc =
   let (unknown, unknownErr) =
-    textAnswer rsrc csrc "import nosuch\n\nmain : <IO> Unit\nmain = println 1\n"
+    textAnswer rsrc csrc """import nosuch
+
+main : <IO> Unit
+main = println 1
+"""
   let (home, homeErr) =
     textAnswer
       rsrc
       csrc
-      "import util.{f}\n\nmain : <IO> Unit\nmain = println (f \"a\")\n"
+      """import util.{f}
+
+main : <IO> Unit
+main = println (f "a")
+"""
   let (private, privateErr) =
     textAnswer
       rsrc
       csrc
-      "import list.{nosuchname}\n\nmain : <IO> Unit\nmain = println 1\n"
+      """import list.{nosuchname}
+
+main : <IO> Unit
+main = println 1
+"""
   let (listed, listedErr) =
     textAnswer
       rsrc
       csrc
-      "import list.{last}\n\nmain : <IO> Unit\nmain = println (last [1, 2] + \"a\")\n"
+      """import list.{last}
+
+main : <IO> Unit
+main = println (last [1, 2] + "a")
+"""
   let (internal, internalErr) =
     textAnswer
       rsrc
       csrc
-      "main : <IO> Unit\nmain = println (arrayGetUnsafe 0 (arrayFromList [1]))\n"
+      """main : <IO> Unit
+main = println (arrayGetUnsafe 0 (arrayFromList [1]))
+"""
   let (typed, typedErr) =
-    textAnswer rsrc csrc "main : <IO> Unit\nmain = println (1 + \"a\")\n"
+    textAnswer rsrc csrc """main : <IO> Unit
+main = println (1 + "a")
+"""
   let (clean, cleanErr) =
     textAnswer
       rsrc
       csrc
-      "import list.{last}\nimport map\n\nmain = println (last [1])\n"
+      """import list.{last}
+import map
+
+main = println (last [1])
+"""
   expectEach [
     (
       "an unknown module is check's R-MODULE-LOAD with its help, on the import line",
@@ -2054,9 +2078,4 @@ textRows rsrc csrc =
   ]
 
 test "a text with no file is checked over the stdlib alone, as check checks a file" =
-  match (
-    readFile "stdlib/runtime.mdk",
-    readFile "stdlib/core.mdk",
-  )
-    (Ok rsrc, Ok csrc) => textRows rsrc csrc
-    _ => fail "could not read the prelude sources"
+  withPrelude textRows

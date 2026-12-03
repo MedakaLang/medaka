@@ -169,6 +169,7 @@ import test.{
   Expectation,
   fail,
   pass,
+  expectAll,
   expectEach,
   expectEqual,
   expectTextContainsAll,
@@ -205,9 +206,13 @@ betaMain = """import beta.api as B
 main = println B.v
 """
 
+-- The publications [objs] make on the document [u], in order.
+publishesOn : List Json -> String -> List Json
+publishesOn objs u = publishes objs |> filter (p => uriOf p == u)
+
 -- The diagnostics [objs] publish for the document [u].
 onUri : List Json -> String -> List Json
-onUri objs u = publishes objs |> filter (p => uriOf p == u) |> flatMap diagsOf
+onUri objs u = publishesOn objs u |> flatMap diagsOf
 
 strField : String -> Json -> String
 strField k j = match get k j
@@ -1930,26 +1935,25 @@ expectFaultOnBoth uri moduleUri errors objs more =
       ++ more)
 
 -- `alpha`, a dependency, imports a module only `app`, its dependent, has.
-upwardProject : String -> <FileWrite, IO> Result String Unit
-upwardProject dir = do
+-- [depPath] is the manifest's path to `alpha`, [alphaDir] where `alpha` lies
+-- under [dir].
+upwardProject : String -> String -> String -> <FileWrite, IO> Result String Unit
+upwardProject dir depPath alphaDir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n",
+      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"\{depPath}\"\n",
     ),
     ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
     ("main.mdk", aliasedMain),
   ]
-  layOut "\{dir}/alpha" [
+  layOut "\{dir}/\{alphaDir}" [
     ("medaka.toml", "[package]\nname = \"alpha\"\n"),
-    (
-      "api.mdk",
-      apponlyApi,
-    ),
+    ("api.mdk", apponlyApi),
   ]
 
 test "an import fault in a dependency's module is published on the open buffer too" = withScratchDir
-  (dir => match upwardProject dir
+  (dir => match upwardProject dir "../alpha" "alpha"
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
@@ -2024,24 +2028,8 @@ test "an import fault in a package nested in a dependency is published on the en
         Err e => fail e
         Ok objs => expectFaultOnBoth uri moduleUri errors objs [])
 
--- `upwardProject` with `alpha` vendored under the project directory.
-vendoredUpwardProject : String -> <FileWrite, IO> Result String Unit
-vendoredUpwardProject dir = do
-  _ <- layOut "\{dir}/app" [
-    (
-      "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"./vendor/alpha\"\n",
-    ),
-    ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
-    ("main.mdk", aliasedMain),
-  ]
-  layOut "\{dir}/app/vendor/alpha" [
-    ("medaka.toml", "[package]\nname = \"alpha\"\n"),
-    ("api.mdk", apponlyApi),
-  ]
-
 test "an import fault in a dependency's module under the project directory is published on the open buffer too" = withScratchDir
-  (dir => match vendoredUpwardProject dir
+  (dir => match upwardProject dir "./vendor/alpha" "app/vendor/alpha"
     Err e => fail e
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
@@ -2060,7 +2048,10 @@ ownModuleFaultProject : String -> <FileWrite, IO> Result String Unit
 ownModuleFaultProject dir = do
   _ <- layOut "\{dir}/dep" [
     ("medaka.toml", "[package]\nname = \"dep\"\n"),
-    ("m.mdk", "export\ng : Int\ng = 1\n"),
+    ("m.mdk", """export
+g : Int
+g = 1
+"""),
   ]
   layOut "\{dir}/app" [
     (
@@ -2069,13 +2060,22 @@ ownModuleFaultProject dir = do
     ),
     (
       "helper.mdk",
-      "import dep.nothere.{h}\n\nexport\nh2 : Int\nh2 = h\n",
+      """import dep.nothere.{h}
+
+export
+h2 : Int
+h2 = h
+""",
     ),
-    (
-      "main.mdk",
-      "import helper as H\n\nmain = println (intToString H.h2)\n",
-    ),
+    ("main.mdk", ownModuleMain),
   ]
+
+-- The entry of the rows over `ownModuleFaultProject`.
+ownModuleMain : String
+ownModuleMain = """import helper as H
+
+main = println (intToString H.h2)
+"""
 
 test "an import fault in another module of the entry's own package is published on that module only" = withScratchDir
   (dir => match ownModuleFaultProject dir
@@ -2083,17 +2083,20 @@ test "an import fault in another module of the entry's own package is published 
     Ok _ =>
       let uri = "file://\{dir}/app/main.mdk"
       let moduleUri = "file://\{realDir dir}/app/helper.mdk"
-      let (errors, out) = drive [
-        didOpenMsg
-          uri
-          "import helper as H\n\nmain = println (intToString H.h2)\n",
-        bye,
-      ]
+      let (errors, out) = drive [didOpenMsg uri ownModuleMain, bye]
       match decodeFrames out
         Err e => fail e
         Ok objs => expectEach [
           ("process", expectEqual [] errors),
-          ("the module's fault", expectEqual 1 (length (onUri objs moduleUri))),
+          (
+            "the module's fault",
+            expectAll [
+              expectEqual 1 (length (onUri objs moduleUri)),
+              expectTextContainsAll
+                ["R-MODULE-LOAD"]
+                (stringify (jArray (onUri objs moduleUri))),
+            ],
+          ),
           (
             "no module-load fault on the buffer",
             expectEqual
@@ -2139,8 +2142,7 @@ dotDotUris objs = filter (contains "/../") (map uriOf (publishes objs))
 
 -- How many diagnostics each publication for [u] carried, in order.
 countsOn : List Json -> String -> List Int
-countsOn objs u =
-  publishes objs |> filter (p => uriOf p == u) |> map (p => length (diagsOf p))
+countsOn objs u = publishesOn objs u |> map (p => length (diagsOf p))
 
 -- [path] as a `file:` URI, each segment percent-encoded.
 encodedUri : String -> String
@@ -4753,7 +4755,10 @@ crossLinkedProject dir = do
   _ <- layOut "\{dir}/a" [("medaka.toml", "[package]\nname = \"a\"\n")]
   _ <- layOut "\{dir}/b" [
     ("medaka.toml", "[package]\nname = \"b\"\n"),
-    ("zh.mdk", "export\nzz : Int\nzz = 3\n"),
+    ("zh.mdk", """export
+zz : Int
+zz = 3
+"""),
   ]
   _ <- layOut "\{dir}/b/lib" [
     ("y.mdk", crossLinkedFault),
@@ -4764,15 +4769,22 @@ crossLinkedProject dir = do
   makeSymlink "../../b/lib/z.mdk" "\{dir}/a/src/lz.mdk"
 
 crossLinkedFault : String
-crossLinkedFault = "main : <IO> Unit\nmain = println (1 + \"a\")\n"
+crossLinkedFault = """main : <IO> Unit
+main = println (1 + "a")
+"""
 
 crossLinkedUse : String
 crossLinkedUse =
-  "import zh.{zz}\n\nmain : <IO> Unit\nmain = println (intToString zz)\n"
+  """import zh.{zz}
+
+main : <IO> Unit
+main = println (intToString zz)
+"""
 
 -- | One session over the open link [uri] whose text is [src]: open, then the
--- same text plus a blank line, then hover and references (declaration
--- included) at [line] [col]. The hover is reply 2, the references reply 3.
+-- same text plus a blank line, then hover at [line] [col] and references
+-- (declaration included) at column 0 of [line]. The hover is reply 2, the
+-- references reply 3.
 crossLinkedSession : String ->
   String ->
   Int ->
@@ -4915,16 +4927,16 @@ test "references on an open link into a nested package are those of its real fil
       ])
 
 -- The URIs of the `references` reply at the use of `f` in `a.mdk` of
--- `utilProject`, with the documents of [opens] open, `a.mdk` first.
-referenceUris : List (String, String) -> <Exec, IO> (List String, List String)
-referenceUris opens =
-  let uri = match opens
-    (u, _) :: _ => u
-    [] => ""
+-- `utilProject`, with the document (uri, text) of `a.mdk` open, then those
+-- of [others].
+referenceUris : (String, String) ->
+  List (String, String) ->
+  <Exec, IO> (List String, List String)
+referenceUris (uri, text) others =
   let (errors, out) =
     drive
       ([initCaps]
-        ++ map ((u, text) => didOpenMsg u text) opens
+        ++ map ((u, t) => didOpenMsg u t) ((uri, text) :: others)
         ++ [rpc 2 "textDocument/references" (posParams uri 3 29), bye])
   match decodeFrames out
     Err e => (errors ++ [e], [])
@@ -4936,10 +4948,10 @@ test "references name a file the client has open by the URI it opened it under" 
     Ok _ => match makeSymlink "real" "\{dir}/lnk"
       Err e => fail e
       Ok _ =>
-        let (errors, uris) = referenceUris [
-          ("file://\{dir}/lnk/a.mdk", utilMain),
-          ("file://\{dir}/lnk/util.mdk", goodUtil),
-        ]
+        let (errors, uris) =
+          referenceUris
+            ("file://\{dir}/lnk/a.mdk", utilMain)
+            [("file://\{dir}/lnk/util.mdk", goodUtil)]
         expectEach [
           ("process", expectEqual [] errors),
           (
@@ -4962,7 +4974,7 @@ test "references name a file that is not open by the path the publisher names it
       Err e => fail e
       Ok _ =>
         let (errors, uris) =
-          referenceUris [("file://\{dir}/lnk/a.mdk", utilMain)]
+          referenceUris ("file://\{dir}/lnk/a.mdk", utilMain) []
         expectEach [
           ("process", expectEqual [] errors),
           (
@@ -4982,10 +4994,10 @@ test "references keep the spelling of a raw client URI for the files it has open
   (dir => match utilProject "\{dir}/sp ace" goodUtil
     Err e => fail e
     Ok _ =>
-      let (errors, uris) = referenceUris [
-        ("file://\{dir}/sp ace/a.mdk", utilMain),
-        ("file://\{dir}/sp ace/util.mdk", goodUtil),
-      ]
+      let (errors, uris) =
+        referenceUris
+          ("file://\{dir}/sp ace/a.mdk", utilMain)
+          [("file://\{dir}/sp ace/util.mdk", goodUtil)]
       expectEach [
         ("process", expectEqual [] errors),
         (
@@ -5110,16 +5122,23 @@ test "a raw percent in a client's directory spelling still reads that directory"
 
 -- The diagnostics of each publication [objs] make on the document [u].
 publishedOn : List Json -> String -> List (List Json)
-publishedOn objs u = publishes objs |> filter (p => uriOf p == u) |> map diagsOf
+publishedOn objs u = publishesOn objs u |> map diagsOf
 
 -- One diagnostic's code, message and range, as `check --json` states them.
-codeAndRange : Json -> (String, String, String, String)
-codeAndRange d = (
-  strField "code" d,
-  strField "message" d,
-  endpoint "start" d,
-  endpoint "end" d,
-)
+data Reported = Reported {
+  code : String,
+  message : String,
+  from : String,
+  to : String,
+} deriving (Eq, Debug)
+
+codeAndRange : Json -> Reported
+codeAndRange d = Reported {
+  code = strField "code" d,
+  message = strField "message" d,
+  from = endpoint "start" d,
+  to = endpoint "end" d,
+}
 
 -- `localhost` names this machine (RFC 8089 §2), so the document is its
 -- project's file, as under `file:///`.
@@ -5205,10 +5224,18 @@ test "an untitled document's stdlib import resolves as check resolves it" =
   let (errors, out) = drive [
     didOpenMsg
       uri
-      "import list.{sum}\n\nmain : <IO> Unit\nmain = println (sum [1, 2] + \"a\")\n",
+      """import list.{sum}
+
+main : <IO> Unit
+main = println (sum [1, 2] + "a")
+""",
     didChangeMsg
       uri
-      "import list.{last}\n\nmain : <IO> Unit\nmain = println (1 + \"a\")\n",
+      """import list.{last}
+
+main : <IO> Unit
+main = println (1 + "a")
+""",
     bye,
   ]
   match decodeFrames out
@@ -5220,14 +5247,21 @@ test "an untitled document's stdlib import resolves as check resolves it" =
         expectEqual
           [
             [
-              (
-                "R-PRIVATE-NAME",
-                "module `list` has no export `sum`",
-                "0:13",
-                "0:16",
-              ),
+              Reported {
+                code = "R-PRIVATE-NAME",
+                message = "module `list` has no export `sum`",
+                from = "0:13",
+                to = "0:16",
+              },
             ],
-            [("T-NO-IMPL", "no impl of Num for String", "3:16", "3:23")],
+            [
+              Reported {
+                code = "T-NO-IMPL",
+                message = "no impl of Num for String",
+                from = "3:16",
+                to = "3:23",
+              },
+            ],
           ]
           (map (map codeAndRange) (publishedOn objs uri)),
       ),
