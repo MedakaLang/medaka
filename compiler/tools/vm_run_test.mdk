@@ -1725,7 +1725,7 @@ test "a value main's driver pin is lowered with the user modules" =
 test "a library function forwarding to an extern unfolds into user code and links" =
   linkedLikeEval
     "user"
-    "import string.{isAlpha}\n\nmain = println (isAlpha 'q', isAlpha '7')\n"
+    "import string.{isAlphaAscii}\n\nmain = println (isAlphaAscii 'q', isAlphaAscii '7')\n"
 
 test "alias-qualified library constructors keep their owner beside an unrelated constructor" = withScratchDir
   (dir =>
