@@ -857,6 +857,8 @@ A native prototype validated the installed package, interface files, source grap
 [Input validation, first-use measurements and reproduction](../../archive/perf/2026-12-03-observed-bytecode-inputs.9zhYM4wP/REPORT.md).
 [Installed-input validation](../../archive/perf/2026-12-02-vm-repeat-source-validation.TCLvw8Ib/REPORT.md) · [Native replay and first-use measurements](../../archive/perf/2026-12-02-validated-vm-replay.KO5AQFTP/REPORT.md).
 
+The first-use body-omission experiment saved 18–25 ms on four-import startup and exposed two cases that require live library bodies. With only the installed prelude prepared in advance, the four-import program still took 127–137 ms from entry into the run driver. [First-use measurements and correctness controls](../../archive/perf/2026-12-03-first-use-library-bodies.Kay2oOap/REPORT.md).
+
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
 
