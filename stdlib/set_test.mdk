@@ -3,7 +3,8 @@
 import set as S
 import hash_map as HM
 import list.{reverse}
-import test.{expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNotEqual}
+import seq as Q
 
 test "Hashable Set: equal sets built in different orders hash equal" =
   expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
@@ -99,3 +100,58 @@ test "set filter over a set of 100000 keeps the evens" =
   expectEqual
     (50000, 50000, True, True, False)
     (S.size kept, count, ordered, S.has 99998 kept, S.has 99999 kept)
+
+-- # toSeq and toSeqFrom
+
+-- The set of the first n even numbers: 0, 2, ..., 2n - 2.
+evenSet : Int -> S.Set Int
+evenSet n = S.fromList (map (2 * _) [0..=n - 1])
+
+-- The evens below 2n that are at least k, in ascending order.
+evensAtLeast : Int -> Int -> List Int
+evensAtLeast n k = atLeast k (map (2 * _) [0..=n - 1])
+
+atLeast : Int -> List Int -> List Int
+atLeast _ [] = []
+atLeast k (x :: xs) = if x >= k then x :: atLeast k xs else atLeast k xs
+
+test "set toSeq walks the elements in ascending order" = expectAll [
+  expectEqual [1, 2, 3, 5] (toList (S.toSeq (S.fromList [3, 1, 2, 5]))),
+  expectEqual [] (toList (S.toSeq (S.fromList ([] : List Int)))),
+]
+
+test "set toSeqFrom: present, absent, below every key and above every key" =
+  let st = S.fromList [3, 1, 2, 5]
+  expectAll [
+    expectEqual [2, 3, 5] (toList (S.toSeqFrom 2 st)),
+    expectEqual [5] (toList (S.toSeqFrom 4 st)),
+    expectEqual [] (toList (S.toSeqFrom 9 st)),
+    expectEqual [1, 2, 3, 5] (toList (S.toSeqFrom 0 st)),
+  ]
+
+test "set toSeqFrom agrees with the evens at or above the key on trees of 0 to 17 elements" =
+  expectAll
+    (map
+      (n =>
+        expectAll
+          (map
+            (k =>
+              expectEqual
+                (evensAtLeast n k)
+                (toList (S.toSeqFrom k (evenSet n))))
+            [-1, 0, 1, 2, 2 * n - 1, 2 * n]))
+      [0, 1, 2, 3, 15, 16, 17])
+
+test "set toSeq over a set of 100000 elements" =
+  let s = buildRange 0 100000
+  expectAll [
+    expectEqual 100000 (length (S.toSeq s)),
+    expectEqual [99998, 99999] (toList (S.toSeqFrom 99998 s)),
+    expectEqual [0, 1] (toList (Q.take 2 (S.toSeq s))),
+  ]
+
+prop "set toSeq yields the elements that toList does" (xs : List Int) =
+  toList (S.toSeq (S.fromList xs)) == toList (S.fromList xs)
+
+prop "set toSeqFrom yields the elements at or above the key" (xs : List Int) (k : Int) =
+  toList (S.toSeqFrom k (S.fromList xs)) == atLeast k (toList (S.fromList xs))

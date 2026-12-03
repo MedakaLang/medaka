@@ -1,5 +1,5 @@
 # META
-source_lines=1483
+source_lines=1519
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -49,6 +49,7 @@ import core.{
   Index,
 }
 import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The map type.
 
@@ -512,6 +513,41 @@ entriesFrom : Ord k => Option k -> Option Int -> Map k v -> List (k, v)
 entriesFrom start limit m =
   let (Scan taken _ _) = scanFrom start m (scanStart limit)
   reverse taken
+
+-- The entries still to visit: the next node's key and value, its right
+-- subtree, and the frames above it. Invariant: every key in a frame's right
+-- subtree is above the frame's key and below the key of the frame above it,
+-- so the head of an `Enum` is always the smallest entry not yet produced.
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+consEnumFrom : Ord k => k -> Map k v -> Enum k v -> Enum k v
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ k v l r) e =
+  if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
+
+stepEnum : Enum k v -> Option ((k, v), Enum k v)
+stepEnum End = None
+stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+
+{- | The entries in ascending key order, produced on demand.
+
+   > toList (toSeq (fromList [(2, "b"), (1, "a")]))
+   [(1, "a"), (2, "b")] -}
+export
+toSeq : Map k v -> Seq (k, v)
+toSeq m = unfold stepEnum (consEnum m End)
+
+{- | The entries whose key is at least `from`, in ascending key order.
+
+   > toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(2, "b"), (3, "c")] -}
+export
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m = unfold stepEnum (consEnumFrom from m End)
 
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op
@@ -1489,6 +1525,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Public "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "bin" ((PVar "k") (PVar "v") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))
@@ -1609,6 +1646,20 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "entriesOnto" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "acc")) (EApp (EApp (EVar "entriesOnto") (EVar "l")) (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "entriesOnto") (EVar "r")) (EVar "acc")))))
 (DTypeSig true "entriesFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Option") (TyVar "k")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))))
 (DFunDef false "entriesFrom" ((PVar "start") (PVar "limit") (PVar "m")) (EBlock (DoLet false false (PCon "Scan" (PVar "taken") PWild PWild) (EApp (EApp (EApp (EVar "scanFrom") (EVar "start")) (EVar "m")) (EApp (EVar "scanStart") (EVar "limit")))) (DoExpr (EApp (EVar "reverse") (EVar "taken")))))
+(DData Private "Enum" ("k" "v") ((variant "End" (ConPos)) (variant "More" (ConPos (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))) ())
+(DTypeSig false "consEnum" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))
+(DFunDef false "consEnum" ((PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnum" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EApp (EApp (EVar "consEnum") (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e"))))
+(DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "k") (EVar "from")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
+(DFunDef false "stepEnum" ((PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig true "toSeq" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))
+(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End"))))
+(DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End"))))
 (DData Private "Scan" ("k" "v") ((variant "Scan" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))) ())
 (DTypeSig false "scanDone" (TyFun (TyApp (TyApp (TyCon "Scan") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))
 (DFunDef false "scanDone" ((PCon "Scan" PWild PWild (PVar "done"))) (EVar "done"))
@@ -1849,6 +1900,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Public "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "bin" ((PVar "k") (PVar "v") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "k")) (EVar "v")) (EVar "l")) (EVar "r")))
@@ -1969,6 +2021,20 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "entriesOnto" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "acc")) (EApp (EApp (EVar "entriesOnto") (EVar "l")) (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "entriesOnto") (EVar "r")) (EVar "acc")))))
 (DTypeSig true "entriesFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Option") (TyVar "k")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))))
 (DFunDef false "entriesFrom" ((PVar "start") (PVar "limit") (PVar "m")) (EBlock (DoLet false false (PCon "Scan" (PVar "taken") PWild PWild) (EApp (EApp (EApp (EDictApp "scanFrom") (EVar "start")) (EVar "m")) (EApp (EVar "scanStart") (EVar "limit")))) (DoExpr (EApp (EVar "reverse") (EVar "taken")))))
+(DData Private "Enum" ("k" "v") ((variant "End" (ConPos)) (variant "More" (ConPos (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))) ())
+(DTypeSig false "consEnum" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))
+(DFunDef false "consEnum" ((PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnum" ((PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EApp (EApp (EVar "consEnum") (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e"))))
+(DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "k") (EVar "from")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
+(DFunDef false "stepEnum" ((PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig true "toSeq" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))
+(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End"))))
+(DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End"))))
 (DData Private "Scan" ("k" "v") ((variant "Scan" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))) ())
 (DTypeSig false "scanDone" (TyFun (TyApp (TyApp (TyCon "Scan") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))
 (DFunDef false "scanDone" ((PCon "Scan" PWild PWild (PVar "done"))) (EVar "done"))

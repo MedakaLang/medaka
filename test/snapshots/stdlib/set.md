@@ -1,5 +1,5 @@
 # META
-source_lines=806
+source_lines=842
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -45,6 +45,7 @@ import core.{
   FromEntries,
 }
 import list.{intersperse, isSortedBy, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The set type.
 
@@ -358,6 +359,41 @@ foldrSet f z (Bin _ x l r) = foldrSet f (f x (foldrSet f z r)) l
 foldlSet : (b -> a -> <e> b) -> b -> Set a -> <e> b
 foldlSet _f z Tip = z
 foldlSet f z (Bin _ x l r) = foldlSet f (f (foldlSet f z l) x) r
+
+-- The elements still to visit: the next element, its right subtree, and the
+-- frames above it. Invariant: every element in a frame's right subtree is
+-- above the frame's element and below the element of the frame above it, so
+-- the head of an `Enum` is always the smallest element not yet produced.
+data Enum a = End | More a (Set a) (Enum a)
+
+consEnum : Set a -> Enum a -> Enum a
+consEnum Tip e = e
+consEnum (Bin _ x l r) e = consEnum l (More x r e)
+
+consEnumFrom : Ord a => a -> Set a -> Enum a -> Enum a
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ x l r) e =
+  if x < from then consEnumFrom from r e else consEnumFrom from l (More x r e)
+
+stepEnum : Enum a -> Option (a, Enum a)
+stepEnum End = None
+stepEnum (More x r e) = Some (x, consEnum r e)
+
+{- | The elements in ascending order, produced on demand.
+
+   > toList (toSeq (fromList [3, 1, 2]))
+   [1, 2, 3] -}
+export
+toSeq : Set a -> Seq a
+toSeq s = unfold stepEnum (consEnum s End)
+
+{- | The elements that are at least `from`, in ascending order.
+
+   > toList (toSeqFrom 2 (fromList [3, 1, 2]))
+   [2, 3] -}
+export
+toSeqFrom : Ord a => a -> Set a -> Seq a
+toSeqFrom from s = unfold stepEnum (consEnumFrom from s End)
 
 -- ── Split / join ────────────────────────────────────────────────────────
 
@@ -812,6 +848,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Public "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "bin" ((PVar "x") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "x")) (EVar "l")) (EVar "r")))
@@ -906,6 +943,20 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "foldlSet" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldlSet" ((PVar "_f") (PVar "z") (PCon "Tip")) (EVar "z"))
 (DFunDef false "foldlSet" ((PVar "f") (PVar "z") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EVar "foldlSet") (EVar "f")) (EApp (EApp (EVar "f") (EApp (EApp (EApp (EVar "foldlSet") (EVar "f")) (EVar "z")) (EVar "l"))) (EVar "x"))) (EVar "r")))
+(DData Private "Enum" ("a") ((variant "End" (ConPos)) (variant "More" (ConPos (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a"))))) ())
+(DTypeSig false "consEnum" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a")))))
+(DFunDef false "consEnum" ((PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnum" ((PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r")) (PVar "e")) (EApp (EApp (EVar "consEnum") (EVar "l")) (EApp (EApp (EApp (EVar "More") (EVar "x")) (EVar "r")) (EVar "e"))))
+(DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a")))))))
+(DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "x") (EVar "from")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EVar "More") (EVar "x")) (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Enum") (TyVar "a"))))))
+(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
+(DFunDef false "stepEnum" ((PCon "More" (PVar "x") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig true "toSeq" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "toSeq" ((PVar "s")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "s")) (EVar "End"))))
+(DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "s")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "s")) (EVar "End"))))
 (DTypeSig false "insertMin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a")))))
 (DFunDef false "insertMin" ((PVar "x") (PCon "Tip")) (EApp (EVar "singleton") (EVar "x")))
 (DFunDef false "insertMin" ((PVar "x") (PCon "Bin" PWild (PVar "y") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EVar "balanceL") (EVar "y")) (EApp (EApp (EVar "insertMin") (EVar "x")) (EVar "l"))) (EVar "r")))
@@ -1008,6 +1059,7 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Foldable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false))))
 (DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Public "Set" ("a") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a"))))))
 (DFunDef false "bin" ((PVar "x") (PVar "l") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "+" (EBinOp "+" (EApp (EVar "size") (EVar "l")) (EApp (EVar "size") (EVar "r"))) (ELit (LInt 1)))) (EVar "x")) (EVar "l")) (EVar "r")))
@@ -1102,6 +1154,20 @@ prop "link2 rejoins a split without its element" (x : Int) (xs : List Int) =
 (DTypeSig false "foldlSet" (TyFun (TyFun (TyVar "b") (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b")))) (TyFun (TyVar "b") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyEffect () (Some "e") (TyVar "b"))))))
 (DFunDef false "foldlSet" ((PVar "_f") (PVar "z") (PCon "Tip")) (EVar "z"))
 (DFunDef false "foldlSet" ((PVar "f") (PVar "z") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EVar "foldlSet") (EVar "f")) (EApp (EApp (EVar "f") (EApp (EApp (EApp (EVar "foldlSet") (EVar "f")) (EVar "z")) (EVar "l"))) (EVar "x"))) (EVar "r")))
+(DData Private "Enum" ("a") ((variant "End" (ConPos)) (variant "More" (ConPos (TyVar "a") (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a"))))) ())
+(DTypeSig false "consEnum" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a")))))
+(DFunDef false "consEnum" ((PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnum" ((PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r")) (PVar "e")) (EApp (EApp (EVar "consEnum") (EVar "l")) (EApp (EApp (EApp (EVar "More") (EVar "x")) (EVar "r")) (EVar "e"))))
+(DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Enum") (TyVar "a")))))))
+(DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
+(DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "x") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "x") (EVar "from")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EVar "More") (EVar "x")) (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyApp (TyCon "Enum") (TyVar "a")) (TyApp (TyCon "Option") (TyTuple (TyVar "a") (TyApp (TyCon "Enum") (TyVar "a"))))))
+(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
+(DFunDef false "stepEnum" ((PCon "More" (PVar "x") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (EVar "x") (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig true "toSeq" (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))
+(DFunDef false "toSeq" ((PVar "s")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "s")) (EVar "End"))))
+(DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "a"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Seq") (TyVar "a"))))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "s")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "s")) (EVar "End"))))
 (DTypeSig false "insertMin" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "Set") (TyVar "a")) (TyApp (TyCon "Set") (TyVar "a")))))
 (DFunDef false "insertMin" ((PVar "x") (PCon "Tip")) (EApp (EVar "singleton") (EVar "x")))
 (DFunDef false "insertMin" ((PVar "x") (PCon "Bin" PWild (PVar "y") (PVar "l") (PVar "r"))) (EApp (EApp (EApp (EVar "balanceL") (EVar "y")) (EApp (EApp (EVar "insertMin") (EVar "x")) (EVar "l"))) (EVar "r")))

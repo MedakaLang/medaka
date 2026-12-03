@@ -1,5 +1,5 @@
 # META
-source_lines=1720
+source_lines=1729
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -36,6 +36,7 @@ stages=DESUGAR,MARK
 -- List/Array duals: `arrayFromList` and `array.toList` convert in one call.
 
 import core.{Ordering(..), Option}
+import seq.{Seq, unfold}
 
 -- `Debug String`/`Debug Char` and the other primitive instances live in the
 -- prelude (`core.mdk`), so they resolve without importing `string`.
@@ -1405,6 +1406,14 @@ nextChar (StrCursor s off) =
     let (c, w) = codepointAt s off
     Some (c, StrCursor s (off + w))
 
+{- | The code points of a string in order, produced on demand.
+
+   > toList (toSeq "héllo")
+   ['h', 'é', 'l', 'l', 'o'] -}
+export
+toSeq : String -> Seq Char
+toSeq s = unfold nextChar (startCursor s)
+
 -- The codepoint at byte offset `off` and its width in bytes; `off` must lie
 -- inside the string. The extern packs both as `codepoint * 8 + width`.
 codepointAt : String -> Int -> (Char, Int)
@@ -1725,6 +1734,7 @@ propRows =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48))) (EBinOp "<=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 57)))))
 (DTypeSig true "isAlpha" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -1954,6 +1964,8 @@ propRows =
 (DFunDef false "startCursor" ((PVar "s")) (EApp (EApp (EVar "StrCursor") (EVar "s")) (ELit (LInt 0))))
 (DTypeSig true "nextChar" (TyFun (TyCon "StrCursor") (TyApp (TyCon "Option") (TyTuple (TyCon "Char") (TyCon "StrCursor")))))
 (DFunDef false "nextChar" ((PCon "StrCursor" (PVar "s") (PVar "off"))) (EIf (EBinOp ">=" (EVar "off") (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "c") (PVar "w")) (EApp (EApp (EVar "codepointAt") (EVar "s")) (EVar "off"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "c") (EApp (EApp (EVar "StrCursor") (EVar "s")) (EBinOp "+" (EVar "off") (EVar "w")))))))))
+(DTypeSig true "toSeq" (TyFun (TyCon "String") (TyApp (TyCon "Seq") (TyCon "Char"))))
+(DFunDef false "toSeq" ((PVar "s")) (EApp (EApp (EVar "unfold") (EVar "nextChar")) (EApp (EVar "startCursor") (EVar "s"))))
 (DTypeSig false "codepointAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Char") (TyCon "Int")))))
 (DFunDef false "codepointAt" ((PVar "s") (PVar "off")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "cp") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EMatch (EApp (EVar "charFromCode") (EVar "cp")) (arm (PCon "Some" (PVar "c")) () (ETuple (EVar "c") (EBinOp "-" (EVar "packed") (EBinOp "*" (EVar "cp") (ELit (LInt 8)))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "string.nextChar: the string holds a non-scalar codepoint"))))))))
 (DTypeSig true "sliceBetween" (TyFun (TyCon "StrCursor") (TyFun (TyCon "StrCursor") (TyCon "String"))))
@@ -2039,6 +2051,7 @@ propRows =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Option" false))))
+(DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48))) (EBinOp "<=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 57)))))
 (DTypeSig true "isAlpha" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -2268,6 +2281,8 @@ propRows =
 (DFunDef false "startCursor" ((PVar "s")) (EApp (EApp (EVar "StrCursor") (EVar "s")) (ELit (LInt 0))))
 (DTypeSig true "nextChar" (TyFun (TyCon "StrCursor") (TyApp (TyCon "Option") (TyTuple (TyCon "Char") (TyCon "StrCursor")))))
 (DFunDef false "nextChar" ((PCon "StrCursor" (PVar "s") (PVar "off"))) (EIf (EBinOp ">=" (EVar "off") (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "c") (PVar "w")) (EApp (EApp (EVar "codepointAt") (EVar "s")) (EVar "off"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "c") (EApp (EApp (EVar "StrCursor") (EVar "s")) (EBinOp "+" (EVar "off") (EVar "w")))))))))
+(DTypeSig true "toSeq" (TyFun (TyCon "String") (TyApp (TyCon "Seq") (TyCon "Char"))))
+(DFunDef false "toSeq" ((PVar "s")) (EApp (EApp (EVar "unfold") (EVar "nextChar")) (EApp (EVar "startCursor") (EVar "s"))))
 (DTypeSig false "codepointAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Char") (TyCon "Int")))))
 (DFunDef false "codepointAt" ((PVar "s") (PVar "off")) (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoLet false false (PVar "cp") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EMatch (EApp (EVar "charFromCode") (EVar "cp")) (arm (PCon "Some" (PVar "c")) () (ETuple (EVar "c") (EBinOp "-" (EVar "packed") (EBinOp "*" (EVar "cp") (ELit (LInt 8)))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "string.nextChar: the string holds a non-scalar codepoint"))))))))
 (DTypeSig true "sliceBetween" (TyFun (TyCon "StrCursor") (TyFun (TyCon "StrCursor") (TyCon "String"))))

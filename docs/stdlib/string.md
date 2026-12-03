@@ -1210,6 +1210,20 @@ end of the string.
 True
 ```
 
+### `toSeq`
+
+```
+toSeq : String -> Seq Char
+toSeq s
+```
+
+The code points of a string in order, produced on demand.
+
+```medaka
+> toList (toSeq "héllo")
+['h', 'é', 'l', 'l', 'o']
+```
+
 ### `sliceBetween`
 
 ```

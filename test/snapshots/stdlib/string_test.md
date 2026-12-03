@@ -1,5 +1,5 @@
 # META
-source_lines=1714
+source_lines=1733
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -12,12 +12,13 @@ import string.{
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
-  startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
-  toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight,
-  unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  toSeq, startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower,
+  toUpper, toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
+  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
+  fromIntRadix, toIntRadix, capitalize
 }
 import math.{floorMod}
+import seq as Q
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -1716,10 +1717,29 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
     expectEqual "STRAßE" (toUpperAscii "straße"),
     expectEqual "hÉllo" (toLowerAscii "HÉllo"),
   ]
+
+-- # toSeq
+
+test "string toSeq yields the code points in order" = expectAll [
+  expectEqual ['h', 'é', 'l', 'l', 'o'] (toList (toSeq "héllo")),
+  expectEqual [] (toList (toSeq "")),
+  expectEqual ['a', '😀', 'b'] (toList (toSeq "a😀b")),
+]
+
+test "string toSeq over a string of 100000 code points" =
+  let s = repeat 100000 "é"
+  expectAll [
+    expectEqual 100000 (length (toSeq s)),
+    expectEqual ['é', 'é'] (toList (Q.take 2 (toSeq s))),
+  ]
+
+prop "string toSeq yields the code points that toChars does" (s : String) =
+  toList (toSeq s) == toList (toChars s)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
 (DTest false "lastIndexOf counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "é"))) (ELit (LString "éaé")))))
@@ -2087,10 +2107,14 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DProp false "toLowerAscii of toUpperAscii is toLowerAscii" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DTest false "toUpperAscii and toLowerAscii map the ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, WORLD 123"))) (EApp (EVar "toUpperAscii") (ELit (LString "hello, World 123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hello, world 123"))) (EApp (EVar "toLowerAscii") (ELit (LString "HELLO, World 123")))))))
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
+(DTest false "string toSeq yields the code points in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "h")) (ELit (LChar "é")) (ELit (LChar "l")) (ELit (LChar "l")) (ELit (LChar "o")))) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString "héllo"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "😀")) (ELit (LChar "b")))) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString "a😀b"))))))))
+(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
+(DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
+(DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "lastIndexOf finds overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "aa"))) (ELit (LString "aaa")))))
 (DTest false "lastIndexOf counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 2)))) (EApp (EApp (EVar "lastIndexOf") (ELit (LString "é"))) (ELit (LString "éaé")))))
@@ -2458,3 +2482,6 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
 (DProp false "toLowerAscii of toUpperAscii is toLowerAscii" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toLowerAscii") (EApp (EVar "toUpperAscii") (EVar "s"))) (EApp (EVar "toLowerAscii") (EVar "s"))))
 (DTest false "toUpperAscii and toLowerAscii map the ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, WORLD 123"))) (EApp (EVar "toUpperAscii") (ELit (LString "hello, World 123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hello, world 123"))) (EApp (EVar "toLowerAscii") (ELit (LString "HELLO, World 123")))))))
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
+(DTest false "string toSeq yields the code points in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "h")) (ELit (LChar "é")) (ELit (LChar "l")) (ELit (LChar "l")) (ELit (LChar "o")))) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString "héllo"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "😀")) (ELit (LChar "b")))) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString "a😀b"))))))))
+(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
+(DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s")))))
