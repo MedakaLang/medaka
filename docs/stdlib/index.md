@@ -1406,11 +1406,6 @@ Operations on `String` and `Char`.
 - [`nextChar`](string.md#nextchar)
 - [`toSeq`](string.md#toseq)
 - [`sliceBetween`](string.md#slicebetween)
-- [`isAlpha`](string.md#isalpha)
-- [`isAlphaNum`](string.md#isalphanum)
-- [`isUpper`](string.md#isupper)
-- [`isLower`](string.md#islower)
-- [`isPunct`](string.md#ispunct)
 
 ## [`temp`](temp.md)
 

@@ -4,11 +4,11 @@ Operations on `String` and `Char`.
 
 A string is an immutable sequence of Unicode codepoints, and a `Char` is
 one codepoint. Positions and lengths count codepoints, not bytes and not
-grapheme clusters. Character classification is ASCII only: a non-ASCII
-character is never a letter, digit, or space to these functions. Case
-mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
-depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
-only.
+grapheme clusters. Letter and digit classification is ASCII only: a
+non-ASCII character is never a letter or digit, while `isSpace` also
+accepts the Unicode spaces. Case mapping (`toUpper`, `toLower`,
+`capitalize`) follows Unicode and does not depend on locale;
+`toUpperAscii` and `toLowerAscii` change ASCII letters only.
 
 `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
 Use `s == ""` to test whether a string is empty.
@@ -1239,41 +1239,6 @@ otherwise this panics, and the result is never an invalid string.
 ```medaka
 > sliceBetween (startCursor "héllo") (startCursor "héllo")
 ""
-```
-
-### `isAlpha`
-
-```
-isAlpha : Char -> Bool
-isAlpha c
-```
-
-### `isAlphaNum`
-
-```
-isAlphaNum : Char -> Bool
-isAlphaNum c
-```
-
-### `isUpper`
-
-```
-isUpper : Char -> Bool
-isUpper c
-```
-
-### `isLower`
-
-```
-isLower : Char -> Bool
-isLower c
-```
-
-### `isPunct`
-
-```
-isPunct : Char -> Bool
-isPunct c
 ```
 
 ## Instances
