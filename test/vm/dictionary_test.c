@@ -15,7 +15,7 @@
 #include "vm/vm.h"
 
 typedef struct {
-  unsigned char data[300]; size_t n, method, witness_count, captures, make_ref;
+  unsigned char data[420]; size_t n, method, witness_count, captures, make_ref;
 } object;
 static void word(object *o, uint32_t x) {
   for (unsigned i = 0; i < 4; ++i) o->data[o->n++] = (unsigned char)(x >> (8 * i));
@@ -34,13 +34,15 @@ static object fixture(void) {
   word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
   name(&o, "m", 1); o.data[o.n++] = 0; word(&o, 0);
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, 42); word(&o, 0);
-  word(&o, 3);
+  word(&o, 4);
   o.data[o.n++] = 0; word(&o, 1); /* method function */
   o.data[o.n++] = 9; name(&o, "I", 1); name(&o, "\xc3\xa9", 2);
   word(&o, 1); o.method = o.n; word(&o, 0); word(&o, 1); word(&o, 1);
   o.data[o.n++] = 9; name(&o, "S", 1); name(&o, "sub", 3);
   word(&o, 0); word(&o, 0); word(&o, 0);
-  word(&o, 5);
+  o.data[o.n++] = 9; name(&o, "W", 1); name(&o, "wrapped", 7);
+  word(&o, 0); word(&o, 1); word(&o, 0);
+  word(&o, 6);
   const unsigned char main_code[] = {
     MDK_BC_MAKE_DICT, 2, 0, 0, 0, 0, 0, 0, 0, MDK_BC_DUP,
     MDK_BC_MAKE_DICT, 1, 0, 0, 0, 2, 0, 0, 0,
@@ -62,6 +64,15 @@ static object fixture(void) {
   function(&o, 'c', 1, call, sizeof(call));
   function(&o, 's', 1, super, sizeof(super));
   function(&o, 'r', 1, req, sizeof(req));
+  /* Both paths reach the same wrapper. Only the fallthrough at byte 29
+     receives the dictionary made by the preceding instruction. */
+  const unsigned char wrap[] = {
+    MDK_BC_LOAD_SLOT, 0, 0, 0, 0, MDK_BC_BRANCH_FALSE, 20, 0, 0, 0,
+    MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_JUMP, 29, 0, 0, 0,
+    MDK_BC_MAKE_DICT, 2, 0, 0, 0, 0, 0, 0, 0,
+    MDK_BC_MAKE_DICT, 3, 0, 0, 0, 1, 0, 0, 0, MDK_BC_RETURN
+  };
+  function(&o, 'w', 2, wrap, sizeof(wrap));
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0;
   return o;
 }
@@ -183,6 +194,55 @@ fail:
   return 0;
 }
 
+static int witness_at_join(void) {
+  object o = fixture();
+  mdk_vm_fault fault = {0};
+  const char *phase = "load";
+  mdk_vm_limits limits = {100, 32, 1000};
+  mdk_vm_result foreign = {0}, result = {0};
+  mdk_vm_program *first = mdk_vm_load(o.data, o.n, &fault);
+  mdk_vm_program *second = mdk_vm_load(o.data, o.n, &fault);
+  int ok = 0;
+  if (!first || !second) goto done;
+  mdk_vm_word local = mdk_vm_closure_new(first, 5, NULL);
+  mdk_vm_word other = mdk_vm_closure_new(second, 5, NULL);
+  mdk_vm_word foreign_child = 0, child = 0;
+  mdk_vm_word args[2] = {1, 0};
+  phase = "construct foreign witness";
+  if (!local || !other || !mdk_vm_apply(other, args, 2, limits, &foreign, &fault) ||
+      !mdk_vm_dictionary_field(second, foreign.value, 0, 0, &foreign_child) ||
+      !mdk_vm_dictionary(second, foreign_child)) goto done;
+  phase = "pass foreign witness";
+  args[0] = 3;
+  args[1] = foreign_child;
+  if (!mdk_vm_apply(local, args, 2, limits, &result, &fault) ||
+      !mdk_vm_dictionary_field(first, result.value, 0, 0, &child) || child != foreign_child) goto done;
+  mdk_vm_result_destroy(&result);
+  phase = "pass null witness";
+  args[1] = 0;
+  if (!mdk_vm_apply(local, args, 2, limits, &result, &fault) ||
+      !mdk_vm_dictionary_field(first, result.value, 0, 0, &child) || child != 0) goto done;
+  mdk_vm_result_destroy(&result);
+  phase = "reject tuple witnesses";
+  for (int i = 0; i < 256; ++i) {
+    mdk_vm_word field = 1;
+    mdk_vm_word tuple = mdk_vm_make_cell(MDK_TUPLE_TAG, 1, &field);
+    if (!tuple || mdk_vm_dictionary(first, tuple)) goto done;
+  }
+  phase = "reject integer witness";
+  args[1] = 85;
+  ok = !mdk_vm_apply(local, args, 2, limits, &result, &fault) && fault.reason &&
+       !strcmp(fault.reason, "invalid dictionary witness") && fault.function == 5 && fault.offset == 29;
+done:
+  mdk_vm_result_destroy(&result);
+  mdk_vm_result_destroy(&foreign);
+  mdk_vm_program_destroy(second);
+  mdk_vm_program_destroy(first);
+  if (!ok) fprintf(stderr, "dictionary branch failed to %s (%s at %u:%zu)\n", phase,
+                   fault.reason ? fault.reason : "unexpected value", fault.function, fault.offset);
+  return ok;
+}
+
 int vm_dictionary_tests(void) {
   object o = fixture();
   o.data[o.method] = 1;
@@ -195,7 +255,7 @@ int vm_dictionary_tests(void) {
   if (!refused(&o, "dictionary witness count disagrees with template")) goto fail;
   o = fixture(); o.data[o.make_ref] = 0;
   if (!refused(&o, "reference is not a dictionary template")) goto fail;
-  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !gc_test()) goto fail;
+  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !witness_at_join() || !gc_test()) goto fail;
   return 0;
 fail:
   fprintf(stderr, "VM dictionary regression failed\n");

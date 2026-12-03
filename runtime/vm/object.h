@@ -39,6 +39,7 @@ typedef struct mdk_vm_dictionary_template {
   mdk_vm_word header;
   const unsigned char *key; /* Instance key inside the program's image. */
   uint32_t key_size;
+  mdk_vm_word prepared, prepared_witness;
   int imported; /* Slot words come from a native instance row, not bytecode functions. */
 } mdk_vm_dictionary_template;
 
@@ -144,6 +145,7 @@ struct mdk_vm_program {
   uint32_t needed_count;
   struct mdk_site_file_table site_files;
   enum mdk_vm_init_state init_state;
+  const mdk_vm_dictionary_template *prepared_layouts[32];
 };
 
 static inline uint32_t mdk_vm_u32(const unsigned char *p) {

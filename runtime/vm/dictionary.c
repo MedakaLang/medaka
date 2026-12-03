@@ -14,11 +14,20 @@ static void register_displacement(void) {
   GC_register_displacement(2 * sizeof(mdk_vm_word));
 }
 
+static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {
+  uintptr_t bits = (uintptr_t)value >> 4;
+  return (bits ^ (bits >> 5)) % (sizeof(p->prepared_layouts) / sizeof(p->prepared_layouts[0]));
+}
+
 /* The private prefix identifies the allocation without changing the native
    dictionary header or field offsets. Its displaced pointer is a GC root even
    when arbitrary interior pointers are disabled. */
-static const mdk_vm_dictionary_template *layout(mdk_vm_word value) {
+static const mdk_vm_dictionary_template *layout(const mdk_vm_program *program, mdk_vm_word value) {
   if (!value || (value & 1)) return NULL;
+  if (program) {
+    const mdk_vm_dictionary_template *known = program->prepared_layouts[prepared_bucket(program, value)];
+    if (known && known->prepared == value) return known;
+  }
   mdk_vm_word *base = GC_base((void *)(uintptr_t)value);
   if (!base || (uintptr_t)value != (uintptr_t)base + 2 * sizeof(*base) ||
       GC_size(base) < 3 * sizeof(*base) ||
@@ -57,11 +66,13 @@ static const mdk_vm_instance *native_layout(const mdk_vm_program *p, mdk_vm_word
 }
 
 int mdk_vm_dictionary(const mdk_vm_program *p, mdk_vm_word value) {
-  return layout(value) || native_layout(p, value);
+  return layout(p, value) || native_layout(p, value);
 }
 
 mdk_vm_word mdk_vm_dictionary_new(const mdk_vm_dictionary_template *t,
                                   const mdk_vm_word *witnesses) {
+  if (t->prepared && ((!t->supers && !t->requirements) || witnesses[0] == t->prepared_witness))
+    return t->prepared;
   uint64_t words = UINT64_C(3) + t->supers + t->method_count + t->requirements;
   if (words > SIZE_MAX / sizeof(mdk_vm_word) || words > LLONG_MAX / sizeof(mdk_vm_word)) return 0;
   if (pthread_once(&displacement_once, register_displacement)) return 0;
@@ -79,10 +90,21 @@ mdk_vm_word mdk_vm_dictionary_new(const mdk_vm_dictionary_template *t,
   return (mdk_vm_word)(uintptr_t)(base + 2);
 }
 
+mdk_vm_word mdk_vm_prepare_dictionary(mdk_vm_program *p, mdk_vm_dictionary_template *t,
+                                      const mdk_vm_word *witness) {
+  if (!t->prepared) {
+    t->prepared = mdk_vm_dictionary_new(t, witness);
+    if (!t->prepared) return 0;
+    if (witness) t->prepared_witness = *witness;
+    p->prepared_layouts[prepared_bucket(p, t->prepared)] = t;
+  }
+  return !witness || *witness == t->prepared_witness ? t->prepared : 0;
+}
+
 int mdk_vm_dictionary_field(const mdk_vm_program *p, mdk_vm_word value, uint32_t index,
                              int method, mdk_vm_word *result) {
   uint64_t supers, end, requirements;
-  const mdk_vm_dictionary_template *t = layout(value);
+  const mdk_vm_dictionary_template *t = layout(p, value);
   const mdk_vm_instance *instance = t ? NULL : native_layout(p, value);
   if (t) {
     supers = t->supers; end = supers + t->method_count; requirements = t->requirements;
