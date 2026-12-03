@@ -230,6 +230,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   unsigned opcode = 0;
   mdk_vm_word value = 1;
   mdk_vm_word *result_root = NULL;
+  mdk_vm_native_fn native_entry;
   mdk_vm_frame *frame;
   const mdk_vm_function *function;
   const char *entry_error = start_frame(program, entry, closure, arguments, count, &stack, &budget, &owner);
@@ -240,6 +241,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
      byte offset before it installs a callee or continuation. Synthetic frames
      use their pc as continuation state and enter dynamic_call directly. */
 next_frame:
+  native_entry = NULL;
+enter_frame:
   frame = stack.frames + stack.frame_count - 1;
   owner = frame->function;
   if (owner < MDK_VM_CALL_SITE_FRAME) {
@@ -264,18 +267,18 @@ next_frame:
   if (!mdk_vm_budget_tick(&budget)) goto exhausted;
   if (owner == MDK_VM_NATIVE_FRAME) {
     size_t base = frame->base, end = frame->operands;
-    mdk_vm_callable_info info;
-    if (stack.word_count != end || end <= base ||
-        !mdk_vm_callable(stack.words[end - 1], &info) || !info.native ||
-        (info.owner && info.owner != program) || (size_t)info.arity + 1 != end - base) {
-      reason = "invalid native VM frame"; goto failed;
+    if (stack.word_count != end || end <= base) goto invalid_native_frame;
+    mdk_vm_word native_closure = stack.words[end - 1];
+    if (!native_entry) {
+      mdk_vm_callable_info info;
+      if (!mdk_vm_callable(native_closure, &info) || !info.native ||
+          (info.owner && info.owner != program) || (size_t)info.arity + 1 != end - base)
+        goto invalid_native_frame;
+      native_closure = info.closure;
+      native_entry = mdk_vm_resolve_native_entry(program->adapters, native_closure, info.native);
     }
     mdk_vm_native_result transfer = {0};
-    if (program->adapters && info.native == mdk_vm_native_closure_call) {
-      mdk_vm_native_fn adapter = mdk_vm_export_adapter(program->adapters, info.closure);
-      if (adapter) info.native = adapter;
-    }
-    info.native(info.closure, stack.words + base, &transfer);
+    native_entry(native_closure, stack.words + base, &transfer);
     /* A synchronous callback may allocate, but owns a separate VM stack. */
     frame = stack.frames + stack.frame_count - 1;
     if (transfer.kind == MDK_VM_NATIVE_VALUE) {
@@ -812,7 +815,7 @@ call:
   frame->pc = pc;
   {
     const mdk_vm_reference *ref = program->references + OPERAND(0);
-    if (ref->kind == 1) goto apply_known;
+    if (ref->kind == 1) goto call_native;
     uint32_t target = ref->function;
     const mdk_vm_function *callee = program->functions + target;
     size_t base = stack.word_count - OPERAND(1);
@@ -833,7 +836,7 @@ tail_call_at:
 tail_call:
   {
     const mdk_vm_reference *ref = program->references + OPERAND(0);
-    if (ref->kind == 1) goto apply_known;
+    if (ref->kind == 1) goto call_native;
     uint32_t target = ref->function;
     const mdk_vm_function *callee = program->functions + target;
     uint32_t arity = OPERAND(1);
@@ -863,6 +866,25 @@ tail_call:
     *frame = (mdk_vm_frame){target, 0, base, end};
   }
   goto next_frame;
+call_native:
+  /* The linker checked the export and this exact call's arity. Its arguments
+     already occupy the prefix of a native frame, followed by its closure. */
+  {
+    const mdk_vm_reference *ref = program->references + OPERAND(0);
+    uint32_t count = OPERAND(1);
+    size_t base = stack.word_count - count;
+    if (!mdk_vm_stack_push(&stack, ref->native)) goto failed;
+    if (opcode == MDK_BC_TAIL_EXACT) {
+      if (base != frame->operands) { reason = "tail call leaves operands"; goto failed; }
+      size_t words = (size_t)count + 1;
+      memmove(stack.words + frame->base, stack.words + base, words * sizeof(*stack.words));
+      mdk_vm_stack_shrink(&stack, frame->base + words);
+      *frame = (mdk_vm_frame){MDK_VM_NATIVE_FRAME, 0, frame->base, stack.word_count};
+    } else if (!mdk_vm_stack_frame(&stack,
+                 (mdk_vm_frame){MDK_VM_NATIVE_FRAME, 0, base, stack.word_count})) goto failed;
+    native_entry = ref->native_entry;
+  }
+  goto enter_frame;
 apply_known:
   frame->pc = pc;
   {
@@ -974,8 +996,11 @@ dynamic_call:
       budget.last_tail = NULL;
       mdk_swap_site_files(&program->site_files);
     }
+    /* This frame holds the saturated arguments and the unwrapped closure
+       just resolved above. No user code runs before its entry. */
+    native_entry = mdk_vm_resolve_native_entry(program->adapters, callee_closure, info.native);
   }
-  goto next_frame;
+  goto enter_frame;
 return_value:
   if (stack.word_count - frame->operands != 1) { reason = "return leaves operands"; goto failed; }
   value = stack.words[stack.word_count - 1];
@@ -1016,6 +1041,8 @@ push:
 push_to_frame:
   if (!mdk_vm_stack_push(&stack, value)) goto failed;
   goto next_frame;
+invalid_native_frame:
+  reason = "invalid native VM frame"; goto failed;
 stack_limited:
   stack.limit_hit = 1;
   goto failed;

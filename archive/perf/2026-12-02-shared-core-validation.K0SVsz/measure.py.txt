@@ -1,0 +1,85 @@
+from pathlib import Path
+import csv
+import hashlib
+import os
+import random
+import shutil
+import sqlite3
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+before, after, checkout, scratch = (Path(arg).resolve() for arg in sys.argv[1:5])
+d = Path(tempfile.mkdtemp(dir=scratch, prefix='vm-core-validation-cost-'))
+print(d, flush=True)
+roots = {'before': before, 'after': after}
+print({arm: hashlib.sha256((root/'medaka').read_bytes()).hexdigest() for arm, root in roots.items()}, flush=True)
+entry = checkout/'sqlite/main.mdk'
+startup = checkout/'test/stage_count_fixtures/startup4.mdk'
+dbpath = d/'input.db'
+sql = 'SELECT category, count(*), sum(points) FROM items GROUP BY category ORDER BY category'
+with sqlite3.connect(dbpath) as db:
+    db.execute('CREATE TABLE items(id INTEGER PRIMARY KEY, category TEXT, points INTEGER)')
+    db.executemany('INSERT INTO items VALUES(?,?,?)', [(i, chr(97+i%3), None if i%7 == 0 else i%19) for i in range(1,151)])
+    expected = ''.join('|'.join(map(str,row))+'\n' for row in db.execute(sql)).encode()
+for name in ['sqlite', 'parsec']:
+    shutil.copytree(checkout/name, d/name, ignore=shutil.ignore_patterns('.medaka','*.golden'))
+probe = d/'sqlite/main.mdk'
+source = probe.read_text()
+usage = r'println "usage: sqlite_cli <db> [<table> | \"<SQL>\"]"'
+assert source.count(usage) == 1
+probe.write_text(source.replace(usage, 'println (floatToString (allocBytes ()))'))
+usage_output = b'usage: sqlite_cli <db> [<table> | "<SQL>"]\n'
+cases = {
+    'startup4': ('vm', startup, [], b'hi\n'),
+    'sqlite-usage': ('vm', entry, [], usage_output),
+    'sqlite-select': ('vm', entry, [dbpath,sql], expected),
+    'eval-usage': ('eval', entry, [], usage_output),
+}
+env = {k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_', 'GC_'))}
+env.update(MEDAKA_STRICT='1', MEDAKA_VM_LINK='require', GC_INITIAL_HEAP_SIZE='268435456', GC_MARKERS='1')
+rng = random.Random(2187)
+with (d/'samples.tsv').open('w', buffering=1) as stream:
+    writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
+    writer.writerow(['case','arm','round','wall_ms','instructions','cycles','allocated_bytes'])
+    for lap in range(-1,8):
+        order=[(arm,case) for arm in roots for case in cases]
+        rng.shuffle(order)
+        for arm, name in order:
+            root = roots[arm]
+            mode, program, args, wanted = cases[name]
+            proc_env = {**env,'MEDAKA_ROOT':str(root)}
+            cmd = [root/'medaka', 'run', '--engine='+mode, program, *args]
+            out = d/'counters.txt'
+            route = d/f'{arm}-{name}.route'
+            if lap == -1:
+                proc_env['MEDAKA_VM_LINK_REPORT'] = str(route)
+            if lap >= 5:
+                cmd = ['perf','stat','-x,','-o',out,'-e','instructions:u,cycles:u','--',*cmd]
+            t = time.monotonic_ns()
+            p = sp.run(cmd, env=proc_env, cwd=d, capture_output=True, timeout=90)
+            elapsed = (time.monotonic_ns()-t)/1e6
+            assert p.returncode==0 and not p.stderr and p.stdout==wanted,(arm,name,p)
+            if lap == -1:
+                if mode=='vm':
+                    assert route.read_text().startswith('path=linked ')
+                continue
+            counters=['NA','NA']
+            if lap>=5:
+                rows=list(csv.reader(out.read_text().splitlines()))
+                counters=[next(int(row[0]) for row in rows if len(row)>2 and row[2]==event)
+                          for event in ('instructions:u','cycles:u')]
+            writer.writerow([name,arm,lap,round(elapsed,3),*counters,'NA'])
+    for mode in ('vm','eval'):
+        for lap in range(3):
+            order=list(roots)
+            rng.shuffle(order)
+            for arm in order:
+                root=roots[arm]
+                p=sp.run([root/'medaka','run','--engine='+mode,probe],env={**env,'MEDAKA_ROOT':str(root)},cwd=d,capture_output=True,timeout=90)
+                assert p.returncode==0 and not p.stderr,(arm,mode,p)
+                allocated=int(float(p.stdout))
+                assert allocated>0
+                writer.writerow([mode+'-allocation',arm,lap,'NA','NA','NA',allocated])
+print('PASS', flush=True)

@@ -217,7 +217,7 @@ in doubt, serial.
    loop the fix touched: which input reaches the guarantee's exception (a fault
    only a later step sees), and which input makes the loop run again with no
    progress.
-4. **Land.** Where the contract names a stdlib `SURFACE.md`, run `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>` at the final head and require `verdict: EXACT` (exit 0) first. `medaka fmt --write` + `medaka lint` clean on touched files;
+4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. A local red read at box load above twice `nproc` is unattributed until the
    gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start

@@ -1,0 +1,51 @@
+#include "medaka_runtime.h"
+#include "vm/constructor.h"
+#include "vm/dictionary.h"
+#include "vm/value.h"
+#include <gc.h>
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+static const mdk_vm_word headers[] = {MDK_TUPLE_TAG, MDK_TAG_CONS, 101, 105, 107, 111};
+static mdk_vm_word fixed[6][8][8];
+static int project(const mdk_vm_program *p, mdk_vm_word v, uint32_t i, mdk_vm_word *out) {
+#ifdef PREVIOUS
+  return mdk_vm_field(v,i,out) || mdk_vm_constructor_field(p,v,i,out) || mdk_vm_dictionary_field(p,v,i,0,out);
+#else
+  return mdk_vm_project_field(p,v,i,out) || mdk_vm_dictionary_field(p,v,i,0,out);
+#endif
+}
+int mdk_program_main(int argc, char **argv) {
+  (void)argc; (void)argv;
+  mdk_vm_constructor pair = {.header=101,.arity=2}, quad={.header=105,.arity=4};
+  mdk_vm_constructor *ctors[]={&pair,&quad};
+  mdk_vm_instance dict = {.header=107,.supers=1,.slots=2,.requirements=1};
+  mdk_vm_program program = {.constructors=ctors,.constructor_count=2,.instances=&dict,.instance_count=1};
+  struct mdk_static_cell rows[48]; size_t count=0;
+  for(size_t h=0;h<6;h++) for(size_t n=1;n<=8;n++){
+    mdk_vm_word *p=fixed[h][n-1]; p[0]=headers[h];
+    for(size_t i=1;i<8;i++)p[i]=(mdk_vm_word)(2*i+1);
+    rows[count++]=(struct mdk_static_cell){p,(long long)n};
+  }
+  mdk_register_static_cells(rows,48);
+  const uint32_t indices[]={0,1,2,3,4,5,6,7,8,UINT32_MAX};
+  size_t cases=0,accepted=0;
+  for(int heap=0;heap<=1;heap++) for(size_t h=0;h<6;h++) for(size_t n=1;n<=8;n++){
+    mdk_vm_word *p=fixed[h][n-1]; size_t extent=n;
+    if(heap){p=GC_malloc(n*sizeof(*p));extent=GC_size(p)/sizeof(*p);p[0]=headers[h];for(size_t i=1;i<extent;i++)p[i]=(mdk_vm_word)(2*i+1);}
+    for(size_t j=0;j<sizeof(indices)/sizeof(*indices);j++){
+      uint32_t i=indices[j];mdk_vm_word out=-1;uint64_t at=(uint64_t)i+1;
+      int expect=at<extent && (h==0 || (h==1 && i<2) || (h==2 && extent>=3 && i<2) ||
+        (h==3 && extent>=5 && i<4) || (h==4 && extent>=5 && (i==0 || i==3)));
+      int ok=project(&program,(mdk_vm_word)(uintptr_t)p,i,&out);
+      if(ok!=expect || (ok && out!=(mdk_vm_word)(at*2+1)) || (!ok && out!=-1)) {
+        fprintf(stderr,"field mismatch heap=%d header=%zu words=%zu index=%u\n",heap,h,extent,i);return 1;
+      }
+      cases++;accepted+=ok;
+    }
+  }
+  printf("%zu fields, %zu selected\n",cases,accepted);return 0;
+}

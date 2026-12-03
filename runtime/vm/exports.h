@@ -39,7 +39,24 @@ typedef struct {
 const char *mdk_vm_exports_init(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
 /* A collector-owned index needs no destructor. */
 const char *mdk_vm_exports_managed(mdk_vm_export_index *, const mdk_vm_native_export *, size_t);
+/* A native image registers its lifted code once, keyed by its static export
+   table. Every closure of a lifted function shares this ABI and carries its
+   own environment. The image outlives all programs that use its code. */
+typedef struct {
+  mdk_vm_word code, vector, arity;
+  mdk_vm_native_fn entry;
+} mdk_vm_lifted_adapter;
+void mdk_register_closure_adapters(const void *, const mdk_vm_lifted_adapter *, long long);
+/* The caller has validated closure as an ordinary native closure. */
 mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *, mdk_vm_word);
+static inline mdk_vm_native_fn mdk_vm_resolve_native_entry(
+    const struct mdk_vm_adapters *adapters, mdk_vm_word closure, mdk_vm_native_fn entry) {
+  if (entry == mdk_vm_native_closure_call && adapters) {
+    mdk_vm_native_fn adapter = mdk_vm_export_adapter(adapters, closure);
+    if (adapter) return adapter;
+  }
+  return entry;
+}
 void mdk_vm_exports_destroy(mdk_vm_export_index *);
 /* The instance row whose key is `key`, whatever module owns it. */
 const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *,

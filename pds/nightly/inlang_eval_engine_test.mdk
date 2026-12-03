@@ -57,10 +57,10 @@ floorExpectation name = match lookup name (evalResults ())
 test "pds/test/skeleton_test.mdk executed >= 2 assertions" =
   floorExpectation "skeleton_test"
 
-test "pds/test/httpclient_test.mdk executed >= 12 assertions" =
+test "pds/test/httpclient_test.mdk executed >= 16 assertions" =
   floorExpectation "httpclient_test"
 
-test "pds/test/http_test.mdk executed >= 85 assertions" =
+test "pds/test/http_test.mdk executed >= 86 assertions" =
   floorExpectation "http_test"
 
 test "pds/test/xrpc_test.mdk executed >= 29 assertions" =

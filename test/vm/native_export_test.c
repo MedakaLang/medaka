@@ -18,6 +18,9 @@ static mdk_vm_word ordinary_add(mdk_vm_word self, const mdk_vm_word *args) {
   (void)self;
   return args[0] + 2;
 }
+static mdk_vm_word ordinary_identity(mdk_vm_word self, const mdk_vm_word *args) {
+  (void)self; return args[0];
+}
 static void add(mdk_vm_word self, const mdk_vm_word *args, mdk_vm_native_result *out) {
   (void)self; ++additions; value(out, args[0] + 2);
 }
@@ -122,7 +125,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(!program && !strcmp(fault.reason, "unsupported reference kind"), "default loader remains closed");
   CHECK(rejected_naming(bytes, length, NULL, 0, "unresolved native function: sample.", argv[3]), "missing exports");
   CHECK(rejected(bytes, length, NULL, 1, "invalid native export table"), "invalid table");
-  mdk_vm_native_export bad[7]; memcpy(bad, exports, sizeof(exports));
+  static mdk_vm_native_export bad[7]; memcpy(bad, exports, sizeof(exports));
   bad[5] = bad[0]; bad[5].arity = 3;
   CHECK(rejected(bytes, length, bad, 6, "duplicate native export identity"), "duplicate identity");
   bad[0].arity = 3;
@@ -156,6 +159,20 @@ int mdk_program_main(int argc, char **argv) {
   bad[6].slot_entries = nonclosure_slots;
   CHECK(rejected(bytes, length, bad, 7, "native slot adapter requires an ordinary closure"), "invalid slot closure");
   bad[6].slot_entries = same_slots;
+  /* The exact closure's adapter wins. Other environments with the same code
+     use this image's raw entry; a second export table has no such mapping. */
+  const mdk_vm_word code = (mdk_vm_word)(uintptr_t)ordinary_add;
+  const mdk_vm_lifted_adapter lifted[] = {{code, ordinary[MDK_CLOSURE_VECTOR_SLOT], 1, wrong_module}};
+  ordinary[MDK_CLOSURE_CODE_SLOT] = code;
+  mdk_vm_word *sibling = GC_malloc((MDK_CLOSURE_CAPTURE_START + 1) * sizeof(*sibling));
+  CHECK(sibling, "sibling closure allocation");
+  memcpy(sibling, ordinary, MDK_CLOSURE_CAPTURE_START * sizeof(*sibling));
+  sibling[MDK_CLOSURE_CAPTURE_START] = 77;
+  mdk_vm_word sibling_word = (mdk_vm_word)(uintptr_t)sibling;
+  /* The imported name has no raw entry of its own. Its alias supplies the
+     exact adapter, which must win over the lifted code mapping. */
+  bad[4].entry = NULL;
+  mdk_register_closure_adapters(bad, lifted, 1);
   program = mdk_vm_load_with_exports(bytes, length, bad, 7, &fault);
   CHECK(program && program->adapters, "two names with the same adapter");
   memset(bad, 0, sizeof(bad));
@@ -169,6 +186,14 @@ int mdk_program_main(int argc, char **argv) {
   other_owner = mdk_vm_load_with_exports(bytes, length, exports, 5, &fault);
   free(bytes);
   CHECK(program && other_owner, "load with exports");
+  CHECK(mdk_vm_export_adapter(program->adapters, sibling_word) == wrong_module, "shared lifted code");
+  CHECK(!mdk_vm_export_adapter(other_owner->adapters, sibling_word), "separate image");
+  sibling[0] = 2;
+  CHECK(!mdk_vm_export_adapter(program->adapters, sibling_word), "different arity");
+  sibling[0] = 1;
+  sibling[MDK_CLOSURE_VECTOR_SLOT] = (mdk_vm_word)(uintptr_t)ordinary_identity;
+  CHECK(!mdk_vm_export_adapter(program->adapters, sibling_word), "different vector");
+  GC_reachable_here(sibling);
   mdk_vm_word pending = program_bridge(program);
   mdk_vm_result premature = {0};
   CHECK(pending && !mdk_vm_apply(pending, NULL, 0, (mdk_vm_limits){4096,64,100}, &premature, &fault)
