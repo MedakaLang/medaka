@@ -47,6 +47,7 @@ holdsOtherFile : String -> String -> String -> <IO> Bool
 homeSpellingTaken : List String -> List (String, String) -> List String -> String -> ModuleHome -> List String -> <IO> Bool
 importEdges : MintScope -> PackageGraph -> List String -> String -> PackageCtx -> List Decl -> <IO> List ImportEdge
 importErrorText : String -> String -> ImportTarget -> ImportNotes -> String
+importKeyChanged : ImportEdge -> Bool
 importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget -> <IO> ImportNotes
 importSiteOf : String -> String -> Option (String, Loc)
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
@@ -155,6 +156,7 @@ renamedValue : DepLine -> String
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit
 retainedEntries : Map String (List Decl) -> List String -> List (String, List Decl)
 rewriteDecls : List ImportEdge -> List Decl -> List Decl
+rewriteImports : List ImportEdge -> List Decl -> List Decl
 rewriteUsePath : String -> UsePath -> UsePath
 rewrittenPath : ImportEdge -> UsePath -> UsePath
 rootHome : String -> (ModuleHome, String)
