@@ -28,7 +28,7 @@ import bytes.{
 import byteparser.{
   BResult(..),
   ByteParser,
-  ByteParserE,
+  ByteParserE(..),
   runBP,
   takeBytes,
 }

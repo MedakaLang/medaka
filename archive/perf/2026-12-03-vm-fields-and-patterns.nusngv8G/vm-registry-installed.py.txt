@@ -1,0 +1,46 @@
+from pathlib import Path
+import csv,hashlib,os,random,statistics,subprocess as sp,sys,tempfile,time
+before,after,repo,scratch=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=scratch,prefix="vm-registry-installed-"));print(d,flush=True)
+expr='fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\nmain = println (fib (optionOr 0 (stringToInt (optionOr "" (getEnv "VM_FIB_N")))))\n'
+generic=d/'generic.mdk';typed=d/'typed.mdk';generic.write_text(expr);typed.write_text('fib : Int -> Int\n'+expr)
+sql=b'round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n'
+cases={'generic':(generic,b'75025\n'),'typed':(typed,b'75025\n'),'sql-tests':(repo/'sqlite'/'sql_probe.mdk',sql),'startup4':(repo/'test/stage_count_fixtures/startup4.mdk',b'hi\n')}
+arms={'before':before,'after':after};base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+base.update(MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='268435456',VM_FIB_N='25')
+for k,root in arms.items():print(k,hashlib.sha256((root/'medaka').read_bytes()).hexdigest(),len(list((root/'stdlib').rglob('*.mdki'))),flush=True)
+rng=random.Random(4792)
+def run(key,arm,mode,lap):
+    source,expected=cases[key];root=arms[arm]
+    cmd=[root/'medaka','run','--engine=vm',source]
+    env={**base,'MEDAKA_ROOT':str(root)}
+    filename=d/(key+'-'+arm+'.report')
+    if mode=='proof':env['MEDAKA_VM_LINK_REPORT']=str(filename)
+    elif mode=='allocation':env['MEDAKA_PERF']='1'
+    elif mode=='instructions':
+        out=d/'counter'
+        cmd=['perf','stat','-x','\t','-e','instructions:u','-o',out,'--',*cmd]
+    start=time.monotonic_ns();p=sp.run(cmd,cwd=d,env=env,capture_output=True,timeout=90)
+    wall=(time.monotonic_ns()-start)/1e6
+    assert (p.returncode,p.stdout)==(0,expected),(key,arm,mode,p.returncode,p.stdout,p.stderr)
+    if mode=='allocation':
+        lines=[l.split('\t') for l in p.stderr.decode().splitlines() if l.startswith('[perf] eval\t')]
+        assert len(lines)==1 and lines[0][2].endswith('MB'),p.stderr
+        return float(lines[0][2][:-2])
+    assert not p.stderr,(key,arm,p.stderr)
+    if mode=='instructions':
+        return int(next(l.split('\t')[0] for l in out.read_text().splitlines() if 'instructions:u' in l))
+    if mode=='proof':assert filename.read_text().startswith('path=linked ')
+    return wall
+obs={}
+with (d/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','case','arm','metric','value'])
+    for mode,reps in [('proof',1),('wall_ms',9),('instructions',3),('allocation',3)]:
+        for i in range(reps):
+            order=[(k,arm) for k in cases for arm in arms];rng.shuffle(order)
+            for k,arm in order:
+                value=run(k,arm,mode,i)
+                if mode!='proof':
+                    writer.writerow([i,k,arm,mode,value]);obs.setdefault((k,mode,arm),[]).append(value)
+for k in cases:
+    for mode in ('wall_ms','instructions','allocation'):
+        print(k,mode,*[round(statistics.median(obs[k,mode,arm]),3) for arm in arms],flush=True)

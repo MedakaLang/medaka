@@ -10,7 +10,7 @@
 -- a plain name all abstain.  No `types.*` import: the index holds signatures as
 -- written.
 
-import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc, Pat(..), Ty(..)}
+import frontend.ast.{Decl, DoStmt(..), Expr(..), Loc(..), Pat(..), Ty(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
 import list.{last}

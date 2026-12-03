@@ -1,0 +1,8 @@
+-- L2 rung 2 over rung 5: the module's own constructor `Ref` answers the
+-- spelling `Ref` in an expression, not the catalog's `extern Ref`: 3
+data Cell = Ref Int
+
+get : Cell -> Int
+get (Ref n) = n
+
+main = println (get (Ref 3))

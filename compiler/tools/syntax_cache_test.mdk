@@ -5,7 +5,7 @@ import tools.snapshot_syntax.{
 }
 import tools.syntax_cache.{
   SyntaxCacheLimits(..), emptySyntaxCache, insertSyntax, lookupSyntax,
-  invalidateSyntax, syntaxCacheSize, SyntaxCache
+  invalidateSyntax, syntaxCacheSize, SyntaxCache(..)
 }
 import frontend.syntax_source.{syntaxSourceText}
 import frontend.parse_recovery.{RecoveryLimits(..)}

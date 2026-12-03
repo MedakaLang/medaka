@@ -1,0 +1,12 @@
+import bytes.{fromArrayAssumeByteDomain}
+import lib.crc32.{crc32}
+import u32 as U32
+main = match args ()
+  [path] =>
+    let bytes = fromArrayAssumeByteDomain (resultOrPanic "read" (readFileBytes path))
+    let begin = wallTimeSec ()
+    let answer = U32.toInt (crc32 bytes)
+    let finish = wallTimeSec ()
+    println answer
+    println (floatToString (finish - begin))
+  _ => panic "expected input file"

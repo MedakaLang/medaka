@@ -115,7 +115,6 @@ import frontend.visibility.{
   buildExportsWith,
   coreExports,
   exportsIn,
-  nsCtors,
   nsInterfaces,
   nsTypes,
   useModId,
@@ -642,8 +641,11 @@ importNamesFromScratch ns path =
   else match findExports (useModId path) importKnown
     None => []
     Some exp =>
-      let (names, _) = importedNamesMM path exp
-      filterNsInSetFor path (omFromNames (exportsIn ns exp) omEmpty) names
+      let (bound, _) = importedNamesMM path exp
+      filterNsInSetFor
+        path
+        (omFromNames (exportsIn ns exp) omEmpty)
+        (map (sp => sp.spName) bound)
 
 importPathsOf : String -> List UsePath
 importPathsOf src = usePathsOf (parse src)
@@ -660,40 +662,42 @@ importSources = [
   "import nowhere.*\n",
 ]
 
-test "importNamesIn answers what the per-call set did, in every namespace" =
+test "importNamesIn answers what the per-call set did, for types and interfaces" =
   expectAll
     (map
       (src =>
         expectEqual
-          (flatMap (importNamesFromScratch nsCtors) (importPathsOf src)
-            ++ flatMap (importNamesFromScratch nsTypes) (importPathsOf src)
+          (flatMap (importNamesFromScratch nsTypes) (importPathsOf src)
             ++ flatMap
               (importNamesFromScratch nsInterfaces)
               (importPathsOf src))
-          (flatMap
-              (importNamesIn (e => e.ctorSet) importKnown)
-              (importPathsOf src)
-            ++ flatMap
-              (importNamesIn (e => e.typeSet) importKnown)
-              (importPathsOf src)
-            ++ flatMap
-              (importNamesIn (e => e.ifaceSet) importKnown)
-              (importPathsOf src)))
+          (flatMap (importNamesIn NsType importKnown) (importPathsOf src)
+            ++ flatMap (importNamesIn NsIface importKnown) (importPathsOf src)))
       importSources)
 
-test "importNamesIn finds a re-exported constructor and none through core" = expectAll
+-- docs/spec/SYNTAX.md's import table: a constructor is bound by `T(..)`, a
+-- wildcard or an alias, never by a plain member naming its type.
+test "importNamesIn binds a constructor by (..), a wildcard or an alias, and none by a plain member or through core" = expectEach
   [
-    expectEqual
-      ["Circle", "Square"]
-      (flatMap
-        (importNamesIn (e => e.ctorSet) importKnown)
-        (importPathsOf "import mre.*\n")),
-    expectEqual
-      []
-      (flatMap
-        (importNamesIn (e => e.ctorSet) importKnown)
-        (importPathsOf "import core.*\n")),
+    (
+      "a re-exporting hub's wildcard",
+      ctorsBoundBy "import mre.*\n" ["Circle", "Square"],
+    ),
+    ("core", ctorsBoundBy "import core.*\n" []),
+    (
+      "a (..) member",
+      ctorsBoundBy "import ma.{Shape(..)}\n" ["Circle", "Square"],
+    ),
+    ("a plain member", ctorsBoundBy "import ma.{Shape}\n" []),
+    ("a dotted name", ctorsBoundBy "import ma.Shape\n" []),
+    ("an alias", ctorsBoundBy "import ma as A\n" ["A.Circle", "A.Square"]),
   ]
+
+ctorsBoundBy : String -> List String -> Expectation
+ctorsBoundBy src expected =
+  expectEqual
+    expected
+    (flatMap (importNamesIn NsCtor importKnown) (importPathsOf src))
 
 test "a module declaring a constructor an alias import also exports still shadows it" = expectAll
   [

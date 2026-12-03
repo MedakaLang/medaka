@@ -214,6 +214,7 @@ suites = [
   ("deque_test", (28, EvalAndNative)),
   ("diff", (7, EvalAndNative)),
   ("diff_test", (18, EvalAndNative)),
+  ("file_mode", (3, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
   ("fs", (8, NativeCapability)),
   ("fs_test", (103, NativeCapability)),
@@ -233,7 +234,7 @@ suites = [
   -- division, arithmetic shifts, each lowered by its own engine.
   ("i32", (32, EvalAndNative)),
   ("i64", (31, EvalAndNative)),
-  ("io", (8, NativeCapability)),
+  ("io", (5, NativeCapability)),
   ("json", (66, EvalAndNative)),
   ("json_test", (105, EvalAndNative)),
   ("json_decode", (1, EvalAndNative)),
@@ -600,6 +601,9 @@ test "stdlib/diff.mdk executed >= 7 assertions" = floorExpectation "diff"
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
+test "stdlib/file_mode.mdk executed >= 3 assertions" =
+  floorExpectation "file_mode"
+
 test "stdlib/file_test.mdk executed >= 16 assertions" =
   floorExpectation "file_test"
 
@@ -639,7 +643,7 @@ test "stdlib/i32.mdk executed >= 32 assertions" = floorExpectation "i32"
 
 test "stdlib/i64.mdk executed >= 31 assertions" = floorExpectation "i64"
 
-test "stdlib/io.mdk executed >= 8 assertions" = floorExpectation "io"
+test "stdlib/io.mdk executed >= 5 assertions" = floorExpectation "io"
 
 test "stdlib/json.mdk executed >= 66 assertions" = floorExpectation "json"
 

@@ -387,12 +387,12 @@ dPat : DemandAcc -> Pat -> DemandAcc
 dPat acc (PCons h t) = dPat (dPat (noteUse acc UseList) h) t
 dPat acc (PList ps) = walkEach dPat (noteUse acc UseList) ps
 dPat acc (PTuple ps) = walkEach dPat (noteArity acc (listLen ps)) ps
-dPat acc (PCon _ args) = walkEach dPat acc args
+dPat acc (PCon _ _ args) = walkEach dPat acc args
 dPat acc (PAs _ _ _ p) = dPat acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) =
+dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
   acc
 
 -- a decision tree's switch heads, the lowered shape of list and tuple patterns
@@ -752,14 +752,14 @@ export
 patBinders : Pat -> List (String, BinderId)
 patBinders (PVar x _ bid) = [(x, bid)]
 patBinders (PAs x _ bid p) = (x, bid) :: patBinders p
-patBinders (PCon _ args) = flatMap patBinders args
+patBinders (PCon _ _ args) = flatMap patBinders args
 patBinders (PTuple ps) = flatMap patBinders ps
 patBinders (PCons h t) = patBinders h ++ patBinders t
 patBinders (PList ps) = flatMap patBinders ps
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-patBinders (PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) = []
+patBinders (PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) = []
 
 -- [env] extended with every variable [pat] binds
 export
@@ -1420,7 +1420,7 @@ hPat : Bool -> HelperAcc -> Pat -> HelperAcc
 hPat True acc (PLit (LString _)) = needMany acc [
   "strSearchRuntimeLines", "strLeafRuntimeLines", "ioStrRuntimeLines"
 ]
-hPat refMode acc (PCon _ ps) = fold (hPat refMode) acc ps
+hPat refMode acc (PCon _ _ ps) = fold (hPat refMode) acc ps
 hPat refMode acc (PTuple ps) =
   fold
     (hPat refMode)
@@ -1437,7 +1437,7 @@ hPat refMode acc (PAs _ _ _ p) = hPat refMode acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ | POr _ | PAnn _ _) =
+hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
   acc
 
 hExpr : WasmTypeContext ->

@@ -5,7 +5,16 @@
 
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
 import eval.eval.{evalMain}
-import frontend.ast.{Decl(..), Expr(..), Pat(..), Variant(..)}
+import frontend.ast.{
+  Decl(..),
+  Expr(..),
+  Pat(..),
+  Variant(..),
+  NameRef(..),
+  Ns(..),
+  TyConOrigin(..),
+  mkIdent,
+}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.private_mangle.{
@@ -37,7 +46,10 @@ parseUnits units = map (u => (fst u, desugar (parse (snd u)))) units
 test "a library main stays module-scoped and the entry keeps its imported alias" =
   let graph = parseUnits [
     ("lib", "export main x = x\n"),
-    ("entry", "import lib as L\nmain = L.main\n"),
+    ("entry", """
+import lib as L
+main = L.main
+"""),
   ]
   let (_, units) = scopeUnitNames None [] graph
   expectEqual
@@ -175,6 +187,57 @@ test "a constructor's definition is renamed to the declaring module's symbol" =
     (ctorNames
       (declsOf "amod" (mangled [("amod", amod), ("app", "main = 1\n")])))
 
+-- Resolve shortens `A.Wid` to `Wid` and stamps it with a's declaration; this
+-- builds that stamp by hand on `byId`, and leaves `bare` unstamped.
+test "an alias import binds no bare constructor spelling, only the stamped identity" =
+  let stamp d = match (d, mkIdent NsCtor (OriginModule "amod") "Wid")
+    (DFunDef p "byId" ps _ site bid, Some i) =>
+      DFunDef p "byId" ps (ERef "Wid" (Global i)) site bid
+    _ => d
+  let graph = match parseUnits [
+    ("amod", amod),
+    ("app", """
+import amod as A
+bare = Wid
+byId = Wid
+"""),
+  ]
+    [lib, (mid, ds)] => [lib, (mid, map stamp ds)]
+    other => other
+  let app = declsOf "app" (snd (mangleUnits [] graph))
+  expectEqual
+    (Some "Wid", Some "m616d6f64__Wid")
+    (
+      refName (mangledName "app" "bare") app,
+      refName (mangledName "app" "byId") app,
+    )
+
+-- A hub carrying the record type `R` without its constructor gives the alias
+-- the head `H.R { .. }` alone; resolve stamps it with rmod's declaration.
+test "an alias of a hub carrying a record type binds its head by identity only" =
+  let stamp d = match (d, mkIdent NsCtor (OriginModule "rmod") "R")
+    (DFunDef p "byId" ps _ site bid, Some i) =>
+      DFunDef p "byId" ps (ERef "R" (Global i)) site bid
+    _ => d
+  let graph = match parseUnits [
+    ("rmod", "public export data R = R { v : Int }\n"),
+    ("hmod", "export import rmod.{R}\n"),
+    ("app", """
+import hmod as H
+bare = R
+byId = R
+"""),
+  ]
+    [lib, hub, (mid, ds)] => [lib, hub, (mid, map stamp ds)]
+    other => other
+  let app = declsOf "app" (snd (mangleUnits [] graph))
+  expectEqual
+    (Some "R", Some "m726d6f64__R")
+    (
+      refName (mangledName "app" "bare") app,
+      refName (mangledName "app" "byId") app,
+    )
+
 test "one-hop re-export resolves to the original definer, not the re-exporter" =
   expectEqual
     (Some "m616d6f64__Wid")
@@ -218,9 +281,10 @@ test "bare ctor member of a re-export resolves to the original definer" =
 
 test "a re-export that names one ctor offers only that type" = expectAll
   [
-    -- `Tq` names a type of qmod and a ctor of its `Sq`; the hop carries the ctor
+    -- `Tq` names a type of qmod and a ctor of its `Sq`; a plain member carries
+    -- the type alone, so `Tq` stays unrewritten
     expectEqual
-      (Some "m716d6f64__Tq")
+      (Some "Tq")
       (refName
         "main"
         (declsOf
@@ -230,6 +294,22 @@ test "a re-export that names one ctor offers only that type" = expectAll
               ("qmod", qmod),
               ("bmod", "export import qmod.{Tq}\n"),
               ("app", "import bmod.{Tq}\nmain = Tq\n"),
+            ]))),
+    -- `Sq(..)` carries the ctor `Tq` beside the type `Tq`
+    expectEqual
+      (Some "m716d6f64__Tq")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled
+            [
+              ("qmod", qmod),
+              ("bmod", "export import qmod.{Tq, Sq(..)}\n"),
+              ("app", """
+import bmod.{Tq, Sq(..)}
+main = Tq
+"""),
             ]))),
     -- the other ctor of `Sq` is not carried, so `Other` stays unrewritten
     expectEqual
@@ -256,6 +336,41 @@ test "a re-export that names one ctor offers only that type" = expectAll
             ("amod", amod),
             ("bmod", "export import amod.{Gad}\n"),
             ("app", "import bmod.{Gad}\nmain = Gad\n"),
+          ]))),
+  ]
+
+-- docs/spec/SYNTAX.md's import table: `import na.{N}` binds na's type alone, so
+-- `N` is nb's constructor; alone, the member's spelling
+-- still names its record head's symbol.
+test "a plain member's constructor ranks below every constructor an import binds" = expectAll
+  [
+    expectEqual
+      (Some "m6e62__N")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled [
+            ("na", "public export data N = N Int\n"),
+            ("nb", "public export data M = Z | N String\n"),
+            ("app", """
+import na.{N}
+import nb.*
+main = N
+"""),
+          ]))),
+    expectEqual
+      (Some "m6e61__N")
+      (refName
+        "main"
+        (declsOf
+          "app"
+          (mangled [
+            ("na", "public export data N = N Int\n"),
+            ("app", """
+import na.{N}
+main = N
+"""),
           ]))),
   ]
 

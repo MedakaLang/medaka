@@ -32,11 +32,11 @@ import types.tc_types.{
   MethodPredicateSlot,
   MethodReturnRequest,
   ModuleCtx,
-  PassEvidence,
-  PassMethod,
-  PendingEntry,
+  PassEvidence(..),
+  PassMethod(..),
+  PendingEntry(..),
   PendingMethodDict,
-  RecDictApp,
+  RecDictApp(..),
 }
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}
@@ -1614,10 +1614,11 @@ collectDictSites pe (EIndex e i) =
   collectDictSites pe e ++ collectDictSites pe i
 collectDictSites pe (EAnnot e _) = collectDictSites pe e
 collectDictSites pe (EBlock stmts) = flatMap (doStmtDictSites pe) stmts
-collectDictSites pe (ERecordCreate _ fs) = flatMap (fieldAssignDictSites pe) fs
+collectDictSites pe (ERecordCreate _ _ fs) =
+  flatMap (fieldAssignDictSites pe) fs
 collectDictSites pe (ERecordUpdate e fs _) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
-collectDictSites pe (EVariantUpdate _ e fs) =
+collectDictSites pe (EVariantUpdate _ _ e fs) =
   collectDictSites pe e ++ flatMap (fieldAssignDictSites pe) fs
 collectDictSites _ (ELit _ | EVar _ | ESection _ | EDo _ _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []

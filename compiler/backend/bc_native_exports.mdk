@@ -555,13 +555,13 @@ clausesRefs clauses =
     clauses
 
 patRefs : Pat -> List String
-patRefs (PCon name ps) = name :: flatMap patRefs ps
+patRefs (PCon name _ ps) = name :: flatMap patRefs ps
 patRefs (PCons a b) = patRefs a ++ patRefs b
 patRefs (PTuple ps) = flatMap patRefs ps
 patRefs (PList ps) = flatMap patRefs ps
 patRefs (PAs _ _ _ p) = patRefs p
 patRefs (POr ps) = flatMap patRefs ps
-patRefs (PRec name fields _) = name :: flatMap fieldRefs fields
+patRefs (PRec name _ fields _) = name :: flatMap fieldRefs fields
 patRefs (PAnn p _) = patRefs p
 patRefs (PVar _ _ _) = []
 patRefs PWild = []

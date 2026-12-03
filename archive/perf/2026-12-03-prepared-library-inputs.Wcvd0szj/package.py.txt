@@ -1,0 +1,8 @@
+from pathlib import Path
+import subprocess as sp,sys,os
+root,dir=map(Path,sys.argv[1:])
+lib=root/'stdlib'
+ir=dir/'checked-package.ll'
+with ir.open('w') as stream:
+    sp.run([root/'medaka_emitter',lib/'runtime.mdk',lib/'core.mdk',lib],stdout=stream,env={**os.environ,'MEDAKA_EMIT_HALF':'package'},check=True,timeout=240)
+sp.run(['clang-21','-O2','-fPIC','-c',ir,'-o',dir/'checked-package.o'],check=True,timeout=240)

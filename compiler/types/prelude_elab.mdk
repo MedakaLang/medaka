@@ -141,7 +141,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 11
+formatVersion = 12
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -494,13 +494,14 @@ relocPat : BinderHooks -> Pat -> Pat
 relocPat h (PVar n l bid) = PVar n l (h.bhSite bid)
 relocPat h (PAs n l bid p) = PAs n l (h.bhSite bid) (relocPat h p)
 relocPat h (PAnn p t) = PAnn (relocPat h p) t
-relocPat h (PCon c ps) = PCon c (map (relocPat h) ps)
+relocPat h (PCon c org ps) = PCon c org (map (relocPat h) ps)
 relocPat h (PCons hd tl) = PCons (relocPat h hd) (relocPat h tl)
 relocPat h (PTuple ps) = PTuple (map (relocPat h) ps)
 relocPat h (PList ps) = PList (map (relocPat h) ps)
 relocPat h (POr (p :: ps)) =
   POr (relocPat h p :: map (relocPat { h | bhSite = h.bhOccurrence }) ps)
-relocPat h (PRec c fields open) = PRec c (map (relocField h) fields) open
+relocPat h (PRec c org fields open) =
+  PRec c org (map (relocField h) fields) open
 relocPat _ PWild = PWild
 relocPat _ (p@(POr [])) = p
 relocPat _ (p@(PLit _)) = p
@@ -530,11 +531,12 @@ relocExpr h (EUnOp op a r) = EUnOp op (relocExpr h a) (h.bhEvidence r)
 relocExpr h (EInfix op a b) = EInfix op (relocExpr h a) (relocExpr h b)
 relocExpr h (EFieldAccess x n r) =
   EFieldAccess (relocExpr h x) n (h.bhEvidence r)
-relocExpr h (ERecordCreate n fs) = ERecordCreate n (map (relocAssign h) fs)
+relocExpr h (ERecordCreate n org fs) =
+  ERecordCreate n org (map (relocAssign h) fs)
 relocExpr h (ERecordUpdate x fs r) =
   ERecordUpdate (relocExpr h x) (map (relocAssign h) fs) (h.bhEvidence r)
-relocExpr h (EVariantUpdate c x fs) =
-  EVariantUpdate c (relocExpr h x) (map (relocAssign h) fs)
+relocExpr h (EVariantUpdate c org x fs) =
+  EVariantUpdate c org (relocExpr h x) (map (relocAssign h) fs)
 relocExpr h (EArrayLit es) = EArrayLit (map (relocExpr h) es)
 relocExpr h (EListLit es) = EListLit (map (relocExpr h) es)
 relocExpr h (ETuple es) = ETuple (map (relocExpr h) es)

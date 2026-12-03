@@ -1,0 +1,8 @@
+narrow : Int -> Option Int
+narrow n = if n == 0 then Some 42 else flatMap wide (Some (n - 1))
+wide : Int -> Option Int
+wide n = if n == 0 then Some 23 else flatMap narrow (Some (n - 1))
+
+main = match args ()
+  [n] => println (optionOr 0 (narrow (optionOr 0 (stringToInt n))))
+  _ => println 0

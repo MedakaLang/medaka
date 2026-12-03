@@ -1,0 +1,22 @@
+makeList : Int -> List Int -> List Int
+makeList 0 xs = xs
+makeList n xs = makeList (n - 1) (n :: xs)
+
+walk : Int -> Int -> List Int -> Int
+walk _ a [] = a
+walk bias a (x :: xs) = walk bias (a + x + bias) xs
+
+repeatWalk : Int -> Int -> Int -> List Int -> Int
+repeatWalk rounds acc bias xs = if rounds == 0 then acc else repeatWalk (rounds - 1) (acc + walk bias 0 xs) bias xs
+
+main = match args ()
+  [n, v] =>
+    let arg = optionOr 0 (stringToInt n)
+    let bias = optionOr 0 (stringToInt v)
+    let xs = makeList arg []
+    let start = wallTimeSec ()
+    let answer = repeatWalk 12 0 bias xs
+    let end = wallTimeSec ()
+    println answer
+    println (floatToString (end - start))
+  _ => panic "expected length and offset"

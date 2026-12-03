@@ -122,9 +122,15 @@ registered static cell of at least three words whose header is an arity in
 outside the GC heap and the static-cell registry, and not one of the VM's own
 entries. The VM trusts typing for the rest, so a mistyped word that also passes
 those checks is not caught; any other word is refused before control leaves the
-VM. The native-frame dispatcher calls such a closure through
+VM. By default, the native-frame dispatcher calls such a closure through
 `mdk_vm_native_closure_call`, which passes the borrowed frame arguments to its
-vector and returns the result as a value. A PAP over a native closure flattens like
+vector and returns the result as a value. For compiled package functions with a
+registered tail-callback entry, the dispatcher invokes that entry using the same
+closure word. For a lifted package function the dispatcher can also look up
+its code address in the calling program's image and check the ordinary vector
+and arity. It passes the actual closure word so each invocation reads its own
+captures. An adapter registered for one specific closure takes precedence.
+A PAP over a native closure flattens like
 one over a VM closure: saved arguments precede new ones and the inner closure's
 arity decides exact, partial or surplus application. A PAP whose inner word is
 itself a PAP is refused; neither runtime builds one. `mdk_vm_apply` refuses an
@@ -141,9 +147,12 @@ captures. Ordinary native consumers always receive a language value from the
 public vector. Only the VM dispatcher invokes the raw function. Its explicit
 result distinguishes a value from a tail transfer; it never interprets an
 arbitrary language word as control metadata. Raw functions are trusted internal
-code and must construct transfers with `mdk_vm_native_transfer`, which copies
-arguments into scanned GC storage. Borrowed VM stack buffers cannot be returned
-as transfer arguments. The target must belong to the same program.
+code and construct transfers with `mdk_vm_native_transfer` or
+`mdk_vm_native_transfer_at`. Both copy arguments into scanned GC storage. The
+located form preserves the package callback site while the dispatcher transfers
+control. Borrowed VM stack buffers cannot be returned
+as transfer arguments. Bytecode and private bridge targets must belong to the current program or its
+live session identity.
 
 A raw transfer replaces the current VM frame. Partial and surplus applications
 use the same apply continuations as bytecode, so alternating native/VM tail calls
@@ -155,17 +164,28 @@ budget. Genuine non-tail C callback nesting still consumes C stack; raw function
 must return normally rather than unwind past the VM with `longjmp`.
 
 `mdk_vm_load_with_exports` resolves `NativeFunction` references against an explicit
-host table of module-qualified names, physical arities, and either a trusted raw
-entry pointer or an ordinary native closure of that arity, exactly one per row.
-A closure row links to the closure itself; an entry row links to a program-bound
-bridge. It rejects missing symbols, duplicate identities and arity mismatches
-before executing code. The loader copies the export index for sorting and retains
-program-bound closures rather than the caller's table. Native closures, exact and
-tail calls, partial application and overapplication use the shared dispatcher.
+host table of module-qualified names and physical arities. A function row
+can provide an ordinary native closure, a trusted raw entry, or both. A closure
+row links to the closure itself. A raw-only row links to a program-bound bridge.
+When both are present the raw entry applies to that closure identity, including
+when bytecode receives it as a first-class value. Aliases of the same closure
+can share an entry. Before execution, the loader checks for conflicting entries
+on a closure, missing symbols, duplicate identities and arity mismatches. The loader copies the export index for sorting and retains
+program-bound closures rather than the caller's table. For each native function
+reference it retains the entry selected by this image. An exact call appends the
+closure to the arguments already on the stack and enters the native frame. An
+exact tail call reuses the caller's frame. Calls through values, partial
+applications and overapplications use the shared dynamic dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
 A row may instead be a dictionary instance: its name is the instance key, its module
 the owner of the impl, and it carries the instance's super, `requires` and slot counts
-and a pointer to the slot closure words. Function references refuse an instance row.
+and a pointer to the slot closure words. If a method tail-calls a callback, the
+compiler also emits a parallel array of raw entries indexed by method slot. Empty
+entries use the ordinary closure. The VM associates each raw entry with its slot
+closure, including when a dictionary or a partial application outlives the loader.
+A compiled function that tail-calls a method through a given dictionary transfers
+to that same slot closure, passing its receiver and witnesses in native ABI order.
+Function references refuse an instance row.
 A dictionary reference (kind 5) names an instance key with its interface and the
 super, `requires` and slot counts the bytecode expects. The loader finds the instance row
 by key, whatever module owns it, and refuses an unknown key or any count that differs
@@ -195,9 +215,12 @@ type in its head, and a goal is solved from its module's import closure
 library half.
 
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
-captureless, single-clause functions with plain parameters. Its initial subset
-supports parameter values, Int arithmetic/comparisons, Bool and Unit constants,
-conditionals, and tail calls to callback parameters. Other bodies are refused.
+captureless functions. Their argument patterns and ordered clauses use the native
+pattern matcher. The supported bodies return bound values, integer operations,
+Boolean or unit constants, or tail calls to callbacks, including under conditionals.
+Package emission selects eligible functions automatically and evaluates callback
+arguments using their ordinary native semantics. Explicit selection reports an
+unsupported body to the caller.
 Ordinary native entries retain their value-returning ABI. Empty selection emits
 exactly the ordinary program IR. The bytecode and LLVM selections must use the
 same checked Core program and matching emission plans.

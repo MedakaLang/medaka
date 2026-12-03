@@ -18,6 +18,17 @@ IDENT "stripCR"
 RBRACE
 NEWLINE
 EXPORT
+IMPORT
+IDENT "file_mode"
+DOT_LBRACE
+IDENT "ownerOnlyMode"
+COMMA
+IDENT "isPrivateMode"
+COMMA
+IDENT "writeFilePrivate"
+RBRACE
+NEWLINE
+EXPORT
 NEWLINE
 IDENT "eprint"
 COLON
@@ -177,65 +188,6 @@ LPAREN
 IDENT "readFile"
 IDENT "path"
 RPAREN
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "ownerOnlyMode"
-COLON
-UPPER "Int"
-NEWLINE
-IDENT "ownerOnlyMode"
-EQUAL
-INT 384
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "isPrivateMode"
-COLON
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isPrivateMode"
-IDENT "mode"
-EQUAL
-IDENT "bitAnd"
-IDENT "mode"
-INT 63
-EQ_EQ
-INT 0
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "writeFilePrivate"
-COLON
-LPAREN
-IDENT "path"
-COLON
-UPPER "String"
-RPAREN
-ARROW
-INDENT
-UPPER "String"
-ARROW
-LT
-UPPER "FileWrite"
-IDENT "path"
-GT
-UPPER "Result"
-UPPER "String"
-UPPER "Unit"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "writeFilePrivate"
-IDENT "path"
-IDENT "content"
-EQUAL
-IDENT "writeFileMode"
-IDENT "path"
-IDENT "ownerOnlyMode"
-IDENT "content"
 NEWLINE
 EXPORT
 NEWLINE

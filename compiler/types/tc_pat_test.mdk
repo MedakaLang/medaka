@@ -35,7 +35,8 @@ import types.tc_pat.{
   takePatLits,
 }
 import types.tc_test_support.{
-  at, boolM, codesOf, fresh, fst3, intM, messagesOf, pvar, snd3, varM
+  at, boolM, codesOf, fresh, fst3, intM, messagesOf, noCtorOrigin, pvar, snd3,
+  varM
 }
 import types.tc_types.{
   ModuleCtx(..),
@@ -175,29 +176,30 @@ test "inferPats gives one type per pattern, in order, and all their bindings" =
 
 test "a constructor pattern gives the constructor's result type at its arguments' types" =
   let (m, env) = setup ()
-  let (t, binds) = inferPat env (PCon "Wrap" [pvar "inner"])
+  let (t, binds) = inferPat env (PCon "Wrap" noCtorOrigin [pvar "inner"])
   expectEqual
     (["Wrap " ++ joinWith "" (boundTypes binds)], ["inner"], [])
     ([ppMono t], map fst binds, codesOf m)
 
 test "a constructor pattern whose argument has the wrong type is a type mismatch" =
   let (m, env) = setup ()
-  let _ = inferPat env (PCon "Pair" [PLit (LBool True), pvar "b"])
+  let _ = inferPat env (PCon "Pair" noCtorOrigin [PLit (LBool True), pvar "b"])
   expectEqual ["T-TYPE-MISMATCH"] (codesOf m)
 
 test "a constructor pattern at the declared argument types is accepted and binds the variables" =
   let (m, env) = setup ()
-  let (t, binds) = inferPat env (PCon "Pair" [pvar "n", PLit (LBool False)])
+  let (t, binds) =
+    inferPat env (PCon "Pair" noCtorOrigin [pvar "n", PLit (LBool False)])
   expectEqual (("Pair", [("n", "Int")]), []) (shown (t, binds), codesOf m)
 
 test "an unknown constructor is rejected with T-UNKNOWN-CTOR and its sub-patterns still bind" =
   let (m, env) = setup ()
-  let (_, binds) = inferPat env (PCon "Nowhere" [pvar "kept"])
+  let (_, binds) = inferPat env (PCon "Nowhere" noCtorOrigin [pvar "kept"])
   expectEqual (["T-UNKNOWN-CTOR"], ["kept"]) (codesOf m, map fst binds)
 
 test "a record pattern naming no record is rejected with T-UNKNOWN-RECORD" =
   let (m, env) = setup ()
-  let _ = inferPat env (PRec "Nowhere" [] False)
+  let _ = inferPat env (PRec "Nowhere" noCtorOrigin [] False)
   expectEqual ["T-UNKNOWN-RECORD"] (codesOf m)
 
 -- ── literal and range patterns ────────────────────────────────────────────
@@ -325,15 +327,19 @@ test "settling a module with no deferred literal changes nothing" =
 test "a pattern opens existentials exactly when a constructor in it has an existential binder" =
   let (_, env) = setup ()
   expectAll [
-    expectTrue (patOpensExistentials env (PCon "Packed" [])),
-    expectTrue (patOpensExistentials env (PTuple [pvar "a", PCon "Packed" []])),
+    expectTrue (patOpensExistentials env (PCon "Packed" noCtorOrigin [])),
     expectTrue
       (patOpensExistentials
         env
-        (PAs "p" at noBinderId (PCons (PCon "Packed" []) PWild))),
-    expectFalse (patOpensExistentials env (PCon "Wrap" [pvar "a"])),
+        (PTuple [pvar "a", PCon "Packed" noCtorOrigin []])),
+    expectTrue
+      (patOpensExistentials
+        env
+        (PAs "p" at noBinderId (PCons (PCon "Packed" noCtorOrigin []) PWild))),
+    expectFalse
+      (patOpensExistentials env (PCon "Wrap" noCtorOrigin [pvar "a"])),
     expectFalse (patOpensExistentials env (pvar "a")),
-    expectFalse (patOpensExistentials env (PCon "Nowhere" [])),
+    expectFalse (patOpensExistentials env (PCon "Nowhere" noCtorOrigin [])),
   ]
 
 test "a record pattern opens existentials exactly when its record has an existential authority" =
@@ -344,28 +350,29 @@ test "a record pattern opens existentials exactly when its record has an existen
       (RecordInfo [] [5] intM [] omEmpty)
       (omInsert "Plain" (RecordInfo [] [6] intM [] omEmpty) omEmpty)
   expectAll [
-    expectTrue (patOpensExistentials env (PRec "Sealed" [] False)),
-    expectFalse (patOpensExistentials env (PRec "Plain" [] False)),
-    expectFalse (patOpensExistentials env (PRec "Nowhere" [] False)),
+    expectTrue (patOpensExistentials env (PRec "Sealed" noCtorOrigin [] False)),
+    expectFalse (patOpensExistentials env (PRec "Plain" noCtorOrigin [] False)),
+    expectFalse
+      (patOpensExistentials env (PRec "Nowhere" noCtorOrigin [] False)),
   ]
 
 test "a constructor pattern with an existential binder parks one opened authority for its site" =
   let (m, env) = setup ()
-  let _ = inferPat env (PCon "Packed" [])
+  let _ = inferPat env (PCon "Packed" noCtorOrigin [])
   -- the authority variable it opens is the first the fresh graph mints
   expectEqual [0] (map authvarId (takeOpenedExistentials m ()))
 
 test "an existential left open when its site settles is refused with T-AUTHORITY-EXISTENTIAL-SCOPE" =
   let (m, env) = setup ()
   let saved = takePatLits m ()
-  let _ = inferPat env (PCon "Packed" [])
+  let _ = inferPat env (PCon "Packed" noCtorOrigin [])
   settlePatLits env.teDyn saved
   expectEqual ["T-AUTHORITY-EXISTENTIAL-SCOPE"] (codesOf m)
 
 test "an arm that takes the opened existentials before settling is not refused, and closing its scope reports nothing for a value that holds none" =
   let (m, env) = setup ()
   let saved = takePatLits m ()
-  let _ = inferPat env (PCon "Packed" [])
+  let _ = inferPat env (PCon "Packed" noCtorOrigin [])
   let opened = takeOpenedExistentials m ()
   let scope = openExistentialScope m opened
   closeExistentialScope m scope (tconBuiltin "Int") None
@@ -400,14 +407,20 @@ test "a binder with a minted id is queued for the runtime-type table and one wit
 
 test "an or-pattern whose alternatives bind a name at one type is accepted, binding it once" =
   let (m, env) = setup ()
-  let alts = POr [PCon "Wrap" [pvar "x"], PCon "Wrap" [pvar "x"]]
+  let alts = POr [
+    PCon "Wrap" noCtorOrigin [pvar "x"],
+    PCon "Wrap" noCtorOrigin [pvar "x"],
+  ]
   let (t, binds) = inferPat env alts
   expectEqual ("Wrap a", ["x"], []) (ppMono t, map fst binds, codesOf m)
 
 -- `Pair x _` and `Pair _ x` agree on the scrutinee, but bind `x` at Int and at Bool.
 test "an or-pattern whose alternatives bind a name at different types is rejected, naming both" =
   let (m, env) = setup ()
-  let alts = POr [PCon "Pair" [pvar "x", PWild], PCon "Pair" [PWild, pvar "x"]]
+  let alts = POr [
+    PCon "Pair" noCtorOrigin [pvar "x", PWild],
+    PCon "Pair" noCtorOrigin [PWild, pvar "x"],
+  ]
   let _ = inferPat env alts
   expectEqual ["T-TYPE-MISMATCH", "T-OR-PATTERN-BINDER-TYPES"] (codesOf m)
 
@@ -451,8 +464,10 @@ test "an or-pattern opens existentials when any alternative's constructor does" 
   expectEqual
     (True, False)
     (
-      patOpensExistentials env (POr [PWild, PCon "Packed" []]),
-      patOpensExistentials env (POr [PWild, PCon "Pair" [PWild, PWild]]),
+      patOpensExistentials env (POr [PWild, PCon "Packed" noCtorOrigin []]),
+      patOpensExistentials
+        env
+        (POr [PWild, PCon "Pair" noCtorOrigin [PWild, PWild]]),
     )
 
 test "a byte literal pattern has type U8 and binds nothing" =

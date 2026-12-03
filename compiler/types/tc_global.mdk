@@ -35,11 +35,11 @@ import types.tc_types.{
   UObligation(..),
   CeRow,
   ClassEnv,
-  CohImpl,
-  CohScan,
+  CohImpl(..),
+  CohScan(..),
   GraphCtx,
   ImplEnv,
-  ImplRow,
+  ImplRow(..),
   ModuleCtx,
   PendingDictApp,
   siteFor,
@@ -1855,20 +1855,21 @@ scopeImplMethods : ModuleCtx ->
   ScopeId ->
   List ImplMethod ->
   List ScopedImplMethod
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scopeImplMethods _mctx _ [] = []
-scopeImplMethods mctx parent (method :: rest) =
-  let name = implMethodName method
-  let scope =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (BindingOwner name)
-  ScopedImplMethod { simMethod = method, simScope = scope }
-    :: scopeImplMethods mctx parent rest
+scopeImplMethods mctx parent methods = go methods
+  where
+    go [] = []
+    go (method :: rest) =
+      let name = implMethodName method
+      let scope =
+        Scopes.freshScope
+          (currentScopeStore mctx.mcGraph ())
+          (Some parent)
+          mctx.mcCells.currentLevel.value
+          (Scopes.scopeFrame
+            (currentScopeStore mctx.mcGraph ())
+            parent).sfModuleId
+          (BindingOwner name)
+      ScopedImplMethod { simMethod = method, simScope = scope } :: go rest
 
 inferImplMethods : TcEnv ->
   ClassEnv ->
@@ -2586,7 +2587,7 @@ implBodyLoc (ELoc l _) = Some l
 implBodyLoc (ELam _ b) = implBodyLoc b
 implBodyLoc (ELet _ _ _ e1 e2) = orElseLoc (implBodyLoc e1) (implBodyLoc e2)
 implBodyLoc (ELetGroup _ b) = implBodyLoc b
-implBodyLoc (ELit _ | EVar _ | EApp _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+implBodyLoc (ELit _ | EVar _ | EApp _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 -- #814 (S0): W3 method-scheme fidelity — the post-unify rigidity check, type-variable

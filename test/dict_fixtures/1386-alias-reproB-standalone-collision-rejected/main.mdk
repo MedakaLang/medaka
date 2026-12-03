@@ -9,6 +9,6 @@
 -- this cell silently printing 42, the standalone's body) from the SUPPLY fix
 -- that was actually landed (which rejects here too).
 import ifacea as A
-import fmod.{Blob, mth}
+import fmod.{Blob(..), mth}
 
 main = println (A.mth Blob)

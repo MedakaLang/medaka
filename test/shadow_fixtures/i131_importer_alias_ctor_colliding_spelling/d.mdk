@@ -1,0 +1,6 @@
+data Priv = Foo String
+
+export
+showD : Int -> String
+showD _ = match Foo "d"
+  Foo s => s

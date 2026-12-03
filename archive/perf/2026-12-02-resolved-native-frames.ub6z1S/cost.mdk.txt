@@ -1,0 +1,34 @@
+import lib.sqlite.{openDb}
+import lib.select.{query}
+import lib.sqlstmt.{parseSelect, queryString}
+import lib.rowtype.{tCells}
+
+must : Result String a -> a
+must (Ok value) = value
+must (Err message) = panic message
+
+loop : (Bool -> <e> Int) -> Int -> Int -> <e> Int
+loop _ 0 acc = acc
+loop step n acc = loop step (n - 1) (acc + step (n % 2 == 0))
+
+main = match args ()
+  [path, mode, count] =>
+    let db = must (openDb path)
+    let n = optionOr 0 (stringToInt count)
+    let a = "SELECT id FROM items WHERE points IS NULL"
+    let b = "SELECT id FROM items WHERE category = 'a'"
+    let selA = must (parseSelect a)
+    let selB = must (parseSelect b)
+    let step = match mode
+      "parse" => even => match parseSelect (if even then a else b)
+        Ok _ => 1
+        Err why => panic why
+      "scan" => even => length (must (query db (if even then selA else selB) tCells))
+      "full" => even => length (must (queryString db (if even then a else b) tCells))
+      _ => panic mode
+    let start = wallTimeSec ()
+    let answer = loop step n 0
+    let end = wallTimeSec ()
+    println answer
+    println (floatToString (end - start))
+  _ => panic "expected database, mode and count"

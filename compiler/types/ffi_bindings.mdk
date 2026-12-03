@@ -29,7 +29,7 @@ import types.effect_domain.{Param(..), canonParam, isSubTop}
 import types.effect_rows.{Atom, atomConst, atomLabel, atomsNorm, renderAtoms}
 import support.util.{anyList, contains, filterList, joinWith, startsWith}
 import support.char.{isAlnum, isApos, isDigit}
-import string.{stripSuffix, toLower}
+import string.{stripSuffix, toLowerAscii}
 
 -- One declaration diagnostic: its code, where it is reported, its message.
 public export data FfiDiag = FfiDiag DiagCode (Option Loc) String
@@ -225,8 +225,8 @@ ffiNoHostFix p =
   let base = dropTrailingSlash (dropTrailingStar p)
   if contains base ffiHosts then
     "write `<FFI \"\{base}\">` for the `\{base}` host"
-  else if contains (toLower base) ffiHosts then
-    "host names are lower-case: write `<FFI \"\{toLower base}\">`"
+  else if contains (toLowerAscii base) ffiHosts then
+    "host names are lower-case: write `<FFI \"\{toLowerAscii base}\">`"
   else
     "write `<FFI \"c/\{p}\">` for a C library"
 

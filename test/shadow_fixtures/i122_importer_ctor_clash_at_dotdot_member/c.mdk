@@ -1,0 +1,2 @@
+public export data T = TT Int
+public export data W = T Int

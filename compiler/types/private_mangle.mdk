@@ -136,6 +136,12 @@ import frontend.ast.{
   EvVal(..),
   EvEntry(..),
   EvId(..),
+  TyConOrigin(..),
+  NameRef(..),
+  Ident(..),
+  Ns(..),
+  ifaceIdentity,
+  identOriginFold,
 }
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
@@ -476,10 +482,10 @@ renameUnitEntry (mid, (rm, decls)) = (
 -- elaborated module list they hand the driver, so the bodies have to be renamed by
 -- the same pass, not merely evaluated in a renamed env).
 --
--- The alias-qualified constructor reference (`import m as A` … `A.Ctor`) that used
--- to be the second residual is gone (#1287): resolve now shortens such a reference
--- to the bare ctor name before any tree reaches this pass, so `UseAlias` binds
--- exactly what `UseWild` binds and the arms are written that way.
+-- An alias-qualified constructor reference (`import m as A` … `A.Ctor`) reaches
+-- this pass shortened to `Ctor` (#1287) and stamped with its declaration, so
+-- `UseAlias` keys its constructors by identity (`ctorIdentEntries`) and the
+-- filters below read a key's constructor name (`keyCtorName`).
 --
 -- [siblings] are the graph's (test sibling, subject) pairs: a sibling's unit binds
 -- its subject's constructors through the full view, as `mangleUnitsEvFor` does.
@@ -571,7 +577,8 @@ evalMangleCandidate n = not (isReservedCtor n)
 -- Kept apart from `isReservedCtor`: that is the emitter's fixed-tag set, and
 -- `mangleUnits` must still rename a `Pass`/`Fail` collision on the emit path.
 keepsTestSpelling : (String, String) -> Bool
-keepsTestSpelling (n, target) =
+keepsTestSpelling (key, target) =
+  let n = keyCtorName key
   (n == "Pass" || n == "Fail") && target == mangledName "test" n
 
 mangleCtorModule : OrdMap Unit ->
@@ -596,7 +603,7 @@ mangleCtorUnitU collided ctorExportsPerUnit (mid, decls) =
   if isEmptyL rmList then decls else map (renameDecl (makeRenamePlan rm)) decls
 
 renameKeyCollides : OrdMap Unit -> (String, String) -> Bool
-renameKeyCollides collided (n, _) = omHasKey n collided
+renameKeyCollides collided (key, _) = omHasKey (keyCtorName key) collided
 
 -- ── the export surfaces the three export maps read ───────────────────────────
 -- Every unit's `ModuleExports`, built by the same `frontend.visibility` producer
@@ -755,7 +762,9 @@ lookupDefiner k ((n, d) :: rest) =
 -- no such row holds.  That second kind is a ctor carried WITHOUT its type: `export
 -- import m.{Tq}` where `m` has `data Tq = Mk Int` and `data Sq = Tq Int Int`
 -- carries the type `Tq` and the ctor `Tq` of `Sq`, and only the ctor is a
--- constructor symbol here.
+-- constructor symbol here.  Last, a row with no ctors for each exported type
+-- neither kind covers, a type a hop carries without `(..)`: it offers no
+-- constructor, and gives a record head its declaring module (`recordHeadEntry`).
 ctorExportsFrom : List (String, ModuleExports) ->
   List (String, List (String, String, List String))
 ctorExportsFrom surfaces =
@@ -783,10 +792,16 @@ unitCtorExports surfaceMap newtypeCtors (mid, exp) =
       (filterList
         ((c, d) => not (contains d (definersOf covered c)))
         exp.expCtorOrigins)
+  let rowTypes = omFromNames (map ((t, _, _) => t) typed) omEmpty
+  let typeOnly =
+    dedupBy
+      fst
+      (filterList (o => not (omHasKey (fst o) rowTypes)) exp.expTypeOrigins)
   (
     mid,
     map (typeCtorRow newtypeCtors) typed
-      ++ flatMap (looseCtorRow surfaceMap newtypeCtors) loose,
+      ++ flatMap (looseCtorRow surfaceMap newtypeCtors) loose
+      ++ map ((t, d) => (t, d, [])) typeOnly,
   )
 
 definersOf : OrdMap (List String) -> String -> List String
@@ -908,7 +923,8 @@ ctorImportEntries : String ->
   List Decl ->
   List (String, String)
 ctorImportEntries _ ctorExportsPerUnit decls =
-  flatMap (declCtorImportEntries ctorExportsPerUnit) decls
+  flatMap (declCtorImportEntries ctorExportsPerUnit CtorPass) decls
+    ++ flatMap (declCtorImportEntries ctorExportsPerUnit HeadPass) decls
     ++ coreCtorImportEntries ctorExportsPerUnit
 
 coreCtorImportEntries : List (String, List (String, String, List String)) ->
@@ -918,45 +934,73 @@ coreCtorImportEntries ctorExportsPerUnit =
     Some entries => flatMap typeCtorEntries entries
     None => []
 
+-- Which entries `declCtorImportEntries` yields for an import: `CtorPass`, the
+-- constructors it binds; `HeadPass`, the record-head entries.
+data EntryPass = CtorPass | HeadPass deriving (Eq)
+
+-- In `CtorPass`, the constructors one import binds; in `HeadPass`, the
+-- constructor each type it brings without one spells, `R` of `import m.{R}`,
+-- `import m.R`, or `import m.*` over a module carrying `R` without `(..)`, and
+-- for `import m as A` the same keyed by identity.  Such an import binds no
+-- constructor (docs/spec/SYNTAX.md's import table), so resolve admits that
+-- spelling only as a record head `R { .. }`, whose type the import names, and
+-- the head still needs the symbol.
+-- `ctorImportEntries` ranks those entries after every constructor an import
+-- binds, so they answer no occurrence another import's constructor answers.
 declCtorImportEntries : List (String, List (String, String, List String)) ->
+  EntryPass ->
   Decl ->
   List (String, String)
-declCtorImportEntries ctorExportsPerUnit (DUse _ path _) =
-  useCtorPathEntries ctorExportsPerUnit path
-declCtorImportEntries ctorExportsPerUnit (DAttrib _ d) =
-  declCtorImportEntries ctorExportsPerUnit d
-declCtorImportEntries _ _ = []
+declCtorImportEntries ctorExportsPerUnit pass d0 = go d0
+  where
+    go (DUse _ path _) = useCtorPathEntries ctorExportsPerUnit pass path
+    go (DAttrib _ d) = go d
+    go _ = []
 
 useCtorPathEntries : List (String, List (String, String, List String)) ->
+  EntryPass ->
   UsePath ->
   List (String, String)
-useCtorPathEntries ctorExportsPerUnit path =
+useCtorPathEntries ctorExportsPerUnit pass path =
   let mid = useModId path
   if mid == "core" then
     []
   else match lookupCtorExports mid ctorExportsPerUnit
     None => []
-    Some typeEntries => match path
-      UseGroup _ members => flatMap (ctorMemberEntry typeEntries) members
-      UseWild _ => flatMap typeCtorEntries typeEntries
-      UseName _ => []
-      -- `import m as A`: every ctor m exports is reachable as `A.Ctor`, which
-      -- resolve has already shortened to `Ctor` by the time a tree gets here —
-      -- so the binding set is `UseWild`'s (#1287).
-      UseAlias _ _ => flatMap typeCtorEntries typeEntries
--- `import M.{T(..), Ctor, …}`: a `(..)` member is a TYPE whose ctors all come
--- in; a bare member may be either a ctor name or a type — entered if it names
--- a ctor M exports (a type-only member contributes nothing here).
+    Some typeEntries =>
+      let headOf = recordHeadEntry ctorExportsPerUnit typeEntries
+      match path
+        UseGroup _ members =>
+          flatMap (ctorMemberEntry pass headOf typeEntries) members
+        UseName (_ :: rest@(_ :: _)) if pass == HeadPass =>
+          optionOr [] (map headOf (last rest))
+        UseName _ => []
+        -- `import m as A` binds no bare spelling.  Resolve has shortened every
+        -- `A.Ctor` to `Ctor` (#1287) and stamped it with the declaration it
+        -- names, so each ctor m exports, and each head of a type m carries
+        -- without its ctor, is keyed by that identity (`renameCtorOcc`); the
+        -- bare `Ctor` may name another declaration.
+        UseAlias _ _ if pass == HeadPass =>
+          flatMap
+            (typeOnlyHeadEntry identCtorEntry ctorExportsPerUnit)
+            typeEntries
+        UseAlias _ _ => flatMap ctorIdentEntries typeEntries
+        _ if pass == HeadPass =>
+          flatMap
+            (typeOnlyHeadEntry originCtorEntry ctorExportsPerUnit)
+            typeEntries
+        UseWild _ => flatMap typeCtorEntries typeEntries
+-- `import M.{T(..), …}`: a `(..)` member is a TYPE whose ctors all come in; a
+-- plain member binds none, and gives only its record-head entry.
 
 -- `import M.*`: every ctor M exports comes into scope.
 
 -- a UseGroup member → ctor entries.  `UseMember name True` (`name(..)`) expands to
--- all of type `name`'s ctors; EVERY member, wild or not, ALSO enters `name` itself
--- iff `name` is one of M's exported ctors.
+-- all of type `name`'s ctors and ALSO enters `name` itself iff `name` is one of M's
+-- exported ctors; a plain member enters nothing.
 --
--- 🚨 THE `(..)` IS A SUFFIX ON A MEMBER, NOT A SEPARATE SYNTACTIC FORM, so the wild
--- branch is ADDITIVE to the bare-member branch rather than an alternative to it
--- (#1300).  `typeEntries` is keyed by TYPE name, so `lookupCtorTypeEntry` asks "is
+-- The `(..)` branch is ADDITIVE to the bare-name lookup rather than an alternative
+-- to it (#1300).  `typeEntries` is keyed by TYPE name, so `lookupCtorTypeEntry` asks "is
 -- `name` a type?"; when `name` is a CONSTRUCTOR the lookup misses, and treating the
 -- miss as `[]` dropped the ctor from the rename map entirely — `import qa.{Jj(..)}`
 -- on `public export data QT = Jj Int` built to `E-PANIC: unbound variable 'Jj'`
@@ -965,7 +1009,7 @@ useCtorPathEntries ctorExportsPerUnit path =
 --
 -- This mirrors the three ARMS of `frontend/visibility.expandMemberNames` —
 -- the scope layer this one has to agree with:
---   * `UseMember name False`      → binds `name`                (bare only)
+--   * `UseMember name False`      → binds no constructor
 --   * `UseMember name True`, hit  → binds `name` :: that type's ctors
 --   * `UseMember name True`, miss → binds `name`                (bare only)
 -- In the hit case resolve binds the member name too, which matters when `name` is
@@ -980,17 +1024,21 @@ useCtorPathEntries ctorExportsPerUnit path =
 -- entry carries its own definer module (a re-exported entry's differs from the DUse
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
-ctorMemberEntry : List (String, String, List String) ->
+ctorMemberEntry : EntryPass ->
+  (String -> List (String, String)) ->
+  List (String, String, List String) ->
   UseMember ->
   List (String, String)
-ctorMemberEntry typeEntries (UseMember name wild _ _) =
-  if wild then match lookupCtorTypeEntry name typeEntries
-    Some (_, definer, ctors) =>
-      bareCtorMemberEntry typeEntries name
-        ++ flatMap (originCtorEntry definer) ctors
-    None => bareCtorMemberEntry typeEntries name
-  else
-    bareCtorMemberEntry typeEntries name
+ctorMemberEntry HeadPass headOf _ (UseMember name wild _ _) =
+  if wild then [] else headOf name
+ctorMemberEntry CtorPass _ typeEntries (UseMember name wild _ _)
+  | not wild = []
+  | otherwise =
+    let bare = bareCtorMemberEntry typeEntries name
+    match lookupCtorTypeEntry name typeEntries
+      Some (_, definer, ctors) =>
+        bare ++ flatMap (originCtorEntry definer) ctors
+      None => bare
 
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the
@@ -1005,8 +1053,51 @@ bareCtorMemberEntry ((_, definer, ctors) :: rest) name =
   else
     bareCtorMemberEntry rest name
 
+-- The constructor a record head [n] names through one import: the one so spelled
+-- the import's module offers, else, when that module carries the type [n] with
+-- no constructor, the one its declaring module offers for it.  A record type and
+-- its constructor are declared in one module (`name_scope.recordHeadBinding`).
+recordHeadEntry : List (String, List (String, String, List String)) ->
+  List (String, String, List String) ->
+  String ->
+  List (String, String)
+recordHeadEntry ctorExportsPerUnit typeEntries n =
+  match bareCtorMemberEntry typeEntries n
+    [] => match lookupCtorTypeEntry n typeEntries
+      Some row => typeOnlyHeadEntry originCtorEntry ctorExportsPerUnit row
+      None => []
+    entry => entry
+
+-- A row with no constructors, `(T, definer, [])`, gives the head `T` the
+-- constructor `T` of type `T` its definer offers, keyed by [entry].
+typeOnlyHeadEntry : (String -> String -> List (String, String)) ->
+  List (String, List (String, String, List String)) ->
+  (String, String, List String) ->
+  List (String, String)
+typeOnlyHeadEntry entry ctorExportsPerUnit (t, definer, []) =
+  match lookupCtorExports definer ctorExportsPerUnit
+    Some rows => match lookupCtorTypeEntry t rows
+      Some (_, d, cs) if contains t cs => entry d t
+      _ => []
+    None => []
+typeOnlyHeadEntry _ _ _ = []
+
 typeCtorEntries : (String, String, List String) -> List (String, String)
 typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors
+
+-- A type row's constructors keyed by identity, `<definer>::<ctor>`, a key no
+-- spelling can equal (`ifaceIdentity`).
+ctorIdentEntries : (String, String, List String) -> List (String, String)
+ctorIdentEntries (_, definer, ctors) = flatMap (identCtorEntry definer) ctors
+
+identCtorEntry : String -> String -> List (String, String)
+identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
+
+-- The constructor a rename key names: the key, or an identity key's name.
+keyCtorName : String -> String
+keyCtorName k = match stringLastIndexOf "::" k
+  Some i => stringSlice (i + 2) (stringLength k) k
+  None => k
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]
@@ -1587,6 +1678,17 @@ renameLetBindDef rm (LetBind n clauses site bid) =
 renameDefName : RenamePlan -> String -> String
 renameDefName rm n = optionOr n (omLookup n rm.globals)
 
+-- A constructor occurrence spelled [n] whose declaration has identity key [key]
+-- (`ctorIdentEntries`) takes the entry for that identity, else its spelling's.
+renameCtorOcc : RenamePlan -> String -> String -> String
+renameCtorOcc rm key n = match omLookup key rm.globals
+  Some n2 => n2
+  None => renameDefName rm n
+
+-- The same for a head whose declaring module is [o].
+renameHead : RenamePlan -> TyConOrigin -> String -> String
+renameHead rm o n = renameCtorOcc rm (ifaceIdentity o n) n
+
 renameIfaceMethod : RenamePlan -> IfaceMethod -> IfaceMethod
 renameIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
 renameIfaceMethod rm (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
@@ -1629,11 +1731,14 @@ renameScoped rm bound (EVar n)
     Some n2 => EVar n2
     None => EVar n
   | otherwise = EVar (renameLocalName rm n)
--- #837: strip the resolve-only binding-id tag, renaming exactly as bare EVar.
-renameScoped rm bound (ERef n _)
-  | not (omHasKey n bound) = match omLookup n rm.globals
-    Some n2 => EVar n2
-    None => EVar n
+-- #837: strip the resolve-only binding-id tag, renaming as bare EVar except that
+-- a constructor reference reads its identity first.
+renameScoped rm bound (ERef n r)
+  | not (omHasKey n bound) = match r
+    Global (Ident NsCtor o c) =>
+      let key = ifaceIdentity (identOriginFold OriginBuiltin OriginModule o) c
+      EVar (renameCtorOcc rm key n)
+    _ => EVar (renameDefName rm n)
   | otherwise = EVar (renameLocalName rm n)
 -- #1292: `EVarAt` is NOT a leaf for the eval-side entry point.  `mangleUnits` runs
 -- PRE-annotate on the emit path, so this arm is dead there — but
@@ -1712,15 +1817,16 @@ renameScoped rm bound (EIndex e0 i) =
 renameScoped rm bound (EAnnot e0 t) = EAnnot (renameScoped rm bound e0) t
 renameScoped rm bound (EHeadAnnot e0 t) =
   EHeadAnnot (renameScoped rm bound e0) t
-renameScoped rm bound (ERecordCreate n fs) =
-  ERecordCreate (renameDefName rm n) (map (renameField rm bound) fs)
+renameScoped rm bound (ERecordCreate n org fs) =
+  ERecordCreate (renameHead rm org n) org (map (renameField rm bound) fs)
 -- the receiver's resolved record name, published by `inferRecordUpdate` under this id
 -- and passed through for the same reason -- see `EFieldAccess` above.
 renameScoped rm bound (ERecordUpdate e0 fs ev) =
   ERecordUpdate (renameScoped rm bound e0) (map (renameField rm bound) fs) ev
-renameScoped rm bound (EVariantUpdate c e0 fs) =
+renameScoped rm bound (EVariantUpdate c o e0 fs) =
   EVariantUpdate
-    (renameDefName rm c)
+    (renameHead rm o c)
+    o
     (renameScoped rm bound e0)
     (map (renameField rm bound) fs)
 renameScoped rm bound (EStringInterp parts) =
@@ -1852,15 +1958,16 @@ patVarsListPM ps = flatMap patBoundNames ps
 -- Constructors follow the module map; variable binders follow the local map.
 -- A renamed record pun becomes explicit without changing its field label.
 renamePat : RenamePlan -> Pat -> Pat
-renamePat rm (PCon n args) = PCon (renameDefName rm n) (map (renamePat rm) args)
+renamePat rm (PCon n org args) =
+  PCon (renameHead rm org n) org (map (renamePat rm) args)
 renamePat rm (PCons h t) = PCons (renamePat rm h) (renamePat rm t)
 renamePat rm (PTuple ps) = PTuple (map (renamePat rm) ps)
 renamePat rm (PList ps) = PList (map (renamePat rm) ps)
 renamePat rm (PAs x l bid p) = PAs (renameLocalName rm x) l bid (renamePat rm p)
 renamePat rm (PAnn p t) = PAnn (renamePat rm p) t
 renamePat rm (POr ps) = POr (map (renamePat rm) ps)
-renamePat rm (PRec n fields open) =
-  PRec (renameDefName rm n) (map (renameRecPatField rm) fields) open
+renamePat rm (PRec n org fields open) =
+  PRec (renameHead rm org n) org (map (renameRecPatField rm) fields) open
 -- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
 -- Not a `_ => p` catch-all, for the reason `renameScoped`'s leaf list gives: a new
 -- name-carrying `Pat` constructor would be a SILENT leaf ([T-GLOBAL-TABLE]), and a

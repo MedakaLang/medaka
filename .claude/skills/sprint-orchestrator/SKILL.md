@@ -217,7 +217,7 @@ in doubt, serial.
    loop the fix touched: which input reaches the guarantee's exception (a fault
    only a later step sees), and which input makes the loop run again with no
    progress.
-4. **Land.** Where the contract names a stdlib `SURFACE.md`, run `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>` at the final head and require `verdict: EXACT` (exit 0) first. `medaka fmt --write` + `medaka lint` clean on touched files;
+4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. A local red read at box load above twice `nproc` is unattributed until the
    gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start
@@ -227,9 +227,7 @@ in doubt, serial.
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code, then re-run `land`. On GitLab, QUEUE_FAILED then
-   `land` does not re-add the MR: `PUT /merge_requests/N/merge auto_merge=true`,
-   or add it in the UI. An armed MR that never becomes a car, or whose car keeps
+   before touching code, then re-run `land`. An armed MR that never becomes a car, or whose car keeps
    leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
    for "conflicting files" means resync and re-arm (`mr.sh` does not read the
    notes or say it was refused: MedakaLang/medaka#5506; a snapshot-only resync
@@ -247,7 +245,9 @@ in doubt, serial.
    inside it bounces the request. Stopgap for MedakaLang/medaka#5518 (`mr.sh
    overlap`); delete this when it closes.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
-   SHAs). Dispatch `sprint-retro` (half a page; it routes each proposal to a
+   SHAs). An MR body or tracking issue quotes a performance figure only from
+   a re-measure at the sprint head (the end review's, or the land-time one); a
+   slice report's figure was taken at its own base and is a lead. Dispatch `sprint-retro` (half a page; it routes each proposal to a
    tool issue, a sprint-family note or the candidate list, proposes one
    deletion, and marks each `adopt` or `register`). Do not bring the retro to
    Val. File its `adopt` tool issues yourself, by readback. Then open one

@@ -28,6 +28,7 @@ import frontend.ast.{
   Ident(..),
   Ns(..),
   identModule,
+  identOriginFold,
   mkIdent,
   variantFieldTys,
   letBindName,
@@ -137,6 +138,7 @@ import frontend.visibility.{
   findExports,
   isPubExp,
   typeCtorsOf,
+  carriedWithoutCtors,
   typeOfCtor,
   valueDeclsByName,
   newtypeTypeOfCtor,
@@ -153,7 +155,6 @@ import frontend.visibility.{
   nsInterfaces,
   nsCtorOrigins,
   nsEffects,
-  nsNewtypeCtors,
   exportsIn,
   directIn,
   buildExportsWith,
@@ -169,6 +170,9 @@ import frontend.visibility.{
   useBaseName,
   filterNsInSetFor,
   originsByName,
+  boundIn,
+  typeOnlyCtorRows,
+  Spelling,
 }
 import frontend.name_scope.{
   ImportedSurface(..),
@@ -177,12 +181,16 @@ import frontend.name_scope.{
   NameRung(..),
   NameScope,
   bindingImporters,
+  fillPatHeads,
+  fillPatNode,
+  fillRecordNode,
   importedSurfaces,
   PreludeNames,
   nameScopeWith,
   ambiguousSpaceImporters,
   occurrenceBinding,
   preludeNamesOf,
+  recordHeadContest,
   scopeCollisions,
 }
 import test.{expectAll, expectNone, expectTrue}
@@ -250,8 +258,9 @@ public export data ResError =
   | PrivateNameAccess String String (Option Loc) (Option String)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
-  | NoExportedConstructors String String (Option Loc)
-  -- type, owning module (exported abstractly)
+  | NoExportedConstructors String String (Option Loc) (Option String)
+  -- type, owning module (exported abstractly); trailing `Option String` = the
+  -- declaring module, when the owner re-exports the type without `(..)`
   | NewtypeCtorNotExported String String (Option Loc)
   -- member name as written (the type name for `T(..)`, or the ctor name for a
   -- direct `Ctor` import member), owning module.  A `newtype`'s constructor is
@@ -266,6 +275,11 @@ public export data ResError =
   -- ctor name as written, owning type, owning module: a selective member list
   -- names a constructor of a type the module exports abstractly
   -- (`export data`, no `public`).  The ctor exists but is withheld.
+  | TypeOnlyCtor String String String (Option Loc)
+  -- constructor, its type, the module an import names that type from: a
+  -- constructor occurrence bound by no import because the type was imported by
+  -- a plain member or a dotted name, which binds the type alone.  The remedy
+  -- is the `(..)` form of that import.
   | PrivilegedReexport String String (Option Loc)
   -- name, subject module: a test sibling's `export import` of its subject
   -- names something the subject does not export, which the sibling sees only
@@ -446,11 +460,12 @@ resErrorLoc (UnknownInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
-resErrorLoc (NoExportedConstructors _ _ l) = l
+resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
 resErrorLoc (BareCtorImport _ _ l) = l
 resErrorLoc (AbstractCtorImport _ _ _ l) = l
+resErrorLoc (TypeOnlyCtor _ _ _ l) = l
 resErrorLoc (EffectLabelNoMembers _ _ l) = l
 resErrorLoc (AbstractFieldAccess _ _ l) = l
 resErrorLoc (UnknownModule _ l) = l
@@ -505,6 +520,7 @@ public export data Env = Env {
   strippedCtorAmbiguous : List (String, List String),
   ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
+  typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   internalGuard : OrdMap Unit,
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
@@ -906,9 +922,15 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
 -- TYPE FIRST because it is the more specific reading of a head that IS a type name;
 -- the constructor peer is the fallback that reaches the constructor-only spelling
 -- the type namespace is structurally unable to see.
+--
+-- A head that names one import's type while the constructor namespace binds its
+-- spelling to another import's constructor is contested too
+-- (`recordHeadContest`).
 ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
 ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
-  [] => ambiguousCtorErrors env n loc
+  [] => match recordHeadContest env.bareScope n
+    Some mods => [AmbiguousConstructor n mods loc]
+    None => ambiguousCtorErrors env n loc
   es => es
 
 -- The interface peer, shared by all four interface-occurrence positions.
@@ -951,21 +973,24 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
 checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
-    go (PCon c ps) =
-      (if omHasKey c env.ctors || omHasKey c env.imported then
-          -- in scope — but a cross-module duplicate ctor (≥2 explicitly-importing
-          -- modules) is AMBIGUOUS at this use site (#674); a local ctor answers over
-          -- every import, so this only fires on a genuine import collision.
-          ambiguousCtorErrors env c cur
-        else
-          [UnknownConstructor c cur (suggestCtor c)])
+    go (PCon c _ ps) =
+      (match typeOnlyCtorErrs env c cur
+          [] =>
+            if omHasKey c env.ctors || omHasKey c env.imported then
+              -- in scope — but a cross-module duplicate ctor (≥2 explicitly-importing
+              -- modules) is AMBIGUOUS at this use site (#674); a local ctor answers over
+              -- every import, so this only fires on a genuine import collision.
+              ambiguousCtorErrors env c cur
+            else
+              [UnknownConstructor c cur (suggestCtor c)]
+          errs => errs)
         ++ flatMap (checkPat cur env) ps
     go (PCons a b) = go a ++ go b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
     go (POr ps) = flatMap (checkPat cur env) ps ++ orBinderErrors cur ps
-    go (PRec name fields _) = checkRecPat cur env name fields
+    go (PRec name _ fields _) = checkRecPat cur env name fields
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
@@ -1177,11 +1202,11 @@ checkExpr cur env scope (EStringInterp parts) =
   flatMap (checkInterp cur env scope) parts
 checkExpr cur env scope (EGuards arms) =
   flatMap (checkGuardArm cur env scope) arms
-checkExpr cur env scope (ERecordCreate name fs) =
+checkExpr cur env scope (ERecordCreate name _ fs) =
   checkRecordCreate cur env scope name fs
 checkExpr cur env scope (ERecordUpdate e0 fs _) =
   checkRecordUpdate cur env scope e0 fs
-checkExpr cur env scope (EVariantUpdate con e0 fs) =
+checkExpr cur env scope (EVariantUpdate con _ e0 fs) =
   checkExpr cur env scope e0 ++ checkRecordCreate cur env scope con fs
 checkExpr cur env scope (EAsPat _ e0) =
   AsPatternMisplaced cur :: checkExpr cur env scope e0
@@ -1208,8 +1233,8 @@ checkVar cur env scope n
   -- unbound path below is never reached for it — the alias and the type both
   -- resolve, only the constructor is hidden, and that is a distinct verdict
   -- from either "bound" or "generically unbound".
-  | (Some mid) <- aliasAbstractCtorMod env n =
-    [NoExportedConstructors (dottedBare n) mid cur]
+  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | errs@(_ :: _) <- typeOnlyCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
   -- non-core modules (same-module top-levels already excluded from the set).
@@ -1367,6 +1392,25 @@ aliasShadowedCtorMod env n = lookupAssoc n env.ctorAliasShadow
 -- author actually wrote.
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
+
+-- A constructor [n] nothing binds as a value or a constructor, whose type an
+-- import names without `(..)`: the error with that import's remedy, else none.
+-- Read before `env.imported`, which holds the type's spelling.
+typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
+typeOnlyCtorErrs env n cur = match lookupAssoc n env.typeOnlyCtorTable
+  Some (m, t) if not (omHasKey n env.values || omHasKey n env.ctors) =>
+    [TypeOnlyCtor n t m cur]
+  _ => []
+
+-- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
+-- own wording (`(..)` import path, #1311) rather than minting a second
+-- message for the same underlying fact — the type is exported abstractly, and
+-- `public export data` at the definition is the fix, however the occurrence
+-- was spelled.
+aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
+aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
+  Some mid => [NoExportedConstructors (dottedBare n) mid cur None]
+  None => []
 
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
 -- is no dot (never reached in practice — this is only called once
@@ -2417,6 +2461,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     strippedCtorAmbiguous = [],
     ctorAliasShadow = [],
     aliasAbstractCtor = [],
+    typeOnlyCtorTable = [],
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,
@@ -2780,7 +2825,7 @@ firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
 firstExprLoc (EBlock stmts) = firstStmtLoc stmts
 firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
 firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 firstLocOrExpr : Option Loc -> Expr -> Option Loc
@@ -3050,7 +3095,7 @@ resErrorSexp (MethodNotInInterface m i _) =
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
-resErrorSexp (NoExportedConstructors n m _) =
+resErrorSexp (NoExportedConstructors n m _ _) =
   "(NoExportedConstructors \{escStr n} \{escStr m})"
 resErrorSexp (NewtypeCtorNotExported n m _) =
   "(NewtypeCtorNotExported \{escStr n} \{escStr m})"
@@ -3059,6 +3104,8 @@ resErrorSexp (PrivilegedReexport n m _) =
 resErrorSexp (BareCtorImport n t _) = "(BareCtorImport \{escStr n} \{escStr t})"
 resErrorSexp (AbstractCtorImport n t m _) =
   "(AbstractCtorImport \{escStr n} \{escStr t} \{escStr m})"
+resErrorSexp (TypeOnlyCtor n t m _) =
+  "(TypeOnlyCtor \{escStr n} \{escStr t} \{escStr m})"
 resErrorSexp (EffectLabelNoMembers n m _) =
   "(EffectLabelNoMembers \{escStr n} \{escStr m})"
 resErrorSexp (AbstractFieldAccess t f _) =
@@ -3265,12 +3312,17 @@ ppResError (PrivateNameAccess n m _ s) = match s
     "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
-ppResError (NoExportedConstructors n m _) =
-  "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
+ppResError (NoExportedConstructors n m _ via) = match via
+  Some d =>
+    "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
+  None =>
+    "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
 ppResError (NewtypeCtorNotExported n _m _) =
   "`\{n}` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"
 ppResError (BareCtorImport n t _) =
   "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
+ppResError (TypeOnlyCtor n t m _) =
+  "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; write `import \{m}.{\{t}(..)}`"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -3396,11 +3448,12 @@ resErrorCode (UnknownInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
-resErrorCode (NoExportedConstructors _ _ _) = RNoExportedCtors
+resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
 resErrorCode (BareCtorImport _ _ _) = RBareCtorImport
 resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
+resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
 resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
 resErrorCode (AbstractFieldAccess _ _ _) = RAbstractField
 resErrorCode (UnknownModule _ _) = RUnknownModule
@@ -3525,18 +3578,21 @@ usePathLocsOf (_ :: rest) = usePathLocsOf rest
 -- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
 -- name takes part in the use-time ambiguity checks under the spelling the
 -- author wrote.
-importedNamesMM : UsePath -> ModuleExports -> (List String, List ResError)
+importedNamesMM : UsePath -> ModuleExports -> (List Spelling, List ResError)
 importedNamesMM path exp = (pathBoundNames path exp, importNameErrors path exp)
 
 -- A wildcard or an alias names no member, so only a dotted name and a member
--- list can name a private or withheld export.
+-- list can name a private or withheld export.  Privacy is checked against each
+-- member's ORIGIN name, at the member's own Loc.
 importNameErrors : UsePath -> ModuleExports -> List ResError
 importNameErrors (UseName ns) exp = match singleImportName ns
   Some n => pubErr exp n
   None => []
 importNameErrors (UseGroup _ members) exp =
   flatMap (expandMemberErrs exp) members
-    ++ flatMap (pubErrExpanded exp) (flatMap (expandMemberNames exp) members)
+    ++ flatMap
+      (em => pubErrLoc exp (em.emOrigin, em.emLoc))
+      (flatMap (expandMemberNames exp) members)
 importNameErrors _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
@@ -3556,10 +3612,6 @@ pubErrLoc exp (n, loc) =
   else
     [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
 
--- privacy is checked against the ORIGIN name, with the member's own Loc.
-pubErrExpanded : ModuleExports -> (String, String, Loc) -> List ResError
-pubErrExpanded exp (origin, _, loc) = pubErrLoc exp (origin, loc)
-
 expandMemberErrs : ModuleExports -> UseMember -> List ResError
 expandMemberErrs exp (UseMember name False loc _)
   -- a type / interface / effect-label import; see expandMemberNames
@@ -3577,12 +3629,10 @@ expandMemberErrs exp (UseMember name True loc _)
   | contains name exp.expEffects =
     [EffectLabelNoMembers name exp.modId (Some loc)]
   | otherwise = match typeCtorsOf name exp
-    Some _ => []
-    None =>
-      if contains name exp.expTypes then
-        [NoExportedConstructors name exp.modId (Some loc)]
-      else
-        []
+    None if contains name exp.expTypes =>
+      let via = carriedWithoutCtors exp name
+      [NoExportedConstructors name exp.modId (Some loc) via]
+    _ => []
 
 -- ── import contributions to the env ────────────────────────────────────────
 public export data ImportAdds = ImportAdds {
@@ -3716,7 +3766,7 @@ strippedCtorAmbiguity : OrdMap ModuleExports ->
 strippedCtorAmbiguity known prog =
   let paths = usePathsOf prog
   if anyList isAliasPath paths then
-    let rows = pathNameOrigins (e => e.ctorSet) nsCtorOrigins known paths
+    let rows = pathNameOrigins known paths
     let collisions =
       keepAmbiguous
         (ctorNames prog)
@@ -3839,9 +3889,7 @@ ctorDeclsBoundBy : OrdMap (List Decl) ->
   List Decl
 ctorDeclsBoundBy pool known paths =
   let byDeclarer =
-    ctorNamesByDeclarer
-      (flatMap (importNameOrigins (e => e.ctorSet) nsCtorOrigins known) paths)
-      omEmpty
+    ctorNamesByDeclarer (flatMap (importNameOrigins known) paths) omEmpty
   flatMap (declsDeclaringCtorIn byDeclarer pool) (omKeys byDeclarer)
 
 -- declaring module → the names it declares them under, for the constructors
@@ -3904,7 +3952,7 @@ aliasShadowedFrom localCtors known p =
     (n => (n, useModId p))
     (filterList
       (n => useBaseName p n /= n && omHasKey (useBaseName p n) localCtors)
-      (importNamesIn (e => e.ctorSet) known p))
+      (importNamesIn NsCtor known p))
 
 -- The alias-qualified spelling's ABSTRACT-EXPORT peer (#3313): for every
 -- alias import in the program, the dotted spellings `Alias.T` that name a
@@ -3952,28 +4000,20 @@ abstractlyExportedTypes exp = exp.expAbstractData
 -- `filterInSet` (not a list scan) inside `filterNsInSetFor` — an `export
 -- import m.*` chain grows both lists with depth, and an O(n) membership test
 -- there is the #925 cubic.
-importNamesIn : (ModuleExports -> OrdMap Unit) ->
-  OrdMap ModuleExports ->
-  UsePath ->
-  List String
-importNamesIn setOf known path =
+importNamesIn : Ns -> OrdMap ModuleExports -> UsePath -> List String
+importNamesIn ns known path =
   if useModId path == "core" then
     []
   else match findExports (useModId path) known
     None => []
-    Some exp =>
-      let (names, _) = importedNamesMM path exp
-      filterNsInSetFor path (setOf exp) names
+    Some exp => boundIn ns path exp (fst (importedNamesMM path exp))
 
 -- Each path with its `importNameOrigins`, computed once for every provenance
 -- built over the same paths and namespace.
-pathNameOrigins : (ModuleExports -> OrdMap Unit) ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
+pathNameOrigins : OrdMap ModuleExports ->
   List UsePath ->
   List (UsePath, List (String, String, List String))
-pathNameOrigins setOf originNs known paths =
-  map (p => (p, importNameOrigins setOf originNs known p)) paths
+pathNameOrigins known paths = map (p => (p, importNameOrigins known p)) paths
 
 -- Provenance keyed by DECLARATION over paths whose origins are already computed,
 -- with each bound name first respelled by `localOf`, for a table that sees a name
@@ -3990,21 +4030,18 @@ provenanceOver localOf rows =
 -- (the name an import binds, the name its module declares it under, that
 -- name's distinct declaring modules among the imported module's exports).  A
 -- name with no recorded origin is declared by the module that exports it.
-importNameOrigins : (ModuleExports -> OrdMap Unit) ->
-  ExpNs (String, String) ->
-  OrdMap ModuleExports ->
+importNameOrigins : OrdMap ModuleExports ->
   UsePath ->
   List (String, String, List String)
-importNameOrigins setOf originNs known path =
-  match findExports (useModId path) known
-    None => []
-    Some exp =>
-      let origins = originsByName (exportsIn originNs exp)
-      map
-        (n =>
-          let base = useBaseName path n
-          (n, base, optionOr [exp.modId] (omLookup base origins)))
-        (importNamesIn setOf known path)
+importNameOrigins known path = match findExports (useModId path) known
+  None => []
+  Some exp =>
+    let origins = originsByName (exportsIn nsCtorOrigins exp)
+    map
+      (n =>
+        let base = useBaseName path n
+        (n, base, optionOr [exp.modId] (omLookup base origins)))
+      (importNamesIn NsCtor known path)
 
 unmergedDecl : (String -> String) ->
   (String, String, List String) ->
@@ -4087,9 +4124,9 @@ stubOrUnknown known path mid loc =
 
 realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
 realImport exp path loc =
-  let (names, errs) = importedNamesMM path exp
+  let (bound, errs) = importedNamesMM path exp
   ImportAdds {
-    iaImported = names,
+    iaImported = map (sp => sp.spName) bound,
     -- Over a wildcard `export import m.*` chain, `names` and every export set
     -- grow with depth, so each set is indexed once and tested by `omHasKey`,
     -- never scanned per name.
@@ -4097,28 +4134,10 @@ realImport exp path loc =
       filterNsInSetFor
         path
         (omFromNames (exportsIn nsValues exp) omEmpty)
-        names,
-    iaTypes =
-      filterNsInSetFor path (omFromNames (exportsIn nsTypes exp) omEmpty) names,
-    -- A `newtype`'s ctor is never importable (#1311), but the ctor namespace
-    -- lists it and a self-named newtype's TYPE import (#3205) puts the same
-    -- spelling in `names`; that name is a type here, not a ctor.
-    iaCtors =
-      filterList
-        (c =>
-          not
-            (contains
-              (useBaseName path c)
-              (map fst (exportsIn nsNewtypeCtors exp))))
-        (filterNsInSetFor
-          path
-          (omFromNames (exportsIn nsCtors exp) omEmpty)
-          names),
-    iaIfaces =
-      filterNsInSetFor
-        path
-        (omFromNames (exportsIn nsInterfaces exp) omEmpty)
-        names,
+        (map (sp => sp.spName) bound),
+    iaTypes = boundIn NsType path exp bound,
+    iaCtors = boundIn NsCtor path exp bound,
+    iaIfaces = boundIn NsIface path exp bound,
     iaFieldOwners =
       aliasOwnerPairs path (ownedFieldOwners exp (exportsIn nsFieldOwners exp)),
     iaErrors = map (withResErrorLoc loc) errs,
@@ -4136,10 +4155,8 @@ withResErrorLoc loc (PrivateNameAccess n m None s) =
   PrivateNameAccess n m (Some loc) s
 withResErrorLoc _ (PrivateNameAccess n m (Some l) s) =
   PrivateNameAccess n m (Some l) s
-withResErrorLoc loc (NoExportedConstructors n m None) =
-  NoExportedConstructors n m (Some loc)
-withResErrorLoc _ (NoExportedConstructors n m (Some l)) =
-  NoExportedConstructors n m (Some l)
+withResErrorLoc loc (NoExportedConstructors n m None d) =
+  NoExportedConstructors n m (Some loc) d
 withResErrorLoc _ e = e
 
 -- field-ownership pairs whose owner is an exported type/ctor (copied into scope
@@ -4209,7 +4226,7 @@ oneImportIfaceMethods known path =
     None => []
     Some exp =>
       filterIfaceMethods
-        (omFromNames (importNamesIn (e => e.ifaceSet) known path) omEmpty)
+        (omFromNames (importNamesIn NsIface known path) omEmpty)
         (aliasIfaceMethods path exp.expIfaceMethods)
 
 -- Re-key an aliased module's method memberships under the spelling this file
@@ -4378,6 +4395,7 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
     strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
     ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
+    typeOnlyCtorTable = typeOnlyCtorRows known prog,
     internalGuard = moduleGuard guardedNames ownM prog,
     internalClass = cls,
     sugValuesMemo = Ref None,
@@ -4978,6 +4996,12 @@ resolvedCoreScope (ResolvedProgram key rt core _) =
 -- binder holds and the scope binds to none or to two declarations (a reported
 -- resolve error), and a hint stay a plain `EVar`.
 --
+-- The same walk writes into every constructor and record head of a pattern, a
+-- record construction and a variant update the module that declares what the
+-- scope binds its spelling to (`fillPatHeads`, `fillRecordNode`).  An
+-- alias-qualified head reaches it already filled by the alias strip, which fills
+-- from the spelling written before it shortens `A.C` to `C`.
+--
 -- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
 -- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
 -- its name, a `Local` one reads as id 0, the bare-name fallback.
@@ -4998,15 +5022,17 @@ resolvedCoreScope (ResolvedProgram key rt core _) =
 -- Keeping them apart keeps every local insert O(log locals) instead of
 -- O(log module size) allocation; a lookup tries the locals first, so a local still
 -- hides a top-level name, and the module's scope answers last, as a function: a
--- table per module would copy every import's surface.
+-- table per module would copy every import's surface.  The scope answers twice:
+-- an occurrence's spelling in its namespace, and a constructor or record head,
+-- which a spelling bound only as a record's type also answers.
 data StampEnv =
-  StampEnv (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
+  StampEnv (String -> Option NameRef) (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
 
 stampLookup : String -> StampEnv -> Option NameRef
 -- `orElse` is strict in its second argument, so the `top` and scope probes would run on
 -- every `EVar` even when a local answers it; the scope probe walks the whole ladder.
 -- lint-disable-next-line rule-orelse-staircase
-stampLookup n (StampEnv reference top locals) = match omLookup n locals
+stampLookup n (StampEnv reference _ top locals) = match omLookup n locals
   Some r => Some r
   None => match omLookup n top
     Some r => Some r
@@ -5016,17 +5042,34 @@ stampLookup n (StampEnv reference top locals) = match omLookup n locals
 -- left-to-right so a later name in the same list wins a same-name collision.
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) (StampEnv reference top locals) =
-  insertBinders rest (StampEnv reference top (omInsert n (Local b) locals))
+insertBinders ((n, b) :: rest) (StampEnv reference heads top locals) =
+  insertBinders
+    rest
+    (StampEnv reference heads top (omInsert n (Local b) locals))
 
 insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
 
--- per-parameter shadow-insert, in signature order — a LATER param's name wins a
--- same-name collision.
-insertParams : List Pat -> StampEnv -> StampEnv
-insertParams [] env = env
-insertParams (p :: rest) env = insertParams rest (insertPat p env)
+-- [p] with every constructor and record head carrying the declaration the
+-- module's scope binds its spelling to (`fillPatHeads`).
+stampPat : StampEnv -> Pat -> Pat
+stampPat (StampEnv _ heads _ _) = fillPatHeads (headOrigin heads)
+
+-- The origin of a head spelled [c]: the declaring module of what [answer] binds
+-- the spelling to, `OriginBuiltin` for a constructor the language provides.
+-- Only an `OriginUnresolved` head is written, so a tree that already carries an
+-- origin keeps it however often a walk runs.
+headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
+headOrigin answer c OriginUnresolved = match answer c
+  Some (Global (Ident _ o _)) => identOriginFold OriginBuiltin OriginModule o
+  _ => OriginUnresolved
+headOrigin _ _ o = o
+
+-- [body] stamped under the binders of [pats], shadow-inserted in signature
+-- order — a LATER param's name wins a same-name collision.
+stampBody : StampEnv -> List Pat -> Expr -> Expr
+stampBody env [] body = stampExpr env body
+stampBody env (p :: rest) body = stampBody (insertPat p env) rest body
 
 letBinders : List LetBind -> List (String, BinderId)
 letBinders binds = map (b => (letBindName b, letBindBinderId b)) binds
@@ -5055,7 +5098,7 @@ stampExpr env (e@(EVar n)) = match stampLookup n env
   None => e
 stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
 stampExpr env (ELam pats body) =
-  ELam pats (stampExpr (insertParams pats env) body)
+  ELam (map (stampPat env) pats) (stampBody env pats body)
 stampExpr env (ELet m isRec pat e1 e2) = stampLet env m isRec pat e1 e2
 stampExpr env (ELetGroup binds body) = stampLetGroup env binds body
 stampExpr env (EMatch e0 arms) =
@@ -5084,12 +5127,8 @@ stampExpr env (EDo d stmts) = EDo d (stampStmts env stmts)
 stampExpr env (EStringInterp parts) =
   EStringInterp (map (stampInterp env) parts)
 stampExpr env (EGuards arms) = EGuards (map (stampGuardArm env) arms)
-stampExpr env (ERecordCreate name fs) =
-  ERecordCreate name (map (stampFieldAssign env) fs)
-stampExpr env (ERecordUpdate e0 fs r) =
-  ERecordUpdate (stampExpr env e0) (map (stampFieldAssign env) fs) r
-stampExpr env (EVariantUpdate con e0 fs) =
-  EVariantUpdate con (stampExpr env e0) (map (stampFieldAssign env) fs)
+stampExpr (env@(StampEnv _ heads _ _)) (e@(ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _)) =
+  fillRecordNode (headOrigin heads) (stampExpr env) e
 stampExpr env (EMapLit n kvs) = EMapLit n (map (stampKv env) kvs)
 stampExpr env (ESetLit n es) = ESetLit n (map (stampExpr env) es)
 stampExpr env (EAsPat x e0) = EAsPat x (stampExpr env e0)
@@ -5103,7 +5142,7 @@ stampLet env m True (PVar f fl bid) e1 e2 =
   let inner = insertBinders [(f, bid)] env
   ELet m True (PVar f fl bid) (stampExpr inner e1) (stampExpr inner e2)
 stampLet env m isRec pat e1 e2 =
-  ELet m isRec pat (stampExpr env e1) (stampExpr (insertPat pat env) e2)
+  ELet m isRec (stampPat env pat) (stampExpr env e1) (stampBody env [pat] e2)
 
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLetGroup env binds body =
@@ -5116,13 +5155,13 @@ stampLetBind groupScope (LetBind name clauses site bid) =
 
 stampClause : StampEnv -> FunClause -> FunClause
 stampClause groupScope (FunClause pats body) =
-  FunClause pats (stampExpr (insertParams pats groupScope) body)
+  FunClause (map (stampPat groupScope) pats) (stampBody groupScope pats body)
 
 stampArm : StampEnv -> Arm -> Arm
 stampArm env (Arm pat gs body) =
   let scope0 = insertPat pat env
   let (gs2, scope2) = stampGuards scope0 gs
-  Arm pat gs2 (stampExpr scope2 body)
+  Arm (stampPat env pat) gs2 (stampExpr scope2 body)
 
 stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
 stampGuards scope [] = ([], scope)
@@ -5132,7 +5171,7 @@ stampGuards scope ((GBool e) :: rest) =
 stampGuards scope ((GBind p e) :: rest) =
   let e2 = stampExpr scope e
   let (rest2, scope2) = stampGuards (insertPat p scope) rest
-  (GBind p e2 :: rest2, scope2)
+  (GBind (stampPat scope p) e2 :: rest2, scope2)
 
 stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuardArm env (GuardArm gs body) =
@@ -5145,10 +5184,10 @@ stampStmts env ((DoExpr e) :: rest) =
   DoExpr (stampExpr env e) :: stampStmts env rest
 stampStmts env ((DoLet m r p e site) :: rest) =
   let inner = insertPat p env
-  DoLet m r p (stampExpr (if r then inner else env) e) site
+  DoLet m r (stampPat env p) (stampExpr (if r then inner else env) e) site
     :: stampStmts inner rest
 stampStmts env ((DoBind p e) :: rest) =
-  DoBind p (stampExpr env e) :: stampStmts (insertPat p env) rest
+  DoBind (stampPat env p) (stampExpr env e) :: stampStmts (insertPat p env) rest
 stampStmts env ((DoAssign x e) :: rest) =
   DoAssign x (stampExpr env e) :: stampStmts env rest
 stampStmts env ((DoFieldAssign x fs e) :: rest) =
@@ -5157,9 +5196,6 @@ stampStmts env ((DoFieldAssign x fs e) :: rest) =
 stampInterp : StampEnv -> InterpPart -> InterpPart
 stampInterp _ (p@(InterpStr _)) = p
 stampInterp env (InterpExpr e) = InterpExpr (stampExpr env e)
-
-stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
-stampFieldAssign env (FieldAssign n e) = FieldAssign n (stampExpr env e)
 
 stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
 stampKv env (k, v) = (stampExpr env k, stampExpr env v)
@@ -5174,7 +5210,7 @@ stampSection env (SecLeft e op) = SecLeft (stampExpr env e) op
 -- names resolve through `top` to their minted id.
 stampDecl : StampEnv -> Decl -> Decl
 stampDecl top (DFunDef p n pats body site bid) =
-  DFunDef p n pats (stampExpr (insertParams pats top) body) site bid
+  DFunDef p n (map (stampPat top) pats) (stampBody top pats body) site bid
 stampDecl top (DProp p n params body) =
   DProp
     p
@@ -5198,7 +5234,7 @@ stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
 
 stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
-  ImplMethod nm pats (stampExpr (insertParams pats top) body)
+  ImplMethod nm (map (stampPat top) pats) (stampBody top pats body)
 
 -- Mints the top-level binder ids: the scope (name → `Global` identity) and the
 -- defIds pair list, which typecheck's `registerSchemeObligations` reads to key a
@@ -5247,11 +5283,17 @@ mintTop origin i (n :: rest) ids scope = match omLookup n scope
     None => mintTop origin i rest ids scope
 
 -- Stamps one declaration: [reference] answers a spelling the module's scope binds
--- (`ScopeAnswers.saReference` at the module's id), [top] the module's own top-level
--- binders (`stampTopScope`).
+-- (`ScopeAnswers.saReference` at the module's id), [heads] a constructor or record
+-- head (`saHeadReference`), [top] the module's own top-level binders
+-- (`stampTopScope`).
 export
-stampDeclWith : (String -> Option NameRef) -> OrdMap NameRef -> Decl -> Decl
-stampDeclWith reference top d = stampDecl (StampEnv reference top omEmpty) d
+stampDeclWith : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  OrdMap NameRef ->
+  Decl ->
+  Decl
+stampDeclWith reference heads top d =
+  stampDecl (StampEnv reference heads top omEmpty) d
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a
@@ -5917,6 +5959,11 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- bypass `applyCtorScopeOverrides` and the whole #674 ambiguity apparatus rather
 -- than participate in it.
 --
+-- A pattern or record head the strip may shorten takes its declaring module
+-- first, from the spelling written (`fillPatNode`, `fillRecordNode`): the bare
+-- spelling is bound by no import of the alias alone, and may name another
+-- declaration.  The term stamp fills the heads of a module with no alias.
+--
 -- It runs after the origin stamping, not before.  An interface occurrence
 -- acquires identity from `scope` under the name the author wrote
 -- (`iface:D.Speak`).  Shortening first would leave `fillIfaceOccOrigin` looking up
@@ -6043,25 +6090,15 @@ unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
 unqualImplMethod ctx (ImplMethod nm pats body) =
   ImplMethod nm (map (unqualPat ctx) pats) (unqualExpr ctx body)
 
+-- A head is filled from the spelling written, then shortened.
 unqualPat : AliasCtx -> Pat -> Pat
-unqualPat _ (PVar x l bid) = PVar x l bid
-unqualPat _ PWild = PWild
-unqualPat _ (PLit l) = PLit l
-unqualPat ctx (PCon c ps) = PCon (unqualCtor ctx c) (map (unqualPat ctx) ps)
-unqualPat ctx (PCons a b) = PCons (unqualPat ctx a) (unqualPat ctx b)
-unqualPat ctx (PTuple ps) = PTuple (map (unqualPat ctx) ps)
-unqualPat ctx (PList ps) = PList (map (unqualPat ctx) ps)
-unqualPat ctx (PAs x l bid p) = PAs x l bid (unqualPat ctx p)
-unqualPat ctx (PAnn p t) = PAnn (unqualPat ctx p) t
-unqualPat ctx (POr ps) = POr (map (unqualPat ctx) ps)
-unqualPat _ (PRng a b incl) = PRng a b incl
-unqualPat ctx (PRec name fs rest) =
-  PRec (unqualHead ctx name) (map (unqualRecPatField ctx) fs) rest
+unqualPat ctx p =
+  unqualPatHead ctx (fillPatNode (headOrigin ctx.acReference) (unqualPat ctx) p)
 
-unqualRecPatField : AliasCtx -> RecPatField -> RecPatField
-unqualRecPatField _ (RecPatField f l bid None) = RecPatField f l bid None
-unqualRecPatField ctx (RecPatField f l bid (Some p)) =
-  RecPatField f l bid (Some (unqualPat ctx p))
+unqualPatHead : AliasCtx -> Pat -> Pat
+unqualPatHead ctx (PCon c o ps) = PCon (unqualCtor ctx c) o ps
+unqualPatHead ctx (PRec c o fs rest) = PRec (unqualHead ctx c) o fs rest
+unqualPatHead _ p = p
 
 unqualExpr : AliasCtx -> Expr -> Expr
 unqualExpr _ (ELit l) = ELit l
@@ -6107,15 +6144,10 @@ unqualExpr ctx (EDo d stmts) = EDo d (unqualStmts ctx stmts)
 unqualExpr ctx (EStringInterp parts) =
   EStringInterp (map (unqualInterp ctx) parts)
 unqualExpr ctx (EGuards arms) = EGuards (map (unqualGuardArm ctx) arms)
-unqualExpr ctx (ERecordCreate name fs) =
-  ERecordCreate (unqualHead ctx name) (map (unqualFieldAssign ctx) fs)
-unqualExpr ctx (ERecordUpdate e0 fs r) =
-  ERecordUpdate (unqualExpr ctx e0) (map (unqualFieldAssign ctx) fs) r
-unqualExpr ctx (EVariantUpdate con e0 fs) =
-  EVariantUpdate
-    (unqualHead ctx con)
-    (unqualExpr ctx e0)
-    (map (unqualFieldAssign ctx) fs)
+unqualExpr ctx (e@(ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _)) =
+  unqualRecordHead
+    ctx
+    (fillRecordNode (headOrigin ctx.acReference) (unqualExpr ctx) e)
 unqualExpr ctx (EMapLit n kvs) =
   EMapLit (unqualHead ctx n) (map (unqualKv ctx) kvs)
 unqualExpr ctx (ESetLit n es) =
@@ -6161,8 +6193,13 @@ unqualInterp : AliasCtx -> InterpPart -> InterpPart
 unqualInterp _ (InterpStr s) = InterpStr s
 unqualInterp ctx (InterpExpr e) = InterpExpr (unqualExpr ctx e)
 
-unqualFieldAssign : AliasCtx -> FieldAssign -> FieldAssign
-unqualFieldAssign ctx (FieldAssign n e) = FieldAssign n (unqualExpr ctx e)
+-- A record head is filled from the spelling written, then shortened.
+unqualRecordHead : AliasCtx -> Expr -> Expr
+unqualRecordHead ctx (ERecordCreate n o fs) =
+  ERecordCreate (unqualHead ctx n) o fs
+unqualRecordHead ctx (EVariantUpdate n o e fs) =
+  EVariantUpdate (unqualHead ctx n) o e fs
+unqualRecordHead _ e = e
 
 unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
 unqualKv ctx (k, v) = (unqualExpr ctx k, unqualExpr ctx v)

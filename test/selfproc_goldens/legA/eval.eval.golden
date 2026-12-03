@@ -484,6 +484,7 @@ pathComponents : String -> List String
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 pickByKey : List (Value a) -> String -> <a> Value a
+plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
 positionsByName : String -> String -> List ((String, String, String), List Int) -> List Int
 ppField : (Bool -> String) -> (String, Value a) -> String

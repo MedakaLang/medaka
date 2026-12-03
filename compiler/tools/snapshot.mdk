@@ -230,7 +230,7 @@ import string.{
   take,
   drop,
   toInt,
-  toUpper,
+  toUpperAscii,
 }
 
 -- ── section vocabulary ───────────────────────────────────────────────────────
@@ -307,6 +307,12 @@ diagNamesOf secs = map secName (filterList secIsDiag secs)
 -- A stage set is a list of section names.  `[]` means EVERY stage — so the default,
 -- and every existing caller, is unchanged.
 
+-- Comma-separated names as both the `--stages` spec and the `# META` `diagnostics=` line
+-- spell them: each trimmed and upper-cased, blanks dropped.
+commaNames : String -> List String
+commaNames s =
+  s |> split "," |> map (x => toUpperAscii (trim x)) |> filterList (/= "")
+
 -- `--stages parse,desugar,mark` (case-insensitive; `# META` stores the canonical
 -- upper-case form).  An unknown name is a HARD ERROR rather than a silent no-op: a
 -- typo'd stage would otherwise omit the very section the run was meant to check and
@@ -314,7 +320,7 @@ diagNamesOf secs = map secName (filterList secIsDiag secs)
 export
 parseStages : String -> Result String (List String)
 parseStages spec =
-  let names = filterList (/= "") (map (s => toUpper (trim s)) (split "," spec))
+  let names = commaNames spec
   match filterList (n => not (anyList (== n) snapSections)) names
     [] => Ok names
     bad =>
@@ -1282,7 +1288,7 @@ metaDiagsIn : List String -> List String
 metaDiagsIn [] = []
 metaDiagsIn (l :: rest) =
   if startsWith "diagnostics=" l then
-    filterList (/= "") (map (s => toUpper (trim s)) (split "," (drop 12 l)))
+    commaNames (drop 12 l)
   else
     metaDiagsIn rest
 

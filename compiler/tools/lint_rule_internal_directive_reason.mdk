@@ -10,7 +10,7 @@ import frontend.parser.{
 }
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
-import string.{toLower, words}
+import string.{toLowerAscii, words}
 import regex.{Regex, mustCompile, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
 import tools.lint_core.{
@@ -217,7 +217,7 @@ isReasonWord raw =
 
 isNonReasonToken : String -> Bool
 isNonReasonToken raw =
-  let low = toLower (stripTrailingPunct raw)
+  let low = toLowerAscii (stripTrailingPunct raw)
   contains low ["todo", "fixme", "xxx", "see", "issue", "cf", "ref"]
     || isIssueRefToken low
     || isRuleNameToken low
