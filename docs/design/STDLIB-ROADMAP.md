@@ -103,9 +103,13 @@ add when a caller appears.
   constant in a module that declares its own `impl Eq`, is no longer rejected as an
   initialisation cycle.
 - `import seq.*` now brings `seq.flatMap`, which shadows the prelude's `flatMap` in that
-  file, and beside `import list.*` makes a bare `drop`, `takeWhile`, `dropWhile`, `zip`,
-  `indexed`, `scanLeft`, `chunks`, `range` or `iterate` ambiguous; import `seq` as `S`, as
-  its header says. A program that imports `map`, `set` or `string` loads `seq` as well.
+  file, and beside the wildcard import of another module that exports the same name makes
+  that bare name ambiguous: `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`,
+  `chunks`, `range` and `iterate` beside `list`; `drop` and `repeat` beside `string`;
+  `drop`, `zip` and `range` beside `array`; `drop` beside `bytes`. Import `seq` as `S`, as
+  its header says. Likewise `toSeq` is exported by `map`, `set` and `string`, and
+  `toSeqFrom` by `map` and `set`, so two of those wildcard imports in one file make the bare
+  name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
 - `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpper` and `isLower` still test ASCII letters only.
 
 ## 1. Summary
