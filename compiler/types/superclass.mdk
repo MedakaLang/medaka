@@ -21,7 +21,7 @@
 
 import frontend.ast.{Super(..)}
 import list.{reverse}
-import types.repr.{IfaceRef}
+import types.repr.{IfaceRef(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 
 -- One predicate in a closure.  `superPath` is empty for nothing: a seed's path

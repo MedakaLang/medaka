@@ -52,7 +52,7 @@ import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
 import types.tc_test_support.{codesOf, declsOf, fresh, routeTag, sizeable}
 import types.tc_types.{
-  DeclEnvs(..), DrainFinding(..), GraphCtx, ModuleBindings, ModuleCtx
+  DeclEnvs(..), DrainFinding(..), GraphCtx(..), ModuleBindings, ModuleCtx
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,

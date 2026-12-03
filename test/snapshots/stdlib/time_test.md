@@ -13,7 +13,7 @@ stages=DESUGAR,MARK
 -- never all zero), so every other fraction is pinned as `None`.
 
 import time.{
-  DateTime,
+  DateTime(..),
   addDuration,
   durationBetween,
   formatIso,
@@ -183,7 +183,7 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
   let diff = ms / 1000 - secs
   expectAll [expectAtMost 1 diff, expectAtMost 1 (0 - diff)]
 # DESUGAR
-(DUse false (UseGroup ("time") ((mem "DateTime" false) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
@@ -217,7 +217,7 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
 (DProp false "scaleDuration (0 - 1) is negateDuration" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "scaleDuration") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "millis") (EVar "n"))) (EApp (EVar "negateDuration") (EApp (EVar "millis") (EVar "n")))))
 (DTest false "nowEpochMillis agrees with nowEpochSeconds to within one second" (EBlock (DoLet false false (PVar "secs") (EApp (EVar "nowEpochSeconds") (ELit LUnit))) (DoLet false false (PVar "ms") (EApp (EVar "nowEpochMillis") (ELit LUnit))) (DoLet false false (PVar "diff") (EBinOp "-" (EBinOp "/" (EVar "ms") (ELit (LInt 1000))) (EVar "secs"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EVar "diff")) (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (EVar "diff"))))))))
 # MARK
-(DUse false (UseGroup ("time") ((mem "DateTime" false) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
