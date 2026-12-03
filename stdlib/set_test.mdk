@@ -1,9 +1,9 @@
--- Tests for the `Hashable (Set a)` impl and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
+-- Tests for the `Hashable (Set a)`, `Eq (Set a)` and `Ord (Set a)` impls and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
 
 import set as S
 import hash_map as HM
-import list.{reverse}
-import test.{expectAll, expectEqual, expectNotEqual}
+import list.{reverse, take}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual}
 import seq as Q
 
 test "Hashable Set: equal sets built in different orders hash equal" =
@@ -155,3 +155,81 @@ prop "set toSeq yields the elements that toList does" (xs : List Int) =
 
 prop "set toSeqFrom yields the elements at or above the key" (xs : List Int) (k : Int) =
   toList (S.toSeqFrom k (S.fromList xs)) == atLeast k (toList (S.fromList xs))
+
+-- # Eq and Ord walk both sets in lockstep
+
+-- The verdicts the element lists give, which is what the instances must agree with.
+sameVerdicts : S.Set Int -> S.Set Int -> Expectation
+sameVerdicts a b = expectAll [
+  expectEqual (eq (toList a) (toList b)) (a == b),
+  expectEqual (compare (toList a) (toList b)) (compare a b),
+  expectEqual (eq (toList b) (toList a)) (b == a),
+  expectEqual (compare (toList b) (toList a)) (compare b a),
+]
+
+-- Sizes on both sides of each chunk boundary of the walk (16, then 32, 64, ...).
+lockstepSizes : List Int
+lockstepSizes = [0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 100]
+
+test "set Eq and Ord agree with the element lists when equal, a prefix or a proper extension" =
+  expectAll
+    (map
+      (n =>
+        let a = evenSet n
+        expectAll [
+          sameVerdicts a (S.fromList (reverse (toList a))),
+          sameVerdicts a (S.fromList (take (n / 2) (toList a))),
+          sameVerdicts a (S.insert (2 * n) a),
+          sameVerdicts a (S.fromList (take (n - 1) (toList a))),
+        ])
+      lockstepSizes)
+
+test "set Eq and Ord agree with the element lists when the last or the first element differs" =
+  expectAll
+    (map
+      (n =>
+        let a = evenSet n
+        expectAll [
+          sameVerdicts a (S.insert (2 * n - 1) (S.delete (2 * (n - 1)) a)),
+          sameVerdicts a (S.insert 1 (S.delete 0 a)),
+          sameVerdicts a (S.insert (-2) (S.delete 0 a)),
+        ])
+      lockstepSizes)
+
+test "set Eq and Ord of empty sets" =
+  let e = S.fromList ([] : List Int)
+  expectAll [
+    expectEqual e e,
+    expectEqual Eq (compare e e),
+    expectEqual Lt (compare e (S.singleton 1)),
+    expectEqual Gt (compare (S.singleton 1) e),
+    expectNotEqual e (S.singleton 1),
+  ]
+
+test "set Eq and Ord of two sets of 100000 elements" =
+  let a = Q.fold (acc i => S.insert i acc) (S.fromList []) (Q.range 0 100000)
+  let b = buildRange 0 100000
+  expectAll [expectEqual a b, expectEqual Eq (compare a b)]
+
+prop "set Eq agrees with the element lists" (xs : List Int) (ys : List Int) =
+  S.fromList xs
+    == S.fromList ys
+    == (toList (S.fromList xs) == toList (S.fromList ys))
+
+prop "set Ord agrees with the element lists" (xs : List Int) (ys : List Int) =
+  compare (S.fromList xs) (S.fromList ys)
+    == compare (toList (S.fromList xs)) (toList (S.fromList ys))
+
+prop "set Eq and Ord agree with the element lists after one insert" (xs : List Int) (k : Int) =
+  let a = S.fromList xs
+  let b = S.insert k a
+  a == b == (toList a == toList b)
+    && compare a b == compare (toList a) (toList b)
+    && compare b a == compare (toList b) (toList a)
+
+prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (n : Int) =
+  let a = S.fromList xs
+  let b = S.fromList (take n (toList a))
+  a == b == (toList a == toList b)
+    && compare a b == compare (toList a) (toList b)
+    && compare b a == compare (toList b) (toList a)
