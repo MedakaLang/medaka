@@ -1,0 +1,8 @@
+interior pointers 0
+59 modules, 21897 cells, 34424 links, 12586 repeated references, 59 independent mutable cells
+interior pointers 1
+59 modules, 21897 cells, 34424 links, 12586 repeated references, 59 independent mutable cells
+single shared mutable graph rejected
+interior pointers 0
+59 modules, 21897 cells, 34424 links, 12586 repeated references, 59 independent mutable cells
+==20== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 1003 from 1)
