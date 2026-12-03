@@ -5013,6 +5013,154 @@ test "references keep the spelling of a raw client URI for the files it has open
         ),
       ])
 
+-- # An open buffer is read by its file, whatever URI spells it
+
+-- A `util` whose `f` takes a String, so `utilMain`'s `f 1` is a mismatch.
+stringUtil : String
+stringUtil = """export
+f : String -> Int
+f x = 1
+"""
+
+-- The codes of each publication on [u], in order.
+codesOn : List Json -> String -> List (List String)
+codesOn objs u =
+  publishesOn objs u |> map (p => map (strField "code") (diagsOf p))
+
+-- `utilProject` at `<dir>/real` with [util] on disk, the link `<dir>/lnk` to
+-- it, and one session of [msgs]: its process errors and decoded frames.
+linkedUtilSession : String ->
+  String ->
+  List Json ->
+  <FileWrite, Exec, IO> Result String (List String, List Json)
+linkedUtilSession dir util msgs = do
+  _ <- utilProject "\{dir}/real" util
+  _ <- makeSymlink "real" "\{dir}/lnk"
+  let (errors, out) = drive ([initCaps] ++ msgs ++ [bye])
+  objs <- decodeFrames out
+  Ok (errors, objs)
+
+test "an analysis reads an import's buffer open through a link" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg "file://\{dir}/lnk/util.mdk" stringUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the buffer's mismatch on main",
+          expectEqual [("T-TYPE-MISMATCH", "3:31")] (codesAt objs main),
+        ),
+      ])
+
+test "an analysis through a link reads an import's buffer open by its real path" = withScratchDir
+  (dir =>
+    let main = "file://\{dir}/lnk/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg "file://\{realDir dir}/real/util.mdk" stringUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the buffer's mismatch on main",
+          expectEqual [("T-TYPE-MISMATCH", "3:31")] (codesAt objs main),
+        ),
+      ])
+
+test "a buffer open through a link fixes what its file on disk breaks" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    match linkedUtilSession dir stringUtil [
+      didOpenMsg "file://\{dir}/lnk/util.mdk" goodUtil,
+      didOpenMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("main is clean", expectEqual [] (codesAt objs main)),
+      ])
+
+test "hover reads an import's buffer open through a link, definition names the link" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util stringUtil,
+      didOpenMsg main utilMain,
+      rpc 2 "textDocument/hover" (posParams main 3 29),
+      rpc 3 "textDocument/definition" (posParams main 3 29),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "hover",
+          expectTextContainsAll ["f : String -> Int"] (hoverValue 2 objs),
+        ),
+        (
+          "definition",
+          expectEqual
+            [util, util]
+            (map (strField "uri") (elems (resultTo 3 objs))),
+        ),
+      ])
+
+-- One file open under its real and its link URI with different buffers: an
+-- analysis reads the one opened or changed last.
+test "a file open under two URIs is read from the newest buffer" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link stringUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg real (goodUtil ++ "\n"),
+      didChangeMsg main (utilMain ++ "\n"),
+      didChangeMsg link (stringUtil ++ "\n"),
+      didChangeMsg main utilMain,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the link's on open, the real one's, then the link's again",
+          expectEqual
+            [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
+            (codesOn objs main),
+        ),
+      ])
+
+-- The load reads `util` at the link's path while it is open at its real one;
+-- closing another document must not drop util's last-good source.
+test "a close keeps the last-good source of a buffer the load reads through a link" = withScratchDir
+  (dir =>
+    let main = "file://\{dir}/lnk/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    let other = "file://\{realDir dir}/real/b.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util goodUtil,
+      didOpenMsg main utilMain,
+      didOpenMsg other utilMain,
+      notify "textDocument/didClose" (docParams other),
+      didChangeMsg util brokenUtil,
+      didChangeMsg main (utilMain ++ "\n"),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "main is analysed over the last-good util after the close",
+          expectEqual [[], []] (codesOn objs main),
+        ),
+      ])
+
 -- # An open file whose import names no module
 
 unknownImportSrc : String
