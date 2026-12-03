@@ -1,5 +1,5 @@
 # META
-source_lines=369
+source_lines=388
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -151,6 +151,14 @@ closing uri opens ledger =
         (path, (notUnder uri out, notUnder uri holding ++ kept)))
       files
   recorded looked after
+
+-- Of the documents open under [open], in their order, those other than [uri]
+-- whose last analysis stated the file at the real path [path].
+export
+readersOf : String -> String -> List String -> Ledger -> List String
+readersOf uri path open ledger =
+  let statements = M.getOr (M.fromList []) path ledger.lgStated
+  filter (u => u /= uri && M.has (OwnerDoc u) statements) open
 
 -- [xs] without the entries under [uri].
 notUnder : String -> List (String, List Diag) -> List (String, List Diag)
@@ -345,15 +353,26 @@ spellingText : PathSpelling -> String
 spellingText (Plain text) = text
 spellingText (Percent text) = text
 
--- The path of a `file:` URI whose text after the scheme is [rest].
+-- The path of a `file:` URI whose text after the scheme is [whole]: the text
+-- between its authority and its first `?` or `#`, which open the query and the
+-- fragment (RFC 3986 §3); an escaped `%3F` or `%23` is part of the path.
 localPart : String -> Option String
-localPart rest = match stripPrefix "//" rest
+localPart whole = pathAfterAuthority (beforeFirst "#" (beforeFirst "?" whole))
+
+pathAfterAuthority : String -> Option String
+pathAfterAuthority rest = match stripPrefix "//" rest
   None => if startsWith "/" rest then Some rest else None
   Some authorityAndPath => match split "/" authorityAndPath
     host :: segment :: more if host == ""
       || equalsIgnoreCaseAscii host "localhost" =>
       Some ("/" ++ join "/" (segment :: more))
     _ => None
+
+-- The text of [s] before the first occurrence of [mark].
+beforeFirst : String -> String -> String
+beforeFirst mark s = match split mark s
+  before :: _ => before
+  [] => s
 
 -- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
 -- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
@@ -404,6 +423,8 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EVar "map") (EVar "fst"))) (EApp (EVar "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "statedPaths"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "stated"))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EVar "restated")) (EVar "left"))))))))
 (DTypeSig true "closing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
 (DFunDef false "closing" ((PVar "uri") (PVar "opens") (PVar "ledger")) (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))) (DoLet false false (PVar "after") (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "files")))))) (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "looked") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "holding")) (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EVar "False")) (EVar "path"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "==" (EVar "u") (EVar "uri")))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))) (DoExpr (ETuple (EVar "path") (ETuple (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "out")) (EBinOp "++" (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "holding")) (EVar "kept")))))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig true "readersOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "readersOf" ((PVar "uri") (PVar "path") (PVar "open") (PVar "ledger")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "/=" (EVar "u") (EVar "uri")) (EApp (EApp (EVar "M.has") (EApp (EVar "OwnerDoc") (EVar "u"))) (EVar "statements"))))) (EVar "open")))))
 (DTypeSig false "notUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "notUnder" ((PVar "uri") (PVar "xs")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "/=" (EVar "u") (EVar "uri")))) (EVar "xs")))
 (DTypeSig false "ownedFiles" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -445,7 +466,11 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "spellingText" ((PCon "Plain" (PVar "text"))) (EVar "text"))
 (DFunDef false "spellingText" ((PCon "Percent" (PVar "text"))) (EVar "text"))
 (DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "localPart" ((PVar "whole")) (EApp (EVar "pathAfterAuthority") (EApp (EApp (EVar "beforeFirst") (ELit (LString "#"))) (EApp (EApp (EVar "beforeFirst") (ELit (LString "?"))) (EVar "whole")))))
+(DTypeSig false "pathAfterAuthority" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "pathAfterAuthority" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "beforeFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "beforeFirst" ((PVar "mark") (PVar "s")) (EMatch (EApp (EApp (EVar "split") (EVar "mark")) (EVar "s")) (arm (PCons (PVar "before") PWild) () (EVar "before")) (arm (PList) () (EVar "s"))))
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -485,6 +510,8 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "withOwned" ((PVar "owner") (PVar "files") (PVar "ledger")) (EBlock (DoLet false false (PVar "turn") (EBinOp "+" (EFieldAccess (EVar "ledger") "lgTurn") (ELit (LInt 1)))) (DoLet false false (PVar "stated") (EApp (EVar "mergePaths") (EVar "files"))) (DoLet false false (PVar "statedPaths") (EApp (EVar "S.fromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "stated")))) (DoLet false false (PVar "left") (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")) (EApp (EMethodRef "map") (EVar "fst"))) (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "path")) (EVar "statedPaths"))))))) (DoLet false false (PVar "restated") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "path") (PVar "ds"))) (EApp (EApp (EApp (EApp (EApp (EVar "stating") (EVar "owner")) (EVar "turn")) (EVar "path")) (EVar "ds")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "stated"))) (DoExpr (ERecordUpdate (EVar "ledger") ((fa "lgTurn" (EVar "turn")) (fa "lgOwners" (EApp (EApp (EApp (EVar "M.set") (EVar "owner")) (ETuple (EVar "turn") (EVar "stated"))) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EVar "restated")) (EVar "left"))))))))
 (DTypeSig true "closing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ledger") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
 (DFunDef false "closing" ((PVar "uri") (PVar "opens") (PVar "ledger")) (EBlock (DoLet false false (PVar "owner") (EApp (EVar "OwnerDoc") (EVar "uri"))) (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "ownedFiles") (EVar "owner")) (EVar "ledger")))) (DoLet false false (PVar "after") (ERecordUpdate (EVar "ledger") ((fa "lgOwners" (EApp (EApp (EVar "M.delete") (EVar "owner")) (EFieldAccess (EVar "ledger") "lgOwners"))) (fa "lgStated" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "path")) (EApp (EApp (EApp (EVar "retracting") (EVar "owner")) (EVar "path")) (EVar "acc")))) (EFieldAccess (EVar "ledger") "lgStated")) (EVar "files")))))) (DoLet false false (PVar "open") (EApp (EApp (EVar "M.groupByKey") (EVar "fst")) (EVar "opens"))) (DoLet false false (PVar "looked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "holding")) (EApp (EApp (EApp (EApp (EVar "publishedAt") (EVar "open")) (EVar "after")) (EVar "False")) (EVar "path"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "==" (EVar "u") (EVar "uri")))) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))) (DoExpr (ETuple (EVar "path") (ETuple (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "out")) (EBinOp "++" (EApp (EApp (EVar "notUnder") (EVar "uri")) (EVar "holding")) (EVar "kept")))))))) (EVar "files"))) (DoExpr (EApp (EApp (EVar "recorded") (EVar "looked")) (EVar "after")))))
+(DTypeSig true "readersOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "readersOf" ((PVar "uri") (PVar "path") (PVar "open") (PVar "ledger")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EFieldAccess (EVar "ledger") "lgStated"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "/=" (EVar "u") (EVar "uri")) (EApp (EApp (EVar "M.has") (EApp (EVar "OwnerDoc") (EVar "u"))) (EVar "statements"))))) (EVar "open")))))
 (DTypeSig false "notUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "notUnder" ((PVar "uri") (PVar "xs")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "u") PWild)) (EBinOp "/=" (EVar "u") (EVar "uri")))) (EVar "xs")))
 (DTypeSig false "ownedFiles" (TyFun (TyCon "Owner") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -526,7 +553,11 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DFunDef false "spellingText" ((PCon "Plain" (PVar "text"))) (EVar "text"))
 (DFunDef false "spellingText" ((PCon "Percent" (PVar "text"))) (EVar "text"))
 (DTypeSig false "localPart" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "localPart" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DFunDef false "localPart" ((PVar "whole")) (EApp (EVar "pathAfterAuthority") (EApp (EApp (EVar "beforeFirst") (ELit (LString "#"))) (EApp (EApp (EVar "beforeFirst") (ELit (LString "?"))) (EVar "whole")))))
+(DTypeSig false "pathAfterAuthority" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "pathAfterAuthority" ((PVar "rest")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "//"))) (EVar "rest")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "rest")) (EApp (EVar "Some") (EVar "rest")) (EVar "None"))) (arm (PCon "Some" (PVar "authorityAndPath")) () (EMatch (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "authorityAndPath")) (arm (PCons (PVar "host") (PCons (PVar "segment") (PVar "more"))) ((GBool (EBinOp "||" (EBinOp "==" (EVar "host") (ELit (LString ""))) (EApp (EApp (EVar "equalsIgnoreCaseAscii") (EVar "host")) (ELit (LString "localhost")))))) (EApp (EVar "Some") (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "join") (ELit (LString "/"))) (EBinOp "::" (EVar "segment") (EVar "more")))))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "beforeFirst" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "beforeFirst" ((PVar "mark") (PVar "s")) (EMatch (EApp (EApp (EVar "split") (EVar "mark")) (EVar "s")) (arm (PCons (PVar "before") PWild) () (EVar "before")) (arm (PList) () (EVar "s"))))
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))

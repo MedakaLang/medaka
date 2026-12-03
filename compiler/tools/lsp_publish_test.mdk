@@ -672,6 +672,50 @@ test "a URI names a local file only through file: on this machine" = expectEach
     ("another scheme", expectEqual None (uriLocalPath "untitled:Untitled-1")),
     ("no path", expectEqual None (uriLocalPath "file://localhost")),
     (
+      "a query is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p?x=1"),
+    ),
+    (
+      "a fragment is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p#f"),
+    ),
+    (
+      "an empty query is not the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p?"),
+    ),
+    (
+      "the first of ? and # ends the path",
+      expectEqual (Some "/p") (uriLocalPath "file:///p#f?x"),
+    ),
+    (
+      "a query after localhost",
+      expectEqual (Some "/p") (uriLocalPath "file://localhost/p?x"),
+    ),
+    (
+      "a query on the scheme-only form",
+      expectEqual (Some "/p") (uriLocalPath "file:/p?x"),
+    ),
+    (
+      "an escaped # is part of the path",
+      expectEqual (Some "/a#b") (uriLocalPath "file:///a%23b"),
+    ),
+    (
+      "an escaped ? is part of the path",
+      expectEqual (Some "/a?b") (uriLocalPath "file:///a%3Fb"),
+    ),
+    (
+      "a query on another scheme",
+      expectEqual None (uriLocalPath "untitled:x?y"),
+    ),
+    (
+      "a scheme-less path keeps ? and #",
+      expectEqual (Some "h#q/u.mdk") (uriLocalPath "h#q/u.mdk"),
+    ),
+    (
+      "no spelling beyond the query",
+      expectEqual ["/p"] (uriSpellings "file:///p?x=1"),
+    ),
+    (
       "a bare path",
       expectEqual (Some "/w/a%41b.mdk") (uriLocalPath "/w/a%41b.mdk"),
     ),

@@ -1,5 +1,5 @@
 # META
-source_lines=167
+source_lines=166
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{fixEditsJson}
@@ -7,7 +7,7 @@ import driver.diagnostic_value.{
   Diag(..), Fix(..), DiagId(..), diagIdText, Severity(..)
 }
 import support.source_index.{SourceIndex, sourcePositionToOffset}
-import tools.lsp_positions.{locToLspRange}
+import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
 import tools.source_snapshot.{SourceSnapshot(..), SnapshotId(..), snapshotId}
 import tools.source_edits.{SourceEdit(..), validateSourceEdits}
 import frontend.syntax_source.{SourceSpan(..)}
@@ -39,36 +39,35 @@ export
 diagnosticWithRange : Json -> Diag -> Json
 diagnosticWithRange range d = jObject (fields range d)
 
+fixLocs : Fix -> List Loc
+fixLocs (Fix loc _) = [loc]
+fixLocs (FixEdits _ edits) = map fst edits
+
+-- A fix with any location outside its text is omitted whole: a replacement at
+-- a range the text never had edits the wrong text, and half a multi-edit fix
+-- applies half a change. The diagnostic itself stays published.
 fixField : SourceIndex -> Option Fix -> List (String, Json)
-fixField index (Some (Fix loc replacement)) = [
-  (
-    "fix",
-    jObject [
-      ("range", optionOr JNull (locToLspRange index loc)),
-      ("replacement", JString replacement),
-    ],
-  ),
-]
-fixField index (Some (FixEdits applicability edits)) = [
-  (
-    "fix",
-    fixEditsJson
-      (loc => optionOr JNull (locToLspRange index loc))
-      applicability
-      edits,
-  ),
-]
+fixField index (Some fix) =
+  if all (loc => isSome (locToLspRange index loc)) (fixLocs fix) then
+    [("fix", fixJson index fix)]
+  else
+    []
 fixField _ None = []
 
-export
-diagnosticJson : SourceIndex -> Diag -> Json
-diagnosticJson index d = diagnosticJsonOr index JNull d
+-- Total only for a fix whose locations all fit: `fixField` checks first.
+fixJson : SourceIndex -> Fix -> Json
+fixJson index (Fix loc replacement) = jObject [
+  ("range", jRangeOfLoc index loc),
+  ("replacement", JString replacement),
+]
+fixJson index (FixEdits applicability edits) =
+  fixEditsJson (jRangeOfLoc index) applicability edits
 
 export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
 diagnosticJsonOr index fallback (Diag sev code msg loc help fix) =
   let range = match loc
-    Some l => optionOr JNull (locToLspRange index l)
+    Some l => optionOr fallback (locToLspRange index l)
     None => fallback
   let d = Diag sev code msg loc help fix
   jObject (fields range d ++ fixField index fix)
@@ -173,7 +172,7 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" true) (mem "snapshotId" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "SourceEdit" true) (mem "validateSourceEdits" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
@@ -187,14 +186,17 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "diagnosticWithRange" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "diagnosticWithRange" ((PVar "range") (PVar "d")) (EApp (EVar "jObject") (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d"))))
+(DTypeSig false "fixLocs" (TyFun (TyCon "Fix") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "fixLocs" ((PCon "Fix" (PVar "loc") PWild)) (EListLit (EVar "loc")))
+(DFunDef false "fixLocs" ((PCon "FixEdits" PWild (PVar "edits"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "edits")))
 (DTypeSig false "fixField" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "Option") (TyCon "Fix")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PCon "Fix" (PVar "loc") (PVar "replacement")))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "loc")))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))))
-(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PCon "FixEdits" (PVar "applicability") (PVar "edits")))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EApp (EApp (EVar "fixEditsJson") (ELam ((PVar "loc")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "loc"))))) (EVar "applicability")) (EVar "edits")))))
+(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PVar "fix"))) (EIf (EApp (EApp (EVar "all") (ELam ((PVar "loc")) (EApp (EVar "isSome") (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "loc"))))) (EApp (EVar "fixLocs") (EVar "fix"))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EApp (EVar "fixJson") (EVar "index")) (EVar "fix")))) (EListLit)))
 (DFunDef false "fixField" (PWild (PCon "None")) (EListLit))
-(DTypeSig true "diagnosticJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Diag") (TyCon "Json"))))
-(DFunDef false "diagnosticJson" ((PVar "index") (PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "JNull")) (EVar "d")))
+(DTypeSig false "fixJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Fix") (TyCon "Json"))))
+(DFunDef false "fixJson" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))
+(DFunDef false "fixJson" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (EApp (EVar "jRangeOfLoc") (EVar "index"))) (EVar "applicability")) (EVar "edits")))
 (DTypeSig true "diagnosticJsonOr" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json")))))
-(DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EVar "index")) (EVar "fix")))))))
+(DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EVar "index")) (EVar "fix")))))))
 (DTypeSig true "snapshotJson" (TyFun (TyCon "SourceSnapshot") (TyCon "Json")))
 (DFunDef false "snapshotJson" ((PVar "snapshot")) (EMatch (EApp (EVar "snapshotId") (EVar "snapshot")) (arm (PCon "SnapshotId" (PVar "uri") (PVar "generation")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (EVar "generation"))))))))
 (DTypeSig true "parseDiagnosticJson" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyFun (TyCon "ParseDiagnostic") (TyCon "Json"))))))
@@ -207,7 +209,7 @@ parseDiagnosticActions snapshot diagnostics =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" true) (mem "snapshotId" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "SourceEdit" true) (mem "validateSourceEdits" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
@@ -221,14 +223,17 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "fields" ((PVar "range") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") PWild (PVar "help") PWild)) (EBinOp "++" (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "severity")) (EApp (EVar "JInt") (EApp (EVar "severityCode") (EVar "sev")))) (ETuple (ELit (LString "source")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "message")) (EApp (EVar "JString") (EVar "msg"))) (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EApp (EVar "diagIdText") (EVar "code"))))) (EMatch (EVar "help") (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (ELit (LString "help")) (EApp (EVar "JString") (EVar "h"))))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "diagnosticWithRange" (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json"))))
 (DFunDef false "diagnosticWithRange" ((PVar "range") (PVar "d")) (EApp (EVar "jObject") (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d"))))
+(DTypeSig false "fixLocs" (TyFun (TyCon "Fix") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "fixLocs" ((PCon "Fix" (PVar "loc") PWild)) (EListLit (EVar "loc")))
+(DFunDef false "fixLocs" ((PCon "FixEdits" PWild (PVar "edits"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "edits")))
 (DTypeSig false "fixField" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "Option") (TyCon "Fix")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PCon "Fix" (PVar "loc") (PVar "replacement")))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "loc")))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))))
-(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PCon "FixEdits" (PVar "applicability") (PVar "edits")))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EApp (EApp (EVar "fixEditsJson") (ELam ((PVar "loc")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "loc"))))) (EVar "applicability")) (EVar "edits")))))
+(DFunDef false "fixField" ((PVar "index") (PCon "Some" (PVar "fix"))) (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "loc")) (EApp (EVar "isSome") (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "loc"))))) (EApp (EVar "fixLocs") (EVar "fix"))) (EListLit (ETuple (ELit (LString "fix")) (EApp (EApp (EVar "fixJson") (EMethodRef "index")) (EVar "fix")))) (EListLit)))
 (DFunDef false "fixField" (PWild (PCon "None")) (EListLit))
-(DTypeSig true "diagnosticJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Diag") (TyCon "Json"))))
-(DFunDef false "diagnosticJson" ((PVar "index") (PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "JNull")) (EVar "d")))
+(DTypeSig false "fixJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Fix") (TyCon "Json"))))
+(DFunDef false "fixJson" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))
+(DFunDef false "fixJson" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (EApp (EVar "jRangeOfLoc") (EMethodRef "index"))) (EVar "applicability")) (EVar "edits")))
 (DTypeSig true "diagnosticJsonOr" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json")))))
-(DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EMethodRef "index")) (EVar "fix")))))))
+(DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EMethodRef "index")) (EVar "fix")))))))
 (DTypeSig true "snapshotJson" (TyFun (TyCon "SourceSnapshot") (TyCon "Json")))
 (DFunDef false "snapshotJson" ((PVar "snapshot")) (EMatch (EApp (EVar "snapshotId") (EVar "snapshot")) (arm (PCon "SnapshotId" (PVar "uri") (PVar "generation")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (EVar "generation"))))))))
 (DTypeSig true "parseDiagnosticJson" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyFun (TyCon "ParseDiagnostic") (TyCon "Json"))))))
