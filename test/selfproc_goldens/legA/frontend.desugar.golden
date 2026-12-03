@@ -108,7 +108,6 @@ mapChildren : (Expr -> Expr) -> Expr -> Expr
 mapDecl : (Expr -> Expr) -> Decl -> Decl
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapExpr : (Expr -> Expr) -> Expr -> Expr
-mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
 mapGuard : (Expr -> Expr) -> Guard -> Guard
 mapGuardArm : (Expr -> Expr) -> GuardArm -> GuardArm
 mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart

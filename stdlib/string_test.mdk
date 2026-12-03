@@ -4,14 +4,14 @@
 -- byte offset would show.
 
 import string.{
-  StrCursor, isSpace, toChars, byteLength, center, countOccurrences, cutBetween,
-  dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
+  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
   startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
   toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight,
   unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix
+  toIntRadix, capitalize
 }
 import math.{floorMod}
 import test.{
@@ -991,17 +991,280 @@ test "toUpper of ASCII" =
 
 test "toLower of ASCII" = expectEqual ("hello", 5) (strAndLen (toLower "HeLLo"))
 
-test "toUpper of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("HéLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
+test "toUpper of mixed text uppercases accented letters and keeps other scripts" =
+  expectEqual ("HÉLLO 日本 😀 ABC", 14) (strAndLen (toUpper "héllo 日本 😀 abc"))
 
-test "toLower of mixed text leaves multibyte codepoints alone" =
-  expectEqual ("École 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
+test "toLower of mixed text lowercases accented capitals and keeps other scripts" =
+  expectEqual ("école 日本 😀 abc", 14) (strAndLen (toLower "ÉCOLE 日本 😀 ABC"))
 
-test "toUpper of unchanged multibyte text" =
-  expectEqual ("日本語 é 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
+test "toUpper of text with one accented letter and no other case" =
+  expectEqual ("日本語 É 😀", 7) (strAndLen (toUpper "日本語 é 😀"))
 
-test "toLower of unchanged multibyte text" =
-  expectEqual ("日本語ÉÈ", 5) (strAndLen (toLower "日本語ÉÈ"))
+test "toLower of accented capitals after text with no case" =
+  expectEqual ("日本語éè", 5) (strAndLen (toLower "日本語ÉÈ"))
+
+codeAt : Int -> String -> Int
+codeAt i text = charCode (arrayGetUnsafe i (toChars text))
+
+mediaSigma : Int
+mediaSigma = charCode 'σ'
+
+wordFinalSigma : Int
+wordFinalSigma = charCode 'ς'
+
+test "toLower gives sigma when the next chunk of the walk holds a cased letter" =
+  let lowered = toLower (repeat (caseChunk - 1) "Α" ++ "ΣΑ")
+  expectEqual mediaSigma (codeAt (caseChunk - 1) lowered)
+
+test "toLower gives final sigma when the cased letter is in the previous chunk" =
+  let lowered = toLower (repeat caseChunk "Α" ++ "Σ")
+  expectEqual wordFinalSigma (codeAt caseChunk lowered)
+
+test "toUpper and toLower of a 100000-codepoint string keep the walk off the stack" =
+  let text = repeat 2273 "héllo wörld straße ΟΔΥΣΣΕΥΣ 日本語 ﬁx Ünïcödé! "
+  expectEach [
+    ("length", expectEqual 100012 (stringLength text)),
+    ("toUpper", expectEqual 104558 (stringLength (toUpper text))),
+    ("toLower", expectEqual 100012 (stringLength (toLower text))),
+  ]
+
+test "toUpper maps each code point, expanding the one-to-many cases" = expectEach
+  [
+    (
+      "word with sharp s, one-to-many",
+      expectEqual "STRASSE" (toUpper "straße"),
+    ),
+    ("accented letters in a word", expectEqual "HÉLLO" (toUpper "héllo")),
+    ("sharp s alone", expectEqual "SS" (toUpper "ß")),
+    ("one-to-many: n preceded by apostrophe", expectEqual "ʼN" (toUpper "ŉ")),
+    ("one-to-many: j with caron", expectEqual "J̌" (toUpper "ǰ")),
+    ("ligature fi", expectEqual "FI" (toUpper "ﬁ")),
+    ("ligature ffi", expectEqual "FFI" (toUpper "ﬃ")),
+    ("digraph with caron, lower form", expectEqual "Ǆ" (toUpper "ǆ")),
+    ("digraph with caron, titlecase form", expectEqual "Ǆ" (toUpper "ǅ")),
+    ("dotless i", expectEqual "I" (toUpper "ı")),
+    ("ASCII i", expectEqual "I" (toUpper "i")),
+    ("one code point to three", expectEqual "Ϊ́" (toUpper "ΐ")),
+    ("iota subscript, one to two", expectEqual "ΑΙ" (toUpper "ᾳ")),
+    ("Deseret astral letter", expectEqual "𐐀" (toUpper "𐐨")),
+    ("Adlam astral letter", expectEqual "𞤀" (toUpper "𞤢")),
+    ("combining acute after a letter", expectEqual "É" (toUpper "é")),
+    ("empty string", expectEqual "" (toUpper "")),
+    (
+      "CJK, emoji and digits are unchanged",
+      expectEqual "日本 😀 123" (toUpper "日本 😀 123"),
+    ),
+    (
+      "mixed text with accent and other scripts",
+      expectEqual "HÉLLO 👋 WÖRLD" (toUpper "héllo 👋 wörld"),
+    ),
+    (
+      "ASCII sentence with mixed case",
+      expectEqual "HELLO, MEDAKA" (toUpper "Hello, Medaka"),
+    ),
+    ("run of ligatures", expectEqual "FFFIFLFFIFFLSTST" (toUpper "ﬀﬁﬂﬃﬄﬅﬆ")),
+    ("Georgian Mkhedruli to Mtavruli", expectEqual "Ა" (toUpper "ა")),
+    ("Latin letter with a separate upper form", expectEqual "Ꞔ" (toUpper "ꞔ")),
+    ("titlecase Dz digraph", expectEqual "Ǳ" (toUpper "ǲ")),
+  ]
+
+test "toLower maps each code point, and sigma takes its final form by context" = expectEach
+  [
+    (
+      "accented capital letters in a word",
+      expectEqual "héllo" (toLower "HÉLLO"),
+    ),
+    ("dotted capital I lowers to i and a dot", expectEqual "i̇" (toLower "İ")),
+    ("ASCII capital I", expectEqual "i" (toLower "I")),
+    ("titlecase digraph with caron, lower form", expectEqual "ǆ" (toLower "ǅ")),
+    ("capital digraph with caron, lower form", expectEqual "ǆ" (toLower "Ǆ")),
+    ("Deseret astral capital", expectEqual "𐐨" (toLower "𐐀")),
+    ("Adlam astral capital", expectEqual "𞤢" (toLower "𞤀")),
+    ("combining acute after a capital letter", expectEqual "é" (toLower "É")),
+    ("empty string", expectEqual "" (toLower "")),
+    (
+      "Greek word with medial and final sigma",
+      expectEqual "οδυσσευς" (toLower "ΟΔΥΣΣΕΥΣ"),
+    ),
+    (
+      "lone capital sigma with no letter around it",
+      expectEqual "σ" (toLower "Σ"),
+    ),
+    ("final sigma at the end of a word", expectEqual "ας" (toLower "ΑΣ")),
+    ("final sigma before a full stop", expectEqual "ας." (toLower "ΑΣ.")),
+    (
+      "final sigma before a space and a capital",
+      expectEqual "ας ας" (toLower "ΑΣ ΑΣ"),
+    ),
+    ("medial sigma before a capital alpha", expectEqual "ασα" (toLower "ΑΣΑ")),
+    (
+      "final sigma before a combining accent",
+      expectEqual "ας́" (toLower "ΑΣ́"),
+    ),
+    ("final sigma after a combining accent", expectEqual "άς" (toLower "ΆΣ")),
+    (
+      "medial sigma, a cased letter follows through an accent",
+      expectEqual "ασ́α" (toLower "ΑΣ́Α"),
+    ),
+    (
+      "sigma after a full stop, no cased letter before",
+      expectEqual ".σ" (toLower ".Σ"),
+    ),
+    ("sigma after a digit", expectEqual "1σ" (toLower "1Σ")),
+    ("final sigma before a digit", expectEqual "ας1" (toLower "ΑΣ1")),
+    (
+      "final sigma before an apostrophe at the end",
+      expectEqual "ας'" (toLower "ΑΣ'"),
+    ),
+    (
+      "medial sigma before an apostrophe and a capital",
+      expectEqual "ασ'α" (toLower "ΑΣ'Α"),
+    ),
+    ("lone sigma before a full stop", expectEqual "σ." (toLower "Σ.")),
+    (
+      "medial sigma before a capital alpha, nothing before",
+      expectEqual "σα" (toLower "ΣΑ"),
+    ),
+    ("final sigma before a soft hyphen", expectEqual "ας­" (toLower "ΑΣ­")),
+    ("final sigma after an ASCII letter", expectEqual "aς" (toLower "aΣ")),
+    ("final sigma before an emoji", expectEqual "ας😀" (toLower "ΑΣ😀")),
+    ("capital sharp s lowers to sharp s", expectEqual "ß" (toLower "ẞ")),
+    (
+      "ASCII capital K, the look-alike of the Kelvin sign",
+      expectEqual "k" (toLower "K"),
+    ),
+    (
+      "capital A with ring, the look-alike of the Angstrom sign",
+      expectEqual "å" (toLower "Å"),
+    ),
+    ("two capital sigmas in a row", expectEqual "σς" (toLower "ΣΣ")),
+    ("three capital sigmas in a row", expectEqual "σσς" (toLower "ΣΣΣ")),
+    ("Cherokee capital letter lowers to small", expectEqual "ꮿ" (toLower "Ꮿ")),
+    ("Cherokee small letter is unchanged", expectEqual "ꭰ" (toLower "ꭰ")),
+    (
+      "lowercase sentence is unchanged",
+      expectEqual
+        "the quick brown fox jumps over the lazy dog the fox"
+        (toLower "the quick brown fox jumps over the lazy dog the fox"),
+    ),
+    (
+      "final sigma before a combining ypogegrammeni",
+      expectEqual "αςͅ" (toLower "ΑΣͅ"),
+    ),
+    (
+      "final sigma after a combining ypogegrammeni",
+      expectEqual "ᾳς" (toLower "ᾼΣ"),
+    ),
+    ("Kelvin sign lowers to k", expectEqual "k" (toLower "K")),
+    ("Angstrom sign lowers to a with ring", expectEqual "å" (toLower "Å")),
+  ]
+
+test "capitalize titlecases only the first code point" = expectEach [
+  (
+    "first letter only, sharp s later in the word",
+    expectEqual "Straße" (capitalize "straße"),
+  ),
+  (
+    "sharp s first gives the title form Ss",
+    expectEqual "Ssa" (capitalize "ßa"),
+  ),
+  (
+    "digraph with caron first gives titlecase",
+    expectEqual "ǅungla" (capitalize "ǆungla"),
+  ),
+  (
+    "titlecase digraph is already titlecase",
+    expectEqual "ǅungla" (capitalize "ǅungla"),
+  ),
+  (
+    "capital digraph first gives titlecase",
+    expectEqual "ǅungla" (capitalize "Ǆungla"),
+  ),
+  (
+    "accented letter first gives the capital",
+    expectEqual "Élan" (capitalize "élan"),
+  ),
+  (
+    "ASCII word, first letter capitalized",
+    expectEqual "Hello" (capitalize "hello"),
+  ),
+  ("empty string", expectEqual "" (capitalize "")),
+  (
+    "ligature fi first gives titlecase Fi",
+    expectEqual "Fire" (capitalize "ﬁre"),
+  ),
+  (
+    "n with apostrophe first, two-code-point title form",
+    expectEqual "ʼNa" (capitalize "ŉa"),
+  ),
+  ("dotless i first gives capital I", expectEqual "Ia" (capitalize "ıa")),
+  ("lj digraph first gives titlecase Lj", expectEqual "ǈa" (capitalize "ǉa")),
+  ("nj digraph first gives titlecase Nj", expectEqual "ǋa" (capitalize "ǌa")),
+  ("dz digraph first gives titlecase Dz", expectEqual "ǲa" (capitalize "ǳa")),
+  (
+    "iota subscript first gives its titlecase form",
+    expectEqual "ᾼa" (capitalize "ᾳa"),
+  ),
+  ("astral letter first gives its capital", expectEqual "𐐀a" (capitalize "𐐨a")),
+  (
+    "rest of the word is kept as it is",
+    expectEqual "HELLO" (capitalize "hELLO"),
+  ),
+  (
+    "digit first, the letter after it is not capitalized",
+    expectEqual "1a" (capitalize "1a"),
+  ),
+  (
+    "combining accent after the first letter",
+    expectEqual "Éa" (capitalize "éa"),
+  ),
+  (
+    "Georgian Mkhedruli letter keeps its title form",
+    expectEqual "ა" (capitalize "ა"),
+  ),
+  (
+    "sigma first gives capital sigma, rest kept",
+    expectEqual "Σς" (capitalize "σς"),
+  ),
+]
+
+test "toUpper of toLower is not toUpper: the dotted capital I case" =
+  let s = "İϝl)Ὺ"
+  expectNotEqual (toUpper (toLower s)) (toUpper s)
+
+test "toLower of toUpper is not toLower: the Cyrillic and Greek counterexample" =
+  let s = "ҐέЬΑƅᾴᾲṢ"
+  expectNotEqual (toLower (toUpper s)) (toLower s)
+
+test "toLower does not distribute over concatenation, because final sigma reads what follows" =
+  let a = "ΑΣ"
+  let b = "Α"
+  expectNotEqual (toLower (a ++ b)) (toLower a ++ toLower b)
+
+test "toUpper does not keep the code point length: sharp s becomes two code points" =
+  expectNotEqual (stringLength (toUpper "ß")) (stringLength "ß")
+
+test "toUpper does not keep the byte length: ligature fi is three bytes and becomes two" =
+  expectNotEqual (byteLength (toUpper "ﬁ")) (byteLength "ﬁ")
+
+prop "toUpper is idempotent" (s : String) = toUpper (toUpper s) == toUpper s
+
+prop "toLower is idempotent" (s : String) = toLower (toLower s) == toLower s
+
+prop "capitalize is idempotent" (s : String) =
+  capitalize (capitalize s) == capitalize s
+
+prop "toUpper distributes over concatenation" (a : String) (b : String) =
+  toUpper (a ++ b) == toUpper a ++ toUpper b
+
+prop "toUpper does not shorten a string in code points" (s : String) =
+  stringLength (toUpper s) >= stringLength s
+
+prop "toLower does not shorten a string in code points" (s : String) =
+  stringLength (toLower s) >= stringLength s
+
+prop "capitalize is the first code point capitalized and the rest unchanged" (s : String) =
+  capitalize s == capitalize (take 1 s) ++ drop 1 s
 
 test "charToStr of an ASCII char" =
   expectEqual ("a", 1) (strAndLen (charToStr 'a'))
@@ -1399,15 +1662,25 @@ test "equalsIgnoreCaseAscii gives a non-ASCII character only itself" = expectAll
   ]
 
 prop "equalsIgnoreCaseAscii agrees with comparing the lowered strings" (a : String) (b : String) =
-  eq (equalsIgnoreCaseAscii a b) (eq (toLower a) (toLower b))
+  eq (equalsIgnoreCaseAscii a b) (eq (toLowerAscii a) (toLowerAscii b))
 
 -- # The ASCII case forms
 
-prop "toUpperAscii agrees with toUpper while toUpper is ASCII-only" (s : String) =
-  toUpperAscii s == toUpper s
+-- `Arbitrary String` generates non-ASCII text, so the agreement props map every
+-- code point into the ASCII range first.
+asciiOnly : String -> String
+asciiOnly s =
+  toChars s
+    |> toList
+    |> map (c =>
+      optionOrPanic "an ASCII code point" (charFromCode (charCode c % 128)))
+    |> fromChars
 
-prop "toLowerAscii agrees with toLower while toLower is ASCII-only" (s : String) =
-  toLowerAscii s == toLower s
+prop "toUpperAscii agrees with toUpper on ASCII input" (s : String) =
+  toUpperAscii (asciiOnly s) == toUpper (asciiOnly s)
+
+prop "toLowerAscii agrees with toLower on ASCII input" (s : String) =
+  toLowerAscii (asciiOnly s) == toLower (asciiOnly s)
 
 prop "toUpperAscii is idempotent" (s : String) =
   toUpperAscii (toUpperAscii s) == toUpperAscii s

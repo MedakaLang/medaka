@@ -120,10 +120,11 @@ test "a dependency value is a quoted path or a git source with a full commit" = 
     (
       "upper case",
       expectEqual
-        [BadSource (NotACommit (Str.toUpper sha))]
+        [BadSource (NotACommit (Str.toUpperAscii sha))]
         (map
           fst
-          (sourceOfValue "\"git+https://h.invalid/o/j#\{Str.toUpper sha}\"")),
+          (sourceOfValue
+            "\"git+https://h.invalid/o/j#\{Str.toUpperAscii sha}\"")),
     ),
     (
       "no commit",

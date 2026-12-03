@@ -58,8 +58,12 @@ int mdk_vm_native_target(mdk_vm_word value, const mdk_vm_program **owner,
    checks can see; typing is what excludes it. The cell carries no owning program,
    so any program may call it. */
 int mdk_vm_native_closure(mdk_vm_word value, uint32_t *arity) {
-  mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
-  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX) return 0;
+  const mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
+  return cell && mdk_vm_native_cell_arity(cell, arity);
+}
+
+int mdk_vm_native_cell_arity(const mdk_vm_word *cell, uint32_t *arity) {
+  if (cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX) return 0;
   mdk_vm_word vector = cell[MDK_CLOSURE_VECTOR_SLOT];
   void *code = (void *)(uintptr_t)vector;
   if ((uint64_t)vector < 4096 || GC_base(code) || mdk_static_cell_bytes(code) > 0 ||
@@ -87,13 +91,22 @@ void mdk_vm_native_value(mdk_vm_native_result *result, mdk_vm_word value) {
 
 void mdk_vm_native_transfer(mdk_vm_native_result *result, mdk_vm_word closure,
                             uint32_t count, const mdk_vm_word *arguments) {
+  mdk_vm_native_transfer_at(result, closure, count, arguments, 0);
+}
+
+void mdk_vm_native_transfer_at(mdk_vm_native_result *result, mdk_vm_word closure,
+                               uint32_t count, const mdk_vm_word *arguments, uint64_t site) {
   *result = (mdk_vm_native_result){0};
-  size_t words = count;
-  if ((count && !arguments) || words > (size_t)LLONG_MAX / sizeof(*arguments)) return;
-  mdk_vm_word *copy = count ? mdk_alloc((size_t)count * sizeof(*copy)) : NULL;
-  if (count && !copy) return;
+  uint64_t words = (uint64_t)count + (site != 0);
+  if ((count && !arguments) || words > SIZE_MAX / sizeof(*arguments) ||
+      words > LLONG_MAX / sizeof(*arguments)) return;
+  mdk_vm_word *copy = words ? mdk_alloc(words * sizeof(*copy)) : NULL;
+  if (words && !copy) return;
   if (count) memcpy(copy, arguments, (size_t)count * sizeof(*copy));
-  *result = (mdk_vm_native_result){MDK_VM_NATIVE_TRANSFER, closure, count, copy};
+  if (site) memcpy(copy + count, &site, sizeof(site));
+  *result = (mdk_vm_native_result){
+    site ? MDK_VM_NATIVE_TRANSFER_AT : MDK_VM_NATIVE_TRANSFER, closure, count, copy
+  };
 }
 
 mdk_vm_word mdk_vm_enter_native(mdk_vm_word closure, const mdk_vm_word *arguments) {

@@ -8,6 +8,7 @@ boundOfList : List String -> Map String String
 buildStandaloneShadowsGraph : List Decl -> List Decl -> List String
 constrainedSigNames : List Decl -> List String
 coreScopeIn : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> NameScope
+coreSpacesIn : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> NameScope
 declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
@@ -38,6 +39,7 @@ mintOpSite : ModuleCtx -> Unit -> EvId
 mintSite : ModuleCtx -> SiteCell -> EvId
 mintedOr : (Unit -> EvId) -> EvId -> EvId
 moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
+namespaceReferenceOf : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> String -> Ns -> String -> Option NameRef
 noDictHook : String -> EvId -> Unit
 placeholderMonoOf : String -> List (String, Mono) -> Mono
 popMarkedClause : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> ((List Pat, Expr), Map String (List (List Pat, Expr)))
@@ -46,6 +48,7 @@ prePassFunClauseScoped : ModuleCtx -> ArgRw -> FunClause -> FunClause
 prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
 prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
+preludeRungIn : Ref (Option NameScope) -> ResolvedProgram -> NameScope
 rebuildFunClauses : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> List FunClause -> (List FunClause, Map String (List (List Pat, Expr)))
 rebuildGroupDecls : Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List Decl -> (List Decl, Map String (List (List Pat, Expr)))
@@ -64,7 +67,6 @@ rewriteArgKv : ModuleCtx -> ArgRw -> Map String String -> (Expr, Expr) -> (Expr,
 rewriteArgLetBind : ModuleCtx -> ArgRw -> Map String String -> LetBind -> LetBind
 rewriteArgScoped : ModuleCtx -> ArgRw -> Map String String -> Expr -> Expr
 rewriteArgStmts : ModuleCtx -> ArgRw -> Map String String -> List DoStmt -> List DoStmt
-scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeClassFrom : Map String NameScope -> String -> String -> ScopeClass
 scopeClassIn : GraphCtx -> String -> String -> ScopeClass

@@ -4641,12 +4641,17 @@ emitLitStrData prog bytes cpc n =
 strBytesW : String -> List Int
 strBytesW s = strBytesGoW (stringToChars s) 0
 
+-- The bytes of `cs[i..]`.  Built from the last char backwards so the walk is one tail
+-- loop: a generated stdlib literal is thousands of chars, and the playground compiler
+-- runs on a ~1 MB wasm stack.
 strBytesGoW : Array Char -> Int -> List Int
-strBytesGoW cs i =
-  if i >= arrayLength cs then
-    []
-  else
-    utf8BytesW (charCode (arrayGetUnsafe i cs)) ++ strBytesGoW cs (i + 1)
+strBytesGoW cs i = back (arrayLength cs - 1) []
+  where
+    back j acc =
+      if j < i then
+        acc
+      else
+        back (j - 1) (utf8BytesW (charCode (arrayGetUnsafe j cs)) ++ acc)
 
 -- encode one Unicode codepoint to its UTF-8 bytes (0..255).  Bit fields are disjoint,
 -- so `or` is `+` and the masks are `% 64`; no bitwise primitive needed.
@@ -4670,8 +4675,7 @@ utf8BytesW cp =
 -- hex per wasm-tools convention; uppercase also parses, lowercase keeps the emitted
 -- text stable vs a `wasm-tools print` round-trip).
 escWatBytes : List Int -> String
-escWatBytes [] = ""
-escWatBytes (b :: rest) = "\\\{hex2W b}\{escWatBytes rest}"
+escWatBytes bytes = stringConcat (map (b => "\\\{hex2W b}") bytes)
 
 hex2W : Int -> String
 hex2W b = hexDigitW (b / 16) ++ hexDigitW (b % 16)

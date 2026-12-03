@@ -108,5 +108,5 @@ tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
 tailRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List Decl -> List RefFault
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
-userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)
+userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl

@@ -442,11 +442,13 @@ written in Medaka on top.
   avoid an `Array Char` round-trip on hot paths.
 - **Unicode.** Classification and case folding are host-backed but
   **ASCII-only** (`runtime/medaka_rt.c` — plain `'a'..'z'`/`'A'..'Z'` byte
-  tests; there is no bundled Unicode character database). A non-ASCII byte
+  tests; the runtime carries no Unicode tables). A non-ASCII byte
   (UTF-8 lead or continuation, `>= 0x80`) passes through every one of these
-  operations unchanged — see issue #417. Full Unicode case folding/
-  classification is a tracked gap, not implemented. ASCII-only ops (`isDigit`, `digitToInt`,
-  hex) stay in Medaka — `'0'..'9'`/`'a'..'f'` is exact and needs no tables.
+  operations unchanged. `string.toUpper`, `toLower` and `capitalize` map case by
+  Unicode 17.0 in Medaka, from tables generated into `string.mdk`; the remaining
+  gap is Unicode classification and caseless comparison, not case mapping.
+  ASCII-only ops (`isDigit`, `digitToInt`, hex) stay in Medaka —
+  `'0'..'9'`/`'a'..'f'` is exact and needs no tables.
 
 ### Runtime kernel (extern, in `stdlib/runtime.mdk`)
 
@@ -497,8 +499,8 @@ against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
   (`mdk_char_to_lower`, `runtime/medaka_rt.c:960-964`)
 - ✅ `stringToUpper : String -> String` — byte-wise ASCII uppercasing; any byte
   `>= 0x80` (every UTF-8 lead/continuation byte of a non-ASCII codepoint)
-  passes through unchanged, so `"Straße"` → `"STRAßE"`, not `"STRASSE"` — no
-  1→N expansion happens (`mdk_string_to_upper`, `runtime/medaka_rt.c:967-977`)
+  passes through unchanged, so `stringToUpper "Straße"` is `"STRAßE"`, not
+  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper`, `runtime/medaka_rt.c:967-977`)
 - ✅ `stringToLower : String -> String` — byte-wise ASCII lowercasing, same
   pass-through-on-non-ASCII behavior (`mdk_string_to_lower`,
   `runtime/medaka_rt.c:978-988`)
@@ -519,7 +521,7 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `isUpper : Char -> Bool` — wraps `charIsUpper`
 - ✅ `isLower : Char -> Bool` — wraps `charIsLower`
 - ✅ `isPunct : Char -> Bool` — wraps `charIsPunct`
-- ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
+- ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (both ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
 - ✅ `digitToInt : Char -> Option Int` — `'0'..'9' → Some 0..9`, `'a'..'f' → Some 10..15`, else `None` (ASCII, via `charCode`)
 - ✅ `intToDigit : Int -> Option Char` — inverse of `digitToInt` for `0..15` (via `charFromCode`)
 - ✅ `charCode : Char -> Int` — **kernel extern**
@@ -558,11 +560,11 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 - ✅ `trim : String -> String` — strip whitespace from both ends
 - ✅ `trimLeft : String -> String` — strip leading whitespace
 - ✅ `trimRight : String -> String` — strip trailing whitespace
-- ✅ `toUpper : String -> String` — wraps `stringToUpper` (ASCII-only byte-wise uppercasing; a non-ASCII codepoint passes through unchanged — issue #417)
+- ✅ `toUpper : String -> String` — full Unicode 17.0 uppercase mapping, one-to-many (`toUpper "straße"` is `"STRASSE"`); ASCII input takes the primitive `stringToUpper`
 - ✅ `toUpperAscii : String -> String` — the ASCII-letters-only uppercasing under its exact name; a non-ASCII codepoint passes through unchanged
-- ✅ `toLower : String -> String` — wraps `stringToLower`
+- ✅ `toLower : String -> String` — full Unicode 17.0 lowercase mapping, with the Greek final-sigma rule, so it does not distribute over `++`; ASCII input takes the primitive `stringToLower`
 - ✅ `toLowerAscii : String -> String` — the ASCII-letters-only lowercasing under its exact name; a non-ASCII codepoint passes through unchanged
-- ✅ `capitalize : String -> String` — uppercase first char, leave the rest alone
+- ✅ `capitalize : String -> String` — titlecases the first character by Unicode 17.0, leaves the rest alone
 - ✅ `replace : String -> String -> String -> String` — `replace old new s` — replace the first occurrence
 - ✅ `replaceAll : String -> String -> String -> String` — replace every non-overlapping occurrence
 
@@ -1375,7 +1377,7 @@ an effect label).
 | 0 runtime (extern catalog) | `runtime.mdk` | mixed — see §Extern audit | |
 | 1 core | `core.mdk` | P + H carve-outs | Mostly P; `print`/`println` → `<IO>`; `Arbitrary`/`arbitraryString`/`arbitraryList` → `<Rand>` |
 | 2 list | `list.mdk` | P | Fully pure |
-| 3 string | `string.mdk` | P | Fully pure; case folding/classification are ASCII-only (no Unicode tables bundled) |
+| 3 string | `string.mdk` | P | Fully pure; classification is ASCII-only, case mapping follows Unicode 17.0 (tables generated into `string.mdk`) |
 | 4 array | `array.mdk` | P + M | In-place ops (`sort!`, `fill`, `blit`) mutate in place, untracked; allocation and reads are P |
 | 5 map | `map.mdk` | P | Persistent weight-balanced tree; no mutation |
 | 5 set | `set.mdk` | P | Persistent weight-balanced tree; no mutation |
