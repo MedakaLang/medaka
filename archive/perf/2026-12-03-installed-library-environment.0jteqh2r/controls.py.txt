@@ -1,0 +1,66 @@
+from pathlib import Path
+import tempfile,subprocess as sp,sys,os,shutil
+repo,install,worker,s=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=s,prefix='vm-image-controls-'));print(d,flush=True)
+dist=d/'elsewhere';lib=dist/'stdlib';shutil.copytree(install/'stdlib',lib)
+home=d/'app';home.mkdir()
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY','VM_IMAGE'))}
+base.update(MEDAKA_ROOT=str(dist),GC_MARKERS='1',MEDAKA_VM_LINK='require',GC_INITIAL_HEAP_SIZE='268435456',VM_STUDY_ENV='cold')
+def test(label,entry,expected,*,change=None,flags=(),extra=None,contains=b'',out=None,hits=None):
+    prev=None
+    try:
+        if change:
+            side,contents=change;prev=side.read_bytes() if side.exists() else None
+            if contents is None:side.unlink()
+            else:side.write_bytes(contents)
+        ref=None
+        for arm in ['installed','off','use']:
+            route=d/(label+'-'+arm+'.report')
+            env={**base,**(extra or {}),'MEDAKA_VM_LINK_REPORT':str(route)}
+            if arm=='off':env['VM_IMAGE_OFF']='1'
+            if arm=='use':env.update(VM_IMAGE_USE='1',VM_IMAGE_TRACE='1')
+            cmd=[install/'medaka','run'] if arm=='installed' else [worker,"run"]
+            p=sp.run([*cmd,*flags,entry],cwd=home,env=env,capture_output=True,timeout=60)
+            lines=p.stderr.splitlines(keepends=True)
+            usage=[l.decode().strip() for l in lines if l.startswith((b'syntax-image ',b'facts-image ',b'package-image ',b'prelude-image '))]
+            err=b''.join(l for l in lines if not l.startswith((b'syntax-image ',b'facts-image ',b'package-image ',b'prelude-image ',b'study ')))
+            obs=(p.returncode,p.stdout,err,route.read_bytes() if route.exists() else None)
+            if ref is None:ref=obs
+            else:assert ref==obs,(label,arm,ref,obs)
+            if arm=='use' and hits is not None:assert all((what in usage)==should for what,should in hits.items()),(label,hits,usage)
+        assert ref[0]==expected and contains in ref[2] and (out is None or ref[1]==out),(label,ref)
+        print(label,ref[0],len([l for l in usage if l.startswith('syntax-')]),len([l for l in usage if l.startswith('facts-')]),flush=True)
+    finally:
+        if change:
+            if prev is None:side.unlink(missing_ok=True)
+            else:side.write_bytes(prev)
+startup=repo/'test/stage_count_fixtures/startup4.mdk'
+test('relocated-installation',startup,0,out=b'hi\n',hits={'syntax-image string':True})
+test('async',repo/'test/engine_fixtures/async_main_dispatch.mdk',0,out=b'start\n[1, 2, 3]\n46\n')
+entry=lib/'list_test.mdk';entry.write_text('import list.{head}\nmain = head [4]\n')
+test('sibling',entry,0,out=b'Some 4\n')
+entry=home/'use_io.mdk';entry.write_text('import io.{runCommandOk}\nmain = println (runCommandOk "true" [])\n')
+test('library-policy',entry,1,contains=b'runCommand')
+for label,change in [('missing-syntax',(lib/'string.mdkd',None)),('damaged-syntax',(lib/'string.mdkd',b'torn\n')),('missing-facts',(lib/'string.mdki',None)),('damaged-facts',(lib/'string.mdki',b'torn\n'))]:
+    key='syntax-image' if 'syntax' in label else 'facts-image'
+    test(label,startup,0,change=change,out=b'hi\n',hits={key+' string':False})
+test('changed-source',startup,1,change=(lib/'string.mdk',(lib/'string.mdk').read_bytes()+b'\n'),contains=b'package was built from other stdlib sources',hits={'syntax-image string':False})
+test('wrong-section',startup,0,change=(lib/'string.mdki',(lib/'list.mdki').read_bytes()),hits={'facts-image string':False})
+test('strict-damaged-facts',startup,1,change=(lib/'string.mdki',b'torn\n'),extra={'MEDAKA_STRICT':'1'},contains=b'stale')
+test('no-interface',startup,0,extra={'MEDAKA_NO_INTERFACE':'1'},out=b'hi\n',hits={'syntax-image string':False,'facts-image string':False})
+test('closed',startup,0,extra={'MEDAKA_VM_LINK':'closed'},out=b'hi\n')
+test('json',startup,0,flags=['--json'],out=b'hi\n')
+test('restored',startup,0,out=b'hi\n',hits={'syntax-image string':True})
+for label,file in [('declarations','core.mdkd'),('elaboration','core.mdke'),('types','core.mdki')]:
+    key='prelude-image @prelude-'+{'declarations':'decls','elaboration':'elab','types':'facts'}[label]
+    original=(lib/file).read_bytes()
+    for kind,value in [('missing',None),('truncated',original[:len(original)//2]),('empty',b''),('other',b'wrong\n')]:
+        test(label+'-'+kind,startup,0,out=b'hi\n',change=(lib/file,value),hits={key:False})
+    test(label+'-stale-strict',startup,1,change=(lib/file,b'wrong\n'),extra={'MEDAKA_STRICT':'1'},contains=b'stale',hits={key:False})
+for mid in ('core','runtime'):
+    source=lib/(mid+'.mdk');new=source.read_bytes()+b'\n-- changed during the prelude check\n'
+    test(mid+'-different-key',startup,0,change=(source,new),extra={'MEDAKA_VM_LINK':'closed'},out=b'hi\n',contains=b'stale')
+    test(mid+'-different-key-strict',startup,1,change=(source,new),extra={'MEDAKA_STRICT':'1'},contains=b'stale')
+# Exercise independent instantiations with different value representations in one typecheck.
+entry=home/'poly.mdk';entry.write_text('import list.{head}\nmain = (head [1], head ["s"], head [False])\n')
+test('polymorphic-library',entry,0,out=b'(Some 1, Some s, Some False)\n')
+print('PASS',flush=True)

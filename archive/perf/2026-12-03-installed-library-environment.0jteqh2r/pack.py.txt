@@ -1,0 +1,40 @@
+from pathlib import Path
+import struct,subprocess as sp,sys
+d,cap=map(Path,sys.argv[1:]);allbytes=bytearray();entries=[];counts=[0,0,0]
+def align(a):a.extend(b'\0'*((-len(a))%8))
+def u64(n):return struct.pack('<Q',n)
+def u32(n):return struct.pack('<I',n)
+for path in sorted(cap.glob('*.tree')):
+    data=path.read_bytes();p=0
+    def read():
+        global p
+        v=struct.unpack_from('<Q',data,p)[0];p+=8;return v
+    roots=[read() for _ in range(5)];nodes=[];positions=[None];sizes=[];fix=[];arena=bytearray();literals={}
+    while p<len(data):
+        t=data[p:p+1];p+=1;n=read();assert 8<=n<=100_000_000
+        offset=len(arena)
+        if t==b'b':
+            b=data[p:p+n];p+=n;assert len(b)==n
+            if b in literals:positions.append(literals[b]);continue
+            literals[b]=offset;arena.extend(b);align(arena)
+        else:
+            assert t==b'v' and n%8==0;arena.extend(u64(read()))
+            for j in range(1,n//8):
+                kind=data[p:p+1];p+=1;child=read()
+                if kind==b'r':fix.append((len(arena),child))
+                else:assert kind==b'i' and child%2==1
+                arena.extend(u64(child))
+        positions.append(offset);sizes.append((n+7)//8)
+    for where,id in fix:
+        assert 0<id<len(positions);struct.pack_into('<Q',arena,where,positions[id])
+    align(allbytes);start=len(allbytes);allbytes.extend(arena);fixstart=len(allbytes)
+    for where,_ in fix:allbytes.extend(u32(where//8))
+    sizestart=len(allbytes)
+    for size in sizes:allbytes.extend(u32(size))
+    entries.append((start,len(arena),fixstart,len(fix),sizestart,len(sizes),*[positions[r] for r in roots]))
+    counts[0]+=len(arena);counts[1]+=len(fix);counts[2]+=len(sizes)
+assert entries and len(allbytes)<2**32
+(d/'library-offsets.bin').write_bytes(allbytes)
+asm='.section .rodata\n.p2align 3\n.globl compact_data\ncompact_data:\n.incbin "library-offsets.bin"\n.p2align 3\n.globl compact_count\ncompact_count:\n.quad '+str(len(entries))+'\n.globl compact_entries\ncompact_entries:\n'+''.join('.long '+','.join(map(str,row))+'\n' for row in entries)+'.section .note.GNU-stack,"",@progbits\n'
+(d/'library-offsets.S').write_text(asm);sp.run(['clang-21','-c','library-offsets.S','-o','library-offsets.o'],cwd=d,check=True)
+print(len(entries),'entries,',len(allbytes),'bytes',counts,flush=True)

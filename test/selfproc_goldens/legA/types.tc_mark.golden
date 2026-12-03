@@ -1,5 +1,6 @@
 aliasKeyFrom : Map String NameScope -> String -> String -> AliasKeyBinding
 aliasKeyOf : Option NameBinding -> AliasKeyBinding
+answerFrom : Map String NameScope -> ((Unit -> NameScope) -> a) -> a -> (Unit -> NameScope) -> String -> a
 argRwOf : MarkCtx -> Map String Unit -> (String -> EvId -> Unit) -> (String -> Bool) -> ArgRw
 beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String NameRef -> ModuleSeed -> Unit
 bindsRename : GraphCtx -> List LetBind -> Map String String -> (List LetBind, Map String String)
@@ -7,12 +8,10 @@ boundInsert : List String -> Map String String -> Map String String
 boundOfList : List String -> Map String String
 buildStandaloneShadowsGraph : List Decl -> List Decl -> List String
 constrainedSigNames : List Decl -> List String
-coreScopeIn : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> NameScope
-coreSpacesIn : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> NameScope
+coreScopeIn : Ref (Option NameScope) -> Map String NameScope -> (Unit -> NameScope) -> NameScope
 declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
-headReferenceOf : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> String -> String -> Option NameRef
 indexedUnit : Ref UnitIndex -> UnitDecls
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
 letPatRename : GraphCtx -> Pat -> Expr -> Map String String -> (Pat, Map String String)
@@ -39,7 +38,6 @@ mintOpSite : ModuleCtx -> Unit -> EvId
 mintSite : ModuleCtx -> SiteCell -> EvId
 mintedOr : (Unit -> EvId) -> EvId -> EvId
 moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
-namespaceReferenceOf : Ref (Option NameScope) -> Map String NameScope -> ResolvedProgram -> String -> Ns -> String -> Option NameRef
 noDictHook : String -> EvId -> Unit
 placeholderMonoOf : String -> List (String, Mono) -> Mono
 popMarkedClause : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> ((List Pat, Expr), Map String (List (List Pat, Expr)))
@@ -48,7 +46,6 @@ prePassFunClauseScoped : ModuleCtx -> ArgRw -> FunClause -> FunClause
 prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
 prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
-preludeRungIn : Ref (Option NameScope) -> ResolvedProgram -> NameScope
 rebuildFunClauses : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> List FunClause -> (List FunClause, Map String (List (List Pat, Expr)))
 rebuildGroupDecls : Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List Decl -> (List Decl, Map String (List (List Pat, Expr)))
@@ -56,6 +53,7 @@ rebuildLetBinds : Map String (List (List Pat, Expr)) -> Map String (List (List P
 recMarkMembers : ModuleCtx -> Map String Unit -> List (String, Mono) -> List ScopedMember -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 referenceFrom : Map String NameScope -> String -> String -> Option NameRef
 referenceIn : NameScope -> String -> Option NameRef
+referenceInNs : NameScope -> Ns -> String -> Option NameRef
 referenceOf : Option NameBinding -> Option NameRef
 rewriteArgArm : ModuleCtx -> ArgRw -> Map String String -> Arm -> Arm
 rewriteArgField : ModuleCtx -> ArgRw -> Map String String -> FieldAssign -> FieldAssign

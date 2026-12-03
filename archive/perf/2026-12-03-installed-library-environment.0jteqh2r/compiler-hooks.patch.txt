@@ -1,0 +1,127 @@
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -531,0 +532,7 @@
++studySyntaxHits : Ref Int
++studySyntaxHits = Ref 0
++
++studySyntax mid path compiler src bytes decode =
++  studySyntaxHits := !studySyntaxHits + 1
++  if mid == "" && path == "" && compiler == "" && src == "" && bytes == "" then None else decode ()
++
+@@ -545,9 +552,10 @@
+-    match (readModuleDecls
+-      (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
+-      text)
+-      Ok (_, decls) => Some decls
+-      Err (StaleKey "sources") => None
+-      Err fault =>
+-        notice
+-          "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
+-        None
++    studySyntax mid file compiler src text (_ =>
++      match (readModuleDecls
++        (moduleDeclsGate mid (loadedSourceDigest path src) compiler)
++        text)
++        Ok (_, decls) => Some decls
++        Err (StaleKey "sources") => None
++        Err fault =>
++          notice
++            "stdlib/\{S.replace "." "/" mid}.mdkd stale (\{faultComponent fault}): parsing source"
++          None)
+--- a/compiler/tools/vm_run.mdk
++++ b/compiler/tools/vm_run.mdk
+@@ -1075,0 +1076,3 @@
++studyPackageInterface label text =
++  if label == "" then Err "empty package label" else decodeInterfaceWithDigest text
++
+@@ -1080 +1083 @@
+-  Some text => match decodeInterfaceWithDigest text
++  Some text => match studyPackageInterface "@linked-package" text
+--- a/compiler/types/interface_frame.mdk
++++ b/compiler/types/interface_frame.mdk
+@@ -273,0 +274,13 @@
++
++studyRequests : Ref Int
++studyRequests = Ref 0
++
++export
++studyCoreValue : String -> String -> Option a -> Option a
++studyCoreValue label text value =
++  studyRequests := !studyRequests + 1
++  if label == "" && text == "" then None else value
++
++export
++rememberCore : String -> String -> a -> a
++rememberCore label text value = optionOr value (studyCoreValue label text (Some value))
+--- a/compiler/types/interface_sexp.mdk
++++ b/compiler/types/interface_sexp.mdk
+@@ -112,0 +113 @@
++  studyCoreValue, rememberCore,
+@@ -1627 +1628,8 @@
+-readInterfaceGated gate text = match parseSExp ("(" ++ text ++ ")")
++readInterfaceGated gate text =
++  match studyCoreValue "@prelude-facts" text None
++    Some pair => do
++      _ <- gated gate (fst pair).ifKey
++      Ok pair
++    None => map (rememberCore "@prelude-facts" text) (studyDecodeInterface gate text)
++
++studyDecodeInterface gate text = match parseSExp ("(" ++ text ++ ")")
+--- a/compiler/types/module_interface_sexp.mdk
++++ b/compiler/types/module_interface_sexp.mdk
+@@ -105,0 +106,25 @@
++studyCells : Ref Int
++studyCells = Ref 0
++
++studyFactSlot : String -> String -> Option ModuleSection -> Option ModuleSection
++studyFactSlot mid _ value =
++  studyCells := !studyCells + 1
++  if mid == "" then None else value
++
++studyRecorded : Ref (Option ModuleSection)
++studyRecorded = Ref None
++
++studyReadFacts key path text =
++  match studyFactSlot key.mkModule text None
++    Some stored =>
++      let restored = { stored.msInterface | miKey = key, miKeyText = moduleKeyText key, miSerial = freshModuleSerial () }
++      Ok ({ stored | msInterface = restored })
++    None => do
++      section <- mapErr Malformed (do
++        node <- parseSExp text
++        decSection key path node)
++      let blank = ModuleKey { mkModule = "", mkSource = "", mkImports = [], mkGraph = "" }
++      let frozen = { section.msInterface | miKey = blank, miKeyText = "", miSerial = 0 }
++      let _ = studyRecorded := studyFactSlot key.mkModule text (Some ({ section | msInterface = frozen }))
++      Ok section
++
+@@ -111,4 +136 @@
+-  mfDecode =
+-    key path text => mapErr Malformed (do
+-      node <- parseSExp text
+-      decSection key path node),
++  mfDecode = studyReadFacts,
+--- a/compiler/types/prelude_decls.mdk
++++ b/compiler/types/prelude_decls.mdk
+@@ -29,0 +30 @@
++  studyCoreValue, rememberCore,
+@@ -155 +156,5 @@
+-acceptedDeclsBody covered = do
++acceptedDeclsBody covered = match studyCoreValue "@prelude-decls" covered None
++  Some pd => Ok pd
++  None => map (rememberCore "@prelude-decls" covered) (studyDecodeDecls covered)
++
++studyDecodeDecls covered = do
+--- a/compiler/types/prelude_elab.mdk
++++ b/compiler/types/prelude_elab.mdk
+@@ -53,0 +54 @@
++  studyCoreValue, rememberCore, gated,
+@@ -270 +271,7 @@
+-readElabFileGated gate text = do
++readElabFileGated gate text = match studyCoreValue "@prelude-elab" text None
++  Some pair => do
++    _ <- gated gate (fst pair)
++    Ok pair
++  None => map (rememberCore "@prelude-elab" text) (studyDecodeElab gate text)
++
++studyDecodeElab gate text = do

@@ -1,0 +1,50 @@
+from pathlib import Path
+import collections,csv,os,random,statistics,subprocess as sp,sys,tempfile,time
+repo,install,worker,scratch=map(Path,sys.argv[1:5]);rounds=int(sys.argv[5])
+d=Path(tempfile.mkdtemp(dir=scratch,prefix='vm-prepared-library-samples-'));print(d,flush=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY'))}
+base.update(MEDAKA_ROOT=str(install),MEDAKA_VM_LINK='require',MEDAKA_STRICT='1',GC_MARKERS='1',GC_INITIAL_HEAP_SIZE='268435456',MEDAKA_CODEGEN_JOBS='1',TMPDIR='/var/tmp/medaka-scratch')
+ref=repo/'archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY'
+fib=d/'fib.mdk';fib.write_bytes((ref/'fib.mdk.txt').read_bytes());native=d/'fib-native'
+empty=d/'empty.mdk';empty.write_text('main = ()\n')
+sp.run([install/'medaka','build',fib,'-o',native],cwd=d,env=base,capture_output=True,check=True)
+cases={'startup4':(repo/'test/stage_count_fixtures/startup4.mdk',d,[],b'hi\n'),'fib0':(fib,d,['0'],b'0\n'),'fib25':(fib,d,['25'],b'75025\n'),'empty':(empty,d,[],b''),'async':(repo/'test/engine_fixtures/async_main_dispatch.mdk',d,[],b'start\n[1, 2, 3]\n46\n')}
+for k in ('port_02','port_04'):
+    p=repo/'test/vm_split_fixtures'/k;cases[k]=(p/'entry.mdk',p,(p/'args').read_text().splitlines(),(p/'expected.out').read_bytes())
+routes={};primes={}
+for k,(p,cwd,args,expected) in cases.items():
+    source=d/('prepared_'+k+'.mdk')
+    imports=[line.split()[1].split('.{')[0] for line in p.read_text().splitlines() if line.startswith('import ')]
+    source.write_text(''.join('import '+m+'\n' for m in imports)+'main = ()\n')
+    primes[k]=source
+def run(k,mode,i):
+    p,cwd,args,expected=cases[k];env=dict(base);route=d/(k+'-'+mode+'.route')
+    env.update(MEDAKA_VM_LINK_REPORT=str(route),VM_STUDY_PRIME=str(primes[k]),VM_STUDY_ENV=mode)
+    cmd=([native,*args] if mode=='native' else ([install/'medaka','run'] if mode=='installed' else [worker])+[p,*args])
+    start=time.monotonic_ns();proc=sp.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=60)
+    wall=(time.monotonic_ns()-start)/1e6
+    assert (proc.returncode,proc.stdout)==(0,expected),(k,mode,proc)
+    if mode=='native':
+        assert not proc.stderr;return (wall,wall,0,0,0,0)
+    full=route.read_text()
+    if mode=='installed':
+        assert not proc.stderr and full.startswith('path=linked '),(k,mode,proc,full)
+        routes[k]=full;return (wall,wall,0,0,0,0)
+    assert full==routes[k],(k,mode,full,routes[k])
+    f=proc.stderr.decode().strip().split();assert len(f)==6 and f[0]=='study',(k,mode,proc)
+    elapsed,allocated=map(float,f[1:3]);hits=tuple(map(int,f[3:]))
+    if mode!='prepared':assert hits==(0,0,0),(k,mode,hits)
+    if k=='startup4' and mode=='prepared':assert min(hits)>=1,hits
+    return (wall,elapsed*1000,allocated/1e6,*hits)
+for k in cases:run(k,'installed',-1)
+arms=[(k,m) for k in cases for m in ('installed','cold','warm','prepared')]+[(k,'native') for k in ('fib0','fib25')]
+rng=random.Random(8222);obs=collections.defaultdict(list)
+with (d/'samples.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','program','mode','total_ms','entry_ms','allocated_MB','syntax_hits','desugar_hits','resolve_hits'])
+    for i in range(rounds):
+        rng.shuffle(arms)
+        for k,m in arms:
+            row=run(k,m,i);obs[k,m].append(row);writer.writerow([i,k,m,*row])
+for k in cases:
+    for m in ('installed','cold','warm','prepared','native'):
+        if (k,m) in obs: print(k,m,*[round(statistics.median(col),2) for col in zip(*obs[k,m])],flush=True)
