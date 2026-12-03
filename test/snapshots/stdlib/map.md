@@ -1,5 +1,5 @@
 # META
-source_lines=1578
+source_lines=1581
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -529,9 +529,12 @@ consEnumFrom _ Tip e = e
 consEnumFrom from (Bin _ k v l r) e =
   if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
 
-stepEnum : Enum k v -> Option ((k, v), Enum k v)
-stepEnum End = None
-stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an entry is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum k v) -> Option ((k, v), Unit -> Enum k v)
+stepEnum pending = match pending ()
+  End => None
+  More k v r e => Some ((k, v), _ => consEnum r e)
 
 {- | The entries in ascending key order, produced on demand.
 
@@ -539,7 +542,7 @@ stepEnum (More k v r e) = Some ((k, v), consEnum r e)
    [(1, "a"), (2, "b")] -}
 export
 toSeq : Map k v -> Seq (k, v)
-toSeq m = unfold stepEnum (consEnum m End)
+toSeq m = unfold stepEnum (_ => consEnum m End)
 
 {- | The entries whose key is at least `from`, in ascending key order.
 
@@ -547,7 +550,7 @@ toSeq m = unfold stepEnum (consEnum m End)
    [(2, "b"), (3, "c")] -}
 export
 toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
-toSeqFrom from m = unfold stepEnum (consEnumFrom from m End)
+toSeqFrom from m = unfold stepEnum (_ => consEnumFrom from m End)
 
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op
@@ -1101,7 +1104,7 @@ walkEnums leaf x0 y0 = more 16 x0 y0
       Resume x1 y1 => more (walkNextSize size) x1 y1
 
 walkNextSize : Int -> Int
-walkNextSize size = if size >= 1073741824 then size else size * 2
+walkNextSize size = if size < 1073741824 then size * 2 else size
 
 walkChunk : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
   Int ->
@@ -1712,13 +1715,12 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
 (DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "k") (EVar "from")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e")))))
-(DTypeSig false "stepEnum" (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
-(DFunDef false "stepEnum" ((PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "stepEnum" ((PVar "pending")) (EMatch (EApp (EVar "pending") (ELit LUnit)) (arm (PCon "End") () (EVar "None")) (arm (PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (ELam (PWild) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e"))))))))
 (DTypeSig true "toSeq" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))
-(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End"))))
+(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (ELam (PWild) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End")))))
 (DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))))
-(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End"))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (ELam (PWild) (EApp (EApp (EApp (EVar "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End")))))
 (DData Private "Scan" ("k" "v") ((variant "Scan" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))) ())
 (DTypeSig false "scanDone" (TyFun (TyApp (TyApp (TyCon "Scan") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))
 (DFunDef false "scanDone" ((PCon "Scan" PWild PWild (PVar "done"))) (EVar "done"))
@@ -1837,7 +1839,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "walkEnums" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r"))))) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyVar "r")))))
 (DFunDef false "walkEnums" ((PVar "leaf") (PVar "x0") (PVar "y0")) (ELetGroup ((lgb "more" (clause ((PVar "size") (PVar "x") (PVar "y")) (EMatch (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EVar "size")) (EVar "x")) (EVar "y")) (arm (PCon "Decided" (PVar "result")) () (EVar "result")) (arm (PCon "Resume" (PVar "x1") (PVar "y1")) () (EApp (EApp (EApp (EVar "more") (EApp (EVar "walkNextSize") (EVar "size"))) (EVar "x1")) (EVar "y1"))))))) (EApp (EApp (EApp (EVar "more") (ELit (LInt 16))) (EVar "x0")) (EVar "y0"))))
 (DTypeSig false "walkNextSize" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "walkNextSize" ((PVar "size")) (EIf (EBinOp ">=" (EVar "size") (ELit (LInt 1073741824))) (EVar "size") (EBinOp "*" (EVar "size") (ELit (LInt 2)))))
+(DFunDef false "walkNextSize" ((PVar "size")) (EIf (EBinOp "<" (EVar "size") (ELit (LInt 1073741824))) (EBinOp "*" (EVar "size") (ELit (LInt 2))) (EVar "size")))
 (DTypeSig false "walkChunk" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r"))))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r")))))))
 (DFunDef false "walkChunk" ((PVar "leaf") (PVar "size") (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "size") (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "size")) (EVar "x")) (EVar "y")) (EBlock (DoLet false false (PVar "left") (EBinOp "/" (EVar "size") (ELit (LInt 2)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EVar "left")) (EVar "x")) (EVar "y")) (arm (PCon "Resume" (PVar "x1") (PVar "y1")) () (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EBinOp "-" (EVar "size") (EVar "left"))) (EVar "x1")) (EVar "y1"))) (arm (PVar "done") () (EVar "done")))))))
 (DTypeSig false "eqLeaf" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Eq" (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))))
@@ -2107,13 +2109,12 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "consEnumFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "consEnumFrom" (PWild (PCon "Tip") (PVar "e")) (EVar "e"))
 (DFunDef false "consEnumFrom" ((PVar "from") (PCon "Bin" PWild (PVar "k") (PVar "v") (PVar "l") (PVar "r")) (PVar "e")) (EIf (EBinOp "<" (EVar "k") (EVar "from")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "r")) (EVar "e")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "l")) (EApp (EApp (EApp (EApp (EVar "More") (EVar "k")) (EVar "v")) (EVar "r")) (EVar "e")))))
-(DTypeSig false "stepEnum" (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "stepEnum" ((PCon "End")) (EVar "None"))
-(DFunDef false "stepEnum" ((PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e"))) (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e")))))
+(DTypeSig false "stepEnum" (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v"))) (TyApp (TyCon "Option") (TyTuple (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")))))))
+(DFunDef false "stepEnum" ((PVar "pending")) (EMatch (EApp (EVar "pending") (ELit LUnit)) (arm (PCon "End") () (EVar "None")) (arm (PCon "More" (PVar "k") (PVar "v") (PVar "r") (PVar "e")) () (EApp (EVar "Some") (ETuple (ETuple (EVar "k") (EVar "v")) (ELam (PWild) (EApp (EApp (EVar "consEnum") (EVar "r")) (EVar "e"))))))))
 (DTypeSig true "toSeq" (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))
-(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End"))))
+(DFunDef false "toSeq" ((PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (ELam (PWild) (EApp (EApp (EVar "consEnum") (EVar "m")) (EVar "End")))))
 (DTypeSig true "toSeqFrom" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyCon "Seq") (TyTuple (TyVar "k") (TyVar "v")))))))
-(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End"))))
+(DFunDef false "toSeqFrom" ((PVar "from") (PVar "m")) (EApp (EApp (EVar "unfold") (EVar "stepEnum")) (ELam (PWild) (EApp (EApp (EApp (EDictApp "consEnumFrom") (EVar "from")) (EVar "m")) (EVar "End")))))
 (DData Private "Scan" ("k" "v") ((variant "Scan" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))) ())
 (DTypeSig false "scanDone" (TyFun (TyApp (TyApp (TyCon "Scan") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))
 (DFunDef false "scanDone" ((PCon "Scan" PWild PWild (PVar "done"))) (EVar "done"))
@@ -2232,7 +2233,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig false "walkEnums" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r"))))) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyVar "r")))))
 (DFunDef false "walkEnums" ((PVar "leaf") (PVar "x0") (PVar "y0")) (ELetGroup ((lgb "more" (clause ((PVar "size") (PVar "x") (PVar "y")) (EMatch (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EVar "size")) (EVar "x")) (EVar "y")) (arm (PCon "Decided" (PVar "result")) () (EVar "result")) (arm (PCon "Resume" (PVar "x1") (PVar "y1")) () (EApp (EApp (EApp (EVar "more") (EApp (EVar "walkNextSize") (EVar "size"))) (EVar "x1")) (EVar "y1"))))))) (EApp (EApp (EApp (EVar "more") (ELit (LInt 16))) (EVar "x0")) (EVar "y0"))))
 (DTypeSig false "walkNextSize" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "walkNextSize" ((PVar "size")) (EIf (EBinOp ">=" (EVar "size") (ELit (LInt 1073741824))) (EVar "size") (EBinOp "*" (EVar "size") (ELit (LInt 2)))))
+(DFunDef false "walkNextSize" ((PVar "size")) (EIf (EBinOp "<" (EVar "size") (ELit (LInt 1073741824))) (EBinOp "*" (EVar "size") (ELit (LInt 2))) (EVar "size")))
 (DTypeSig false "walkChunk" (TyFun (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r"))))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyVar "r")))))))
 (DFunDef false "walkChunk" ((PVar "leaf") (PVar "size") (PVar "x") (PVar "y")) (EIf (EBinOp "<=" (EVar "size") (ELit (LInt 16))) (EApp (EApp (EApp (EVar "leaf") (EVar "size")) (EVar "x")) (EVar "y")) (EBlock (DoLet false false (PVar "left") (EBinOp "/" (EVar "size") (ELit (LInt 2)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EVar "left")) (EVar "x")) (EVar "y")) (arm (PCon "Resume" (PVar "x1") (PVar "y1")) () (EApp (EApp (EApp (EApp (EVar "walkChunk") (EVar "leaf")) (EBinOp "-" (EVar "size") (EVar "left"))) (EVar "x1")) (EVar "y1"))) (arm (PVar "done") () (EVar "done")))))))
 (DTypeSig false "eqLeaf" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Eq" (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Enum") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyApp (TyCon "Walk") (TyVar "k")) (TyVar "v")) (TyCon "Bool")))))))
