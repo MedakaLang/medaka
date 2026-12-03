@@ -8,7 +8,7 @@ import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, filter, indexed, reverse, take}
-import string.{fromChars, isAlphaNum, isLower, isSpace, join, toChars}
+import string.{fromChars, isAlphaNumAscii, isLowerAscii, isSpace, join, toChars}
 import test.{
   expectSatisfies,
   Expectation,
@@ -416,7 +416,7 @@ typeTokens text = tokensFrom (toList (toChars text)) [] []
 tokensFrom : List Char -> List Char -> List String -> List String
 tokensFrom [] word acc = reverse (flushWord word acc)
 tokensFrom (c :: rest) word acc =
-  if isAlphaNum c || c == '_' || c == '\'' then
+  if isAlphaNumAscii c || c == '_' || c == '\'' then
     tokensFrom rest (c :: word) acc
   else if isSpace c then
     tokensFrom rest [] (flushWord word acc)
@@ -446,7 +446,7 @@ canonicalFrom (token :: rest) seen =
 export
 isVariableToken : String -> Bool
 isVariableToken token = match toList (toChars token)
-  c :: _ => isLower c
+  c :: _ => isLowerAscii c
   [] => False
 
 positionIn : String -> List String -> Int -> Option Int
