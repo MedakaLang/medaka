@@ -1480,9 +1480,9 @@ cacheRemove f ((k, v) :: rest)
 wrappedRead : Ref (List (String, String)) ->
   Ref (List (String, Diag)) ->
   Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
+  (String -> Option String) ->
   String ->
-  <FileRead> Option String
+  Option String
 wrappedRead cacheRef staleRef parseCacheRef read path = do
   src <- read path
   match parseCachedLocated parseCacheRef src
@@ -1500,7 +1500,7 @@ wrappedRead cacheRef staleRef parseCacheRef read path = do
 wrappedReadFor : ProjectLoad ->
   Ref (List (String, Diag)) ->
   String ->
-  <FileRead> Option String
+  Option String
 wrappedReadFor load staleRef path =
   wrappedRead load.plCache staleRef load.plParseCache load.plRead path
 
@@ -1584,7 +1584,7 @@ public export data ProjectLoad = ProjectLoad {
   plParseCache : Ref (OrdMap (List Decl)),
   plParse : ModuleParser,
   plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
-  plRead : String -> <FileRead> Option String,
+  plRead : String -> Option String,
   plEntry : String,
   plRoots : List String,
   plRuntimeSrc : String,
@@ -1603,7 +1603,7 @@ public export data ProjectQuery = ProjectQuery {
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
 -- call (the LSP's session caches) builds its own `ProjectLoad`.
 export
-freshLoad : (String -> <FileRead> Option String) ->
+freshLoad : (String -> Option String) ->
   String ->
   List String ->
   String ->
@@ -3996,9 +3996,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "cacheRemove" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "cacheRemove" (PWild (PList)) (EListLit))
 (DFunDef false "cacheRemove" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EApp (EApp (EVar "cacheRemove") (EVar "f")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "cacheRemove") (EVar "f")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "wrappedRead" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DTypeSig false "wrappedRead" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "wrappedRead" ((PVar "cacheRef") (PVar "staleRef") (PVar "parseCacheRef") (PVar "read") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "read") (EVar "path"))) (ELam ((PVar "src")) (EMatch (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "cachePut") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "cacheRef"))))) (DoExpr (EApp (EVar "Some") (EVar "src"))))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "staleRef")) (EBinOp "::" (ETuple (EVar "path") (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))) (EUnOp "!" (EVar "staleRef"))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "path")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "good")) () (EApp (EVar "Some") (EVar "good"))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "src")))))))))))
-(DTypeSig false "wrappedReadFor" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))))
+(DTypeSig false "wrappedReadFor" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "wrappedReadFor" ((PVar "load") (PVar "staleRef") (PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "wrappedRead") (EFieldAccess (EVar "load") "plCache")) (EVar "staleRef")) (EFieldAccess (EVar "load") "plParseCache")) (EFieldAccess (EVar "load") "plRead")) (EVar "path")))
 (DTypeSig true "parseErrDiag" (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "Diag"))))
 (DFunDef false "parseErrDiag" ((PVar "path") (PVar "e")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EApp (EVar "parseErrorDiagnostic") (EVar "e"))))
@@ -4013,9 +4013,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
-(DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
+(DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
 (DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrustRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
+(DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
 (DFunDef false "freshLoad" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (ERecordCreate "ProjectLoad" ((fa "plCache" (EApp (EVar "Ref") (EListLit))) (fa "plParseCache" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "plParse" (EFieldAccess (EVar "sourceCheckFiles") "cfParse")) (fa "plFacts" (EVar "None")) (fa "plRead" (EVar "read")) (fa "plEntry" (EVar "entry")) (fa "plRoots" (EVar "roots")) (fa "plRuntimeSrc" (EVar "runtimeSrc")) (fa "plCoreSrc" (EVar "coreSrc")))))
 (DTypeSig true "openQuery" (TyFun (TyCon "ProjectLoad") (TyCon "ProjectQuery")))
 (DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EVar "None")))))
@@ -4632,9 +4632,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "cacheRemove" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "cacheRemove" (PWild (PList)) (EListLit))
 (DFunDef false "cacheRemove" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EApp (EApp (EVar "cacheRemove") (EVar "f")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "cacheRemove") (EVar "f")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "wrappedRead" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DTypeSig false "wrappedRead" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "wrappedRead" ((PVar "cacheRef") (PVar "staleRef") (PVar "parseCacheRef") (PVar "read") (PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "read") (EVar "path"))) (ELam ((PVar "src")) (EMatch (EApp (EApp (EVar "parseCachedLocated") (EVar "parseCacheRef")) (EVar "src")) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "cachePut") (EVar "path")) (EVar "src")) (EUnOp "!" (EVar "cacheRef"))))) (DoExpr (EApp (EVar "Some") (EVar "src"))))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "staleRef")) (EBinOp "::" (ETuple (EVar "path") (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))) (EUnOp "!" (EVar "staleRef"))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "path")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "good")) () (EApp (EVar "Some") (EVar "good"))) (arm (PCon "None") () (EApp (EVar "Some") (EVar "src")))))))))))
-(DTypeSig false "wrappedReadFor" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))))))
+(DTypeSig false "wrappedReadFor" (TyFun (TyCon "ProjectLoad") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag")))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "wrappedReadFor" ((PVar "load") (PVar "staleRef") (PVar "path")) (EApp (EApp (EApp (EApp (EApp (EVar "wrappedRead") (EFieldAccess (EVar "load") "plCache")) (EVar "staleRef")) (EFieldAccess (EVar "load") "plParseCache")) (EFieldAccess (EVar "load") "plRead")) (EVar "path")))
 (DTypeSig true "parseErrDiag" (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "Diag"))))
 (DFunDef false "parseErrDiag" ((PVar "path") (PVar "e")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EApp (EVar "parseErrorDiagnostic") (EVar "e"))))
@@ -4649,9 +4649,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "ppDiagOrBare" ((PVar "render") (PVar "d")) (EApp (EVar "render") (EVar "d")))
 (DTypeSig true "loadErrorText" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "loadErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "src") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "le"))) (DoExpr (EApp (EApp (EVar "ppDiagOrBare") (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file"))) (EVar "d")))))
-(DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String"))))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
+(DData Public "ProjectLoad" () ((variant "ProjectLoad" (ConNamed (field "plCache" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "plParseCache" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "plParse" (TyCon "ModuleParser")) (field "plFacts" (TyApp (TyCon "Option") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "DriveInputs") (TyApp (TyCon "OrdMap") (TyCon "String"))))))) (field "plRead" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "plEntry" (TyCon "String")) (field "plRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "plRuntimeSrc" (TyCon "String")) (field "plCoreSrc" (TyCon "String"))))) ())
 (DData Public "ProjectQuery" () ((variant "ProjectQuery" (ConNamed (field "pqLoad" (TyCon "ProjectLoad")) (field "pqTrustRoot" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
+(DTypeSig true "freshLoad" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ProjectLoad")))))))
 (DFunDef false "freshLoad" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (ERecordCreate "ProjectLoad" ((fa "plCache" (EApp (EVar "Ref") (EListLit))) (fa "plParseCache" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "plParse" (EFieldAccess (EVar "sourceCheckFiles") "cfParse")) (fa "plFacts" (EVar "None")) (fa "plRead" (EVar "read")) (fa "plEntry" (EVar "entry")) (fa "plRoots" (EVar "roots")) (fa "plRuntimeSrc" (EVar "runtimeSrc")) (fa "plCoreSrc" (EVar "coreSrc")))))
 (DTypeSig true "openQuery" (TyFun (TyCon "ProjectLoad") (TyCon "ProjectQuery")))
 (DFunDef false "openQuery" ((PVar "load")) (ERecordCreate "ProjectQuery" ((fa "pqLoad" (EVar "load")) (fa "pqTrustRoot" (EVar "None")))))

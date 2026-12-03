@@ -144,8 +144,7 @@ public export data TyConOrigin =
 -- entries) can carry it in a plain `String` field rather than dragging
 -- `TyConOrigin` into `ir/`, `backend/` and `eval/`.  `::` cannot occur in a
 -- Medaka identifier, so `"b::Speak"` can never collide with a bare name — the
--- same discipline as `resolve.ifaceKey`'s `iface:` tag and typecheck's
--- `<iface>@<slot>`.
+-- same discipline as typecheck's `<iface>@<slot>` key.
 --
 -- 🚨 `""` IS ABSENCE OF AN IDENTITY, NOT AN IDENTITY.  Resolve is explicit that
 -- no predicate may treat two `OriginUnresolved` origins as matching each other
@@ -165,7 +164,7 @@ ifaceIdentity OriginBuiltin _ = ""
 -- matches, not even itself.  A bare `==` would make two unstamped interfaces
 -- compare EQUAL, which is exactly the cross-module confusion the carrier exists
 -- to prevent (and which the flat/loader-less drivers would hit immediately,
--- since they deliberately stamp nothing — see `flatTyOriginScope`).
+-- since they deliberately stamp nothing — only `stampGraphTyOrigins` stamps).
 --
 -- ⚠️ `sameTyConHead` BELOW IS THE OPPOSITE RULE ON THE SAME ABSENCE, and the
 -- two are meant to be read together: this one answers a LOOKUP (a miss is
@@ -227,19 +226,15 @@ defaultReceiverDict method = "$self_\{method}"
 -- one collision-free key renderer (`identKey`, `types/registry.mdk`), and
 -- one place a namespace tag can be forgotten.
 --
--- `resolve.mdk` already pays for this at 2-namespace scale: the TYPE and
--- IFACE namespaces share ONE `OrdMap TyConOrigin` separated by an
--- `"iface:<Name>"` string tag (`ifaceKey` / `ownTyOrigin` / `ownIfaceOrigin`,
--- `compiler/frontend/resolve.mdk:3936-3963`), and that comment states the
--- witness itself — one file may declare both `data Foo = Foo` and
+-- The module scope (`frontend/name_scope.mdk`) already pays for this at
+-- 2-namespace scale: the TYPE and IFACE namespaces keep their rows apart
+-- because one file may declare both `data Foo = Foo` and
 -- `interface Foo a where …` and check clean, so the two populations must
 -- never meet on one key.
 -- In `test/references_fixtures/iface_ty_collide/`, the type and the
 -- interface share a spelling. The module scope holds their import rows
 -- in separate namespace tables, so each occurrence resolves through the
 -- row for its own namespace. The fixture exercises that separation.
--- The string tag above belongs to the origin table, which represents
--- the namespaces together in one map.
 public export data Ns =
   | NsType
   | NsIface
@@ -591,7 +586,7 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 -- FURTHER EDIT — that is the property that makes the transitional shape
 -- acceptable rather than a second sentinel.  ONE population has no identity
 -- today: the FLAT/loader-less driver's own user module (#1115 / E-1 —
--- `flatTyOriginScope` has no term for it).  When a producer starts
+-- a flat driver has no module id to give it).  When a producer starts
 -- supplying an origin, `identOriginOf` stops answering `None` for it and this
 -- predicate becomes strict equality on that population automatically.  At total
 -- supply it IS strict equality, which is I6.3's target state.
@@ -600,7 +595,7 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 -- OBSERVED RATHER THAN PREDICTED.  `stdlib/runtime.mdk`'s EXTERN signatures used
 -- to reach a `Scheme` without entering the stamping walk on EITHER arm; #1280
 -- moved the walk inside `externSchemes` (`types/typecheck.mdk`), under
--- `externTyOriginScope` (`frontend/resolve.mdk`, which owns the derivation of why
+-- the prelude rung (`externSchemes`' comment owns the derivation of why
 -- that scope and not a uniform one).  NOTHING IN THIS FILE CHANGED, and #1279 —
 -- the bridge below — went from `check` exit 0 with zero diagnostics to a
 -- `T-TYPE-MISMATCH` naming both modules.  A probe walking every extern signature
@@ -648,7 +643,7 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 --
 -- ⚠️ Re-derive the extern population's name set rather than trusting any list; a
 -- new extern naming a further prelude type moves it, and it is what
--- `externTyOriginScope` has to keep covering.  The command is
+-- `externSchemes`' prelude answer has to keep covering.  The command is
 --   grep -E '^extern ' stdlib/runtime.mdk | sed -E 's/--.*$//; s/<[^>]*>//g' \
 --     | grep -oE '\b[A-Z][A-Za-z0-9_]*' | sort -u
 -- In population (a) nothing in the user module has an identity at all, so it
@@ -3111,6 +3106,11 @@ mapFieldAssignsB f ((FieldAssign n v) :: rest) =
   let (rest2, c2) = mapFieldAssignsB f rest
   (FieldAssign n v2 :: rest2, c1 || c2)
 
+-- The value of one field assignment, rewritten by [g].
+export
+mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
+mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
+
 mapKvsB : (Ty -> (Ty, Bool)) -> List (Expr, Expr) -> (List (Expr, Expr), Bool)
 mapKvsB _ [] = ([], False)
 mapKvsB f ((k, v) :: rest) =
@@ -3784,6 +3784,8 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig false "mapFieldAssignsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyTuple (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Bool")))))
 (DFunDef false "mapFieldAssignsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapFieldAssignsB" ((PVar "f") (PCons (PCon "FieldAssign" (PVar "n") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "v2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFieldAssignsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DTypeSig true "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
+(DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapKvsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Bool")))))
 (DFunDef false "mapKvsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapKvsB" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "k"))) (DoLet false false (PTuple (PVar "v2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c3")) (EApp (EApp (EVar "mapKvsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EBinOp "||" (EVar "c1") (EVar "c2")) (EVar "c3"))))))
@@ -4445,6 +4447,8 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig false "mapFieldAssignsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyTuple (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Bool")))))
 (DFunDef false "mapFieldAssignsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapFieldAssignsB" ((PVar "f") (PCons (PCon "FieldAssign" (PVar "n") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "v2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFieldAssignsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DTypeSig true "mapFieldAssign" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
+(DFunDef false "mapFieldAssign" ((PVar "g") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "g") (EVar "v"))))
 (DTypeSig false "mapKvsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Bool")))))
 (DFunDef false "mapKvsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapKvsB" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "k"))) (DoLet false false (PTuple (PVar "v2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c3")) (EApp (EApp (EVar "mapKvsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EBinOp "||" (EVar "c1") (EVar "c2")) (EVar "c3"))))))

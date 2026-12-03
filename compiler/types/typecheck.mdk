@@ -123,6 +123,8 @@ import types.tc_types.{
   DriveOutputs(..),
   withPublishedManifests,
   manifestDriverFor,
+  drivePrelude,
+  PreludeAnswer,
   Predicate(..),
   GraphRun(..),
   ModuleCtx(..),
@@ -196,7 +198,6 @@ import types.value_main.{inMainBinding}
 import frontend.resolve.{
   -- #1280: the extern-signature half of the identity supply — see `externSchemes`.
   stampTyOrigins,
-  runtimeExternTyOriginScope,
   ResolvedProgram,
   resolvedPreludeKey,
   resolvedRuntime,
@@ -757,19 +758,11 @@ declBodyVarsOf _ _ = []
 -- blocker recorded at `dispHeadTab`, and the absent head #1279 bridges two
 -- distinct identities through.
 --
--- The scope is a parameter and not a `List Decl` prelude on purpose: two
--- `List Decl` arguments are positionally interchangeable and `stampTyHead`'s
--- immunity rule makes a wrong first stamp PERMANENT.  Build it with
--- `externTyOriginScope`, which owns the derivation of
--- WHY one scope is right for this population on both arms.
---
--- ⚠️ `externTyOriginScope []` at a call site is not a shrug: it is the same
--- historical "prelude boundary unknown" answer from that path when its
--- prelude declaration list is `[]` — those callers have already FLATTENED the prelude into the
--- program they check, so the prelude's own `Option`/`Ordering`/`Result`
--- declarations are unstamped on that path too and the two sides stay symmetric.
--- The builtin layer is still supplied there, so it is strictly more identity than
--- before, never a claim the driver cannot justify.
+-- The catalog is no module and has no scope of its own: its heads and labels are
+-- stamped from the prelude rung alone of the prelude the drive checks the
+-- program after ([prelude], `drivePrelude`), core's declarations by their
+-- declaring module and the language's by the builtin origin, the identity every
+-- other occurrence of those names carries.
 --
 -- 🚨 FILTER BEFORE STAMPING, AND THAT ORDER IS PERFORMANCE, NOT STYLE.  The first
 -- cut here was `externSchemesGo (stampTyOrigins scope decls)`, which is a no-op
@@ -786,11 +779,8 @@ declBodyVarsOf _ _ = []
 -- No before/after allocation number was taken, so this is a shape argument, not a
 -- perf result — do not cite it as one.  It needs no number to be the right shape:
 -- rebuilding what you are about to throw away is never the cheaper branch.
-externSchemes : ModuleCtx ->
-  OrdMap TyConOrigin ->
-  List Decl ->
-  List (String, Scheme)
-externSchemes mctx scope decls =
+externSchemes : ModuleCtx -> PreludeAnswer -> List Decl -> List (String, Scheme)
+externSchemes mctx prelude decls =
   let ds = externDecls decls
   -- #2074: THIS function is the stdlib extern CATALOG builder — its one call
   -- site passes `runtimeDecls`, and `userExternSchemes` (`types/tc_module.mdk`) is the
@@ -799,7 +789,7 @@ externSchemes mctx scope decls =
   -- answer for is known, and it is recorded here rather than re-derived.  See
   -- `ffiIsBuiltinExternName` for what reads it and why.
   noteBuiltinExternNames mctx.mcGraph ds
-  externSchemesGo mctx (stampTyOrigins scope ds)
+  externSchemesGo mctx (stampTyOrigins prelude ds)
 
 -- Union, never replace: a driver may build the catalog seed more than once per
 -- process (`medaka test` runs several engines), and a later call carrying a
@@ -1634,14 +1624,12 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- included — reads a method's scope or a constructor's import witness.
   let declEnvs = buildDeclEnvs gctx prelude.ppEnvAcc coreRow modRows
   gctx.declEnvsRef := declEnvs
-  -- #1280: `coreDecls` arrives here ALREADY STAMPED (the caller's
-  -- `stampGraphTyOrigins` line), but the scope is derived from its type
-  -- NAMES, not its origins, so it is the same map either way.
+  -- The catalog's signatures are stamped from the drive's prelude rung.
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
   let runtimeSeed = withDeclParamKinds initial coreDecls (u =>
-    externSchemes initial (runtimeExternTyOriginScope coreDecls) runtimeDecls)
+    externSchemes initial (drivePrelude inputs coreDecls) runtimeDecls)
   seedAbstractRecordTypes gctx coreDecls modules
   -- #2705: BOTH arms MARK (solving is not optional), with the same sets, and each
   -- module is marked on the schedule inside `checkBodyImpl` — after any memo
@@ -2377,11 +2365,12 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
   -- unstamped tree.  It is HERE, not in the preamble, because this is the seam the
-  -- RUN path and the separate emitter BUILD process share — the emitter
-  -- never runs resolve, so acquiring identity anywhere upstream would give `check`
-  -- and `build` different trees.  Method-alias renaming comes first: it is a name
-  -- rewrite on VALUES and cannot move a type head, so the graph reaches identity
-  -- minting in its final shape and no later pass has to re-mint.
+  -- RUN path and the separate emitter BUILD process share — the emitter takes its
+  -- scope answers from the resolve it runs (`withRejected`), so acquiring identity
+  -- anywhere upstream would give `check` and `build` different trees.  Method-alias
+  -- renaming comes first: it is a name rewrite on VALUES and cannot move a type
+  -- head, so the graph reaches identity minting in its final shape and no later
+  -- pass has to re-mint.
   let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
@@ -3052,10 +3041,9 @@ checkOneErrorsWithRuntime inputs resolved =
 -- `checkOneDiags` is the wrapper this delegates to precisely because it hands the
 -- two halves back SEPARATE, so the split needs no new projection.
 --
--- The `ResolvedProgram`'s empty core is what makes the seed identical to the `Flat` wrapper's
--- hand-built `externSchemes (runtimeExternTyOriginScope []) runtimeDecls`: `graphPreamble`
--- computes `externSchemes (runtimeExternTyOriginScope coreDecls) runtimeDecls`, which
--- collapses to the same expression at `coreDecls = []`.
+-- The `ResolvedProgram`'s empty core is what makes the seed the prelude-less catalog:
+-- `graphPreamble` computes `externSchemes initial (drivePrelude inputs coreDecls)
+-- runtimeDecls`, and at `coreDecls = []` the prelude rung holds no declaration of core.
 export
 checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
 checkOneMatchToLines inputs resolved =

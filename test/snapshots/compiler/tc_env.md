@@ -1,5 +1,5 @@
 # META
-source_lines=4308
+source_lines=4306
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -433,15 +433,14 @@ rangedOver gctx l pat = pat && domainHasPatterns (dtopFor gctx l)
 --
 -- `TkBare` is not a fallback the graph path can reach. `tabKeyEq`
 -- (`types/registry.mdk`) never equates a `TkIdent` with a `TkBare`, in either
--- direction, so an identity-bearing lookup can neither hit a bare row nor be
--- hit by one — re-creating the bug "with extra steps" is structurally
--- excluded rather than avoided by care.  What makes that safe rather than a
--- new silent hole is that the two halves cannot mix within one run: an
--- occurrence acquires identity from the resolved graph's `tyOriginScope`,
--- whose every layer is derived from declarations that the SAME pass stamps
--- (own / imported / prelude), plus a builtin layer whose names have no
--- declarations (case 1 above).  So "identity-bearing occurrence, unstamped
--- declaration" has no producer.
+-- direction, so an identity-bearing lookup can neither hit a bare row nor be hit by one
+-- — re-creating the bug "with extra steps" is structurally excluded rather than avoided
+-- by care.  What makes that safe rather than a new silent hole is that the two halves
+-- cannot mix within one run: an occurrence acquires identity from the resolved graph's
+-- module scope (`name_scope`, read through `ScopeAnswers`), whose every layer is
+-- derived from declarations that the SAME pass stamps (own / imported / prelude), plus
+-- a builtin layer whose names have no declarations (case 1 above).  So
+-- "identity-bearing occurrence, unstamped declaration" has no producer.
 export
 tyTabKey : TyConOrigin -> String -> TabKey
 tyTabKey o n = tabKeyOf NsType o n
@@ -458,9 +457,9 @@ tyTabKey o n = tabKeyOf NsType o n
 -- The WRITE side always passes a `DInterface`'s `ifaceOrigin`: the DECLARATION
 -- layer, stamped by `stampDeclOrigins mid` (`frontend/resolve.mdk`) with the
 -- module that declared it.  The READ side always passes a `DImpl`'s
--- `implOrigin`: the OCCURRENCE layer, stamped by `stampTyOrigins` from
--- `tyOriginScope`, which maps an interface NAME to the module that DECLARED
--- it (own layer `ownIfaceOrigin mid`, imported layer `importedTypeOrigins`).
+-- `implOrigin`: the OCCURRENCE layer, stamped by `stampTyOrigins` from the module
+-- scope's interface namespace (`name_scope.namespaceBinding`), which maps an
+-- interface NAME to the module that DECLARED it (own rung, import rung).
 -- So both sides name the DECLARING module and the two meet — that agreement,
 -- not the miss policy, is what makes this key work.  It is the same
 -- per-population stamping-agreement argument A-2.3 wrote onto `tyTabKey`,
@@ -2978,20 +2977,19 @@ ieRowHeadMatches [] _ = False
 -- `pushDictApp` projects into on the top-level constrained-call leg
 -- (`ifaceForInferredId`'s third fallback).
 --
--- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED
--- on it being unreachable: a row whose interface carries `OriginBuiltin` would now
--- conflict with an origin-bearing query, since `ifaceIdentity` maps `OriginBuiltin` to
--- absence while `identOriginOf` maps it to `Some IdentBuiltin`.  DERIVED, not
--- inherited from the comments that assert it: the only `iface:`-tagged writers into
--- `tyOriginScope`/`flatTyOriginScope` are `ifaceDeclaredIn` and `ownIfaceOrigin`, and
--- BOTH mint `OriginModule`; `builtinTyOrigins` keys under the BARE name, i.e. the type
--- namespace, so `fillIfaceOccOrigin`'s `omLookup (ifaceKey n)` cannot return
--- `OriginBuiltin`.  Its other arm only preserves an origin the occurrence already had,
--- and no site in the tree mints `OriginBuiltin` into an interface-occurrence carrier
--- (`tyConBuiltin` builds a `Ty`; `tconBuiltin` / `tconTupleHead` / `headKeyOfCon
--- OriginBuiltin` build type heads).  Corroborated on the binary: every interface row
--- of the origin-agreement corpus reads `mod:…`, the prelude's `Eq`/`Ord`/`Debug`
--- included, and none read builtin.
+-- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED on it
+-- being unreachable: a row whose interface carries `OriginBuiltin` would now conflict
+-- with an origin-bearing query, since `ifaceIdentity` maps `OriginBuiltin` to absence
+-- while `identOriginOf` maps it to `Some IdentBuiltin`.  DERIVED, not inherited from
+-- the comments that assert it: `fillIfaceOccOrigin` asks the scope in the interface
+-- namespace (`NsIface`), whose answers are declarations, each stamped `OriginModule`;
+-- the builtin names (`bnTypes`, `bnLabels`) are type and label names, so that question
+-- cannot return `OriginBuiltin`.  Its other arm only preserves an origin the occurrence
+-- already had, and no site in the tree mints `OriginBuiltin` into an
+-- interface-occurrence carrier (`tyConBuiltin` builds a `Ty`; `tconBuiltin` /
+-- `tconTupleHead` / `headKeyOfCon OriginBuiltin` build type heads).  Corroborated on
+-- the binary: every interface row of the origin-agreement corpus reads `mod:…`, the
+-- prelude's `Eq`/`Ord`/`Debug` included, and none read builtin.
 --
 -- The rule is factored into `ieRowIfaceMatches` rather than inlined so the SELECTION
 -- family has exactly ONE seam a supply bite has to reason about — and so it cannot be
@@ -3208,8 +3206,8 @@ ieRowHeadTriple (Some _) = None
 --   * The compatibility leg's OWN worked example above (`main = println 1`, …): on
 --     the module-graph drivers a prelude interface occurrence carries identity
 --     `core`, so goal and impl agree and no bare goal is minted.  The flat drivers
---     are unmeasured here: `flatTyOriginScope` feeds only `externTyOriginScope`,
---     the extern schemes.
+--     are unmeasured here: the prelude answer `stampTyOrigins` reads feeds only
+--     `externSchemes`, the extern schemes.
 --   * `medaka check stdlib/core.mdk` **directly** (the prelude checking ITSELF, not a
 --     user program importing it) is a DIFFERENT shape and is NOT closed.  Checking
 --     historically, checking `core.mdk` as the entry reached that checker without a prefix
@@ -3299,8 +3297,8 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- included) ignores, so two modules' same-named types unify regardless of
 -- which mint supplied the origin, and which origin survives a unify is an
 -- artifact of link direction rather than a function of the type. Supply
--- closes for the extern population (`externSchemes` stamps under
--- `externTyOriginScope`, #1280); the flat/loader-less driver's own
+-- closes for the extern population (`externSchemes` stamps the catalog's
+-- signatures under the drive's prelude rung); the flat/loader-less driver's own
 -- user-module declarations remain unstamped (#1115, open) because that
 -- driver has no loader-derived module id and an invented one would be made
 -- permanent by `stampTyHead`'s immunity rule.
@@ -3604,8 +3602,8 @@ qualKey mid origin = (if mid == "core" then "" else mid, origin)
 -- This is what lets `usePathWitnesses` answer "does this import bring in THAT
 -- declaration" rather than "does the spelling match" (#1272 / #1275).
 --
--- Resolve derives the same fact (`ModuleExports.expIfaceMethods`), but the emitter
--- child never runs resolve, so typecheck derives it from the stamped decls instead.
+-- Resolve derives the same fact (`ModuleExports.expIfaceMethods`), but every driver
+-- builds this one from the stamped decls, so typecheck does not read resolve's.
 -- It must be built after `stampGraphTyOrigins`, which `buildDeclEnvs`' call site in
 -- `graphPreamble` guarantees.
 --
@@ -3826,8 +3824,8 @@ reexportedMethodsOf acc ifaces path =
 -- (#1353).  `selectIfaceRows` applies the per-method S1-NS selection on both the
 -- import and the re-export side.
 --
--- Built here rather than taken from resolve for the same reason as `meExports` (the
--- emitter child never runs resolve, #1382).  No `pub` filter either; for this
+-- Built here rather than taken from resolve for the same reason as `meExports` (every
+-- driver builds it from the stamped decls).  No `pub` filter either; for this
 -- predicate that is the fail-open direction (it can only add shadow-hood), which is
 -- the direction the nameable-interface filter argues for.
 --

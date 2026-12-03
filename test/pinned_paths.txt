@@ -35,6 +35,7 @@ stdlib/crypto/sha256.mdk
 stdlib/hex.mdk
 stdlib/list.mdk
 stdlib/mut_bytes.mdk
+stdlib/seq.mdk
 stdlib/string.mdk
 stdlib/u16.mdk
 stdlib/u32.mdk
