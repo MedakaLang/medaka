@@ -311,25 +311,35 @@ export
 uriSpellings : String -> List String
 uriSpellings uri = match spelledPath uri
   None => []
-  Some spelled => dedupBy (s => s) [decodedOf spelled, fst spelled]
+  Some spelled => dedupBy (s => s) [decodedOf spelled, spellingText spelled]
 
--- The text that spells the local path [uri] names, and whether it is
--- percent-encoded. A `file:` URI names the path after an empty or `localhost`
--- authority (RFC 8089 §2), or after the scheme when it has no authority; a URI
--- of another scheme, or of another host, names none. A string with no scheme
--- is already a path, as written.
-spelledPath : String -> Option (String, Bool)
+-- A local path's spelling: `Plain` text is the path as written, `Percent` text
+-- is the path of a `file:` URI, whose escapes are still to be decoded. The two
+-- are two spellings of one path, not failure and success.
+-- lint-disable-next-line rule-clone-type
+data PathSpelling = Plain String | Percent String
+
+-- The text that spells the local path [uri] names, and which spelling it is.
+-- A `file:` URI names the path after an empty or `localhost` authority (RFC
+-- 8089 §2), or after the scheme when it has no authority; a URI of another
+-- scheme, or of another host, names none. A string with no scheme is already a
+-- path, as written.
+spelledPath : String -> Option PathSpelling
 spelledPath uri = match schemeOf uri
-  None => Some (uri, False)
+  None => Some (Plain uri)
   Some (scheme, rest) =>
     if equalsIgnoreCaseAscii scheme "file" then
-      map (path => (path, True)) (localPart rest)
+      map Percent (localPart rest)
     else
       None
 
-decodedOf : (String, Bool) -> String
-decodedOf (text, encoded) =
-  if encoded then resultOr text (decodeString text) else text
+decodedOf : PathSpelling -> String
+decodedOf (Plain text) = text
+decodedOf (Percent text) = resultOr text (decodeString text)
+
+spellingText : PathSpelling -> String
+spellingText (Plain text) = text
+spellingText (Percent text) = text
 
 -- The path of a `file:` URI whose text after the scheme is [rest].
 localPart : String -> Option String

@@ -151,7 +151,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, zipWith, maximumBy}
+import list.{sortBy, take, zipWith, maximumBy, partition}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -2200,10 +2200,15 @@ documentKey uri = match pathOfUri uri
 openNames : String -> List (String, a) -> <FileRead> List (String, String)
 openNames own xs =
   let names = map ((uri, _) => (documentKey uri, uri)) xs
-  filter ((_, uri) => uri == own) names ++ filter ((_, uri) => uri /= own) names
+  let (ownNames, rest) = partition ((_, uri) => uri == own) names
+  ownNames ++ rest
 
 openNamesOf : String -> Docs -> <FileRead> List (String, String)
 openNamesOf own (Docs xs _ _ _ _ _ _) = openNames own xs
+
+-- Whether [key] is a path the MCP doors pass as a document key, not a URI.
+isSchemeLessKey : String -> Bool
+isSchemeLessKey key = uriLocalPath key == Some key
 
 -- The URI [path] is named by: that of the open document whose file it is, as
 -- its client spelled it, else its ledger key's `file:` URI. A path that is not
@@ -2215,7 +2220,7 @@ nameOfPath opens path
   | otherwise =
     let key = ledgerKey path
     match docsLookup key opens
-      Some uri => if uriLocalPath uri == Some uri then uriOfPath uri else uri
+      Some uri => if isSchemeLessKey uri then uriOfPath uri else uri
       None => fileUri key
 
 -- Record each owner's judgement at the real paths of its files and publish
@@ -2538,7 +2543,7 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
         definitionResultParsed uri src params (parseWithPositionsOpt src),
         docs,
       )
-      OnDisk rootFile derived =>
+      placement@(OnDisk rootFile derived) =>
         let (idx, updated, root) =
           projectRefIndexPrepared
             runtimeSrc
@@ -2547,8 +2552,7 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             derived
             rootFile
             docs
-        let (entryFile, readIn) =
-          lspEntryReadIn stdlibDir (OnDisk rootFile derived)
+        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
         let result = match binderAt idx entryFile (line + 1) col
           None => definitionResultParsed uri src params (match root
             None => parseWithPositionsOpt src
@@ -2719,7 +2723,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
     Some (line, col, _) => match placementOf stdlibDir uri
       -- A document in no project has no index to search.
       NoFile _ => (jArray [], docs)
-      OnDisk rootFile derived =>
+      placement@(OnDisk rootFile derived) =>
         let (idx, updated, _) =
           projectRefIndexPrepared
             runtimeSrc
@@ -2728,8 +2732,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             derived
             rootFile
             docs
-        let (entryFile, readIn) =
-          lspEntryReadIn stdlibDir (OnDisk rootFile derived)
+        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
         let result = match binderAt idx entryFile (line + 1) col
           None => jArray []
           Some key =>
