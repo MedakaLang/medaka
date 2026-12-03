@@ -1,6 +1,6 @@
 # Iteration: one fold interface and one lazy sequence
 
-Status: design note, 2026-12-01. Nothing is built. It is unit D2 of
+Status: design note, 2026-12-01. The `seq` surface of section 9 and the `Map`/`Set` lockstep `Eq` and `Ord` are built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`); the `deque`, `heap` and `nonempty` adapters and D1's `foldLines` are not. It is unit D2 of
 [`STDLIB-ROADMAP.md`](STDLIB-ROADMAP.md) and answers `MedakaLang/medaka#4513`
 (iteration protocol). Val ruled its two questions on 2026-12-01 (section 10); the other
 decisions in it were adopted under decision triage and each can be overturned in one
@@ -20,7 +20,7 @@ below names the file that produced it.
 The library has one iteration interface, `Foldable`, whose methods run a loop the
 container owns: `fold`, `foldRight`, `foldMap`, `toList`, and `foldUntil`, the left fold
 that can stop early (`stdlib/core.mdk:1548`). It has one lazy type, `seq.Seq a`
-(`stdlib/seq.mdk:14`), a pure thunk sequence with ten names, which nothing outside
+(`stdlib/seq.mdk:14`), a pure thunk sequence with ten names when this note was written (22 now), which nothing outside
 `grapheme.lazySplit` and the tests uses. Five programs show where that stops.
 
 **A lockstep walk of two maps.** A fold drives one container; nothing can advance two in
@@ -47,8 +47,8 @@ yes "this becomes the String instance with no API change". What waits on D2 is o
 how the cursor meets the rest of the library: there is no `chars : String -> Seq Char`.
 
 **An infinite or unfolding source.** `seq.unfold` makes one, and `seq.take`,
-`seq.filter` and `seq.find` consume it. Everything else in B8 is missing (`iterate`,
-`repeat`, `cycle`, `range`, `zip`, `scan`, …). An effectful source cannot be a `Seq` at
+`seq.filter` and `seq.find` consume it. When this note was written, everything else in
+B8 was missing (`iterate`, `repeat`, `cycle`, `range`, `zip`, `scan`, …); it is built now. An effectful source cannot be a `Seq` at
 all: `S.unfold` takes `s -> Option (a, s)`, so a step that reads standard input is
 rejected, `performs <Stdin> where only <> is allowed`
 (`facts/f_pure_seq_effect.mdk.txt`). That is where D1's open question lands: whether
@@ -361,6 +361,8 @@ building the maps, `lockstep/l_build.mdk.txt`; `lockstep/`).
 | tree enumeration in lockstep (OCaml's `Map.equal`) | 283 | 96 | 30,649 | 240 | 0 |
 | the same enumeration as `Seq (k, v)` through `S.unfold` and `S.next` | 1,445 | 480 | 56,305 | 1,808 | 4,096 |
 
+The VM columns were measured with the lockstep walk in a user module (`lockstep/l_enum.mdk.txt`), which the VM runs as bytecode, against the shipped `Eq` in `stdlib/`, which the VM runs as linked native code, so they are not a like-for-like VM cost. The in-library figures for `Eq (Map Int Int)` on equal maps, per element, are the shipped body against the lockstep walk in `stdlib/map.mdk` (`reports/S-lockstep-eq.md` §6.2, medians of rounds 1 to 3): native 431.7 to 286.4 instructions, and `run` 161,631 to 124,126 (single-shot and noisy under `run`, by up to 70 M instructions per GC cycle).
+
 With the first key different, the two lazy forms allocate a constant amount at every
 size (at most 8,176 bytes at 10^4, 10^5 and 10^6), and the entry-list form allocates
 128 bytes per element. The entry-list form's instructions grow linearly in that case
@@ -412,7 +414,7 @@ carried by non-importers was not checked); compile-time cost of the B2 instance 
 
 ## 9. Surface under the ruled design (D)
 
-Reviewed by Val on 2026-12-01 and approved, not built. The approved tables, with every
+Reviewed by Val on 2026-12-01 and approved. Built in sprint `stdlib-seq` (`MedakaLang/medaka#5551`). The `deque`, `heap` and `nonempty` adapters, which the review did not cover, are not built. The approved tables, with every
 signature, edge case and example row, are on `MedakaLang/medaka#5535` (seq surface,
 approved tables) and supersede the table below where they differ. Three names changed in
 the review, each to match `list` or `core`: `append` is the `Semigroup` instance (`++`),
@@ -547,9 +549,11 @@ Each can be overturned in one line.
 1. Surface review of section 9: done, 2026-12-01.
 2. Independent of it: `Map`/`Set` `Eq` and `Ord` by lockstep enumeration, measured on
    all engines first (`MedakaLang/medaka#5534` (Map/Set Eq and Ord build both entry
-   lists)); `Deque.foldUntil` (`MedakaLang/medaka#5533` (Deque has no foldUntil
-   override)).
+   lists)): built. `Deque.foldUntil` (`MedakaLang/medaka#5533` (Deque has no foldUntil
+   override)): not built.
 3. `seq`: the `Foldable` instance, then B8 in chunks with a 100,000-row test per name on
-   every engine.
-4. `map.toSeq`, `set.toSeq`, `string.chars`.
+   every engine (`MedakaLang/medaka#5535`): built.
+4. `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`: built. The string adapter
+   is built as `string.toSeq`, the name section 9 approved, where this step first wrote
+   `string.chars`.
 5. D1's `lines` as a fold when `stream` is built.

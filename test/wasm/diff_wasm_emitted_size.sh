@@ -167,10 +167,17 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # and each gains that one function, so the corpus goes from 7060 to 7062 funcs.  `reverse` now calls the top-level
 # `reverseOnto` that `unsnoc` shares, which replaces its local `go` function
 # one for one.  Inlining the literal at the two uses measured 7060 again, so the
-# constant is the whole cost.  The F1-floor ratio ceiling stands (7062 * 1000 /
-# 1518 = 4652.2, integer 4652).
+# constant is the whole cost.  The F1-floor ratio ceiling stayed at 4652 then
+# (7062 * 1000 / 1518 = 4652.2); the next block raises it.
 MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute trap paths, so the ceiling keeps room
-MODULES_FUNCS_CEIL=7062   # measured, exact
+# `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
+# adapters, which pulls `seq`'s instances and the private tree enumerations of
+# `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
+# `Ord` on `Map` and `Set` then became lockstep walks of those enumerations,
+# and an impl is kept whole, so every fixture that reaches them gains the walk's
+# functions: 7085 -> 7090 (+5).  The F1-floor ratio goes 4652 -> 4670.  Bytes
+# stay under their ceiling (1595118 B), so only the function count and its ratio move.
+MODULES_FUNCS_CEIL=7090   # measured, exact (7062 + 23 + 5, see the block above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -216,7 +223,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4652  # 7062 * 1000 / 1518 = 4652.2, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4670  # 7090 * 1000 / 1518 = 4670.6, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

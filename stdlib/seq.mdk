@@ -5,6 +5,9 @@
    Generators and transformations are pure. Consumers such as `fold` and
    `find` may use effectful callbacks.
 
+   A sequence is `Foldable`, so the prelude's `find`, `any`, `all`, `elem`,
+   `sum` and `length` apply to it, and `++` appends two sequences.
+
    Import with `import seq as S` to distinguish sequence operations from
    list operations. -}
 
@@ -35,6 +38,50 @@ export
 fromList : List a -> Seq a
 fromList [] = Seq (_ => None)
 fromList (value :: rest) = Seq (_ => Some (value, fromList rest))
+
+-- # Generators
+
+{- | A sequence of the integers from `lo` up to, but not including, `hi`.
+
+   It is empty when `lo` is not below `hi`.
+
+   > toList (range 2 5)
+   [2, 3, 4] -}
+export
+range : Int -> Int -> Seq Int
+range lo hi = unfold (i => if i >= hi then None else Some (i, i + 1)) lo
+
+{- | A sequence of `x`, `f x`, `f (f x)`, and so on.
+
+   The sequence is infinite, so take a prefix with `take` or stop at an
+   early-exit consumer such as `find`.
+
+   > toList (take 4 (iterate (x => x * 2) 1))
+   [1, 2, 4, 8] -}
+export
+iterate : (a -> a) -> a -> Seq a
+iterate f x = Seq (_ => Some (x, iterate f (f x)))
+
+{- | A sequence that repeats `x` forever.
+
+   The sequence is infinite, so take a prefix with `take` before consuming it.
+
+   > toList (take 3 (repeat 'x'))
+   ['x', 'x', 'x'] -}
+export
+repeat : a -> Seq a
+repeat x = Seq (_ => Some (x, repeat x))
+
+{- | A sequence that repeats the elements of a source sequence.
+
+   The result is empty when the source is empty. Otherwise it is infinite, so
+   take a prefix with `take` before consuming it.
+
+   > toList (take 5 (cycle (fromList [1, 2])))
+   [1, 2, 1, 2, 1] -}
+export
+cycle : Seq a -> Seq a
+cycle xs = Seq (_ => Core.map ((x, rest) => (x, rest ++ cycle xs)) (next xs))
 
 -- # Observation
 
@@ -90,6 +137,149 @@ take n source =
     Seq (_ =>
       Core.map ((value, rest) => (value, take (n - 1) rest)) (next source))
 
+{- | A sequence without its first `n` elements.
+
+   A non-positive `n` leaves the sequence whole, and an `n` past the end
+   leaves it empty. The skipped elements are examined when the first element
+   of the result is requested.
+
+   > toList (drop 2 (fromList [1, 2, 3, 4, 5]))
+   [3, 4, 5] -}
+export
+drop : Int -> Seq a -> Seq a
+drop n source = Seq (_ => dropStep n source)
+
+-- The skipped elements are counted off in chunks that double, as `fold` does,
+-- and a chunk never walks past the elements still to skip.
+dropStep : Int -> Seq a -> Option (a, Seq a)
+dropStep n source = if n <= 0 then next source else skipFrom 16 n source
+
+skipFrom : Int -> Int -> Seq a -> Option (a, Seq a)
+skipFrom size remaining source =
+  let count = min size remaining
+  match foldChunk (acc _ => acc) count source ()
+    FoldDone _ => None
+    FoldMore rest _ =>
+      if remaining <= count then
+        next rest
+      else
+        skipFrom (nextChunkSize size) (remaining - count) rest
+
+{- | The longest prefix whose elements all satisfy a predicate.
+
+   The sequence ends at the first element that fails, so it ends an infinite
+   source.
+
+   > toList (takeWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+   [1, 2] -}
+export
+takeWhile : (a -> Bool) -> Seq a -> Seq a
+takeWhile predicate source = Seq (_ => do
+  (value, rest) <- next source
+  if predicate value then Some (value, takeWhile predicate rest) else None)
+
+{- | A sequence without its longest prefix of elements that satisfy a predicate.
+
+   The prefix is examined when the first element of the result is requested.
+
+   > toList (dropWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+   [3, 4, 1] -}
+export
+dropWhile : (a -> Bool) -> Seq a -> Seq a
+dropWhile predicate source =
+  Seq (_ => search (value => not (predicate value)) source)
+
+{- | A sequence of pairs of corresponding elements.
+
+   It is as long as the shorter sequence, so one side may be infinite.
+
+   > toList (zip (fromList [1, 2, 3]) (fromList ["a", "b"]))
+   [(1, "a"), (2, "b")] -}
+export
+zip : Seq a -> Seq b -> Seq (a, b)
+zip xs ys = Seq (_ => do
+  (x, xsRest) <- next xs
+  (y, ysRest) <- next ys
+  Some ((x, y), zip xsRest ysRest))
+
+{- | A sequence of each element paired with its position, counting from `0`.
+
+   > toList (indexed (fromList ["a", "b"]))
+   [(0, "a"), (1, "b")] -}
+export
+indexed : Seq a -> Seq (Int, a)
+indexed source = zip (iterate (+ 1) 0) source
+
+{- | A sequence of the running values of a left fold, starting with the seed.
+
+   It is one element longer than a finite source, and it works on an infinite
+   one. The function runs only when the corresponding element is requested.
+
+   > toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+   [0, 1, 3, 6] -}
+export
+scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
+scanLeft f seed source = Seq (_ => Some (seed, scanRest f seed source))
+
+scanRest : (b -> a -> b) -> b -> Seq a -> Seq b
+scanRest f acc source = Seq (_ =>
+  Core.map
+    ((value, rest) =>
+      let acc1 = f acc value
+      (acc1, scanRest f acc1 rest))
+    (next source))
+
+{- | A sequence of consecutive groups of `n` elements, in source order.
+
+   The last group is shorter when the source does not divide evenly. The
+   sequence is empty when `n` is not positive. A group is collected when it is
+   requested.
+
+   > toList (chunks 2 (fromList [1, 2, 3, 4, 5]))
+   [[1, 2], [3, 4], [5]] -}
+export
+chunks : Int -> Seq a -> Seq (List a)
+chunks n source =
+  if n <= 0 then Seq (_ => None) else unfold (chunkStep n) source
+
+-- One chunked pass collects the group in reversed blocks of at most 32
+-- elements, so no list walk is deeper than a block.
+chunkStep : Int -> Seq a -> Option (List a, Seq a)
+chunkStep n source = match foldChunk collectBlock n source (Group [] [] 0)
+  FoldDone acc => Core.map (group => (group, fromList [])) (finishGroup acc)
+  FoldMore rest acc => Core.map (group => (group, rest)) (finishGroup acc)
+
+-- The finished blocks, the block being filled, and the filled block's size.
+data Group a = Group (List (List a)) (List a) Int
+
+collectBlock : Group a -> a -> Group a
+collectBlock (Group blocks block size) x =
+  if size >= 32 then
+    Group (block :: blocks) [x] 1
+  else
+    Group blocks (x :: block) (size + 1)
+
+finishGroup : Group a -> Option (List a)
+finishGroup (Group blocks block size) =
+  if size == 0 then None else Some (blocksToList (block :: blocks))
+
+{- | A sequence of the elements of the sequences a function returns.
+
+   The inner sequences are concatenated in order, and empty ones are skipped.
+   The function runs once on each element of the source that is examined, when
+   the elements it produces are requested.
+
+   > toList (flatMap (n => fromList [n, n * 10]) (fromList [1, 2]))
+   [1, 10, 2, 20] -}
+export
+flatMap : (a -> Seq b) -> Seq a -> Seq b
+flatMap f source = Seq (_ => flatMapStep f source)
+
+flatMapStep : (a -> Seq b) -> Seq a -> Option (b, Seq b)
+flatMapStep f source = do
+  ((y, inner), rest) <- searchPick (x => next (f x)) source
+  Some (y, inner ++ flatMap f rest)
+
 -- # Consumption
 
 {- | The elements of a finite sequence as a list.
@@ -101,9 +291,12 @@ take n source =
    [1, 2] -}
 export
 toList : Seq a -> List a
-toList source =
-  let blocks = fold (acc block => block :: acc) [] (unfold reversedBlock source)
-  fold (acc block => Core.fold (xs x => x :: xs) acc block) [] (fromList blocks)
+toList source = blocksToList (reversedBlocks source)
+
+-- The blocks of a sequence, newest first, each block reversed.
+reversedBlocks : Seq a -> List (List a)
+reversedBlocks source =
+  fold (acc block => block :: acc) [] (unfold reversedBlock source)
 
 -- Reversing the order of both the blocks and their elements restores source
 -- order. Each list fold visits at most 32 cells on the evaluator stack.
@@ -112,6 +305,11 @@ reversedBlock source = match foldLeaf (acc x => x :: acc) 32 source []
   FoldDone [] => None
   FoldDone block => Some (block, fromList [])
   FoldMore rest block => Some (block, rest)
+
+-- Blocks arrive newest first, each reversed: the same restoring order.
+blocksToList : List (List a) -> List a
+blocksToList blocks =
+  fold (acc block => Core.fold (xs x => x :: xs) acc block) [] (fromList blocks)
 
 {- | Reduces a finite sequence from left to right.
 
@@ -148,7 +346,10 @@ foldLeaf f count source acc = match next source
   None => FoldDone acc
   Some (value, rest) => foldLeaf f (count - 1) rest (f acc value)
 
+-- `map` and `set` double their lockstep chunks by the same rule. This copy is
+-- private, and sharing it would be an export outside the approved surface.
 nextChunkSize : Int -> Int
+-- lint-disable-next-line rule-duplicate-body
 nextChunkSize size = if size < 1073741824 then size * 2 else size
 
 data SearchProgress a = SearchEnd | SearchFound a (Seq a) | SearchMore (Seq a)
@@ -181,6 +382,38 @@ searchLeaf predicate count source = match next source
     else
       searchLeaf predicate (count - 1) rest
 
+data PickProgress a b = PickEnd | PickFound b (Seq a) | PickMore (Seq a)
+
+-- The first element for which `pick` returns a value, with that value and the
+-- sequence after the element; `pick` runs once on each element examined. It is
+-- `search` with its own driver, because a predicate wrapped into `pick` adds a
+-- second indirect call to every step of `find` and `filter`.
+searchPick : (a -> <e> Option b) -> Seq a -> <e> Option (b, Seq a)
+searchPick pick source = more 16 source
+  where
+    more size remaining = match pickChunk pick size remaining
+      PickEnd => None
+      PickFound value rest => Some (value, rest)
+      PickMore rest => more (nextChunkSize size) rest
+
+pickChunk : (a -> <e> Option b) -> Int -> Seq a -> <e> PickProgress a b
+pickChunk pick size source =
+  if size <= 16 then
+    pickLeaf pick size source
+  else
+    let left = size / 2
+    match pickChunk pick left source
+      PickMore rest => pickChunk pick (size - left) rest
+      result => result
+
+pickLeaf : (a -> <e> Option b) -> Int -> Seq a -> <e> PickProgress a b
+pickLeaf _ 0 source = PickMore source
+pickLeaf pick count source = match next source
+  None => PickEnd
+  Some (value, rest) => match pick value
+    Some found => PickFound found rest
+    None => pickLeaf pick (count - 1) rest
+
 {- | The first element satisfying a predicate, or `None` at the end.
 
    Stops as soon as the predicate succeeds.
@@ -190,6 +423,82 @@ searchLeaf predicate count source = match next source
 export
 find : (a -> <e> Bool) -> Seq a -> <e> Option a
 find predicate source = Core.map fst (search predicate source)
+
+{- | `find`, `any`, `all`, `elem`, `foldUntil` and `isEmpty` stop at the first
+   decisive element, so they return on an infinite sequence. `length`, `sum`,
+   `toList` and `fold` consume every element and do not return on one.
+
+   > find (n => n > 10) (iterate (n => n * 2) 1)
+   Some 16 -}
+export impl Foldable Seq where
+  fold f z s = fold f z s
+  foldRight f z s = foldRightBlocks f z s
+  foldMap f s =
+    s
+      |> fold (acc x => f x :: acc) []
+      |> fromList
+      |> fold (acc m => append m acc) empty
+  foldUntil f z s = foldUntilSeq f z s
+  toList s = toList s
+  isEmpty s = isNone (next s)
+  length s = fold (n _ => n + 1) 0 s
+
+-- The reversed blocks of `toList`, walked last block first, call `f` on the
+-- last element first.
+foldRightBlocks : (a -> b -> <e> b) -> b -> Seq a -> <e> b
+foldRightBlocks f z source =
+  fold
+    (acc block => Core.fold (a x => f x a) acc block)
+    z
+    (fromList (reversedBlocks source))
+
+data UntilProgress a b = UntilDone b | UntilMore (Seq a) b
+
+foldUntilSeq : (b -> a -> <e> ControlFlow b) -> b -> Seq a -> <e> b
+foldUntilSeq f initial source = more 16 source initial
+  where
+    more size remaining acc = match untilChunk f size remaining acc
+      UntilDone value => value
+      UntilMore rest value => more (nextChunkSize size) rest value
+
+untilChunk : (b -> a -> <e> ControlFlow b) ->
+  Int ->
+  Seq a ->
+  b ->
+  <e> UntilProgress a b
+untilChunk f size source acc =
+  if size <= 16 then
+    untilLeaf f size source acc
+  else
+    let left = size / 2
+    match untilChunk f left source acc
+      UntilDone value => UntilDone value
+      UntilMore rest value => untilChunk f (size - left) rest value
+
+untilLeaf : (b -> a -> <e> ControlFlow b) ->
+  Int ->
+  Seq a ->
+  b ->
+  <e> UntilProgress a b
+untilLeaf _ 0 source acc = UntilMore source acc
+untilLeaf f count source acc = match next source
+  None => UntilDone acc
+  Some (value, rest) => match f acc value
+    Continue acc1 => untilLeaf f (count - 1) rest acc1
+    Break result => UntilDone result
+
+{- | Neither argument is stepped until the result is.
+
+   Each `++` adds a step for every element of its left side, so build a long
+   sequence by appending on the right, or with `flatMap`, and not by folding
+   `acc ++ next` from the left. -}
+export impl Semigroup (Seq a) where
+  append xs ys = Seq (_ => match next xs
+    None => next ys
+    Some (x, rest) => Some (x, append rest ys))
+
+export impl Monoid (Seq a) where
+  empty = Seq (_ => None)
 
 prop "fromList followed by toList preserves the list" (values : List Int) =
   toList (fromList values) == values

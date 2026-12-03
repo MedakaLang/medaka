@@ -14,11 +14,11 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Fifteen sprints landed since 2026-11-26. Their tracking issues hold the
+Sixteen sprints landed since 2026-11-26. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
 `MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
-`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, and the
+`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, and the
 two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Built
@@ -34,33 +34,17 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
 | Instances | `Traversable Array`; `Semigroup` and `Monoid (Option a)`; `Arbitrary` for `Result`, tuples of arity 2 to 5 and `Array`; `Ord` and `Hashable (Vector a)`. The instance matrix of `MedakaLang/medaka#425` is closed |
+| Lazy sequences and `Map`/`Set` equality | `seq` has 22 names (10 before): the instances `Foldable`, `Semigroup` and `Monoid` on `Seq`; `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat` and `cycle`; the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom` and `string.toSeq`. `Eq` and `Ord` on `Map` and `Set` walk the two trees in lockstep (`MedakaLang/medaka#5534`). The `seq` surface is `MedakaLang/medaka#5535` |
 | JSON | A nesting ceiling of 2048 that holds at any width on every engine |
 | Generated code | `core.derivedDebugWrap`, so `deriving (Debug)` renders a field as the prelude's own types do |
 | Builtins | a builtin applied to fewer arguments than it takes builds and runs on every engine (`MedakaLang/medaka#5371`) |
 | Testing the library | `medaka test --engines wasm` is an opt-in third engine, and a gate runs every stdlib unit on it. `medaka test` counts each row once per engine in its text, its JSON and its exit code |
 | Initialisation | a top-level value whose dispatch resolves to impls outside its own module is not an initialisation cycle; `json` and `vector` keep their chunk sizes as constants (`MedakaLang/medaka#5413`) |
 
-### Approved, being built
-
-Approved by Val on 2026-12-01 and not yet built (B8, the `seq` surface that follows the
-iteration-protocol ruling; every signature, edge case and example row is on
-`MedakaLang/medaka#5535`). Twenty rows, no changed signatures:
-
-- Instances on `Seq`: `Foldable`, `Semigroup` and `Monoid`. `++` appends two sequences,
-  so there is no `seq.append`; `Seq` is not `Mappable`, `Filterable` or `Thenable`,
-  because a lazy transformer cannot run an effectful callback.
-- Transformers named as in `list`, with pure callbacks: `drop`, `takeWhile`, `dropWhile`,
-  `zip`, `indexed`, `scanLeft`, `chunks` (groups are lists), `flatMap`.
-- Generators: `range` (half-open, as `list.range`), `iterate`, `repeat` and `cycle`;
-  the last three are infinite, and `cycle` of an empty sequence is empty.
-- Adapters, free functions on persistent containers only: `map.toSeq`, `map.toSeqFrom`,
-  `set.toSeq`, `set.toSeqFrom`, `string.toSeq`.
-
-Every consumer and every skipping transformer is written in chunks and carries a
-100,000-element row on every engine ("Limits" below).
-
 ### Declined
 
+- `Mappable`, `Filterable` and `Thenable` on `Seq`: a lazy transformer cannot run an
+  effectful callback. `++` appends two sequences, so there is no `seq.append`.
 - `Hashable (HashMap k v)` and `Hashable (HashSet a)`. A hash table has no fixed order, so
   the hash would need a commutative combine of its own design; Rust and Python refuse it;
   `Map` and `Set` are `Hashable` and serve as keys. It returns only with a caller and a
@@ -87,7 +71,7 @@ add when a caller appears.
 - The iteration protocol (`MedakaLang/medaka#4513`, D2; ruled by Val on 2026-12-01, see
   [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)): a pure `seq.Seq a` is
   the one external iterator beside `Foldable`, and it is pure, so effectful iteration
-  stays in the byte streams of D1 as folds. Its `seq` surface is approved (above).
+  stays in the byte streams of D1 as folds. Its `seq` surface is built (section 0).
 
 ### Limits a library author meets today
 
@@ -118,6 +102,14 @@ add when a caller appears.
 - A top-level value whose dispatch resolves to impls outside its module, such as an `Int`
   constant in a module that declares its own `impl Eq`, is no longer rejected as an
   initialisation cycle.
+- `import seq.*` now brings `seq.flatMap`, which shadows the prelude's `flatMap` in that
+  file, and beside the wildcard import of another module that exports the same name makes
+  that bare name ambiguous: `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`,
+  `chunks`, `range` and `iterate` beside `list`; `drop` and `repeat` beside `string`;
+  `drop`, `zip` and `range` beside `array`; `drop` beside `bytes`. Import `seq` as `S`, as
+  its header says. Likewise `toSeq` is exported by `map`, `set` and `string`, and
+  `toSeqFrom` by `map` and `set`, so two of those wildcard imports in one file make the bare
+  name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
 - `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpper` and `isLower` still test ASCII letters only.
 
 ## 1. Summary
@@ -133,8 +125,8 @@ set in section 2, the gaps fall into five groups.
 2. **Thin modules.** `hash_map` (12 names then, 22 now), `hash_set` (6, now 12) and
    `nonempty` (5, now 9) had a small fraction of the surface their peers carry in
    every reference library, and `time` could not add a duration to a date. Those
-   are filled as far as the tree has callers for. `seq` (10 names) has its
-   additions approved (section 0) and not built.
+   are filled as far as the tree has callers for. `seq` (10 names, now 22) has its
+   additions built (section 0).
 3. **Missing modules that every reference library ships.** `random`, a queue and
    a priority queue are built. Still missing: logging,
    environment and signals, UDP.
@@ -233,7 +225,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Ordered `map` and `set` | weight-balanced trees, 35 and 19 names, with `map.unions` and `set.filter` | Haskell `containers` | solid for what the tree calls; held: `alter`/`update`, `mapKeys`, `partition`, `fromListWith`, and for `set` `partition`, `isDisjoint` and a mapping function |
 | `hash_map` and `hash_set` | 22 and 12 names | Rust `HashMap` (entry API), Python `dict` | solid; no entry-style `getOrInsertWith`, no `clear` |
 | Queue, deque, priority queue | `deque` and `heap` | Rust `VecDeque`/`BinaryHeap`, Python `deque`/`heapq`, Go `container/heap`, OCaml `Queue` | solid; no keyed heap |
-| Lazy sequences | `seq`, 10 names | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | thin; `MedakaLang/medaka#4513` (iteration protocol) is ruled (D2) and the additions are approved, not built (`MedakaLang/medaka#5535`) |
+| Lazy sequences | `seq`, 10 + 12 names, with the instances `Foldable`, `Semigroup` and `Monoid` and the five adapters (`map`, `set`, `string`) | Rust `Iterator`, Elixir `Stream`, OCaml `Seq`, Python `itertools` | built (`MedakaLang/medaka#5535`); `MedakaLang/medaka#4513` (iteration protocol) is ruled (D2). Still thin: no `Deque`, `Heap` or `NonEmpty` adapter (held) |
 | `nonempty` | 9 names, with `last`, `tail` and `reduce` | Haskell `Data.List.NonEmpty` | thin, and unused in the tree; held: `cons`, `reverse`, grouping into non-empty groups |
 | Graph algorithms | reachability and Tarjan's components, private and string-keyed, in `compiler/support/graph.mdk` and `scc.mdk` | Haskell Data.Graph, Python graphlib | missing from the public surface |
 | Numbers | `Int`, `Float`, `U8` to `U64`, `I32`, `I64`, checked arithmetic, `math` | same | solid; no arbitrary-precision integer, rational or decimal |
@@ -316,7 +308,7 @@ Approved or already filed. No placement question remains; only signatures. State
 
 State as of 2026-11-29: B1 to B4 went through the surface review. What the tree has
 callers for is built or being built; the rest of each row is held (section 0). B5 has
-its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON depth ceiling.
+its step 1 built (the `Ascii` names); B6 is untouched, B7 has its JSON depth ceiling built, and B8 is built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`).
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
@@ -327,7 +319,7 @@ its step 1 built (the `Ascii` names); B6 to B8 are untouched except the JSON dep
 | B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2 is **built**: full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize` (`MedakaLang/medaka#417`). Step 3 is **approved** by Val on 2026-12-02 and not built (`MedakaLang/medaka#417`): the `string` predicates `isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct`, all ASCII today, are renamed `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`, with the old names removed in the same change. No Unicode predicate is added, so the plain names stay free for one. `isDigit` and `isSpace` are unchanged, and the runtime's `charToUpper`, `charToLower` and `charIs*` keep their names. Left on `toUpper`/`toLower` on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`. Tables generated from UCD 17.0.0 by `test/case_fixtures/generate.py` into a private region of `string.mdk`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
-| B8 | `seq`: instances (`Foldable`, `Semigroup`, `Monoid`), `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat`, `cycle`, and the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`, `string.toSeq` | OCaml `Seq`, Elixir `Stream` | **Approved** by Val on 2026-12-01 and not built (section 0; the tables are on `MedakaLang/medaka#5535`). `append` became the `Semigroup` instance and `scan` became `scanLeft`. `seq` is edited after B5 step 2, which also edits `string` |
+| B8 | `seq`: instances (`Foldable`, `Semigroup`, `Monoid`), `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat`, `cycle`, and the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`, `string.toSeq` | OCaml `Seq`, Elixir `Stream` | **Built** (approved by Val on 2026-12-01; section 0; the tables are on `MedakaLang/medaka#5535`). `append` became the `Semigroup` instance and `scan` became `scanLeft`. `seq` is edited after B5 step 2, which also edits `string` |
 
 ### Phase C: new modules
 
@@ -355,7 +347,7 @@ many signatures. None should start as code.
 | # | Design | Why it cannot wait long | Reference |
 |---|---|---|---|
 | D1 | **Byte streams** (design note written: [`BYTE-STREAMS-DESIGN.md`](BYTE-STREAMS-DESIGN.md)). One `Reader` and one `Writer` interface that `file`, `net`, `process` and standard input and output all implement, with buffering and line reading written once | Every protocol library (HTTP client, TLS, gzip, SQLite) currently picks one concrete transport or takes callbacks. The effect row each stream performs, and the blocking versus async split (`net` and `net_async`, `process` and `process_async`), are the open design questions | Go `io`, Rust `std::io`; Haskell's lack of one is its cautionary tale |
-| D2 | **Iteration protocol** (design note written and ruled 2026-12-01: [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)). A pure `seq.Seq a` is the one `next`-style iterator beside `Foldable` | `seq`, the `string.toSeq` adapter and lockstep walks are approved as B8 and not built; the string cursor is built, and fused pipelines are the optimizer's | `MedakaLang/medaka#4513` (iteration protocol) |
+| D2 | **Iteration protocol** (design note written and ruled 2026-12-01: [`ITERATION-PROTOCOL-DESIGN.md`](ITERATION-PROTOCOL-DESIGN.md)). A pure `seq.Seq a` is the one `next`-style iterator beside `Foldable` | `seq`, the `string.toSeq` adapter and the lockstep walks are built (B8, `MedakaLang/medaka#5535`; `MedakaLang/medaka#5534`); the string cursor is built, and fused pipelines are the optimizer's | `MedakaLang/medaka#4513` (iteration protocol) |
 | D3 | **Async vocabulary.** A channel between tasks, `timeout`, and the `Deadline` and `CancelToken` types lifted from `process_async` into `async` so network code uses the same ones | Two async modules already carry their own deadline handling | Go channels and `context`, Elixir `Task` |
 | D4 | **Codec interfaces.** `ToJson` and `FromJson` with defaults through `Generic`, so a record gets a codec from `deriving` | Hand-written codecs are the top complaint about Elm and Gleam; `Generic` already exists | Rust `serde`, Haskell `aeson` |
 
@@ -408,7 +400,7 @@ waits for 0.1.0.
    for `IoError`.
 3. **C1 and C2** (`random`, `deque`, `heap`). Done. New files, no pinned modules, no
    prelude goldens, and each is in every reference library.
-4. **D1 and D2 as design notes**, in parallel with the above. They gate B8, the
+4. **D1 and D2 as design notes**, in parallel with the above. They gated B8 (built), the
    ring 2 protocol packages, and D3.
 5. **B1 to B4**, the container fill. Done as far as the tree has callers for; the
    last four names are built.

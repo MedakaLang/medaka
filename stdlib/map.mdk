@@ -45,6 +45,7 @@ import core.{
   Index,
 }
 import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The map type.
 
@@ -509,6 +510,44 @@ entriesFrom start limit m =
   let (Scan taken _ _) = scanFrom start m (scanStart limit)
   reverse taken
 
+-- The entries still to visit: the next node's key and value, its right
+-- subtree, and the frames above it. Invariant: every key in a frame's right
+-- subtree is above the frame's key and below the key of the frame above it,
+-- so the head of an `Enum` is always the smallest entry not yet produced.
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+consEnumFrom : Ord k => k -> Map k v -> Enum k v -> Enum k v
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ k v l r) e =
+  if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
+
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an entry is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum k v) -> Option ((k, v), Unit -> Enum k v)
+stepEnum pending = match pending ()
+  End => None
+  More k v r e => Some ((k, v), _ => consEnum r e)
+
+{- | The entries in ascending key order, produced on demand.
+
+   > toList (toSeq (fromList [(2, "b"), (1, "a")]))
+   [(1, "a"), (2, "b")] -}
+export
+toSeq : Map k v -> Seq (k, v)
+toSeq m = unfold stepEnum (_ => consEnum m End)
+
+{- | The entries whose key is at least `from`, in ascending key order.
+
+   > toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(2, "b"), (3, "c")] -}
+export
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m = unfold stepEnum (_ => consEnumFrom from m End)
+
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op
    once it is. -}
@@ -927,14 +966,14 @@ export impl Foldable (Map k) where
    > eq (fromList [(1, 10), (2, 20)]) (fromList [(2, 20), (1, 10)])
    True -}
 export impl Eq (Map k v) requires Eq k, Eq v where
-  eq a b = if size a /= size b then False else eq (entries a) (entries b)
+  eq a b = size a == size b && walkEnums eqLeaf (enumAll a) (enumAll b)
 
 {- | Maps compare lexicographically by their ascending `(key, value)` pairs.
 
    > compare (fromList [(1, 10)]) (fromList [(1, 20)])
    Lt -}
 export impl Ord (Map k v) requires Ord k, Ord v where
-  compare a b = compare (entries a) (entries b)
+  compare a b = walkEnums compareLeaf (enumAll a) (enumAll b)
 
 {- | Maps hash by their ascending `(key, value)` pairs, so equal maps hash equally. -}
 export impl Hashable (Map k v) requires Hashable k, Hashable v where
@@ -1038,6 +1077,65 @@ balancedAt l r =
   let sl = size l
   let sr = size r
   if sl + sr <= 1 then True else sl <= 3 * sr && sr <= 3 * sl
+
+-- # Lockstep walks for Eq and Ord
+
+enumAll : Map k v -> Enum k v
+enumAll m = consEnum m End
+
+-- A lockstep walk over two enumerations: a verdict, or both enumerations
+-- resumed after a chunk. A verdict ends the walk without visiting the rest.
+data Walk k v r = Decided r | Resume (Enum k v) (Enum k v)
+
+-- Chunks of 16 entries, then doubling sizes: the per-entry step stays a leaf
+-- call, and the recursion depth stays logarithmic in the entry count.
+walkEnums : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
+  Enum k v ->
+  Enum k v ->
+  r
+walkEnums leaf x0 y0 = more 16 x0 y0
+  where
+    more size x y = match walkChunk leaf size x y
+      Decided result => result
+      Resume x1 y1 => more (walkNextSize size) x1 y1
+
+walkNextSize : Int -> Int
+walkNextSize size = if size < 1073741824 then size * 2 else size
+
+walkChunk : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
+  Int ->
+  Enum k v ->
+  Enum k v ->
+  Walk k v r
+walkChunk leaf size x y =
+  if size <= 16 then
+    leaf size x y
+  else
+    let left = size / 2
+    match walkChunk leaf left x y
+      Resume x1 y1 => walkChunk leaf (size - left) x1 y1
+      done => done
+
+eqLeaf : (Eq k, Eq v) => Int -> Enum k v -> Enum k v -> Walk k v Bool
+eqLeaf 0 x y = Resume x y
+eqLeaf _ End End = Decided True
+eqLeaf count (More k1 v1 r1 e1) (More k2 v2 r2 e2) =
+  if k1 == k2 && v1 == v2 then
+    eqLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+  else
+    Decided False
+eqLeaf _ _ _ = Decided False
+
+compareLeaf : (Ord k, Ord v) => Int -> Enum k v -> Enum k v -> Walk k v Ordering
+compareLeaf 0 x y = Resume x y
+compareLeaf _ End End = Decided Eq
+compareLeaf _ End _ = Decided Lt
+compareLeaf _ _ End = Decided Gt
+compareLeaf count (More k1 v1 r1 e1) (More k2 v2 r2 e2) = match compare k1 k2
+  Eq => match compare v1 v2
+    Eq => compareLeaf (count - 1) (consEnum r1 e1) (consEnum r2 e2)
+    other => Decided other
+  other => Decided other
 
 -- ── Properties ──────────────────────────────────────────────────────────
 

@@ -32,6 +32,7 @@
 -- List/Array duals: `arrayFromList` and `array.toList` convert in one call.
 
 import core.{Ordering(..), Option}
+import seq.{Seq, unfold}
 
 -- `Debug String`/`Debug Char` and the other primitive instances live in the
 -- prelude (`core.mdk`), so they resolve without importing `string`.
@@ -1400,6 +1401,14 @@ nextChar (StrCursor s off) =
   else
     let (c, w) = codepointAt s off
     Some (c, StrCursor s (off + w))
+
+{- | The code points of a string in order, produced on demand.
+
+   > toList (toSeq "héllo")
+   ['h', 'é', 'l', 'l', 'o'] -}
+export
+toSeq : String -> Seq Char
+toSeq s = unfold nextChar (startCursor s)
 
 -- The codepoint at byte offset `off` and its width in bytes; `off` must lie
 -- inside the string. The extern packs both as `codepoint * 8 + width`.
