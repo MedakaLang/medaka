@@ -1680,13 +1680,23 @@ What the language server shows, whether or not the open file imports anything:
   a `..` for it either. A location the server answers (definition, references) names a
   file as the publisher does: an open document by the URI it was opened under, any other
   file by its real path.
+- An open buffer is read by every analysis and every request of its file, whatever URI
+  spells the path: a directory link and the real path, a raw and an encoded spelling,
+  are one file. When two URIs hold one file, the analysed document's own buffer is read,
+  else the buffer opened or changed most recently.
 - A `file:` URI with an empty or a `localhost` authority names the path after it
   (`file:///p` and `file://localhost/p` both name `/p`); any other URI (another scheme,
-  another host) names no local file. A document with such a URI is judged in no project:
-  no package graph is built for it, no manifest fault is published for it, and its
-  imports are the stdlib's, so an import the stdlib does not hold is `R-MODULE-LOAD`
-  `unknown module: <name>; available modules: …`, as on `check`. It is published under
-  the URI it was opened with.
+  another host) names no local file. The path ends at the URI's first `?` or `#`: a
+  query and a fragment are not part of it (`file:///p?x=1` and `file:///p#L3` name
+  `/p`), and the URI is published as the client spelled it. A document with such a URI
+  is judged in no project: no package graph is built for it, no manifest fault is
+  published for it, and its imports are the stdlib's, so an import the stdlib does not
+  hold is `R-MODULE-LOAD` `unknown module: <name>; available modules: …`, as on `check`.
+  It is published under the URI it was opened with. A path given to an MCP tool is a
+  path, not a URI, and keeps every character (`h#q/u.mdk` names a file in a directory
+  `h#q`).
+- Every diagnostic the language server publishes has a range. A located diagnostic whose
+  location does not fit the text it is measured against is shown over the whole text.
 - The editor places every manifest fault at its line on the manifest's URI, 0-based and
   at column 0: a fault on line 5 is at `4:0`. That holds for a refused line, a key fault,
   a `[target]` fault, a missing dependency and a fault in a dependency's manifest, which
