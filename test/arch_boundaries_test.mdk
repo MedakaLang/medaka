@@ -19,9 +19,10 @@ import list.{
 import map as M
 import set as S
 import string.{
-  capitalize, countOccurrences, endsWith, fromChars, split, toChars, isAlphaNum,
-  isLower, isSpace, join, lines, replace, startsWith, stripPrefix, stripSuffix,
-  trim, trimLeft, unlines, words, indexOf, isDigit, toInt
+  capitalize, countOccurrences, endsWith, fromChars, split, toChars,
+  isAlphaNumAscii, isLowerAscii, isSpace, join, lines, replace, startsWith,
+  stripPrefix, stripSuffix, trim, trimLeft, unlines, words, indexOf, isDigit,
+  toInt
 }
 import test.{
   Expectation(..), expectAll, expectAtLeast, expectEqual, expectGolden,
@@ -115,7 +116,9 @@ dropExport l = match stripPrefix "export" l
 dottedPath : String -> String
 dottedPath s =
   let raw =
-    takeWhile (c => isAlphaNum c || c == '_' || c == '.') (toList (toChars s))
+    takeWhile
+      (c => isAlphaNumAscii c || c == '_' || c == '.')
+      (toList (toChars s))
   fromChars (dropWhileEnd (== '.') raw)
 
 importsOf : List String -> List String
@@ -192,7 +195,7 @@ refHead kw s = match stripPrefix kw s
   None => False
   Some rest => match toList (toChars rest)
     [] => True
-    c :: _ => not (isAlphaNum c || c == '_')
+    c :: _ => not (isAlphaNumAscii c || c == '_')
 
 cellCount : List String -> Int
 cellCount ls = length (filterMap cellName ls)
@@ -231,7 +234,7 @@ refWordAt prevWord (c :: cs) =
   if not prevWord && refHead "Ref" (fromChars (c :: cs)) then
     True
   else
-    refWordAt (isAlphaNum c || c == '_') cs
+    refWordAt (isAlphaNumAscii c || c == '_') cs
 
 -- Fields of the `data Hooks` extent of support/hooks.mdk: ` : ` annotations of
 -- a record, else the constructor arguments of a positional declaration. Zero
@@ -1085,7 +1088,7 @@ nameAtStart l = match toList (toChars l)
   _ => None
 
 identChar : Char -> Bool
-identChar c = isAlphaNum c || c == '_' || c == '\''
+identChar c = isAlphaNumAscii c || c == '_' || c == '\''
 
 namesOf : List (String, List String) -> String -> S.Set String
 namesOf mods m = match filter (p => fst p == m) mods
@@ -1333,7 +1336,7 @@ textLevelPrefixes = ["__dt_", "__ndt_", "__nps_", "__np_"]
 
 isSpellable : String -> Bool
 isSpellable lit = match toList (toChars lit)
-  c :: rest => (isLower c || c == '_') && all identChar rest
+  c :: rest => (isLowerAscii c || c == '_') && all identChar rest
   [] => False
 
 spellClass : String -> String
