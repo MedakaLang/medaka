@@ -754,16 +754,16 @@ ieUnivConcreteOf (ImplUniverse _ conc _) = conc
 --                       land in the HEADLESS bucket instead; and one impl whose
 --                       interface is `OriginUnresolved` (below).
 --
--- THE `OriginUnresolved` row is the `ieByHead`-IS-IMMUNE-TO-F1 PROBE, and it is
--- the reason this corpus has a fifth member.  RUN-B-025's review finding F1: the
--- interface keying of `a2`'s shared ref is ARM-ASYMMETRIC — `oblIfaceKeys` branches
--- on `irOrigin`, and a user-declared interface has no origin on
--- Flat (no module id to stamp it with), so its impls file under ONE key there and TWO on Module.  `ieByHead` cannot
--- inherit that, because its key has no interface component AT ALL: it is
--- `headBucketKey (univReceiverTag tys)`, and `dispHeadTab hk = TkBare NsType
--- (headKeyName hk)` — bare spelling, origin-blind.  This row asserts that
--- rather than arguing it: it lands in the SAME head bucket as its origin-bearing
--- siblings while minting half as many interface keys.
+-- THE `OriginUnresolved` row is the `ieByHead`-IS-IMMUNE-TO-F1 PROBE, and it is the
+-- reason this corpus has a fifth member.  RUN-B-025's review finding F1: the interface
+-- keying of `a2`'s shared ref is ARM-ASYMMETRIC — `oblIfaceKeys` branches on
+-- `irOrigin`, and a user-declared interface has no origin on Flat (no module id to
+-- stamp it with), so its impls file under ONE key there and TWO on Module.  `ieByHead`
+-- cannot inherit that, because its key has no interface component AT ALL: it is
+-- `headBucketKey (univReceiverTag tys)`, and
+-- `dispHeadTab hk = TkBare NsType (headKeyName hk)` — bare spelling, origin-blind.
+-- This row asserts that rather than arguing it: it lands in the SAME head bucket as its
+-- origin-bearing siblings while minting half as many interface keys.
 ieOtherImplIn : String -> Decl
 ieOtherImplIn m = DImpl {
   pub = True,

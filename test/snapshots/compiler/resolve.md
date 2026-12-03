@@ -1,5 +1,5 @@
 # META
-source_lines=6221
+source_lines=6228
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2984,11 +2984,11 @@ namedLocs names decls =
 -- DIFFERENT modules — the residual #1182/#1620 class — which stays live.
 --
 -- ⚠️ NOT `interfaceList`. That function has no `DAttrib` arm (it falls to its
--- wildcard), so an `@attr`-decorated `interface` is invisible to it. A `DAttrib` arm was NOT added to
--- `interfaceList` to fix that: the duplicate-interface-NAME check two lines above
--- reads the very same function, so widening it would ALSO widen that check — a
--- second acceptance narrowing, unscoped and unasked for. This walk is attribute-
--- aware on its own instead.
+-- wildcard), so an `@attr`-decorated `interface` is invisible to it. A `DAttrib` arm
+-- was NOT added to `interfaceList` to fix that: the duplicate-interface-NAME check two
+-- lines above reads the very same function, so widening it would ALSO widen that check
+-- — a second acceptance narrowing, unscoped and unasked for. This walk is
+-- attribute-aware on its own instead.
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisions prog =
   ifaceMethodCollisionsGo omEmpty (ownInterfaceMethodSpans prog)
@@ -3286,6 +3286,11 @@ internalRemedy TrustDependency =
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
 
+-- The remedy every error about a `newtype`'s constructor ends on.
+newtypeCtorRemedy : String
+newtypeCtorRemedy =
+  "a `newtype` constructor is always module-private; expose it with an accessor function"
+
 -- Human-readable message for a ResError.
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
 export
@@ -3341,13 +3346,13 @@ ppResError (NoExportedConstructors n m _ via) = match via
   None =>
     "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
 ppResError (NewtypeCtorNotExported n _m _) =
-  "`\{n}` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"
+  "`\{n}` exports no constructors: \{newtypeCtorRemedy}"
 ppResError (BareCtorImport n t _) =
   "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
 ppResError (TypeOnlyCtor n t m _) =
   "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; write `import \{m}.{\{t}(..)}`"
 ppResError (NewtypeCtorUnbound n _) =
-  "unknown constructor `\{n}`: a `newtype` constructor is bound by no import, as it is always module-private; expose it with an accessor function"
+  "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
 ppResError (AbstractCtorImport n t m _) =
   "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
 ppResError (PrivilegedReexport n m _) =
@@ -5435,6 +5440,8 @@ stampTyOrigins = stampTyOriginsWith (_ => None)
 
 -- What a module's scope binds a spelling to in a namespace: the declaration, or
 -- none when it binds nothing or two declarations (a reported resolve error).
+-- The same alias as `types.tc_types.PreludeAnswer`: `frontend` may not import
+-- `types`, so each side declares its own.
 type ScopeAnswer = Ns -> String -> Option NameRef
 
 -- `stampTyOrigins` with [reference], the declaration the module's scope binds a
@@ -5620,9 +5627,9 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- declaration.  The term stamp fills the heads of a module with no alias.
 --
 -- It runs after the origin stamping, not before.  An interface occurrence
--- acquires identity from `scope` under the name the author wrote
--- (`iface:D.Speak`).  Shortening first would leave `fillIfaceOccOrigin` looking up
--- a bare `Speak` that an alias deliberately does not bind, and every
+-- acquires identity from `answer` under the name the author wrote
+-- (`answer NsIface "D.Speak"`).  Shortening first would leave `fillIfaceOccOrigin`
+-- looking up a bare `Speak` that an alias deliberately does not bind, and every
 -- alias-qualified `impl` would reach typecheck unattributed.
 --
 -- The strip is guarded, and the guard is the point.  A prefix that is an alias
@@ -6009,9 +6016,9 @@ fillDeclOrigin _ (o@(OriginModule _)) = o
 -- `dataOrigin`/`ifaceOrigin` — so re-run both greps before reusing any of this.
 -- The R-series `AmbiguousInterface` diagnostic and the re-keying of the bare-name
 -- dispatch tables (#1047) are later units.  What lands here is the
--- FACT, plus the grading that makes the fact observable (`=== ORIGIN AGREEMENT
--- ===`'s `iface:` rows) — an unobserved carrier is the precondition for every
--- defect this arc exists to catch.
+-- FACT, plus the grading that made the fact observable (the retired
+-- origin-agreement probe's interface rows) — an unobserved carrier is the
+-- precondition for every defect this arc exists to catch.
 --
 -- The immunity rule and the under/over-supply asymmetry are inherited verbatim
 -- from the type layer: `fillIfaceOccOrigin` fills in ONLY a still-unresolved
@@ -6175,13 +6182,13 @@ fillIfaceOccOrigin answer _ n o = headOrigin (answer NsIface) n o
 -- (`stampTopScope`, #837, above) is called from typecheck's module driver the same way.
 --
 -- ⚠️ Why a CALL-THROUGH and not decls threaded through the drivers: `medaka build`
--- shells out to a separate emitter process whose pipeline
--- (`driveModules → runEmitWith → elaborateModules → mangleUnitsEv`) never runs
--- resolve at all — resolve's resolution pass is DCE'd out of that binary.  Data
--- threaded from a `check`-path driver cannot reach it, so identity acquired that
--- way would exist on `check` and not on `build`: a new instance of the #1070
--- check≠build divergence class.  Calling from the driver preamble puts the
--- acquisition INSIDE the seam both paths already share.
+-- shells out to a separate emitter process, which enters typecheck through the same
+-- module drivers as `run` (`driveModules → runEmitWith → elaborateModules →
+-- mangleUnitsEv`) and builds its scope answers from the resolve it runs itself
+-- (`withRejected`).  Data threaded from a `check`-path driver cannot reach it, so
+-- identity acquired that way would exist on `check` and not on `build`: a new
+-- instance of the #1070 check≠build divergence class.  Calling from the driver
+-- preamble puts the acquisition INSIDE the seam both paths already share.
 
 -- Acquire identity for a whole module GRAPH: each module, core's text as the
 -- prelude pass included, is stamped from what its own scope answers ([answer]),
@@ -7008,6 +7015,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
+(DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; add "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms")))) (ELit (LString ""))))
@@ -7028,10 +7037,10 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "ppResError" ((PCon "ExternWithBody" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "extern `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` must not have a body"))))
 (DFunDef false "ppResError" ((PCon "PrivateNameAccess" (PVar "n") (PVar "m") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))
 (DFunDef false "ppResError" ((PCon "NoExportedConstructors" (PVar "n") (PVar "m") PWild (PVar "via"))) (EMatch (EVar "via") (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which re-exports it without `(..)`; remove `(..)` or write `export import "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "(..)}` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which exports it abstractly; remove `(..)` or declare `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` a `public export data` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))))
-(DFunDef false "ppResError" ((PCon "NewtypeCtorNotExported" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"))))
+(DFunDef false "ppResError" ((PCon "NewtypeCtorNotExported" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors: "))) (EApp (EVar "$core.display") (EVar "newtypeCtorRemedy"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "BareCtorImport" (PVar "n") (PVar "t") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`; import it as `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)`"))))
 (DFunDef false "ppResError" ((PCon "TypeOnlyCtor" (PVar "n") (PVar "t") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: importing the type `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` without `(..)` binds none of its constructors; write `import "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)}`"))))
-(DFunDef false "ppResError" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: a `newtype` constructor is bound by no import, as it is always module-private; expose it with an accessor function"))))
+(DFunDef false "ppResError" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "newtypeCtorRemedy"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "AbstractCtorImport" (PVar "n") (PVar "t") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly; declare `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` a `public export data` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "PrivilegedReexport" (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` does not export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, and its test sibling may import it but not re-export it; drop `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` from this `export import` or import it without `export`"))))
 (DFunDef false "ppResError" ((PCon "EffectLabelNoMembers" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an effect label, not a type, and has no constructors; remove `(..)`"))))
@@ -8494,6 +8503,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
+(DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; add "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms")))) (ELit (LString ""))))
@@ -8514,10 +8525,10 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "ppResError" ((PCon "ExternWithBody" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "extern `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` must not have a body"))))
 (DFunDef false "ppResError" ((PCon "PrivateNameAccess" (PVar "n") (PVar "m") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` has no export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))
 (DFunDef false "ppResError" ((PCon "NoExportedConstructors" (PVar "n") (PVar "m") PWild (PVar "via"))) (EMatch (EVar "via") (arm (PCon "Some" (PVar "d")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which re-exports it without `(..)`; remove `(..)` or write `export import "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "(..)}` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors from module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, which exports it abstractly; remove `(..)` or declare `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` a `public export data` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))))
-(DFunDef false "ppResError" ((PCon "NewtypeCtorNotExported" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors: a `newtype` constructor is always module-private; expose it with an accessor function"))))
+(DFunDef false "ppResError" ((PCon "NewtypeCtorNotExported" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` exports no constructors: "))) (EApp (EVar "$core.display") (EVar "newtypeCtorRemedy"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "BareCtorImport" (PVar "n") (PVar "t") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`; import it as `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)`"))))
 (DFunDef false "ppResError" ((PCon "TypeOnlyCtor" (PVar "n") (PVar "t") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: importing the type `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` without `(..)` binds none of its constructors; write `import "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)}`"))))
-(DFunDef false "ppResError" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: a `newtype` constructor is bound by no import, as it is always module-private; expose it with an accessor function"))))
+(DFunDef false "ppResError" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown constructor `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "newtypeCtorRemedy"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "AbstractCtorImport" (PVar "n") (PVar "t") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a constructor of `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "`, which module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` exports abstractly; declare `"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` a `public export data` in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
 (DFunDef false "ppResError" ((PCon "PrivilegedReexport" (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` does not export `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, and its test sibling may import it but not re-export it; drop `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` from this `export import` or import it without `export`"))))
 (DFunDef false "ppResError" ((PCon "EffectLabelNoMembers" (PVar "n") (PVar "_m") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an effect label, not a type, and has no constructors; remove `(..)`"))))

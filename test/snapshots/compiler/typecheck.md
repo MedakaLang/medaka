@@ -1,5 +1,5 @@
 # META
-source_lines=3247
+source_lines=3248
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -1628,7 +1628,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- included — reads a method's scope or a constructor's import witness.
   let declEnvs = buildDeclEnvs gctx prelude.ppEnvAcc coreRow modRows
   gctx.declEnvsRef := declEnvs
-  -- #1280: the catalog's signatures are stamped from the drive's prelude rung.
+  -- The catalog's signatures are stamped from the drive's prelude rung.
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
@@ -2369,11 +2369,12 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
   -- unstamped tree.  It is HERE, not in the preamble, because this is the seam the
-  -- RUN path and the separate emitter BUILD process share — the emitter
-  -- never runs resolve, so acquiring identity anywhere upstream would give `check`
-  -- and `build` different trees.  Method-alias renaming comes first: it is a name
-  -- rewrite on VALUES and cannot move a type head, so the graph reaches identity
-  -- minting in its final shape and no later pass has to re-mint.
+  -- RUN path and the separate emitter BUILD process share — the emitter takes its
+  -- scope answers from the resolve it runs (`withRejected`), so acquiring identity
+  -- anywhere upstream would give `check` and `build` different trees.  Method-alias
+  -- renaming comes first: it is a name rewrite on VALUES and cannot move a type
+  -- head, so the graph reaches identity minting in its final shape and no later
+  -- pass has to re-mint.
   let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules

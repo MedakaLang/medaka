@@ -1381,9 +1381,9 @@ overrideScopedCtors prog cands xs0 env0 = go xs0 env0
       go rest env2
 
 -- Which declaration of constructor [n] does THIS module mean?  Same nearest-scope-wins
--- ladder as `methodScopeAt` and `name_scope.namespaceBinding`, with one rung fewer (see the
--- no-prelude-rung note above).  `None` at any rung means "this module's scope does not
--- decide it" and the caller keeps the floor — never a guess.
+-- ladder as `methodScopeAt` and `name_scope.namespaceBinding`, with one rung fewer (see
+-- the no-prelude-rung note above).  `None` at any rung means "this module's scope does
+-- not decide it" and the caller keeps the floor — never a guess.
 --
 -- THE OWN-declaration rung is A DECLINE, NOT A LOOKUP, and the asymmetry with
 -- `methodScopeAt` is deliberate: the companion is grown in `appendDataUniverse`,

@@ -902,19 +902,20 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # authority is resolve's own `primitiveTypes` rather than a second hand-kept list here.
 #
 # ⚠️ WHAT THIS CHECK ACTUALLY BUYS, stated because the first cut claimed something
-# stronger and false ("one list read by both layers, so they cannot disagree"). The
-# `Ty` layer does NOT answer *from* `primitiveTypes`: the scope's answer
-# (the prelude rung of the module's scope, compiler/frontend/name_scope.mdk) gives
-# builtin heads the LOWEST rung, under prelude, imports and the module's own declarations. What
-# closes the gap is a different fact -- `primitiveTypes` is ALSO the duplicate-type
-# seed (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no
-# module can declare a TYPE of one of these names and the higher layers are empty at
-# those keys. Measured: `data List a = …` -> `Duplicate type: List`.
+# stronger and false ("one list read by both layers, so they cannot disagree"). The `Ty`
+# layer does NOT answer *from* `primitiveTypes`: the scope's answer (the prelude rung of
+# the module's scope, compiler/frontend/name_scope.mdk) gives builtin heads the LOWEST
+# rung, under prelude, imports and the module's own declarations. What closes the gap is
+# a different fact -- `primitiveTypes` is ALSO the duplicate-type seed
+# (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no module
+# can declare a TYPE of one of these names and the higher layers are empty at those
+# keys. Measured: `data List a = …` -> `Duplicate type: List`.
 #
 # ⚠️ Only the TYPE namespace: `primitiveTypes` does not seed `ifaceSeed`, so
 # `interface Int a where …` is accepted (measured, exit 0). It cannot collide here
-# because interfaces are keyed `iface:<Name>` while the builtin layer holds the bare
-# name -- witness `test/references_fixtures/iface_ty_collide/`.
+# because an interface occurrence asks the scope in the interface namespace while the
+# builtin layer answers only the type namespace -- witness
+# `test/references_fixtures/iface_ty_collide/`.
 #
 # 🚨 THEREFORE THIS CHECK IS MEMBERSHIP, NOT AGREEMENT, AND CANNOT SEE THE DAY THAT
 # CHANGES. If duplicate-type rejection is ever relaxed -- resolve's own comment

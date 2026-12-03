@@ -158,6 +158,8 @@ The tables below stay as narrative.
 | `R-AMBIGUOUS-OCCURRENCE` | live | resolve error `AmbiguousOccurrence` |
 | `R-AMBIGUOUS-TYPE` | live | resolve error `AmbiguousType` |
 | `R-AS-PATTERN-MISPLACED` | live | resolve error `AsPatternMisplaced` |
+| `R-UNKNOWN-CTOR` | `TypeOnlyCtor` — a constructor occurrence that nothing binds, whose type an import names without `(..)` (a plain member or a dotted name binds the type alone). The text names the type and the `import <module>.{<Type>(..)}` that binds its constructors (MedakaLang/medaka#5478). It shares its code with `UnknownConstructor`: the verdict is the same, an unknown constructor, and only the remedy differs. |
+| `R-UNKNOWN-CTOR` | `NewtypeCtorUnbound` — an expression occurrence of a `newtype`'s constructor spelled as the imported type (`W` after `import a.{W}`), which no import form binds. The occurrence-site peer of `R-NEWTYPE-CTOR-PRIVATE`, which reports the same fact at an import member: here the verdict is an unknown constructor, one error per occurrence, and the remedy tail is the shared `newtypeCtorRemedy` (an accessor function). |
 | `R-BARE-CTOR-IMPORT` | live | resolve error `BareCtorImport` |
 | `R-BUILD-FAILED` | live | `medaka build --json` failed at the emit or link stage, after the front-end check came back clean |
 | `R-CANNOT-DERIVE` | live | a `deriving (…)` name no deriver claims (#421) |

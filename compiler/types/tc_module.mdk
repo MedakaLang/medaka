@@ -341,17 +341,19 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- be equally ill-formed.  The `done` ref tracks fully-explored nodes to avoid
 -- redundant traversal and re-reporting multi-root cycles.
 -- Nodes are `CeRow`s of stage K's `CE`, and an edge is followed by IDENTITY:
--- `ceLookupAt (regKeyOfTab (ifaceTabKey superOrigin superHead))`.  A bare-name scan of a decl
--- list would resolve a superinterface edge to whichever same-spelled interface appeared first
--- in the concatenation of every module's decls: two unrelated modules each declaring `Same`
--- would collapse into one node, `mod_a.Same requires mod_b.Same` could be reported as a
--- self-cycle it is not, and a genuine cycle could be masked by the other module's row
--- winning the scan, with import order selecting the symptom.  `Super` carries `superOrigin`
--- and `resolve.mdk` stamps it through the SAME `mapSuperOcc` walk, answered by the module scope, that stamps
--- a `DImpl`'s `implOrigin`, so the occurrence and the `DInterface`'s `ifaceOrigin`
--- declaration layer meet for the same reason `ifaceTabKey`'s header argues for the
--- impl-head key.  The `done` set and the DFS `path` are keyed on `regKeyRender` rather than
--- the bare name for the identical reason.
+-- `ceLookupAt (regKeyOfTab (ifaceTabKey superOrigin superHead))`.  A bare-name
+-- scan of a decl list would resolve a superinterface edge to whichever
+-- same-spelled interface appeared first in the concatenation of every module's
+-- decls: two unrelated modules each declaring `Same` would collapse into one
+-- node, `mod_a.Same requires mod_b.Same` could be reported as a self-cycle it
+-- is not, and a genuine cycle could be masked by the other module's row winning
+-- the scan, with import order selecting the symptom.  `Super` carries
+-- `superOrigin` and `resolve.mdk` stamps it through the SAME `mapSuperOcc` walk,
+-- answered by the module scope, that stamps a `DImpl`'s `implOrigin`, so the
+-- occurrence and the `DInterface`'s `ifaceOrigin` declaration layer meet for the
+-- same reason `ifaceTabKey`'s header argues for the impl-head key.  The `done`
+-- set and the DFS `path` are keyed on `regKeyRender` rather than the bare name
+-- for the identical reason.
 --
 -- The miss arm is an abstention, and it is the one place this could go
 -- LOUD→SILENT.  An edge whose target is not in `CE` at this ordinal yields `None` and
@@ -954,8 +956,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     (envs.deIfaces, declEnvsOrdOf mid envs)
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
   rejectCyclicAliases mctx prog
-  -- #1280: `prog` reached here through the graph stamp already, which gave its
-  -- externs' heads and labels what the module's scope answers.
+  -- `prog`'s externs' heads and labels already carry what the module's scope
+  -- answers (the graph stamp); nothing here stamps them again.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern
   -- DECLARATION site (the program under check).  It builds the declared type
   -- verbatim; the two guards below are what hold a user extern to its row.

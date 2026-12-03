@@ -2550,7 +2550,7 @@ findMatchingImplReqsU use sx univ iface [] =
 -- `iface` reaches this function from `reqObligationsFor` and `residualPredsOf`, whose
 -- own `IfaceRef` is minted by `reqToObligation` off `Require.requireHead` +
 -- `Require.requireOrigin` — a carrier `resolve.fillIfaceOccOrigin` stamps from the
--- DECLARING module's `iface:`-tagged scope, under the immunity rule (an occurrence
+-- DECLARING module's scope (`answer NsIface`), under the immunity rule (an occurrence
 -- that already carries identity is never re-stamped).  It is NOT taken from
 -- `methodEntryHere`, the bare-method-name-keyed table whose own S0s are open;
 -- nothing on this path consults it.

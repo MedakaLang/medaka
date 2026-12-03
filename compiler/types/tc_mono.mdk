@@ -608,19 +608,18 @@ boundTvarId boundIds mono = match normalize mono
 -- passed here must be in `frontend/resolve.mdk`'s `primitiveTypes`; the gate
 -- pins that.
 --
--- why that membership is enough — and it is NOT "the `Ty` layer answers from
--- the same list", which is what this comment said first and is false.  The `Ty`
--- layer answers from the module scope (`frontend/name_scope.mdk`), whose ladder puts
--- the builtin names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership
--- alone would not stop an own/prelude/import rung from overriding a name this mint
--- still calls builtin.  What actually closes it is that `primitiveTypes` is ALSO
--- refused as a type name: `duplicateErrors`'
--- `reservedClashes "built-in type" primitiveTypes` (unconditionally, whatever
--- `programIsCore` says), so NO module — not even `stdlib/core.mdk` — can
--- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`,
--- `data Ref a = …` each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these names: the prelude
--- rung answers core's declarations ahead of the builtin names, and the two are
--- disjoint today.
+-- why that membership is enough — and it is NOT "the `Ty` layer answers from the same
+-- list", which is what this comment said first and is false.  The `Ty` layer answers
+-- from the module scope (`frontend/name_scope.mdk`), whose ladder puts the builtin
+-- names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership alone would not
+-- stop an own/prelude/import rung from overriding a name this mint still calls builtin.
+-- What actually closes it is that `primitiveTypes` is ALSO refused as a type name:
+-- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (unconditionally,
+-- whatever `programIsCore` says), so NO module — not even `stdlib/core.mdk` — can
+-- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`, `data Ref a = …`
+-- each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these
+-- names: the prelude rung answers core's declarations ahead of the builtin names, and
+-- the two are disjoint today.
 --
 -- "A TYPE of that name" is the load-bearing narrowing, and it needs a SECOND
 -- leg.  `primitiveTypes` is refused only as a TYPE name, not as an interface's — so an
@@ -630,11 +629,11 @@ boundTvarId boundIds mono = match normalize mono
 -- the two namespaces are disjoint by construction.  In-tree witness:
 -- `test/references_fixtures/iface_ty_collide/`.
 --
--- so the property is conditional on that rejection.  Relax duplicate-type
--- rejection — say, a future prelude `data
--- List` — and an occurrence of `List` carries `OriginModule "core"` while this
--- mint still hands out `OriginBuiltin`.  The gate stays GREEN, because it checks
--- MEMBERSHIP, not AGREEMENT.  Whoever relaxes it owes this site.
+-- so the property is conditional on that rejection.  Relax duplicate-type rejection —
+-- say, a future prelude `data List` — and an occurrence of `List` carries
+-- `OriginModule "core"` while this mint still hands out `OriginBuiltin`.  The gate
+-- stays GREEN, because it checks MEMBERSHIP, not AGREEMENT.  Whoever relaxes it owes
+-- this site.
 export
 tconBuiltin : String -> Mono
 tconBuiltin n = TCon n OriginBuiltin

@@ -34,9 +34,11 @@ rule, with one exception and one deferral:
   label it exports, a bare import and a module alias included: an import that names the
   label (a member list or a dotted name) at the explicit rung, any other import at the
   wildcard rung. Two installed labels of one spelling at one rung are ambiguous.
-- **NS5 (the prelude is the last rung).** An own declaration or an import of a type,
-  interface or label spelled like a prelude one answers over the prelude's, and a
-  program's constructor cannot reuse a prelude constructor's name. The prelude answers
+- **NS5 (the prelude is the last rung).** An own declaration or an import of a type or
+  label spelled like a prelude one answers over the prelude's. An interface never does,
+  because a program cannot declare a prelude interface's name
+  (`docs/spec/SYNTAX.md`), and a program's constructor cannot reuse a prelude
+  constructor's name. The prelude answers
   last in the type, interface, effect-label and constructor namespaces, takes part in no
   ambiguity and names no importer; a language-provided head or label (`Int`, a tuple head,
   `IO`) answers as an identity of the builtin origin.

@@ -39,16 +39,27 @@
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, boundedVerbsSeconds, checkRunBuild,
-  checkRunBuildAll, summarizeSweep, sweepAgreements, verdictOf
+  checkRunBuildAll, expectVerbExitStartsWithAndContains, summarizeSweep,
+  sweepAgreements, verdictOf
 }
 import fs.{fixtureDirs, mkdirAll}
 import list.{sort}
 import path.{basename}
-import string.{contains, endsWith, padRight, replaceAll, stripSuffix}
+import string.{
+  contains, countOccurrences, endsWith, padRight, replaceAll, stripSuffix
+}
 import test.{
-  Expectation, expectAll, expectEqual, expectLineContainsAll, fail, pass
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectEach,
+  expectEqual,
+  expectLineContainsAll,
+  fail,
+  pass,
 }
 import test_process.{
+  boundedVerb,
   boundedVerbSeconds,
   expectSpawnFailsAll,
   medakaBin,
@@ -71,8 +82,10 @@ corpus () = "\{medakaRoot ()}/test/shadow_fixtures"
    `AllExact` requires the run engine's stdout, the built binary's stdout
    and the pinned value to be byte-identical.
    `PanicsWith` is for a cell whose program must panic: `run` and the built
-   binary both exit 1 with no stdout, and the pinned text is in each stderr. -}
-data Mode = NoValue | AllExact | PanicsWith
+   binary both exit 1 with no stdout, and the pinned text is in each stderr.
+   `OneDiagnostic` is `NoValue` for a cell whose rejection must also be
+   exactly one diagnostic, the code in `pinned`, on `check --json`. -}
+data Mode = NoValue | AllExact | PanicsWith | OneDiagnostic
 
 {- | One matrix cell: the entry path under the corpus, the label carrying
    why the cell reads as it does, the verdict each verb owes, and what the
@@ -115,6 +128,13 @@ rejects entry label diag = Row {
   mode = NoValue,
   pinned = "",
   diag = diag,
+}
+
+-- A `rejects` cell whose rejection is also exactly one diagnostic of `code`.
+rejectsOne : String -> String -> String -> String -> Row
+rejectsOne entry label diag code = { rejects entry label diag |
+  mode = OneDiagnostic,
+  pinned = code,
 }
 
 table : List Row
@@ -1029,22 +1049,25 @@ table = [
     "i133_importer_alias_shared_ctor_rebind/main.mdk"
     "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
     "no\n",
-  rejects
+  rejectsOne
     "i134_importer_ctor_occurrence_reads_scope/main.mdk"
     "MedakaLang/medaka#5541: `import a.{W}` binds a newtype's type and no constructor, so the occurrence `W` is one resolve error on every verb"
-    "a `newtype` constructor is bound by no import",
-  rejects
+    "a `newtype` constructor is always module-private; expose it with an accessor function"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
     "i134_importer_ctor_occurrence_reads_scope/dotted.mdk"
     "MedakaLang/medaka#5541: `import a as A` binds no `A.W` constructor of a newtype, so the occurrence `A.W` is one resolve error on every verb"
-    "a `newtype` constructor is bound by no import",
+    "a `newtype` constructor is always module-private; expose it with an accessor function"
+    "R-UNKNOWN-CTOR",
   rejects
     "i134_importer_ctor_occurrence_reads_scope/data_type.mdk"
-    "A `data` type named without `(..)` binds none of its constructors, so the occurrence `MkT` names the `(..)` import"
+    "A `data` type named without `(..)` binds none of its constructors, so the message names the `(..)` import"
     "without `(..)` binds none of its constructors",
-  rejects
+  rejectsOne
     "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk"
     "An imported type `Shape` with no constructor of that spelling leaves the occurrence `Shape` one unknown-constructor resolve error"
-    "unknown constructor `Shape`",
+    "unknown constructor `Shape`"
+    "R-UNKNOWN-CTOR",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1484,6 +1507,7 @@ data Graded = Graded {
 
 gradeValue : Mode -> String -> Agreement -> String
 gradeValue NoValue _ _ = "-"
+gradeValue OneDiagnostic _ _ = "-"
 gradeValue PanicsWith pinned a = gradePanic pinned a
 gradeValue AllExact pinned a =
   if a.runCode /= 0 || a.buildCode /= 0 then
@@ -1738,6 +1762,35 @@ test "fixtures sharing a basename in different directories grade independently" 
 
 test "check, run and build agree with every cell's pinned verdict and value" =
   sweep ()
+
+isOneDiagnostic : Row -> Bool
+isOneDiagnostic r = match r.mode
+  OneDiagnostic => True
+  _ => False
+
+-- One `rejectsOne` cell: `check --json` exits 1 on the cell's code, and lists
+-- exactly one diagnostic.
+oneDiagnosticCell : Row -> <Exec, IO> (String, Expectation)
+oneDiagnosticCell r =
+  let args = ["--json", "\{corpus ()}/\{r.entry}"]
+  (
+    r.entry,
+    expectAll [
+      expectVerbExitStartsWithAndContains "check" args 1 "{\"files\":[" [
+        "\"code\":\"\{r.pinned}\"",
+      ],
+      match boundedVerb (medakaBin ()) ("check" :: args)
+        Err e => fail e
+        Ok (_, out, _) => expectEqual 1 (countOccurrences "\"code\":" out),
+    ],
+  )
+
+test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --json" =
+  let cells = filter isOneDiagnostic table
+  expectAll [
+    expectAtLeast 3 (length cells),
+    expectEach (map oneDiagnosticCell cells),
+  ]
 
 test "S4 imported length rejects at the user source line on every verb" =
   match scratchDir ()

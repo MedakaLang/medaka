@@ -1,5 +1,5 @@
 # META
-source_lines=1132
+source_lines=1131
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -202,13 +202,12 @@ data Brought = Brought { brTarget : Ident, brModule : String }
 -- A name an import rung binds, with the declarations it denotes there.
 data RungRow = RungRow { rrName : String, rrBrought : List Brought }
 
--- The part of a scope that depends on the prelude's surface alone: its
--- bare-name bindings, values, constructors and the type, interface and label
--- namespaces apart.  A caller scoping several
--- modules against one prelude builds it once.  The prelude rung answers core's
--- exports, the runtime catalog's externs (values of module `runtime`, held as the
--- set of their names) and the language's own constructors, type heads and effect
--- labels (builtin).
+-- The part of a scope that depends on the prelude's surface alone: its bare-name
+-- bindings, values, constructors and the type, interface and label namespaces apart.  A
+-- caller scoping several modules against one prelude builds it once.  The prelude rung
+-- answers core's exports, the runtime catalog's externs (values of module `runtime`,
+-- held as the set of their names) and the language's own constructors, type heads and
+-- effect labels (builtin).
 export data PreludeNames = PreludeNames {
   pnBindings : OrdMap NameBinding,
   pnCtors : OrdMap NameBinding,

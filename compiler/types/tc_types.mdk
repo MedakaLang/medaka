@@ -806,9 +806,9 @@ public export data ClassEnv = ClassEnv {
 
 -- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
 -- Which interface declaration does the method spelling `n` mean in module M?  One
--- table answers it for every driver: `deMethods`, folded with the rest of `DeclEnvs`
--- from the stamped graph (so the emitter child, which never runs resolve, builds the
--- same one), and read at M's ordinal through `declEnvVisibleAt`.
+-- table answers it for every driver: `deMethods`, folded with the rest of
+-- `DeclEnvs` from the stamped graph (so every driver builds the same one), and
+-- read at M's ordinal through `declEnvVisibleAt`.
 --
 -- The answer is per (module, spelling) and is computed on first read and memoized in
 -- `ModuleCtx` (`methodScopeHere`).  Never rebuild a per-module projection of the whole
@@ -983,7 +983,9 @@ public export data ScopeAnswers = ScopeAnswers {
   saRuntime : List Decl,
 }
 
--- What the prelude rung binds a spelling to in a namespace.
+-- What the prelude rung binds a spelling to in a namespace.  The same alias as
+-- `frontend.resolve.ScopeAnswer`: `frontend` may not import `types`, so each side
+-- declares its own.
 export type PreludeAnswer = Ns -> String -> Option NameRef
 
 -- The drive's scope answers, or the gap that left a drive without them: a
