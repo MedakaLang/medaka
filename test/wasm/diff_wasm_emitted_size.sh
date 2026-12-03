@@ -170,7 +170,11 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # constant is the whole cost.  The F1-floor ratio ceiling stands (7062 * 1000 /
 # 1518 = 4652.2, integer 4652).
 MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute trap paths, so the ceiling keeps room
-MODULES_FUNCS_CEIL=7062   # measured, exact
+# `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
+# adapters, which pulls the seq enumerations into the modules corpus:
+# 7062 -> 7085 funcs (+23), the F1-floor ratio 4652 -> 4667.  Bytes stay under
+# their ceiling (1591695 B), so only the function count and its ratio move.
+MODULES_FUNCS_CEIL=7085   # measured, exact (7062 + 23, see the block above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -216,7 +220,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4652  # 7062 * 1000 / 1518 = 4652.2, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4667  # 7085 * 1000 / 1518 = 4667.1, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node
