@@ -51,7 +51,7 @@ IDENT "indexOf"
 COMMA
 IDENT "isDigit"
 COMMA
-IDENT "isUpper"
+IDENT "isUpperAscii"
 COMMA
 IDENT "lastIndexOf"
 COMMA
@@ -893,7 +893,7 @@ NEWLINE
 IDENT "isCodeChar"
 IDENT "c"
 EQUAL
-IDENT "isUpper"
+IDENT "isUpperAscii"
 IDENT "c"
 OR
 IDENT "isDigit"
