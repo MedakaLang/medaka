@@ -64,7 +64,7 @@ export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
 diagnosticJsonOr index fallback (Diag sev code msg loc help fix) =
   let range = match loc
-    Some l => optionOr JNull (locToLspRange index l)
+    Some l => optionOr fallback (locToLspRange index l)
     None => fallback
   let d = Diag sev code msg loc help fix
   jObject (fields range d ++ fixField index fix)

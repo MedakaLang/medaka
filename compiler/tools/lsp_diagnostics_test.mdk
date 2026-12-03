@@ -1,4 +1,5 @@
-import tools.lsp_diagnostics.{parseDiagnosticActions}
+import tools.lsp_diagnostics.{diagnosticJsonOr, parseDiagnosticActions}
+import support.source_index.{indexSource}
 import tools.source_snapshot.{makeSnapshot}
 import frontend.ast.{Loc(..)}
 import frontend.parse_diagnostic.{
@@ -8,7 +9,7 @@ import frontend.parse_diagnostic.{
 import test.{expectEach, expectEqual}
 import json.{Json(..), jObject, jArray}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
-import driver.diagnostic_value.{Diag(..), Fix(..)}
+import driver.diagnostic_value.{Diag(..), DiagId(..), Fix(..), Severity(..)}
 
 test "parse actions require expected text and machine applicability" =
   let snapshot = makeSnapshot "file:///a.mdk" None 1 "x != y"
@@ -148,5 +149,47 @@ test "adapter selects the first machine edit" =
       expectEqual
         (Some ("a.mdk", (1, 2), (1, 4), "first"))
         (selected [human, first, second]),
+    ),
+  ]
+
+test "a located diagnostic that does not fit its text takes the fallback range" =
+  let index = indexSource "ab\ncd\n"
+  let rangeOf sl sc el ec = jObject [
+    ("start", jObject [("line", JInt sl), ("character", JInt sc)]),
+    ("end", jObject [("line", JInt el), ("character", JInt ec)]),
+  ]
+  let fallback = rangeOf 0 0 2 0
+  let diagnostic loc = Diag SevError (LintRule "r") "m" loc None None
+  let expected range = jObject [
+    ("range", range),
+    ("severity", JInt 1),
+    ("source", JString "medaka"),
+    ("message", JString "m"),
+    ("code", JString "r"),
+  ]
+  expectEach [
+    (
+      "fitting",
+      expectEqual
+        (expected (rangeOf 1 0 1 2))
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 2 0 2 2)))),
+    ),
+    (
+      "line past the end",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 9 0 9 3)))),
+    ),
+    (
+      "column past the line",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 1 0 1 9)))),
+    ),
+    (
+      "no location",
+      expectEqual
+        (expected fallback)
+        (diagnosticJsonOr index fallback (diagnostic None)),
     ),
   ]

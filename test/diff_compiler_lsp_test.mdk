@@ -2808,6 +2808,67 @@ test "a file opened under another spelling clears the URI it was published under
             ),
           ])
 
+-- The `start` and `end` of each diagnostic on [u], as `line:character`.
+rangesOn : List Json -> String -> List (String, String)
+rangesOn objs u =
+  map (d => (endpoint "start" d, endpoint "end" d)) (onUri objs u)
+
+-- The disk text of `goodUtil` is three lines, so the whole-document range
+-- of a buffer's fault that no longer fits it ends at 3:0.
+test "a closed buffer's fault that does not fit the disk text is published on the whole document" = withScratchDir
+  (dir => match utilProject "\{dir}/sp ace" goodUtil
+    Err e => fail e
+    Ok _ =>
+      let raw = "file://\{dir}/sp ace/util.mdk"
+      let mainUri = encodedUri "\{realDir dir}/sp ace/a.mdk"
+      let (errors, out) = drive [
+        didOpenMsg raw goodUtil,
+        didOpenMsg mainUri utilMain,
+        didChangeMsg raw badUtil,
+        didChangeMsg mainUri (utilMain ++ "\n"),
+        notify "textDocument/didClose" (docParams raw),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "the file's own URI, the spelling of its fileUri",
+            expectEqual
+              [("0:0", "3:0")]
+              (rangesOn objs (encodedUri "\{realDir dir}/sp ace/util.mdk")),
+          ),
+        ])
+
+test "a closed buffer open through a link is published on the whole document at the real path" = withScratchDir
+  (dir => match utilProject "\{dir}/real" goodUtil
+    Err e => fail e
+    Ok _ => match makeSymlink "real" "\{dir}/lnk"
+      Err e => fail e
+      Ok _ =>
+        let lnkUtil = "file://\{dir}/lnk/util.mdk"
+        let mainUri = "file://\{dir}/lnk/a.mdk"
+        let (errors, out) = drive [
+          didOpenMsg lnkUtil goodUtil,
+          didOpenMsg mainUri utilMain,
+          didChangeMsg lnkUtil badUtil,
+          didChangeMsg mainUri (utilMain ++ "\n"),
+          notify "textDocument/didClose" (docParams lnkUtil),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "the real path",
+              expectEqual
+                [("0:0", "3:0")]
+                (rangesOn objs "file://\{realDir dir}/real/util.mdk"),
+            ),
+          ])
+
 -- `overrideProject` with a module of `app` that imports nothing.
 overrideSoloProject : String -> <FileWrite, IO> Result String Unit
 overrideSoloProject dir = do
