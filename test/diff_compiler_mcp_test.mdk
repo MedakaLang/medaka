@@ -1602,12 +1602,26 @@ test "mcp medaka_type_at names a stdlib function for a server started in a proje
 
 inlineHomeCalls : List (Int, String)
 inlineHomeCalls = [
-  (2, "import util.{f}\n\nmain : <IO> Unit\nmain = println (f \"a\")\n"),
-  (3, "import nosuch\n\nmain : <IO> Unit\nmain = println 1\n"),
-  (4, "import list.{nosuchname}\n\nmain : <IO> Unit\nmain = println 1\n"),
+  (2, """import util.{f}
+
+main : <IO> Unit
+main = println (f "a")
+"""),
+  (3, """import nosuch
+
+main : <IO> Unit
+main = println 1
+"""),
+  (4, """import list.{nosuchname}
+
+main : <IO> Unit
+main = println 1
+"""),
   (
     5,
-    "main : <IO> Unit\nmain = println (arrayGetUnsafe 0 (arrayFromList [1]))\n",
+    """main : <IO> Unit
+main = println (arrayGetUnsafe 0 (arrayFromList [1]))
+""",
   ),
 ]
 
@@ -1630,7 +1644,9 @@ inlineHomeCase dir =
   let request = "\{dir}/inline.jsonl"
   let staged = do
     _ <- mkdirAll home
-    _ <- writeFile "\{home}/util.mdk" "export f : String -> String\nf x = x\n"
+    _ <- writeFile "\{home}/util.mdk" """export f : String -> String
+f x = x
+"""
     _ <- writeFile
       "\{home}/medaka.toml"
       "[package]\nname = \"pj\"\nversion = \"0.1.0\"\nx = junk\n"
