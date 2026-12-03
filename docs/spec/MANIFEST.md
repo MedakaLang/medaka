@@ -1665,7 +1665,11 @@ What the language server shows, whether or not the open file imports anything:
   A module an open document stops importing, or that a closed document read, shows what the
   other open documents that read it last stated, and is cleared only when none does; at the
   close, each URI but the closed document's own whose diagnostics that changes is
-  published. A project that stops reading a manifest, or that an open document has left once
+  published. When the closed document's buffer is not the file's text on disk, or the file
+  is not on disk, every other open document whose last analysis read the file is then
+  analysed again in the same step, the most recently edited first, so what each states of
+  the file and of itself is read from disk; the close of a buffer equal to the disk text
+  analyses nothing again. A project that stops reading a manifest, or that an open document has left once
   its directory holds no manifest, takes its statement back, and the file shows what the owners that still read it state
   (the latest of each owner, and for a fault the root's graph decides every owner's). The notes of replaced requirements stay on their
   manifest when the module walk then fails.

@@ -148,6 +148,14 @@ closing uri opens ledger =
       files
   recorded looked after
 
+-- Of the documents open under [open], in their order, those other than [uri]
+-- whose last analysis stated the file at the real path [path].
+export
+readersOf : String -> String -> List String -> Ledger -> List String
+readersOf uri path open ledger =
+  let statements = M.getOr (M.fromList []) path ledger.lgStated
+  filter (u => u /= uri && M.has (OwnerDoc u) statements) open
+
 -- [xs] without the entries under [uri].
 notUnder : String -> List (String, List Diag) -> List (String, List Diag)
 notUnder uri xs = filter ((u, _) => u /= uri) xs
