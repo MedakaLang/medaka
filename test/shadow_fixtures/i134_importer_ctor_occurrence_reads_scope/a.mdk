@@ -1,0 +1,4 @@
+export newtype W = W Int
+
+export unW : W -> Int
+unW (W n) = n

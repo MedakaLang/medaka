@@ -5,7 +5,7 @@
 -- whole-graph and outlives the per-module `resetState` (A-3.4 PR2 retired `obUniv*`), and
 -- the five prelude-FLATTENED internal passes (`elaborateDict`, `discoverPromoted`,
 -- `discoverPromotedJoint`, `checkBodyImpl`, `checkMatchToLines` — grep
--- `externTyOriginScope []`) have no prelude boundary.  A row WRITTEN with an
+-- `externSchemes`) have no prelude boundary.  A row WRITTEN with an
 -- interface identity present and READ from a flattened pass would MISS under an
 -- identity key.
 --

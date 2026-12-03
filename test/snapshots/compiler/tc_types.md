@@ -1,5 +1,5 @@
 # META
-source_lines=3833
+source_lines=3869
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -12,6 +12,7 @@ stages=DESUGAR,MARK
 import frontend.ast.{
   BinderId(..),
   NameRef(..),
+  Ns,
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -809,9 +810,9 @@ public export data ClassEnv = ClassEnv {
 
 -- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
 -- Which interface declaration does the method spelling `n` mean in module M?  One
--- table answers it for every driver: `deMethods`, folded with the rest of `DeclEnvs`
--- from the stamped graph (so the emitter child, which never runs resolve, builds the
--- same one), and read at M's ordinal through `declEnvVisibleAt`.
+-- table answers it for every driver: `deMethods`, folded with the rest of
+-- `DeclEnvs` from the stamped graph (so every driver builds the same one), and
+-- read at M's ordinal through `declEnvVisibleAt`.
 --
 -- The answer is per (module, spelling) and is computed on first read and memoized in
 -- `ModuleCtx` (`methodScopeHere`).  Never rebuild a per-module projection of the whole
@@ -971,15 +972,50 @@ public export data DriveInputs = DriveInputs {
 -- What the program's module scopes answer, by module id: a bare name's class at
 -- rungs 2 to 5, an alias key's binding, and the declaration a spelling names,
 -- typed as `MarkSets` holds them, since this module cannot name
--- `frontend.name_scope.NameScope`.  [saRuntime] is the runtime catalog the
--- prelude rung answers its externs from.
+-- `frontend.name_scope.NameScope`.  [saNamespace] is the declaration a spelling
+-- names in one namespace, which resolve's origin stamp writes; [saPrelude] is
+-- the same answer from the prelude rung alone over the prelude a drive checks
+-- the program after, for the runtime catalog, which no module's scope holds.
+-- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
   saHeadReference : String -> String -> Option NameRef,
+  saNamespace : String -> Ns -> String -> Option NameRef,
+  saPrelude : List Decl -> PreludeAnswer,
   saRuntime : List Decl,
 }
+
+-- What the prelude rung binds a spelling to in a namespace.  The same alias as
+-- `frontend.resolve.ScopeAnswer`: `frontend` may not import `types`, so each side
+-- declares its own.
+export type PreludeAnswer = Ns -> String -> Option NameRef
+
+-- The drive's scope answers, or the gap that left a drive without them: a
+-- function of its own so a test can read the text, since a `test` cannot catch
+-- the panic `driveScopeAnswers` raises on the gap.
+export
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn (Some found) = Ok found
+scopeAnswersIn None =
+  Err
+    "drive entered with no scope answers (no `withRejected` filled its inputs)"
+
+-- The drive's scope answers; a drive that never filled them is refused, since
+-- marking and stamping without them would answer every name with none.
+export
+driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
+driveScopeAnswers answers = match scopeAnswersIn answers
+  Ok found => found
+  Err gap => panic gap
+
+-- What the prelude rung of the drive [inputs] over its prelude [core] answers,
+-- which the runtime catalog's signatures are stamped from.
+export
+drivePrelude : DriveInputs -> List Decl -> PreludeAnswer
+drivePrelude inputs core =
+  (driveScopeAnswers inputs.diScopeAnswers).saPrelude core
 
 -- The source keys of a keyed drive, one per module, and whether it records the
 -- interfaces of the modules it checks.  A `ReadOnly` drive serves what the process
@@ -3837,7 +3873,7 @@ public export data FoldPlan e acc = FoldPlan {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -3893,7 +3929,15 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcOwnershipKnown" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "TraceSink" () ((variant "TraceSink" (ConNamed (field "tsAssumptionEnabled" (TyCon "Bool")) (field "tsAssumptionEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AssumptionTraceEntry")))) (field "tsNumericPredicateEnabled" (TyCon "Bool")) (field "tsNumericPredicateEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "NumericPredicateTraceEntry")))) (field "tsMethodReturnEnabled" (TyCon "Bool")) (field "tsMethodReturnEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "MethodReturnTraceEntry")))) (field "tsEvidenceObservationEnabled" (TyCon "Bool")) (field "tsEvidenceObservationEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))) ())
 (DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diOwnershipKnown" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "diRejected" (TyApp (TyCon "List") (TyCon "String"))) (field "diScopeAnswers" (TyApp (TyCon "Option") (TyCon "ScopeAnswers")))))) ())
-(DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saHeadReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saHeadReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "saPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DTypeAlias true "PreludeAnswer" () (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
+(DTypeSig true "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
+(DFunDef false "scopeAnswersIn" ((PCon "Some" (PVar "found"))) (EApp (EVar "Ok") (EVar "found")))
+(DFunDef false "scopeAnswersIn" ((PCon "None")) (EApp (EVar "Err") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DTypeSig true "driveScopeAnswers" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "ScopeAnswers")))
+(DFunDef false "driveScopeAnswers" ((PVar "answers")) (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap")))))
+(DTypeSig true "drivePrelude" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))))
+(DFunDef false "drivePrelude" ((PVar "inputs") (PVar "core")) (EApp (EFieldAccess (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers")) "saPrelude") (EVar "core")))
 (DData Public "StepKeys" () ((variant "Recording" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))) (variant "RecordingWithFiles" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "RecordingWithTrees" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "RecordingWithValues" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "CompletedMains"))) (variant "ReadOnly" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))) (variant "ReadOnlyTrees" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "DriveArgs" () ((variant "DriveArgs" (ConNamed (field "daInputs" (TyCon "DriveInputs")) (field "daValueMain" (TyCon "Bool")) (field "daExecutes" (TyApp (TyCon "Option") (TyCon "String"))) (field "daPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "daKeyed" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys")))) (field "daRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
 (DData Public "DriveOutputs" () ((variant "DriveOutputs" (ConNamed (field "doManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestRequest"))) (field "doManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "doEntryOutcome" (TyCon "EntryOutcome")) (field "doHadTypeErrors" (TyCon "Bool")) (field "doHadMatchWarnings" (TyCon "Bool")) (field "doInvocationView" (TyCon "InvocationView")) (field "doGrantsEnabled" (TyCon "Bool")) (field "doEffectDomains" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (field "doStickyDiags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "doIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "doFfiAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "doOrdIndex" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "doEffvarNext" (TyCon "Int")) (field "doServedModules" (TyCon "Int")) (field "doInitOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
@@ -4127,7 +4171,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "FoldPlan" ("e" "acc") ((variant "FoldPlan" (ConNamed (field "fpAccumulate" (TyCon "Accumulate")) (field "fpWorker" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyVar "e") (TyCon "ModuleCtx"))))))))) (field "fpCollect" (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyVar "e") (TyFun (TyVar "acc") (TyVar "acc")))))) (field "fpBaseSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "fpCoreV" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))) ())
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -4183,7 +4227,15 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcOwnershipKnown" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "TraceSink" () ((variant "TraceSink" (ConNamed (field "tsAssumptionEnabled" (TyCon "Bool")) (field "tsAssumptionEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AssumptionTraceEntry")))) (field "tsNumericPredicateEnabled" (TyCon "Bool")) (field "tsNumericPredicateEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "NumericPredicateTraceEntry")))) (field "tsMethodReturnEnabled" (TyCon "Bool")) (field "tsMethodReturnEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "MethodReturnTraceEntry")))) (field "tsEvidenceObservationEnabled" (TyCon "Bool")) (field "tsEvidenceObservationEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))) ())
 (DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diOwnershipKnown" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "diRejected" (TyApp (TyCon "List") (TyCon "String"))) (field "diScopeAnswers" (TyApp (TyCon "Option") (TyCon "ScopeAnswers")))))) ())
-(DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saHeadReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DData Public "ScopeAnswers" () ((variant "ScopeAnswers" (ConNamed (field "saScopeClass" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))) (field "saAliasKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))) (field "saReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saHeadReference" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))) (field "saNamespace" (TyFun (TyCon "String") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))) (field "saPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))) (field "saRuntime" (TyApp (TyCon "List") (TyCon "Decl")))))) ())
+(DTypeAlias true "PreludeAnswer" () (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
+(DTypeSig true "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
+(DFunDef false "scopeAnswersIn" ((PCon "Some" (PVar "found"))) (EApp (EVar "Ok") (EVar "found")))
+(DFunDef false "scopeAnswersIn" ((PCon "None")) (EApp (EVar "Err") (ELit (LString "drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DTypeSig true "driveScopeAnswers" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "ScopeAnswers")))
+(DFunDef false "driveScopeAnswers" ((PVar "answers")) (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap")))))
+(DTypeSig true "drivePrelude" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PreludeAnswer"))))
+(DFunDef false "drivePrelude" ((PVar "inputs") (PVar "core")) (EApp (EFieldAccess (EApp (EVar "driveScopeAnswers") (EFieldAccess (EVar "inputs") "diScopeAnswers")) "saPrelude") (EVar "core")))
 (DData Public "StepKeys" () ((variant "Recording" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))) (variant "RecordingWithFiles" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "RecordingWithTrees" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "RecordingWithValues" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "CompletedMains"))) (variant "ReadOnly" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String"))))) (variant "ReadOnlyTrees" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "DriveArgs" () ((variant "DriveArgs" (ConNamed (field "daInputs" (TyCon "DriveInputs")) (field "daValueMain" (TyCon "Bool")) (field "daExecutes" (TyApp (TyCon "Option") (TyCon "String"))) (field "daPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "daKeyed" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "StepKeys")))) (field "daRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
 (DData Public "DriveOutputs" () ((variant "DriveOutputs" (ConNamed (field "doManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestRequest"))) (field "doManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "doEntryOutcome" (TyCon "EntryOutcome")) (field "doHadTypeErrors" (TyCon "Bool")) (field "doHadMatchWarnings" (TyCon "Bool")) (field "doInvocationView" (TyCon "InvocationView")) (field "doGrantsEnabled" (TyCon "Bool")) (field "doEffectDomains" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (field "doStickyDiags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "doIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "doFfiAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "doOrdIndex" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "doEffvarNext" (TyCon "Int")) (field "doServedModules" (TyCon "Int")) (field "doInitOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())

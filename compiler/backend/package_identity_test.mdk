@@ -16,7 +16,7 @@ import ir.core_ir.{
 import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import frontend.resolve.{stampGraphTyOrigins}
+import types.tc_mark_test.{stampedUnits}
 import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
 import support.ordmap.{omEmpty, omInsert, omLookup}
@@ -114,7 +114,7 @@ test "stamped module types have distinct owners" =
     ("b", desugar (parse "public export data T = B\n")),
     ("app", desugar (parse "main = 1\n")),
   ]
-  let (_, stamped) = stampGraphTyOrigins [] (_ _ => None) [] units
+  let stamped = stampedUnits units
   let (_, renamed) = mangleUnits [] stamped
   expectOkThen
     (plan => expectAll [

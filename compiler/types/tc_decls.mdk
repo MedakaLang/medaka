@@ -47,7 +47,9 @@ import types.tc_types.{
   ModuleBindings(..),
   ModuleCtx,
   RecordInfo(..),
+  ScopeAnswers(..),
   TcEnv,
+  driveScopeAnswers,
 }
 import types.tc_mono.{
   applyParams,
@@ -2499,23 +2501,25 @@ implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DD
 -- coherence, the super-context checks and both engines read the same head, and
 -- none of them expands an alias on it.  The alias table is the whole graph's,
 -- keyed by declaration identity, so a head expands with the aliases of the
--- module that wrote it.  [inputs] gives the test siblings and what each module's
--- scope answers for a constructor or record head (`saHeadReference`), which an
--- alias-qualified constructor or head the strip shortens is stamped with.  For a
--- spelling a constructor binds it is the constructor answer, and the strip
--- shortens an expression occurrence only when the alias exports a constructor so
--- spelled.  A record without answers stamps none.
+-- module that wrote it.  [inputs] gives what each module's scope answers: the
+-- declaration a spelling names in a namespace (`saNamespace`), which every head,
+-- label and interface occurrence is stamped from and the strip reads, and for a
+-- constructor or record head (`saHeadReference`), which an alias-qualified
+-- constructor or head the strip shortens is stamped with.  A drive whose inputs
+-- carry no answers is refused (`driveScopeAnswers`).
 export
 stampGraphDecls : DriveInputs ->
   List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
 stampGraphDecls inputs coreDecls0 modules0 =
-  let reference = match inputs.diScopeAnswers
-    Some answers => answers.saHeadReference
-    None => _ _ => None
+  let answers = driveScopeAnswers inputs.diScopeAnswers
   let (coreDecls, modules) =
-    stampGraphTyOrigins inputs.diSibling reference coreDecls0 modules0
+    stampGraphTyOrigins
+      answers.saHeadReference
+      answers.saNamespace
+      coreDecls0
+      modules0
   let aliases = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
   if isEmptyL aliases then
     (coreDecls, modules)
