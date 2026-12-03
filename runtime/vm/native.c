@@ -58,8 +58,12 @@ int mdk_vm_native_target(mdk_vm_word value, const mdk_vm_program **owner,
    checks can see; typing is what excludes it. The cell carries no owning program,
    so any program may call it. */
 int mdk_vm_native_closure(mdk_vm_word value, uint32_t *arity) {
-  mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
-  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX) return 0;
+  const mdk_vm_word *cell = mdk_vm_cell(value, MDK_CLOSURE_CAPTURE_START);
+  return cell && mdk_vm_native_cell_arity(cell, arity);
+}
+
+int mdk_vm_native_cell_arity(const mdk_vm_word *cell, uint32_t *arity) {
+  if (cell[0] < 0 || (uint64_t)cell[0] > UINT32_MAX) return 0;
   mdk_vm_word vector = cell[MDK_CLOSURE_VECTOR_SLOT];
   void *code = (void *)(uintptr_t)vector;
   if ((uint64_t)vector < 4096 || GC_base(code) || mdk_static_cell_bytes(code) > 0 ||

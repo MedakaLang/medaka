@@ -28,6 +28,8 @@ void mdk_vm_native_transfer_at(mdk_vm_native_result *, mdk_vm_word, uint32_t,
                                const mdk_vm_word *, uint64_t);
 mdk_vm_word mdk_vm_enter_native(mdk_vm_word, const mdk_vm_word *);
 int mdk_vm_native_closure(mdk_vm_word, uint32_t *);
+/* The caller has established the cell contains the full closure header. */
+int mdk_vm_native_cell_arity(const mdk_vm_word *, uint32_t *);
 void mdk_vm_native_closure_call(mdk_vm_word, const mdk_vm_word *, mdk_vm_native_result *);
 
 #endif
