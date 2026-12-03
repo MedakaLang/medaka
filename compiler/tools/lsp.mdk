@@ -842,7 +842,7 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
       (placementOf stdlibDir uri)
-      uri
+      (openNamesOf uri docs)
       docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
@@ -856,12 +856,12 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
 -- for verified syntax for the exact dependency it read.
 editorProjectLoad : PreludeInputs ->
   Placement ->
-  String ->
+  List (String, String) ->
   Docs ->
   <IO> ProjectLoad
-editorProjectLoad prelude placement uri docs =
+editorProjectLoad prelude placement opens docs =
   let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
-  let read = readIn (openNamesOf uri docs) docs
+  let read = readIn opens docs
   let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
@@ -1877,15 +1877,16 @@ projectAnalysis : String ->
   Placement ->
   String ->
   String ->
+  List (String, String) ->
   Docs ->
   <IO> Analysis
-projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs =
+projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text opens docs =
   let rootFile = placedName placement
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
       placement
-      uri
+      opens
       docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
   -- stdlib's modules, and the entry project's own when its manifest grants
@@ -2021,8 +2022,15 @@ bufferPath rootFile entryFile path =
 -- manifest whose `[target]` cannot be read leaves the file under no profile;
 -- the fault is the package graph's, which the analysis states.  A document in
 -- no project is under no profile.
-publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
-publishFor runtimeSrc coreSrc stdlibDir uri text docs =
+publishFor : String ->
+  String ->
+  String ->
+  List (String, String) ->
+  String ->
+  String ->
+  Docs ->
+  <IO> Docs
+publishFor runtimeSrc coreSrc stdlibDir table uri text docs =
   let placement = placementOf stdlibDir uri
   match placement
     OnDisk _ derived =>
@@ -2030,9 +2038,10 @@ publishFor runtimeSrc coreSrc stdlibDir uri text docs =
         "the package graph states the fault the profile could not be read for"
         (carryManifestProfileIn derived)
     NoFile _ => selectedProfile := None
+  let opens = ownFirst uri table
   let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text docs
-  publishJudged (docsKeep uri kept docs) uri sources judged
+    analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs
+  publishJudged (docsKeep uri kept docs) opens uri sources judged
 
 -- The statements of the package graph judgement [judged] of the project whose
 -- real root directory is [dir].  The project's owner states every manifest the
@@ -2100,9 +2109,10 @@ analyzeDocument : String ->
   Placement ->
   String ->
   String ->
+  List (String, String) ->
   Docs ->
   <IO> Analysis
-analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text docs =
+analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
   let own = ds => [(OwnerDoc uri, [(placedName placement, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
@@ -2114,7 +2124,15 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text docs =
         None
     Ok decls =>
       if anyImport decls then
-        projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs
+        projectAnalysis
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          placement
+          uri
+          text
+          opens
+          docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
@@ -2202,9 +2220,18 @@ documentKey uri = match pathOfUri uri
 -- The ledger key and URI of each open document, the one open under [own] first:
 -- a file open under two URIs is named by the first.
 openNames : String -> List (String, a) -> <FileRead> List (String, String)
-openNames own xs =
-  let names = map ((uri, _) => (documentKey uri, uri)) xs
-  let (ownNames, rest) = partition ((_, uri) => uri == own) names
+openNames own xs = ownFirst own (openTable xs)
+
+-- The ledger key and URI of each document in [xs]: one canonicalisation each,
+-- read once per message and ordered for each analysis the message runs by
+-- `ownFirst`.
+openTable : List (String, a) -> <FileRead> List (String, String)
+openTable xs = map ((uri, _) => (documentKey uri, uri)) xs
+
+-- [table] with the entry open under [own] first.
+ownFirst : String -> List (String, String) -> List (String, String)
+ownFirst own table =
+  let (ownNames, rest) = partition ((_, uri) => uri == own) table
   ownNames ++ rest
 
 openNamesOf : String -> Docs -> <FileRead> List (String, String)
@@ -2263,11 +2290,12 @@ openReader stdlibDir opens docs =
 -- path it named each file at; [uri] is the document analysed, whose own
 -- diagnostics are stated under its URI when it names no file.
 publishJudged : Docs ->
+  List (String, String) ->
   String ->
   OrdMap String ->
   List (Owner, List (String, List Diag)) ->
   <IO> Docs
-publishJudged docs uri sources judged =
+publishJudged docs opens uri sources judged =
   let (gone, before) = leftProject uri (docsLedger docs) judged
   let keyOf = path => if path == uri then documentKey uri else ledgerKey path
   let located =
@@ -2292,8 +2320,6 @@ publishJudged docs uri sources judged =
         withOwned owner (map ((_, real, ds) => (real, ds)) files) ledger)
       before
       located
-  let (Docs xs _ _ _ _ _ _) = docs
-  let opens = openNames uri xs
   let (shown, published) = publications before after opens
   publishShown docs texts shown
   docsSetLedger published docs
@@ -2305,20 +2331,24 @@ publishJudged docs uri sources judged =
 -- most recently edited first, so what it states is read from disk.
 handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
 handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
-  analyseReaders
-    runtimeSrc
-    coreSrc
-    stdlibDir
-    (closeReaders uri docs)
-    (closedDocs uri docs)
+  let readers = closeReaders uri docs
+  let closed = closedDocs uri docs
+  let (Docs xs _ _ _ _ _ _) = closed
+  analyseReaders runtimeSrc coreSrc stdlibDir (openTable xs) readers closed
 
 -- Each of [readers] still open in [docs], analysed again as an edit analyses
 -- it, in order.
-analyseReaders : String -> String -> String -> List String -> Docs -> <IO> Docs
-analyseReaders runtimeSrc coreSrc stdlibDir readers docs =
+analyseReaders : String ->
+  String ->
+  String ->
+  List (String, String) ->
+  List String ->
+  Docs ->
+  <IO> Docs
+analyseReaders runtimeSrc coreSrc stdlibDir table readers docs =
   fold
     (acc reader => match docsGet reader acc
-      Some text => publishFor runtimeSrc coreSrc stdlibDir reader text acc
+      Some text => publishFor runtimeSrc coreSrc stdlibDir table reader text acc
       None => acc)
     docs
     readers
@@ -2373,14 +2403,16 @@ publishEdit : String ->
   <IO> Docs
 publishEdit runtimeSrc coreSrc stdlibDir uri text version docs =
   let docs2 = docsSetVersion uri version (docsPut uri text docs)
-  let docs3 = publishFor runtimeSrc coreSrc stdlibDir uri text docs2
+  let (Docs xs _ _ _ _ _ _) = docs2
+  let table = openTable xs
+  let docs3 = publishFor runtimeSrc coreSrc stdlibDir table uri text docs2
   match readersOfFile uri docs3
     [] => docs3
     readers =>
       if readersText uri docs == Some text then
         docs3
       else
-        analyseReaders runtimeSrc coreSrc stdlibDir readers docs3
+        analyseReaders runtimeSrc coreSrc stdlibDir table readers docs3
 
 -- [docs] without the document open under [uri], each URI the close changes
 -- published.
