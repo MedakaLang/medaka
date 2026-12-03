@@ -1230,9 +1230,6 @@ declExportsCtors d =
 
 -- The exported value names of a module's own decls: direct values plus the
 -- methods of every exported interface, in decl order, `DAttrib` looked through.
--- Resolve's `keepBoundMethods` filters the methods by `env.values`, but every method
--- of a module's own interface is bound there (shadowed ones included), so the filter
--- never drops a name this list admits.
 export
 exportedValueNames : List Decl -> List String
 exportedValueNames prog = valueNamesUnder ExportedView prog
@@ -1304,8 +1301,7 @@ carriedIn : ExpNs a ->
 carriedIn ns coreExp known paths =
   flatMap (overPubUse coreExp known ns.nsCarry) paths
 
--- `buildExports` given the public interface methods bound as values, the one
--- part of a module's exports that reads its resolved `Env`.
+-- A module's exported view with the supplied public interface methods bound as values.
 export
 buildExportsWith : ModuleExports ->
   OrdMap ModuleExports ->
@@ -1315,6 +1311,20 @@ buildExportsWith : ModuleExports ->
   ModuleExports
 buildExportsWith coreExp known modId prog ifaceVals =
   buildSurface ExportedView coreExp known modId prog ifaceVals
+
+export
+buildExports : ModuleExports ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ModuleExports
+buildExports coreExp known modId prog =
+  buildExportsWith
+    coreExp
+    known
+    modId
+    prog
+    (flatMap identity (pubIfaceMethodSets prog))
 
 -- Module [modId]'s full view.  Every method of every interface it declares is
 -- bound as a value in its own scope, so the full view needs no `Env`.

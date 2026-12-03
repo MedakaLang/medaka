@@ -76,6 +76,7 @@ import frontend.resolve.{
   resolveProgram,
   resolvedErrors,
   resolvedErrorsByModule,
+  resolvedExportTable,
   resolvedModules,
   resolvedRejectedModules,
   restrictResolved,
@@ -2302,6 +2303,49 @@ test "reusing a library check preserves project and entry body diagnostics" =
       ("entry", ["unbound variable `absent`"]),
     ]
     (snd (programView checked))
+
+test "a checked library keeps its import errors and its public method exports" =
+  let base = desugar (parse "export shared = 1\nsecret = 2\n")
+  let lib =
+    desugar
+      (parse
+        """import base.{shared, secret}
+shared = 3
+export interface Voice a where
+  speak : a -> Int
+interface Hidden a where
+  whisper : a -> Int
+""")
+  let entry = desugar (parse "import lib.{speak}\nmain = speak\n")
+  let graph = [("base", base), ("lib", lib), ("entry", entry)]
+  let view result =
+    let errors =
+      map
+        ((mid, es) => (mid, map (e => codeText (resErrorCode e)) es))
+        (resolvedErrorsByModule result)
+    let values =
+      map
+        ((e : ModuleExports) => e.expValues)
+        (omLookup "lib" (resolvedExportTable result))
+    (errors, values)
+  let want = (
+    [
+      ("base", []),
+      ("lib", ["R-PRIVATE-NAME", "R-IMPORT-OWN-NAME"]),
+      ("entry", []),
+    ],
+    Some ["speak"],
+  )
+  let walk = openWalk [] []
+  expectEach [
+    ("ordinary resolution", expectEqual want (view (resolveGraph walk graph))),
+    (
+      "reused body check",
+      expectEqual
+        want
+        (view (resolveGraphWithCheckedLibraries ["lib"] walk graph)),
+    ),
+  ]
 
 -- The graph [mods] with [extra] appended to its entry, as `resolveLastAgain`
 -- derives it from the written graph's value, beside a whole resolve of the

@@ -132,7 +132,6 @@ import frontend.visibility.{
   preludeValueNames,
   fieldOwnersOf,
   useModId,
-  filterInSet,
   findExports,
   isPubExp,
   typeCtorsOf,
@@ -150,6 +149,7 @@ import frontend.visibility.{
   nsCtorOrigins,
   exportsIn,
   directIn,
+  buildExports,
   buildExportsWith,
   pubIfaceMethodSets,
   withSubjectView,
@@ -3892,8 +3892,7 @@ importedCtorDecls coreExp pool subject known prog =
     ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
--- without interface methods, which are read through `env`, and nothing a
--- constructor answer reads depends on them.
+-- without interface methods because constructor lookup only reads the constructor surface.
 importedCtorExports : ModuleExports ->
   OrdMap ModuleExports ->
   String ->
@@ -4359,15 +4358,14 @@ preludeScopeStore k runtimeDecls preludeDecls =
   preludeScopeMemoRef := Some (k, ps)
   ps
 
--- ── buildEnv (multi-module): like buildEnv but validating imports ──────────
--- `preludeKey` keys the `PreludeScope` above; `None` derives it inline.
 buildEnvMM : NameScope ->
   PreludeScope ->
   OrdMap ModuleExports ->
   List Decl ->
+  ImportAdds ->
   InternalGuard ->
-  (Env, List ResError)
-buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
+  Env
+buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   -- `ps` is the caller's (`resolveModuleG` derives or looks it up once per
   -- module), so an unkeyed caller pays one derivation per module, as it did
   -- before the scope was hoisted.
@@ -4378,7 +4376,6 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
   let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
-  let adds = collectImports known prog
   let owners = pFieldOwners ++ fieldOwnersOf prog ++ adds.iaFieldOwners
   let ownValues = userValueNames prog
   let baseIfaces = map fst pIfaces ++ map fst uIfaces ++ adds.iaIfaces
@@ -4401,7 +4398,7 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
   let coreAliased = whenL seed (coreAliasImports ps.psCoreAliasValues prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
   let ownM = omFromNames ownValues omEmpty
-  let env = Env {
+  Env {
     values = valuesM,
     types = typesM,
     ctors = ctorsM,
@@ -4425,7 +4422,6 @@ buildEnvMM scope ps known prog (InternalGuard cls guardedNames) =
     sugTypesMemo = Ref None,
     localValues = ownM,
   }
-  (env, adds.iaErrors ++ importOwnNameErrors scope)
 
 -- The export surface of the module [mid] names; `core` is never in [known], so
 -- its surface is the prelude's.
@@ -4467,24 +4463,6 @@ oneImportedModuleValues known path =
   else match findExports mid known
     None => []
     Some exp => [(mid, exp.expValues)]
-
--- ── build_exports ──────────────────────────────────────────────────────────
-buildExports : ModuleExports ->
-  OrdMap ModuleExports ->
-  String ->
-  List Decl ->
-  Env ->
-  ModuleExports
-buildExports coreExp known modId prog env =
-  buildExportsWith coreExp known modId prog (publicIfaceMethodVals prog env)
-
--- methods of PUBLIC interfaces that are bound as values (lib's final iter loop)
-publicIfaceMethodVals : List Decl -> Env -> List String
-publicIfaceMethodVals prog env =
-  flatMap (keepBoundMethods env) (pubIfaceMethodSets prog)
-
-keepBoundMethods : Env -> List String -> List String
-keepBoundMethods env ms = filterInSet env.values ms
 
 -- ── resolve_module + multi-module driver ───────────────────────────────────
 export
@@ -4546,19 +4524,21 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       ps.psNames
       prog
       (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
-  let (env, importErrs) = buildEnvMM scope ps seen prog internalGuard
-  let declErrors =
-    if checked then [] else buildErrors scope preludeDecls ps.psCoreExports prog
-  let errs =
-    dedupResErrors
-      (map
-        (privateAmbiguity known subject)
-        (declErrors
-          ++ importErrs
-          ++ privilegedReexportErrors known seen subject prog
-          ++ (if checked then [] else flatMap (checkDecl env) prog)))
-  let exp = buildExports ps.psCoreExports known modId prog env
-  (exp, errs, scope)
+  let adds = collectImports seen prog
+  let importErrs =
+    adds.iaErrors
+      ++ importOwnNameErrors scope
+      ++ privilegedReexportErrors known seen subject prog
+  let errors =
+    if checked then
+      importErrs
+    else
+      let env = buildEnvMM scope ps seen prog adds internalGuard
+      buildErrors scope preludeDecls ps.psCoreExports prog
+        ++ importErrs
+        ++ flatMap (checkDecl env) prog
+  let errs = dedupResErrors (map (privateAmbiguity known subject) errors)
+  (buildExports ps.psCoreExports known modId prog, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
 -- decls among [mods].

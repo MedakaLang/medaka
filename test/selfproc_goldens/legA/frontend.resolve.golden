@@ -34,9 +34,8 @@ bestOfPool : SugQuery -> List SugCand -> Option String
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 bitsAtMost : Int -> Int -> Bool
 buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> InternalGuard -> Env
-buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> InternalGuard -> (Env, List ResError)
+buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
-buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> Env -> ModuleExports
 buildFieldOwnerIndex : List (String, String) -> Map String (List String)
 builtInEffects : List String
 builtinNames : BuiltinNames
@@ -199,7 +198,6 @@ isTransparentDecl : Decl -> Bool
 isTupleCtorTyName : String -> Bool
 keepAmbiguous : List String -> List (String, List String) -> List (String, List String)
 keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
-keepBoundMethods : Env -> List String -> List String
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
 lastOf : List String -> String
@@ -272,7 +270,6 @@ provToPairs : Map String (List String) -> List (String, List String)
 provenanceOver : (UsePath -> String -> String) -> List (UsePath, List (String, String, List String)) -> Map String (List String)
 pubErr : ModuleExports -> String -> List ResError
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
-publicIfaceMethodVals : List Decl -> Env -> List String
 realImport : ModuleExports -> UsePath -> Loc -> ImportAdds
 recCreateField : Option Loc -> Env -> String -> FieldAssign -> List ResError
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
