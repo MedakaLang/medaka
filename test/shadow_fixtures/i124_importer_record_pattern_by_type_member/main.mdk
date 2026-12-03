@@ -1,5 +1,5 @@
--- A record head names a type, so through `import a.{R}` the record pattern
--- `R { x }` and the construction `R { x = 3 }` both name a's record: 3
+-- `import a.{R}` binds the type alone, so the record pattern `R { x }` and the
+-- construction `R { x = 3 }` are each an unbound constructor on every verb
 import a.{R}
 
 f : R -> Int

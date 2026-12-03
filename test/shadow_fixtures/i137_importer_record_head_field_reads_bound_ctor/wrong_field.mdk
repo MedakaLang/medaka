@@ -1,0 +1,6 @@
+-- The head is w's constructor `R`, which has no field `v`; a's record of the
+-- same spelling does not answer for it: one unknown field
+import a.{R}
+import w.*
+
+main = println (debug ((R { v = 4 }).v))

@@ -1,5 +1,5 @@
 # META
-source_lines=4306
+source_lines=4333
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -24,8 +24,10 @@ stages=DESUGAR,MARK
 import types.tc_mono.{
   argMentions,
   entryHeadMatches,
+  headTyconMono,
   headTyconTy,
   nthTy,
+  recordResultMono,
   schemeBodyOf,
   schemeIds,
   tyAppSpine,
@@ -61,6 +63,7 @@ import frontend.ast.{
   UseMember(..),
   UsePath(..),
   Variant(..),
+  identModule,
   identOriginFold,
   identOriginOf,
   lookupTab,
@@ -157,6 +160,7 @@ import support.util.{
 }
 import types.registry.{
   HeadKey(..),
+  headKeyIdent,
   headKeyTag,
   mregAppendK,
   mregLookupK,
@@ -1767,6 +1771,29 @@ envVarType env x =
 export
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
 lookupRecordByName mctx name = omLookup name mctx.mcCells.recordByNameRef.value
+
+-- The record a head spelled [name] names, [origin] being the declaring module
+-- the stamp gave the constructor the head binds.  The table is keyed by
+-- spelling, so its row can be another module's record of that spelling when
+-- the bound constructor is not a record (a positional `R` beside an imported
+-- record type `R`); a row declared in another module than the constructor
+-- answers nothing.  An unstamped head or a row without an identity makes no
+-- claim.
+export
+lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
+lookupHeadRecord mctx name origin = do
+  ri <- lookupRecordByName mctx name
+  if recordDeclaredElsewhere origin name ri then None else Some ri
+
+recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
+recordDeclaredElsewhere origin name ri = match (
+  mkIdent NsCtor origin name,
+  headTyconMono (recordResultMono ri),
+)
+  (Some ctor, Some hk) => match headKeyIdent hk
+    Some ty => identModule ctor /= identModule ty
+    None => False
+  _ => False
 
 -- ── Declared kinds (EFFECTS-SEMANTICS §6.1–§6.3, §6.8) ──────────────────
 -- A data / newtype / alias parameter is `Effect`-kinded (KRow) iff its head
@@ -4310,9 +4337,9 @@ methodRowSameNameView rows =
     rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "recordResultMono" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -4324,7 +4351,7 @@ methodRowSameNameView rows =
 (DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyIdent" false) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "GoalOrigin" true))))
 (DTypeSig true "aliasUniverseAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
@@ -4622,6 +4649,10 @@ methodRowSameNameView rows =
 (DFunDef false "envVarType" ((PVar "env") (PVar "x")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EVar "schemeBodyOf") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "x"))))
 (DTypeSig true "lookupRecordByName" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RecordInfo")))))
 (DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef") "value")))
+(DTypeSig true "lookupHeadRecord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "RecordInfo"))))))
+(DFunDef false "lookupHeadRecord" ((PVar "mctx") (PVar "name") (PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "ri")) (EIf (EApp (EApp (EApp (EVar "recordDeclaredElsewhere") (EVar "origin")) (EVar "name")) (EVar "ri")) (EVar "None") (EApp (EVar "Some") (EVar "ri"))))))
+(DTypeSig false "recordDeclaredElsewhere" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyCon "Bool")))))
+(DFunDef false "recordDeclaredElsewhere" ((PVar "origin") (PVar "name") (PVar "ri")) (EMatch (ETuple (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "name")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (arm (PTuple (PCon "Some" (PVar "ctor")) (PCon "Some" (PVar "hk"))) () (EMatch (EApp (EVar "headKeyIdent") (EVar "hk")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "/=" (EApp (EVar "identModule") (EVar "ctor")) (EApp (EVar "identModule") (EVar "ty")))) (arm (PCon "None") () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "declParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "declParamKinds" ((PVar "gctx") (PVar "params") (PVar "anns")) (EApp (EApp (EVar "map") (EApp (EVar "kindOfAnn") (EVar "gctx"))) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns"))))
 (DTypeSig true "padAnns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))))))
@@ -5146,9 +5177,9 @@ methodRowSameNameView rows =
 (DFunDef false "methodRowSameNameView" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName") (EFieldAccess (EVar "row") "msrName") (EApp (EVar "listLen") (EApp (EVar "schemeIds") (EFieldAccess (EVar "row") "msrScheme"))) (EApp (EVar "listLen") (EFieldAccess (EVar "row") "msrMethodSlots"))))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "recordResultMono" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -5160,7 +5191,7 @@ methodRowSameNameView rows =
 (DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyIdent" false) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "GoalOrigin" true))))
 (DTypeSig true "aliasUniverseAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
@@ -5458,6 +5489,10 @@ methodRowSameNameView rows =
 (DFunDef false "envVarType" ((PVar "env") (PVar "x")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EVar "schemeBodyOf") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "x"))))
 (DTypeSig true "lookupRecordByName" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RecordInfo")))))
 (DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef") "value")))
+(DTypeSig true "lookupHeadRecord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "RecordInfo"))))))
+(DFunDef false "lookupHeadRecord" ((PVar "mctx") (PVar "name") (PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "ri")) (EIf (EApp (EApp (EApp (EVar "recordDeclaredElsewhere") (EVar "origin")) (EVar "name")) (EVar "ri")) (EVar "None") (EApp (EVar "Some") (EVar "ri"))))))
+(DTypeSig false "recordDeclaredElsewhere" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyCon "Bool")))))
+(DFunDef false "recordDeclaredElsewhere" ((PVar "origin") (PVar "name") (PVar "ri")) (EMatch (ETuple (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "name")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (arm (PTuple (PCon "Some" (PVar "ctor")) (PCon "Some" (PVar "hk"))) () (EMatch (EApp (EVar "headKeyIdent") (EVar "hk")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "/=" (EApp (EVar "identModule") (EVar "ctor")) (EApp (EVar "identModule") (EVar "ty")))) (arm (PCon "None") () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig true "declParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "declParamKinds" ((PVar "gctx") (PVar "params") (PVar "anns")) (EApp (EApp (EMethodRef "map") (EApp (EVar "kindOfAnn") (EVar "gctx"))) (EApp (EApp (EVar "padAnns") (EVar "params")) (EVar "anns"))))
 (DTypeSig true "padAnns" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))))))

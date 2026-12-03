@@ -896,35 +896,6 @@ declBinds ns origins imp =
     }
   map bindOf (boundIn ns imp.siPath exp imp.siSpellings)
 
--- The importers of a record head [n] the scope cannot answer alone: [n] names
--- an explicitly imported type, a plain member or a dotted name, which brings no
--- constructor, while another module's import binds the constructor [n].  The
--- engines read a head as the constructor of its spelling, so the head would
--- build that one (MedakaLang/medaka#1319).
-export
-recordHeadContest : NameScope -> String -> Option (List String)
-recordHeadContest scope n = match (
-  namespaceBinding scope NsType n,
-  namespaceBinding scope NsCtor n,
-)
-  (Some (Bound RungExplicit t), Some (Bound RungImport c)) if identModule t
-    /= identModule c =>
-    Some (bindingImporters scope NsType n ++ bindingImporters scope NsCtor n)
-  _ => None
-
--- The declaration a record head [n] names: the constructor its spelling binds,
--- else, only when no constructor binds the spelling at all, the type it names.
--- A plain member or a dotted name brings a record's type and not its
--- constructor, and resolve admits the spelling as a record head; the record
--- type and its constructor are declared in one module.  The engines read such a
--- head the same way, constructors first (`private_mangle`'s record-head entries,
--- `refindex`'s record-head rows).  A constructor two imports bind stays
--- ambiguous, as `recordHeadContest` reports it.
-export
-recordHeadBinding : NameScope -> String -> Option NameBinding
-recordHeadBinding scope n = orElseWith (namespaceBinding scope NsCtor n) (_ =>
-  namespaceBinding scope NsType n)
-
 -- An explicit import of a constructor, type, interface or label the module
 -- declares in that namespace, at the import member.  That the import names it
 -- decides, not the rung it binds at: a constructor a `T(..)` member brings

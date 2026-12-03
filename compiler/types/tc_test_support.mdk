@@ -116,7 +116,7 @@ placeholderMarkSets = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
-  msHeadReference = _ _ => None,
+  msNamespace = _ _ _ => None,
   msDeclared = _ => True,
 }
 
@@ -461,18 +461,33 @@ oblOver iface args = UObligation {
 -- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
 -- `Local`, one the declarations bind at top level is that top-level binder, and any other name
 -- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
--- occurrence is marked in a fixture only when it is stamped.
+-- occurrence is marked in a fixture only when it is stamped.  A constructor or record head is
+-- stamped as a constructor of module `m`, which declares the data fixtures (`envWithData`):
+-- the typechecker reads the record a head names by that origin.
 export
 stamped : List Decl -> List Decl
-stamped = stampedUnder libValue "m"
+stamped = stampedBy libValue mCtor "m"
 
 -- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
 -- the declarations leave to the module's scope.
 export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
-stampedUnder reference mid decls =
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference reference top) decls
+  map (stampDeclWith valueRef ctorRef top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
+
+mCtor : String -> Option NameRef
+mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)

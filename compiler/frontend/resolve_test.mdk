@@ -645,7 +645,7 @@ importNamesFromScratch ns path =
   else match findExports (useModId path) importKnown
     None => []
     Some exp =>
-      let (bound, _) = importedNamesMM path exp
+      let (bound, _) = importedNamesMM (_ => None) path exp
       filterNsInSetFor
         path
         (omFromNames (exportsIn ns exp) omEmpty)
@@ -1129,18 +1129,15 @@ answersOfGraph : List (String, List Decl) -> ScopeAnswers
 answersOfGraph graph =
   scopeAnswersOf (resolveGraph (openWalk [] scopeCore) graph)
 
--- The declarations of `main` in [graph] after the origin stamp, with [reference]
--- answering heads from [answers].
-stampedMain : (String -> String -> Option NameRef) ->
-  ScopeAnswers ->
+-- The declarations of `main` in [graph] after the origin stamp, with [namespace]
+-- answering every spelling and every head.
+stampedMain : (String -> Ns -> String -> Option NameRef) ->
   List (String, List Decl) ->
   List Decl
-stampedMain reference answers graph =
+stampedMain namespace graph =
   optionOr
     []
-    (lookupAssoc
-      "main"
-      (snd (stampGraphTyOrigins reference answers.saNamespace scopeCore graph)))
+    (lookupAssoc "main" (snd (stampGraphTyOrigins namespace scopeCore graph)))
 
 -- The runtime catalog the spelling cells run against: two externs.
 catalogDecls : List Decl
@@ -1513,9 +1510,11 @@ useAlias = L.Node 5
 
 test "an alias-qualified constructor the strip shortens holds the identity its written spelling names" =
   let answers = answersOfGraph aliasOnlyGraph
-  let stampWith reference = stampedMain reference answers aliasOnlyGraph
-  let stamped = stampWith answers.saReference
-  let unanswered = stampWith (_ _ => None)
+  let stamped = stampedMain answers.saNamespace aliasOnlyGraph
+  let unanswered =
+    stampedMain
+      (mid ns n => if ns == NsCtor then None else answers.saNamespace mid ns n)
+      aliasOnlyGraph
   expectEach [
     (
       "lib's Node",
@@ -1528,8 +1527,10 @@ test "an alias-qualified constructor the strip shortens holds the identity its w
         [bareVarsOf "Node" stamped, bareVarsOf "L.Node" stamped],
     ),
     (
-      "no reference: shortened, unstamped",
-      expectEqual 1 (bareVarsOf "Node" unanswered),
+      "no constructor answer: not shortened",
+      expectEqual
+        [0, 1]
+        [bareVarsOf "Node" unanswered, bareVarsOf "L.Node" unanswered],
     ),
   ]
 
@@ -1632,7 +1633,7 @@ originText _ = "unresolved"
 
 test "every head, label and interface occurrence takes the declaring module of what the module's scope binds its spelling to" =
   let answers = answersOfGraph originGraph
-  let stamped = stampedMain answers.saHeadReference answers originGraph
+  let stamped = stampedMain answers.saNamespace originGraph
   let rows = originRows stamped
   let lib = "mod:lib"
   expectEach [
@@ -1682,7 +1683,7 @@ f _ = 1
 
 test "a head the module's scope binds to two declarations is left unresolved" =
   let answers = answersOfGraph ambiguousTypeGraph
-  let stamped = stampedMain answers.saHeadReference answers ambiguousTypeGraph
+  let stamped = stampedMain answers.saNamespace ambiguousTypeGraph
   expectEqual ["unresolved"] (originsAt ("type", "T") (originRows stamped))
 
 test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =

@@ -789,9 +789,9 @@ export
 unknownFieldMsg : String -> String -> String
 unknownFieldMsg fname rname = "no field `\{fname}` in `\{rname}`"
 
--- Dot-access on a type exported abstractly: byte-identical to resolve.mdk's
--- AbstractFieldAccess ppResError, so a destructure (`Point { x }`, caught in
--- resolve) and a dot-access (`p.x`, caught here in typecheck) read the same.
+-- Dot-access (`p.x`) on a value of a type exported abstractly.  A record head
+-- over such a type (`Point { x }`) never reaches here: it is a constructor
+-- occurrence the import does not bind, refused in resolve.
 export
 abstractFieldMsg : String -> String -> String
 abstractFieldMsg tname fname =

@@ -221,6 +221,7 @@ legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
 letGroupDefs : List LetBind -> List (String, (List Pat, Expr))
 lookupBinding : TcEnv -> String -> Option EnvBinding
 lookupCtor : TcEnv -> String -> Option Scheme
+lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
 lookupIdxById : IfaceRef -> String -> List ((IfaceRef, String), Int) -> Option Int
 lookupLocalFlag : TcEnv -> String -> Bool
 lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
@@ -273,6 +274,7 @@ publicDataDecls : List Decl -> List Decl
 qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
+recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath -> List (String, List String)

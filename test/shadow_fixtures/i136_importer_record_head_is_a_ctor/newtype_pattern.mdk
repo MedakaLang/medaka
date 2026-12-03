@@ -1,0 +1,9 @@
+-- A constructor pattern is a constructor occurrence: no import binds a
+-- newtype's constructor, so `W n` is one resolve error and no clause-coverage
+-- warning stands beside it
+import n.{W, mk}
+
+f : W -> Int
+f (W n) = n
+
+main = println (debug (f (mk 3)))

@@ -165,7 +165,7 @@ runStaged on targetPath rsrc csrc tsrc =
   let tX0 = now ()
   let aX0 = allocSnap ()
   let oX0 = opSnap ()
-  let _ = checkedGuardWarnings cRaw raw
+  let _ = checkedGuardWarnings [] cRaw raw
   let tX1 = now ()
   emitPhaseAO
     on

@@ -36,7 +36,7 @@
 -- correctly, so the trigger is the differing field TYPE, not the name collision.
 -- MOVE THIS FIXTURE to `test/llvm_fixtures_modules/` when #1281 drains.
 import aacfg.{aaf}
-import zzcfg.{Cfg}
+import zzcfg.{Cfg(..)}
 
 v : Cfg
 v = Cfg { fld = 7 }

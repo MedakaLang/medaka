@@ -20,8 +20,10 @@
 import types.tc_mono.{
   argMentions,
   entryHeadMatches,
+  headTyconMono,
   headTyconTy,
   nthTy,
+  recordResultMono,
   schemeBodyOf,
   schemeIds,
   tyAppSpine,
@@ -57,6 +59,7 @@ import frontend.ast.{
   UseMember(..),
   UsePath(..),
   Variant(..),
+  identModule,
   identOriginFold,
   identOriginOf,
   lookupTab,
@@ -153,6 +156,7 @@ import support.util.{
 }
 import types.registry.{
   HeadKey(..),
+  headKeyIdent,
   headKeyTag,
   mregAppendK,
   mregLookupK,
@@ -1763,6 +1767,29 @@ envVarType env x =
 export
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
 lookupRecordByName mctx name = omLookup name mctx.mcCells.recordByNameRef.value
+
+-- The record a head spelled [name] names, [origin] being the declaring module
+-- the stamp gave the constructor the head binds.  The table is keyed by
+-- spelling, so its row can be another module's record of that spelling when
+-- the bound constructor is not a record (a positional `R` beside an imported
+-- record type `R`); a row declared in another module than the constructor
+-- answers nothing.  An unstamped head or a row without an identity makes no
+-- claim.
+export
+lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
+lookupHeadRecord mctx name origin = do
+  ri <- lookupRecordByName mctx name
+  if recordDeclaredElsewhere origin name ri then None else Some ri
+
+recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
+recordDeclaredElsewhere origin name ri = match (
+  mkIdent NsCtor origin name,
+  headTyconMono (recordResultMono ri),
+)
+  (Some ctor, Some hk) => match headKeyIdent hk
+    Some ty => identModule ctor /= identModule ty
+    None => False
+  _ => False
 
 -- ── Declared kinds (EFFECTS-SEMANTICS §6.1–§6.3, §6.8) ──────────────────
 -- A data / newtype / alias parameter is `Effect`-kinded (KRow) iff its head

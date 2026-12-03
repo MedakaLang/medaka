@@ -1,5 +1,5 @@
--- TYPE occurrence 3/3: a record LITERAL head (`recCreateHead`), the
--- expression-position peer of `t_recpat`.  Same head, same set, different arm.
+-- A record LITERAL head through two plain members: a head is a constructor
+-- occurrence and neither `import ta.{Crate}` nor `import tb.{Crate}` binds one.
 import ta.{Crate}
 import tb.{Crate}
 

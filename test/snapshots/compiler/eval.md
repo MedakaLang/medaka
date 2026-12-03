@@ -1,5 +1,5 @@
 # META
-source_lines=5785
+source_lines=5786
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -5115,8 +5115,9 @@ memberCells (ModExports exports ctorsByType) m =
 
 -- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
 -- constructor of the module's index.  Such an import binds the type alone, a
--- self-named one's included (docs/spec/SYNTAX.md's import table); a record head
--- `R { .. }` reads no cell (`recordCreateValue`), so a record needs none.
+-- self-named one's included (docs/spec/SYNTAX.md's import table), so no
+-- occurrence of a constructor reads the cell of the spelling: resolve rejects a
+-- constructor spelling the scope binds to none (`ctorOccurrenceErrs`).
 plainBind : List (String, List String) ->
   (String, String) ->
   List (String, Ref (Value e)) ->

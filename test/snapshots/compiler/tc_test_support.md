@@ -1,5 +1,5 @@
 # META
-source_lines=478
+source_lines=493
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -120,7 +120,7 @@ placeholderMarkSets = MarkSets {
   msScopeClass = _ _ => ScopeOther,
   msAliasKey = _ _ => AliasKeyUnknown,
   msReference = _ _ => None,
-  msHeadReference = _ _ => None,
+  msNamespace = _ _ _ => None,
   msDeclared = _ => True,
 }
 
@@ -465,21 +465,36 @@ oblOver iface args = UObligation {
 -- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
 -- `Local`, one the declarations bind at top level is that top-level binder, and any other name
 -- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
--- occurrence is marked in a fixture only when it is stamped.
+-- occurrence is marked in a fixture only when it is stamped.  A constructor or record head is
+-- stamped as a constructor of module `m`, which declares the data fixtures (`envWithData`):
+-- the typechecker reads the record a head names by that origin.
 export
 stamped : List Decl -> List Decl
-stamped = stampedUnder libValue "m"
+stamped = stampedBy libValue mCtor "m"
 
 -- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
 -- the declarations leave to the module's scope.
 export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
-stampedUnder reference mid decls =
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference reference top) decls
+  map (stampDeclWith valueRef ctorRef top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
+
+mCtor : String -> Option NameRef
+mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
@@ -504,7 +519,7 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msHeadReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -613,11 +628,15 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "stamped" () (EApp (EApp (EVar "stampedUnder") (EVar "libValue")) (ELit (LString "m"))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
 (DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
 (DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
+(DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "mCtor" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EApp (EVar "OriginModule") (ELit (LString "m")))) (EVar "n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
@@ -642,7 +661,7 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
-(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msHeadReference" (ELam (PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
+(DFunDef false "placeholderMarkSets" () (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EListLit)) (fa "msMarkSharedNames" (EListLit)) (fa "msGraphShadowNames" (EListLit)) (fa "msArgNames" (EListLit)) (fa "msPreludeDictNames" (EVar "omEmpty")) (fa "msScopeClass" (ELam (PWild PWild) (EVar "ScopeOther"))) (fa "msAliasKey" (ELam (PWild PWild) (EVar "AliasKeyUnknown"))) (fa "msReference" (ELam (PWild PWild) (EVar "None"))) (fa "msNamespace" (ELam (PWild PWild PWild) (EVar "None"))) (fa "msDeclared" (ELam (PWild) (EVar "True"))))))
 (DTypeSig true "routeTag" (TyFun (TyCon "Route") (TyCon "String")))
 (DFunDef false "routeTag" ((PCon "RScalar" (PVar "tag"))) (EBinOp "++" (EBinOp "++" (ELit (LString "scalar:")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))
 (DFunDef false "routeTag" ((PCon "RNone")) (ELit (LString "none")))
@@ -751,8 +770,12 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "stamped" () (EApp (EApp (EVar "stampedUnder") (EVar "libValue")) (ELit (LString "m"))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
 (DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
 (DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
+(DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
+(DFunDef false "mCtor" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EApp (EVar "OriginModule") (ELit (LString "m")))) (EVar "n"))))

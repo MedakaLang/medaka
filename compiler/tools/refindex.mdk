@@ -1413,25 +1413,13 @@ data ImportScope = ImportScope {
 
 -- One import's rows `(namespace, local, origin key)`, bound in source order under
 -- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
--- namespace is left out, so the explicit binding is the one `impEnv` keeps.  The
--- record-head rows (`nsRecordHead`) are bound first, as constructor rows, so any
--- constructor an import binds answers over them.
+-- namespace is left out, so the explicit binding is the one `impEnv` keeps.
 processImports : ImportScope -> List Decl -> Unit
 processImports sc decls =
-  let rows = explicitOverWild importRowKey (_ => True) (importRows sc) decls
-  let isHead = (ns, _, _) => ns == nsRecordHead
   bindImportRows
     sc
-    (map ((_, l, k) => (nsCtor, l, k)) (filter isHead rows)
-      ++ filter (r => not (isHead r)) rows)
+    (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
   importAliases sc decls
-
--- The row a plain member or a dotted name gives the constructor it spells, `R`
--- of `import m.{R}`.  Such an import binds no constructor (docs/spec/SYNTAX.md's
--- import table), so the spelling reaches the constructor namespace only as a
--- record head `R { .. }`, whose type the import names.
-nsRecordHead : String
-nsRecordHead = "record-head"
 
 bindImportRows : ImportScope -> List (String, String, String) -> Unit
 bindImportRows sc rows =
@@ -1464,7 +1452,7 @@ importPathRows _ (UseAlias _ _) = []
 
 -- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
 -- under their own names, after the member itself; a plain member binds none
--- (`nsRecordHead`).
+-- (`importPlainRows`).
 importMemberRows : ImportScope ->
   String ->
   UseMember ->
@@ -1513,17 +1501,16 @@ importOneRows : ImportScope ->
   List (String, String, String)
 importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
 
--- The rows of a plain member or a dotted name: `importOneRows`, but a
--- constructor row is an `nsRecordHead` row.
+-- The rows of a plain member or a dotted name: `importOneRows` without a
+-- constructor row, since such an import binds no constructor
+-- (docs/spec/SYNTAX.md's import table).
 importPlainRows : ImportScope ->
   String ->
   String ->
   String ->
   List (String, String, String)
 importPlainRows sc srcMod o l =
-  map
-    ((ns, local, k) => (if ns == nsCtor then nsRecordHead else ns, local, k))
-    (importOneRows sc srcMod o l)
+  flatMap (importNsRows sc srcMod o l) (filter (/= nsCtor) namespaces)
 
 importNsRows : ImportScope ->
   String ->

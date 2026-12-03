@@ -13,6 +13,7 @@ import frontend.exhaust.{
   buildOracleOver,
   builtinOracle,
   checkGuardExhaustivenessWith,
+  otherwiseUnbound,
   oracleAccEmpty,
   oracleAccExtend,
   desugarPat,
@@ -34,6 +35,7 @@ import test.{
   expectAll,
   expectAtLeast,
   expectAtMost,
+  expectEach,
   expectEqual,
   expectNoFindings,
   expectNone,
@@ -88,7 +90,12 @@ countAsk asked =
 otherwiseAsks : String -> (Int, Int)
 otherwiseAsks src =
   let asked = Ref 0
-  let warns = checkGuardExhaustivenessWith (_ => countAsk asked) [] (parse src)
+  let warns =
+    checkGuardExhaustivenessWith
+      (_ => countAsk asked)
+      (_ => False)
+      []
+      (parse src)
   let n = length warns
   (n, !asked)
 
@@ -104,6 +111,56 @@ test "a guard spelled otherwise asks whether it is bound" =
     (snd
       (otherwiseAsks
         "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"))
+
+-- The warnings of `src` when resolve rejected the constructor spelling `C`
+-- (`rejects`) or accepted every spelling (`False`).
+warningsWhenRejecting : Bool -> String -> Int
+warningsWhenRejecting rejects src =
+  length
+    (checkGuardExhaustivenessWith
+      otherwiseUnbound
+      (c => rejects && c == "C")
+      []
+      (parse src))
+
+-- Each group's second clause nests `C` under another pattern form and its first
+-- clause omits a constructor, so the group misses a case unless the rejected
+-- spelling stops the coverage claim. One source per nested arm of
+-- `holdsRejectedCtor`: constructor argument, tuple, cons, record field.
+rejectedNestedGroups : List (String, String)
+rejectedNestedGroups = [
+  (
+    "a constructor argument",
+    "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n",
+  ),
+  (
+    "a tuple component",
+    "data K = C | D | E\nf : (K, Int) -> Int\nf (D, x) = x\nf (C, x) = x\n",
+  ),
+  (
+    "a cons head",
+    "data K = C | D\nf : List K -> Int\nf [] = 0\nf (C :: t) = 1\n",
+  ),
+  (
+    "a record field",
+    "data K = C | D | E\ndata W = W { k : K }\nf : W -> Int\nf (W { k = D }) = 0\nf (W { k = C }) = 1\n",
+  ),
+]
+
+test "a group whose later clause nests a rejected constructor spelling makes no coverage claim" =
+  expectEach
+    (flatMap
+      ((label, src) => [
+        (
+          "\{label}: the spelling resolve rejected",
+          expectEqual 0 (warningsWhenRejecting True src),
+        ),
+        (
+          "\{label}: the control, every spelling accepted",
+          expectEqual 1 (warningsWhenRejecting False src),
+        ),
+      ])
+      rejectedNestedGroups)
 
 readBuiltinOracle : Int -> Int -> Int
 readBuiltinOracle 0 found = found
