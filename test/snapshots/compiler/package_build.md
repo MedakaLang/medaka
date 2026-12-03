@@ -51,7 +51,7 @@ import tools.stdlib_fingerprint.{
 }
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import list.{indexed, last}
-import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
+import string.{join, startsWith, stripPrefix, toChars, isAlphaNumAscii}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
 -- the record's digest names.
@@ -319,7 +319,7 @@ cString symbol text =
     Err "package: `\{text}` is not a plain symbol text"
 
 isPlain : Char -> Bool
-isPlain c = isAlphaNum c || c == '_' || c == '.'
+isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
@@ -348,7 +348,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNum" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNumAscii" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
@@ -376,7 +376,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DTypeSig false "cString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "cString" ((PVar "symbol") (PVar "text")) (EIf (EApp (EApp (EVar "all") (EVar "isPlain")) (EApp (EVar "toChars") (EVar "text"))) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "symbol"))) (ELit (LString " = private unnamed_addr constant ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EApp (EVar "length") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 1)))))) (ELit (LString " x i8] c\""))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\\00\"")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "package: `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "` is not a plain symbol text"))))))
 (DTypeSig false "isPlain" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
+(DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
@@ -405,7 +405,7 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNum" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "isAlphaNumAscii" false))))
 (DData Public "PackageArtifact" () ((variant "PackageArtifact" (ConNamed (field "nativeText" (TyCon "String")) (field "packageInterface" (TyCon "PackageInterface"))))) ())
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
@@ -433,4 +433,4 @@ isPlain c = isAlphaNum c || c == '_' || c == '.'
 (DTypeSig false "cString" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "cString" ((PVar "symbol") (PVar "text")) (EIf (EApp (EApp (EDictApp "all") (EVar "isPlain")) (EApp (EVar "toChars") (EVar "text"))) (EApp (EVar "Ok") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "symbol"))) (ELit (LString " = private unnamed_addr constant ["))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EApp (EMethodRef "length") (EApp (EVar "toChars") (EVar "text"))) (ELit (LInt 1)))))) (ELit (LString " x i8] c\""))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\\00\"")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "package: `")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "` is not a plain symbol text"))))))
 (DTypeSig false "isPlain" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
+(DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))

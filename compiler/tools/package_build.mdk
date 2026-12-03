@@ -47,7 +47,7 @@ import tools.stdlib_fingerprint.{
 }
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import list.{indexed, last}
-import string.{join, startsWith, stripPrefix, toChars, isAlphaNum}
+import string.{join, startsWith, stripPrefix, toChars, isAlphaNumAscii}
 
 -- The package's native module text, with its `mdk_pkg` record, and the interface
 -- the record's digest names.
@@ -315,4 +315,4 @@ cString symbol text =
     Err "package: `\{text}` is not a plain symbol text"
 
 isPlain : Char -> Bool
-isPlain c = isAlphaNum c || c == '_' || c == '.'
+isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
