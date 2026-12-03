@@ -45,6 +45,7 @@ import core.{
   Index,
 }
 import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The map type.
 
@@ -508,6 +509,41 @@ entriesFrom : Ord k => Option k -> Option Int -> Map k v -> List (k, v)
 entriesFrom start limit m =
   let (Scan taken _ _) = scanFrom start m (scanStart limit)
   reverse taken
+
+-- The entries still to visit: the next node's key and value, its right
+-- subtree, and the frames above it. Invariant: every key in a frame's right
+-- subtree is above the frame's key and below the key of the frame above it,
+-- so the head of an `Enum` is always the smallest entry not yet produced.
+data Enum k v = End | More k v (Map k v) (Enum k v)
+
+consEnum : Map k v -> Enum k v -> Enum k v
+consEnum Tip e = e
+consEnum (Bin _ k v l r) e = consEnum l (More k v r e)
+
+consEnumFrom : Ord k => k -> Map k v -> Enum k v -> Enum k v
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ k v l r) e =
+  if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
+
+stepEnum : Enum k v -> Option ((k, v), Enum k v)
+stepEnum End = None
+stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+
+{- | The entries in ascending key order, produced on demand.
+
+   > toList (toSeq (fromList [(2, "b"), (1, "a")]))
+   [(1, "a"), (2, "b")] -}
+export
+toSeq : Map k v -> Seq (k, v)
+toSeq m = unfold stepEnum (consEnum m End)
+
+{- | The entries whose key is at least `from`, in ascending key order.
+
+   > toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+   [(2, "b"), (3, "c")] -}
+export
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m = unfold stepEnum (consEnumFrom from m End)
 
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op

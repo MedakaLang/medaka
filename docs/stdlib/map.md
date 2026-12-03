@@ -373,6 +373,34 @@ of `entries`.
 [("a", 1), ("b", 2)]
 ```
 
+### `toSeq`
+
+```
+toSeq : Map k v -> Seq (k, v)
+toSeq m
+```
+
+The entries in ascending key order, produced on demand.
+
+```medaka
+> toList (toSeq (fromList [(2, "b"), (1, "a")]))
+[(1, "a"), (2, "b")]
+```
+
+### `toSeqFrom`
+
+```
+toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
+toSeqFrom from m
+```
+
+The entries whose key is at least `from`, in ascending key order.
+
+```medaka
+> toList (toSeqFrom 2 (fromList [(1, "a"), (2, "b"), (3, "c")]))
+[(2, "b"), (3, "c")]
+```
+
 ### `keys`
 
 ```

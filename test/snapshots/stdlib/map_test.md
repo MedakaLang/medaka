@@ -1,5 +1,5 @@
 # META
-source_lines=252
+source_lines=317
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
@@ -10,6 +10,7 @@ import map.{countBy, entries, groupByKey}
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
 import map as M
 import hash_map as HM
+import seq as Q
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -254,12 +255,77 @@ test "unions of 100000 singletons" =
 test "unions of 100000 maps on 1000 keys keeps the earliest" =
   let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
   expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)
+
+-- # toSeq and toSeqFrom
+
+-- The map of the first n even keys 0, 2, ..., 2n - 2, each mapped to 10 times its index.
+evenMap : Int -> M.Map Int Int
+evenMap n = M.fromList (map (i => (2 * i, 10 * i)) [0..=n - 1])
+
+-- The entries of `evenMap n` whose key is at least k, in ascending key order.
+evenEntriesAtLeast : Int -> Int -> List (Int, Int)
+evenEntriesAtLeast n k =
+  entriesAtLeast k (map (i => (2 * i, 10 * i)) [0..=n - 1])
+
+entriesAtLeast : Int -> List (Int, Int) -> List (Int, Int)
+entriesAtLeast _ [] = []
+entriesAtLeast k ((x, v) :: xs) =
+  if x >= k then (x, v) :: entriesAtLeast k xs else entriesAtLeast k xs
+
+test "map toSeq walks the entries in ascending key order" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(1, "a"), (2, "b"), (3, "c"), (5, "e")] (toList (M.toSeq m)),
+    expectEqual [] (toList (M.toSeq (M.fromList ([] : List (Int, String))))),
+  ]
+
+test "map toSeqFrom: present, absent, below every key and above every key" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(2, "b"), (3, "c"), (5, "e")] (toList (M.toSeqFrom 2 m)),
+    expectEqual [(5, "e")] (toList (M.toSeqFrom 4 m)),
+    expectEqual [] (toList (M.toSeqFrom 9 m)),
+    expectEqual
+      [(1, "a"), (2, "b"), (3, "c"), (5, "e")]
+      (toList (M.toSeqFrom 0 m)),
+  ]
+
+test "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" =
+  expectAll
+    (map
+      (n =>
+        expectAll
+          (map
+            (k =>
+              expectEqual
+                (evenEntriesAtLeast n k)
+                (toList (M.toSeqFrom k (evenMap n))))
+            [-1, 0, 1, 2, 2 * n - 1, 2 * n]))
+      [0, 1, 2, 3, 15, 16, 17])
+
+test "map toSeq over a map of 100000 entries" =
+  let m = M.unions (tabulate big (i => M.singleton i i))
+  expectAll [
+    expectEqual big (length (M.toSeq m)),
+    expectEqual
+      [(99998, 99998), (99999, 99999)]
+      (toList (M.toSeqFrom (big - 2) m)),
+    expectEqual [(0, 0), (1, 1)] (toList (Q.take 2 (M.toSeq m))),
+  ]
+
+prop "map toSeq yields the entries that entries does" (xs : List (Int, Int)) =
+  toList (M.toSeq (M.fromList xs)) == M.entries (M.fromList xs)
+
+prop "map toSeqFrom yields the entries that entriesFrom does" (xs : List (Int, Int)) (k : Int) =
+  toList (M.toSeqFrom k (M.fromList xs))
+    == M.entriesFrom (Some k) None (M.fromList xs)
 # DESUGAR
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -324,12 +390,26 @@ test "unions of 100000 maps on 1000 keys keeps the earliest" =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
 (DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))
+(DTypeSig false "evenMap" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "evenMap" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "evenEntriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "evenEntriesAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "entriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "entriesAtLeast" (PWild (PList)) (EListLit))
+(DFunDef false "entriesAtLeast" ((PVar "k") (PCons (PTuple (PVar "x") (PVar "v")) (PVar "xs"))) (EIf (EBinOp ">=" (EVar "x") (EVar "k")) (EBinOp "::" (ETuple (EVar "x") (EVar "v")) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EVar "xs"))))
+(DTest false "map toSeq walks the entries in ascending key order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))))))))
+(DTest false "map toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 2))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 4))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 9))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 0))) (EVar "m")))))))))
+(DTest false "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evenEntriesAtLeast") (EVar "n")) (EVar "k"))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "evenMap") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "map toSeq over a map of 100000 entries" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 99998)) (ELit (LInt 99998))) (ETuple (ELit (LInt 99999)) (ELit (LInt 99999))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EBinOp "-" (EVar "big") (ELit (LInt 2)))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "M.toSeq") (EVar "m"))))))))))
+(DProp false "map toSeq yields the entries that entries does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs")))))
+(DProp false "map toSeqFrom yields the entries that entriesFrom does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EApp (EApp (EVar "M.entriesFrom") (EApp (EVar "Some") (EVar "k"))) (EVar "None")) (EApp (EVar "M.fromList") (EVar "xs")))))
 # MARK
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -394,3 +474,16 @@ test "unions of 100000 maps on 1000 keys keeps the earliest" =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
 (DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))
+(DTypeSig false "evenMap" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "evenMap" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "evenEntriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "evenEntriesAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "entriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "entriesAtLeast" (PWild (PList)) (EListLit))
+(DFunDef false "entriesAtLeast" ((PVar "k") (PCons (PTuple (PVar "x") (PVar "v")) (PVar "xs"))) (EIf (EBinOp ">=" (EVar "x") (EVar "k")) (EBinOp "::" (ETuple (EVar "x") (EVar "v")) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "entriesAtLeast") (EVar "k")) (EVar "xs"))))
+(DTest false "map toSeq walks the entries in ascending key order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))))))))
+(DTest false "map toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 2))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 4))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 9))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 0))) (EVar "m")))))))))
+(DTest false "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evenEntriesAtLeast") (EVar "n")) (EVar "k"))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "evenMap") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "map toSeq over a map of 100000 entries" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 99998)) (ELit (LInt 99998))) (ETuple (ELit (LInt 99999)) (ELit (LInt 99999))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EBinOp "-" (EVar "big") (ELit (LInt 2)))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "M.toSeq") (EVar "m"))))))))))
+(DProp false "map toSeq yields the entries that entries does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs")))))
+(DProp false "map toSeqFrom yields the entries that entriesFrom does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EApp (EApp (EVar "M.entriesFrom") (EApp (EVar "Some") (EVar "k"))) (EVar "None")) (EApp (EVar "M.fromList") (EVar "xs")))))
