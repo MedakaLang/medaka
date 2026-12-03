@@ -314,7 +314,8 @@ flatMap f source
 A sequence of the elements of the sequences a function returns.
 
 The inner sequences are concatenated in order, and empty ones are skipped.
-The function runs only when the elements it produces are requested.
+The function runs once on each element of the source that is examined, when
+the elements it produces are requested.
 
 ```medaka
 > toList (flatMap (n => fromList [n, n * 10]) (fromList [1, 2]))
@@ -381,14 +382,12 @@ Some 3
 impl Foldable Seq
 ```
 
-A sequence is `Foldable`.
-
 `find`, `any`, `all`, `elem`, `foldUntil` and `isEmpty` stop at the first
 decisive element, so they return on an infinite sequence. `length`, `sum`,
 `toList` and `fold` consume every element and do not return on one.
 
 ```medaka
-> find (n => n > 10) (unfold (n => Some (n, n * 2)) 1)
+> find (n => n > 10) (iterate (n => n * 2) 1)
 Some 16
 ```
 
@@ -399,4 +398,8 @@ impl Semigroup (Seq a)
 ```
 
 Neither argument is stepped until the result is.
+
+Each `++` adds a step for every element of its left side, so build a long
+sequence by appending on the right, or with `flatMap`, and not by folding
+`acc ++ next` from the left.
 

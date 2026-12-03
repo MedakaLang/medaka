@@ -371,9 +371,12 @@ consEnumFrom _ Tip e = e
 consEnumFrom from (Bin _ x l r) e =
   if x < from then consEnumFrom from r e else consEnumFrom from l (More x r e)
 
-stepEnum : Enum a -> Option (a, Enum a)
-stepEnum End = None
-stepEnum (More x r e) = Some (x, consEnum r e)
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an element is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum a) -> Option (a, Unit -> Enum a)
+stepEnum pending = match pending ()
+  End => None
+  More x r e => Some (x, _ => consEnum r e)
 
 {- | The elements in ascending order, produced on demand.
 
@@ -381,7 +384,7 @@ stepEnum (More x r e) = Some (x, consEnum r e)
    [1, 2, 3] -}
 export
 toSeq : Set a -> Seq a
-toSeq s = unfold stepEnum (consEnum s End)
+toSeq s = unfold stepEnum (_ => consEnum s End)
 
 {- | The elements that are at least `from`, in ascending order.
 
@@ -389,7 +392,7 @@ toSeq s = unfold stepEnum (consEnum s End)
    [2, 3] -}
 export
 toSeqFrom : Ord a => a -> Set a -> Seq a
-toSeqFrom from s = unfold stepEnum (consEnumFrom from s End)
+toSeqFrom from s = unfold stepEnum (_ => consEnumFrom from s End)
 
 -- ── Split / join ────────────────────────────────────────────────────────
 
@@ -720,7 +723,7 @@ walkEnums leaf x0 y0 = more 16 x0 y0
       Resume x1 y1 => more (walkNextSize size) x1 y1
 
 walkNextSize : Int -> Int
-walkNextSize size = if size >= 1073741824 then size else size * 2
+walkNextSize size = if size < 1073741824 then size * 2 else size
 
 walkChunk : (Int -> Enum a -> Enum a -> Walk a r) ->
   Int ->

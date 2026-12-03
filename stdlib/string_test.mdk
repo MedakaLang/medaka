@@ -1722,10 +1722,13 @@ test "string toSeq yields the code points in order" = expectAll [
   expectEqual ['a', '😀', 'b'] (toList (toSeq "a😀b")),
 ]
 
+big : Int
+big = 100000
+
 test "string toSeq over a string of 100000 code points" =
-  let s = repeat 100000 "é"
+  let s = repeat big "é"
   expectAll [
-    expectEqual 100000 (length (toSeq s)),
+    expectEqual big (length (toSeq s)),
     expectEqual ['é', 'é'] (toList (Q.take 2 (toSeq s))),
   ]
 

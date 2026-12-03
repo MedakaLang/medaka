@@ -1,5 +1,5 @@
 # META
-source_lines=1733
+source_lines=1736
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -1726,10 +1726,13 @@ test "string toSeq yields the code points in order" = expectAll [
   expectEqual ['a', '😀', 'b'] (toList (toSeq "a😀b")),
 ]
 
+big : Int
+big = 100000
+
 test "string toSeq over a string of 100000 code points" =
-  let s = repeat 100000 "é"
+  let s = repeat big "é"
   expectAll [
-    expectEqual 100000 (length (toSeq s)),
+    expectEqual big (length (toSeq s)),
     expectEqual ['é', 'é'] (toList (Q.take 2 (toSeq s))),
   ]
 
@@ -2108,7 +2111,9 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "toUpperAscii and toLowerAscii map the ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, WORLD 123"))) (EApp (EVar "toUpperAscii") (ELit (LString "hello, World 123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hello, world 123"))) (EApp (EVar "toLowerAscii") (ELit (LString "HELLO, World 123")))))))
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
 (DTest false "string toSeq yields the code points in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "h")) (ELit (LChar "é")) (ELit (LChar "l")) (ELit (LChar "l")) (ELit (LChar "o")))) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString "héllo"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "😀")) (ELit (LChar "b")))) (EApp (EVar "toList") (EApp (EVar "toSeq") (ELit (LString "a😀b"))))))))
-(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (EVar "big")) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
 (DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -2483,5 +2488,7 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "toUpperAscii and toLowerAscii map the ASCII letters" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "HELLO, WORLD 123"))) (EApp (EVar "toUpperAscii") (ELit (LString "hello, World 123")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hello, world 123"))) (EApp (EVar "toLowerAscii") (ELit (LString "HELLO, World 123")))))))
 (DTest false "toUpperAscii and toLowerAscii never change a non-ASCII code point" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toUpperAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "ß"))) (EApp (EVar "toLowerAscii") (ELit (LString "ß")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toUpperAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "É"))) (EApp (EVar "toLowerAscii") (ELit (LString "É")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "é"))) (EApp (EVar "toUpperAscii") (ELit (LString "é")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toUpperAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "😀"))) (EApp (EVar "toLowerAscii") (ELit (LString "😀")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "STRAßE"))) (EApp (EVar "toUpperAscii") (ELit (LString "straße")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "hÉllo"))) (EApp (EVar "toLowerAscii") (ELit (LString "HÉllo")))))))
 (DTest false "string toSeq yields the code points in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "h")) (ELit (LChar "é")) (ELit (LChar "l")) (ELit (LChar "l")) (ELit (LChar "o")))) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString "héllo"))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString ""))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "a")) (ELit (LChar "😀")) (ELit (LChar "b")))) (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (ELit (LString "a😀b"))))))))
-(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTest false "string toSeq over a string of 100000 code points" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "repeat") (EVar "big")) (ELit (LString "é")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EApp (EVar "toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LChar "é")) (ELit (LChar "é")))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "toSeq") (EVar "s"))))))))))
 (DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EMethodRef "toList") (EApp (EVar "toChars") (EVar "s")))))

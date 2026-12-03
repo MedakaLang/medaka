@@ -525,9 +525,12 @@ consEnumFrom _ Tip e = e
 consEnumFrom from (Bin _ k v l r) e =
   if k < from then consEnumFrom from r e else consEnumFrom from l (More k v r e)
 
-stepEnum : Enum k v -> Option ((k, v), Enum k v)
-stepEnum End = None
-stepEnum (More k v r e) = Some ((k, v), consEnum r e)
+-- An adapter's sequence carries its `Enum` as a thunk, so the descent that
+-- builds it runs when an entry is requested, not when the sequence is built.
+stepEnum : (Unit -> Enum k v) -> Option ((k, v), Unit -> Enum k v)
+stepEnum pending = match pending ()
+  End => None
+  More k v r e => Some ((k, v), _ => consEnum r e)
 
 {- | The entries in ascending key order, produced on demand.
 
@@ -535,7 +538,7 @@ stepEnum (More k v r e) = Some ((k, v), consEnum r e)
    [(1, "a"), (2, "b")] -}
 export
 toSeq : Map k v -> Seq (k, v)
-toSeq m = unfold stepEnum (consEnum m End)
+toSeq m = unfold stepEnum (_ => consEnum m End)
 
 {- | The entries whose key is at least `from`, in ascending key order.
 
@@ -543,7 +546,7 @@ toSeq m = unfold stepEnum (consEnum m End)
    [(2, "b"), (3, "c")] -}
 export
 toSeqFrom : Ord k => k -> Map k v -> Seq (k, v)
-toSeqFrom from m = unfold stepEnum (consEnumFrom from m End)
+toSeqFrom from m = unfold stepEnum (_ => consEnumFrom from m End)
 
 {- The entries taken so far in reverse traversal order, how many more the limit
    still allows, and whether the limit is filled. Every later step is a no-op
@@ -1097,7 +1100,7 @@ walkEnums leaf x0 y0 = more 16 x0 y0
       Resume x1 y1 => more (walkNextSize size) x1 y1
 
 walkNextSize : Int -> Int
-walkNextSize size = if size >= 1073741824 then size else size * 2
+walkNextSize size = if size < 1073741824 then size * 2 else size
 
 walkChunk : (Int -> Enum k v -> Enum k v -> Walk k v r) ->
   Int ->

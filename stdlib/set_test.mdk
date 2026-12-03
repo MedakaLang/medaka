@@ -3,7 +3,9 @@
 import set as S
 import hash_map as HM
 import list.{reverse, take}
-import test.{Expectation, expectAll, expectEqual, expectNotEqual}
+import test.{
+  Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual
+}
 import seq as Q
 
 test "Hashable Set: equal sets built in different orders hash equal" =
@@ -94,12 +96,15 @@ buildRange lo hi
 ascendingStep : (Int, Bool, Int) -> Int -> (Int, Bool, Int)
 ascendingStep (prev, ok, n) x = (x, ok && prev < x, n + 1)
 
+big : Int
+big = 100000
+
 test "set filter over a set of 100000 keeps the evens" =
-  let kept = S.filter isEven (buildRange 0 100000)
+  let kept = S.filter isEven (buildRange 0 big)
   let (_, ordered, count) = fold ascendingStep (-1, True, 0) kept
   expectEqual
     (50000, 50000, True, True, False)
-    (S.size kept, count, ordered, S.has 99998 kept, S.has 99999 kept)
+    (S.size kept, count, ordered, S.has (big - 2) kept, S.has (big - 1) kept)
 
 -- # toSeq and toSeqFrom
 
@@ -109,11 +114,39 @@ evenSet n = S.fromList (map (2 * _) [0..=n - 1])
 
 -- The evens below 2n that are at least k, in ascending order.
 evensAtLeast : Int -> Int -> List Int
-evensAtLeast n k = atLeast k (map (2 * _) [0..=n - 1])
+evensAtLeast n k = filter (>= k) (map (2 * _) [0..=n - 1])
 
-atLeast : Int -> List Int -> List Int
-atLeast _ [] = []
-atLeast k (x :: xs) = if x >= k then x :: atLeast k xs else atLeast k xs
+-- A key whose `compare` counts its calls on the counter it carries.
+data CountedKey = CountedKey (Ref Int) Int
+
+impl Eq CountedKey where
+  eq (CountedKey _ a) (CountedKey _ b) = a == b
+
+impl Ord CountedKey where
+  compare (CountedKey calls a) (CountedKey _ b) =
+    calls := !calls + 1
+    compare a b
+
+keyNumber : CountedKey -> Int
+keyNumber (CountedKey _ n) = n
+
+test "set toSeq and toSeqFrom compare no elements until the first element is requested" =
+  let calls = Ref 0
+  let st = S.fromList (map (i => CountedKey calls i) [0..=1000])
+  calls := 0
+  let whole = S.toSeq st
+  let fromMiddle = S.toSeqFrom (CountedKey calls 500) st
+  let builtCalls = !calls
+  let firstFrom = map (fst >> keyNumber) (Q.next fromMiddle)
+  let fromCalls = !calls
+  let keys = map keyNumber (toList whole)
+  expectAll [
+    expectEqual 0 builtCalls,
+    expectEqual (Some 500) firstFrom,
+    expectGreaterThan 0 fromCalls,
+    expectEqual [0..=1000] keys,
+    expectEqual fromCalls !calls,
+  ]
 
 test "set toSeq walks the elements in ascending order" = expectAll [
   expectEqual [1, 2, 3, 5] (toList (S.toSeq (S.fromList [3, 1, 2, 5]))),
@@ -143,10 +176,10 @@ test "set toSeqFrom agrees with the evens at or above the key on trees of 0 to 1
       [0, 1, 2, 3, 15, 16, 17])
 
 test "set toSeq over a set of 100000 elements" =
-  let s = buildRange 0 100000
+  let s = buildRange 0 big
   expectAll [
-    expectEqual 100000 (length (S.toSeq s)),
-    expectEqual [99998, 99999] (toList (S.toSeqFrom 99998 s)),
+    expectEqual big (length (S.toSeq s)),
+    expectEqual [big - 2, big - 1] (toList (S.toSeqFrom (big - 2) s)),
     expectEqual [0, 1] (toList (Q.take 2 (S.toSeq s))),
   ]
 
@@ -154,11 +187,13 @@ prop "set toSeq yields the elements that toList does" (xs : List Int) =
   toList (S.toSeq (S.fromList xs)) == toList (S.fromList xs)
 
 prop "set toSeqFrom yields the elements at or above the key" (xs : List Int) (k : Int) =
-  toList (S.toSeqFrom k (S.fromList xs)) == atLeast k (toList (S.fromList xs))
+  toList (S.toSeqFrom k (S.fromList xs))
+    == filter (>= k) (toList (S.fromList xs))
 
 -- # Eq and Ord walk both sets in lockstep
 
 -- The verdicts the element lists give, which is what the instances must agree with.
+-- A copy of `sameVerdicts` in map_test.mdk: a test sibling cannot import another test file.
 sameVerdicts : S.Set Int -> S.Set Int -> Expectation
 sameVerdicts a b = expectAll [
   expectEqual (eq (toList a) (toList b)) (a == b),
@@ -168,6 +203,7 @@ sameVerdicts a b = expectAll [
 ]
 
 -- Sizes on both sides of each chunk boundary of the walk (16, then 32, 64, ...).
+-- A copy of `lockstepSizes` in map_test.mdk: a test sibling cannot import another test file.
 lockstepSizes : List Int
 lockstepSizes = [0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 100]
 
@@ -207,8 +243,8 @@ test "set Eq and Ord of empty sets" =
   ]
 
 test "set Eq and Ord of two sets of 100000 elements" =
-  let a = Q.fold (acc i => S.insert i acc) (S.fromList []) (Q.range 0 100000)
-  let b = buildRange 0 100000
+  let a = Q.fold (acc i => S.insert i acc) (S.fromList []) (Q.range 0 big)
+  let b = buildRange 0 big
   expectAll [expectEqual a b, expectEqual Eq (compare a b)]
 
 prop "set Eq agrees with the element lists" (xs : List Int) (ys : List Int) =
@@ -220,16 +256,17 @@ prop "set Ord agrees with the element lists" (xs : List Int) (ys : List Int) =
   compare (S.fromList xs) (S.fromList ys)
     == compare (toList (S.fromList xs)) (toList (S.fromList ys))
 
-prop "set Eq and Ord agree with the element lists after one insert" (xs : List Int) (k : Int) =
-  let a = S.fromList xs
-  let b = S.insert k a
+-- Whether `==` and `compare` on two sets give the verdicts of the element lists.
+agreesAfter : S.Set Int -> S.Set Int -> Bool
+agreesAfter a b =
   a == b == (toList a == toList b)
     && compare a b == compare (toList a) (toList b)
     && compare b a == compare (toList b) (toList a)
 
+prop "set Eq and Ord agree with the element lists after one insert" (xs : List Int) (k : Int) =
+  let a = S.fromList xs
+  agreesAfter a (S.insert k a)
+
 prop "set Eq and Ord agree with the element lists on a prefix" (xs : List Int) (n : Int) =
   let a = S.fromList xs
-  let b = S.fromList (take n (toList a))
-  a == b == (toList a == toList b)
-    && compare a b == compare (toList a) (toList b)
-    && compare b a == compare (toList b) (toList a)
+  agreesAfter a (S.fromList (take n (toList a)))
