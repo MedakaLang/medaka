@@ -1,5 +1,5 @@
--- The alias of the same hub binds no bare `R`, so the bare head is e's
--- one-field record whichever import is written first: 1
+-- The alias of the same hub binds no bare `R`, and `import e.{R}` binds e's
+-- type alone, so the bare head is unbound, remedy `import e.{R(..)}`
 import h as H
 import e.{R}
 

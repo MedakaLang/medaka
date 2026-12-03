@@ -88,7 +88,12 @@ countAsk asked =
 otherwiseAsks : String -> (Int, Int)
 otherwiseAsks src =
   let asked = Ref 0
-  let warns = checkGuardExhaustivenessWith (_ => countAsk asked) [] (parse src)
+  let warns =
+    checkGuardExhaustivenessWith
+      (_ => countAsk asked)
+      (_ => False)
+      []
+      (parse src)
   let n = length warns
   (n, !asked)
 

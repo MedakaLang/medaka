@@ -46,9 +46,12 @@ rule, with one exception and one deferral:
 Only a `T(..)` member, a wildcard and a module alias bind a constructor. A plain member
 or a dotted name binds the type alone, a self-named one included: after `import m.{T}`
 or `import m.T`, an occurrence of `T`'s constructor `T` is unbound, and the error names
-the remedy `import m.{T(..)}` (MedakaLang/medaka#5478). A record head `R { .. }` names a
-type, so `import m.{R}` admits it; beside another import's constructor `R` the head is
-ambiguous, because every engine builds the constructor of its spelling. A `newtype`'s constructor is
+the remedy `import m.{T(..)}` (MedakaLang/medaka#5478). A record head (`R { .. }` in a
+construction or a pattern, `R { r | .. }`) and a constructor pattern are constructor
+occurrences under the same rule: after `import m.{R}` the head `R` is unbound with the
+same remedy, a head naming a type whose constructor is spelled otherwise is an unknown
+constructor, and beside another import's constructor `R` the head is that constructor,
+whose fields it must name (MedakaLang/medaka#5546). A `newtype`'s constructor is
 bound by no import of its module and carried by no re-export, whichever spelling names
 it: `import m.{N}`, `import m.N` and `import m.*` bind the type `N` alone, and a hub's
 `export import m.{N}` or `export import m.*` carries the type alone, so an importer of

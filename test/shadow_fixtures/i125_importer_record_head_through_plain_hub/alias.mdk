@@ -1,5 +1,5 @@
--- Through an alias of the same hub the heads are spelled `H.R`, and they name
--- a's record: 104
+-- Through an alias of the same hub the heads are spelled `H.R`, and the alias
+-- binds no constructor `H.R`: each head is unbound
 import h as H
 
 getV : H.R -> Int

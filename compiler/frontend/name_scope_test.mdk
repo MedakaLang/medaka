@@ -6,7 +6,7 @@
 -- (docs/spec/SHADOW-SEMANTICS.md, L2 to L5), the qualified clause L10 and the
 -- classes of its decision table, section 3.
 
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 import list.{take}
 import frontend.ast.{
   Decl(..),
@@ -41,8 +41,6 @@ import frontend.name_scope.{
   ownCollisions,
   preludeNamesOf,
   qualifiedBinding,
-  recordHeadBinding,
-  recordHeadContest,
   scopeCollisions,
   scopePreludeNames,
   spellingNs,
@@ -1527,68 +1525,29 @@ main = 0
 """))
   expectEqual [Some (1, 13)] starts
 
--- A record head names a type; a plain member brings the type `R` alone, so a
--- constructor `R` another import binds contests the head (MedakaLang/medaka#1319).
-test "a record head naming a member's type beside another import's constructor of its spelling is contested" =
+-- A record head is a constructor occurrence: a plain member or a dotted name
+-- brings the type `R` alone and binds no constructor, so beside another import's
+-- constructor `R` the head names that one.
+test "a record head's constructor is bound by a (..) member or a wildcard, never by a plain member" =
   let mods = [
     ("a", "public export data R = R { v : Int }\n"),
     ("b", "public export data S = Z | R Int\n"),
   ]
-  let contest src = recordHeadContest (scopeOf mods src) "R"
+  let head src = namespaceBinding (scopeOf mods src) NsCtor "R"
   expectEach [
     (
-      "a member beside a wildcard",
-      expectEqual
-        (Some ["a", "b"])
-        (contest """
+      "the member alone binds none",
+      expectNone (head """
 import a.{R}
-import b.*
 main = 0
 """),
     ),
-    ("the member alone", expectEqual None (contest """
-import a.{R}
+    ("the dotted name binds none", expectNone (head """
+import a.R
 main = 0
 """)),
     (
-      "a (..) member, whose constructor is ambiguous instead",
-      expectEqual None (contest """
-import a.{R(..)}
-import b.*
-main = 0
-"""),
-    ),
-  ]
-
--- A record head answers the constructor its spelling binds, and the type a plain
--- member or a dotted name brings only when no constructor binds the spelling.
-test "a record head answers its constructor first, then the type a member names" =
-  let mods = [
-    ("a", "public export data R = R { v : Int }\n"),
-    ("b", "public export data S = Z | R Int\n"),
-  ]
-  let head src = recordHeadBinding (scopeOf mods src) "R"
-  expectEach [
-    (
-      "the member alone answers the type",
-      expectEqual
-        (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head """
-import a.{R}
-main = 0
-"""),
-    ),
-    (
-      "the dotted name answers the type",
-      expectEqual
-        (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head """
-import a.R
-main = 0
-"""),
-    ),
-    (
-      "a (..) member answers the constructor",
+      "a (..) member binds the constructor",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "a" "R")))
         (head """
@@ -1597,7 +1556,7 @@ main = 0
 """),
     ),
     (
-      "another import's constructor answers over the member's type",
+      "beside a member, another import's constructor is the one bound",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "b" "R")))
         (head """
@@ -1607,8 +1566,8 @@ main = 0
 """),
     ),
     (
-      "a spelling neither namespace binds answers nothing",
-      expectEqual None (head "main = 0\n"),
+      "a spelling no import binds answers nothing",
+      expectNone (head "main = 0\n"),
     ),
   ]
 
@@ -1957,21 +1916,15 @@ main = 0
     ),
   ]
 
-test "a record head spelled as a prelude type with no such constructor answers the type, and contests nothing" =
+test "a record head spelled as a prelude type with no such constructor binds no constructor" =
   let scope = scopeUnder rungNames [] "main = 0\n"
   expectEach [
+    ("the type's spelling", expectNone (namespaceBinding scope NsCtor "Opt")),
     (
-      "the head",
-      expectEqual
-        (Some (Bound RungPrelude (declId NsType "core" "Opt")))
-        (recordHeadBinding scope "Opt"),
-    ),
-    ("no contest", expectEqual None (recordHeadContest scope "Opt")),
-    (
-      "a constructor answers before the type",
+      "a prelude constructor",
       expectEqual
         (Some (Bound RungPrelude (declId NsCtor "core" "Has")))
-        (recordHeadBinding scope "Has"),
+        (namespaceBinding scope NsCtor "Has"),
     ),
   ]
 

@@ -184,7 +184,6 @@ import frontend.name_scope.{
   ambiguousSpaceImporters,
   occurrenceBinding,
   preludeNamesOf,
-  recordHeadContest,
   scopeCollisions,
   scopePreludeNames,
 }
@@ -860,34 +859,19 @@ checkEffect cur env e = match ambiguousSpaceImporters env.bareScope NsEffect e
     else
       [UnknownEffect e cur]
 
--- The three type-occurrence sites (`checkType`'s `TyCon` arm, `recPatHead`,
--- `recCreateHead`) share this so the ambiguity verdict cannot differ between a type
--- written in a signature and the same type written as a pattern or literal head —
--- diagnostic visibility is a SET over the positions a name can be written in, and
--- three copies of a guard is how one of them silently loses it.
+-- The ambiguity verdict of a type occurrence (`checkType`'s `TyCon` arm).
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors env n loc =
   match ambiguousSpaceImporters env.bareScope NsType n
     Some mods => [AmbiguousType n mods loc]
     None => []
 
--- The CONSTRUCTOR peer, shared by the three constructor-occurrence positions
--- (`checkPat`'s `PCon` arm, `recPatHead`, `recCreateHead`) for exactly the reason stated
--- above: diagnostic visibility is a SET over the positions a name can be written in, and
--- N copies of a guard is how one of them silently loses it.
---
--- 🚨 #1253 (S0) IS PRECISELY THAT LOSS.  The positional form `MkT 1` routed through
--- `PCon`/`checkExpr` and was rejected; the RECORD form `MkT { fx = 1 }` routes through
--- `recPatHead` / `recCreateHead`, which consulted only the TYPE peer — and the type
--- namespace holds type NAMES, so for a constructor-only head (`data TA = MkT { fx : Int }`
--- declares no type `MkT`) it could not fire at all.  Two modules each declaring `MkT`,
--- both imported, therefore compiled at exit 0 with NO diagnostic and the winner decided by
--- import-clause ORDER — a silently different impl for a cosmetic edit.
---
--- ⚠️ NO `scopeMem` GUARD, matching `checkPat`'s `PCon` arm and unlike `checkExpr`'s
--- variable arm.  A record head is a type-or-constructor spelling in a syntactic position
--- where a local binder cannot appear, so there is nothing for a scope test to exclude and
--- neither of these two callers even receives the `Scope`.
+-- The ambiguity verdict of a constructor occurrence the scope binds, one for every
+-- position a constructor is written in (an expression, `checkVar`; a pattern or a
+-- record head, `ctorOccurrenceErrs`), so `MkT 1` and `MkT { fx = 1 }` cannot get
+-- different verdicts: two imports declaring `MkT` once compiled the record form
+-- with the winner decided by import order (#1253).  A pattern head or a record head
+-- is a position no local binder can take, so it gets no `scopeMem` guard.
 -- The two are DISJOINT by construction and the `match` relies on it: a bare
 -- base this module declares answers over every import in the module's scope and
 -- is dropped from the post-strip set by `keepAmbiguous`, and `aliasShadowedCtors`
@@ -900,31 +884,19 @@ ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
     Some mods => [AmbiguousConstructor n mods loc]
     None => []
 
--- ── the RECORD-HEAD verdict: exactly ONE of the two peers ──────────────────
--- A record head (`recPatHead` / `recCreateHead`) may be spelled either way — a TYPE
--- name, or a constructor-only name — so it must consult both sets.  It gets ONE
--- verdict, not the concatenation, and the reason is that for the common record shape
--- the two peers describe THE SAME COLLISION: `data Crate = { crateSz : Int }` declares
--- a type `Crate` AND a sole variant `Crate`, so two modules declaring it put the name
--- in BOTH ambiguity sets and concatenating reports one collision twice.  Emitting a
--- duplicate diagnostic where one was emitted before would be a diagnostic-quality
--- regression riding along with a soundness fix; measured on
--- `test/resolve_module_fixtures/ambiguous_type_iface`, whose t_recpat / t_reclit
--- cells are exactly that shape.
---
--- TYPE FIRST because it is the more specific reading of a head that IS a type name;
--- the constructor peer is the fallback that reaches the constructor-only spelling
--- the type namespace is structurally unable to see.
---
--- A head that names one import's type while the constructor namespace binds its
--- spelling to another import's constructor is contested too
--- (`recordHeadContest`).
-ambiguousHeadErrors : Env -> String -> Option Loc -> List ResError
-ambiguousHeadErrors env n loc = match ambiguousTypeErrors env n loc
-  [] => match recordHeadContest env.bareScope n
-    Some mods => [AmbiguousConstructor n mods loc]
-    None => ambiguousCtorErrors env n loc
-  es => es
+-- A constructor pattern `C ps`, a record pattern or construction `C { .. }` and a
+-- variant update `C { e | .. }` are constructor occurrences: bound exactly when the
+-- module's scope binds a constructor spelled [n], else one error.  A type the
+-- scope binds alone (a plain member, a dotted name, a hub that carries it without
+-- `(..)`) binds no constructor, so it admits none of these.
+ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
+ctorOccurrenceErrs env n cur = match unboundCtorErrs env n cur
+  [] =>
+    if isSome (namespaceBinding env.bareScope NsCtor n) then
+      ambiguousCtorErrors env n cur
+    else
+      [UnknownConstructor n cur (suggestCtor n)]
+  errs => errs
 
 -- The interface peer, shared by all four interface-occurrence positions.
 --
@@ -967,17 +939,7 @@ checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
     go (PCon c _ ps) =
-      (match typeOnlyCtorErrs env c cur
-          [] =>
-            if omHasKey c env.ctors || omHasKey c env.imported then
-              -- in scope — but a cross-module duplicate ctor (≥2 explicitly-importing
-              -- modules) is AMBIGUOUS at this use site (#674); a local ctor answers over
-              -- every import, so this only fires on a genuine import collision.
-              ambiguousCtorErrors env c cur
-            else
-              [UnknownConstructor c cur (suggestCtor c)]
-          errs => errs)
-        ++ flatMap (checkPat cur env) ps
+      ctorOccurrenceErrs env c cur ++ flatMap (checkPat cur env) ps
     go (PCons a b) = go a ++ go b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
@@ -1012,30 +974,14 @@ renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields =
-  recPatHead cur env name ++ flatMap (checkRecField cur env name) fields
-
-recPatHead : Option Loc -> Env -> String -> List ResError
-recPatHead cur env name =
-  if omHasKey name env.types || omHasKey name env.ctors then
-    -- #1110: a record PATTERN head names a TYPE **or one of its CONSTRUCTORS** —
-    -- which is what the `|| omHasKey name env.ctors` on the line above is for
-    -- (`data T = MkT { fx : Int }` gives the head `MkT`, a ctor spelling with no
-    -- type of that name).  `checkPat` routes `PRec` here rather than through its
-    -- `PCon` arm, so neither ambiguity peer sees this position by default.
-    --
-    -- Both namespaces are consulted, and exactly ONE verdict comes back — the type
-    -- namespace holds type names and says nothing about a ctor-only head like `MkT`,
-    -- the constructor namespace holds constructor names.  Consulting only the first is
-    -- #1253; concatenating them double-reports the ordinary record shape.  See
-    -- `ambiguousHeadErrors`, which owns both halves of that story.
-    ambiguousHeadErrors env name cur
-  else
-    [UnknownType name cur (suggestType env name)]
+checkRecPat cur env name fields = match ctorOccurrenceErrs env name cur
+  [] => flatMap (checkRecField cur env name) fields
+  -- The fields of a head that names no constructor are not judged against it.
+  errs => errs ++ flatMap (recFieldSub cur env) fields
 
 checkRecField : Option Loc -> Env -> String -> RecPatField -> List ResError
-checkRecField cur env owner (RecPatField fname _ _ popt) =
-  fieldCheck cur env owner fname ++ recFieldSub cur env popt
+checkRecField cur env owner (f@(RecPatField fname _ _ _)) =
+  fieldCheck cur env owner fname ++ recFieldSub cur env f
 
 fieldCheck : Option Loc -> Env -> String -> String -> List ResError
 fieldCheck cur env owner fname =
@@ -1043,7 +989,7 @@ fieldCheck cur env owner fname =
   fieldVerdict cur env owner fname owners
 
 -- No record in scope declares `fname`.  If the pattern head `owner` IS a known
--- type (it resolved past recPatHead) yet owns NO fields at all, its fields were
+-- type (its head is a bound constructor) yet owns NO fields at all, its fields were
 -- never registered — the only way a local record/named-field-variant reaches here
 -- with zero owners is that it was exported abstractly (`export` without `public`),
 -- whereas a local definition always registers its fields.  Distinguish that case
@@ -1069,9 +1015,9 @@ ownsAnyField owner ((_, o) :: rest)
   | o == owner = True
   | otherwise = ownsAnyField owner rest
 
-recFieldSub : Option Loc -> Env -> Option Pat -> List ResError
-recFieldSub _ _ None = []
-recFieldSub cur env (Some p) = checkPat cur env p
+recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
+recFieldSub _ _ (RecPatField _ _ _ None) = []
+recFieldSub cur env (RecPatField _ _ _ (Some p)) = checkPat cur env p
 
 -- ── the lexical scope of locally-bound value names ─────────────────────────
 -- The walk membership-tests `scope` on EVERY variable reference (checkVar /
@@ -1218,15 +1164,6 @@ checkVar cur env scope n
   -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
   | omHasKey n env.internalGuard =
     [InternalExternAccess n env.internalClass cur]
-  -- `Alias.Ctor` where the aliased module exports `Ctor`'s type ABSTRACTLY
-  -- (#3313), checked BEFORE the `lookupValue` split below: `env.imported`
-  -- binds the dotted spelling once a TYPE of that name is exported (a type
-  -- and a same-named abstract constructor share one string under an alias),
-  -- so `lookupValue` already reports this occurrence bound and the generic
-  -- unbound path below is never reached for it — the alias and the type both
-  -- resolve, only the constructor is hidden, and that is a distinct verdict
-  -- from either "bound" or "generically unbound".
-  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
   | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
   -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
@@ -1402,7 +1339,7 @@ typeDeclarer env m t = match env.exportsOf m
   Some exp => option m fst (typeDeclOf env.exportsOf exp t)
   None => m
 
--- `checkVar`'s guard for the peer above: reuses `NoExportedConstructors`'s
+-- `unboundCtorErrs`' answer for the peer above: reuses `NoExportedConstructors`'s
 -- own wording (`(..)` import path, #1311) rather than minting a second
 -- message for the same underlying fact — the type is exported abstractly, and
 -- `public export data` at the definition is the fix, however the occurrence
@@ -1436,14 +1373,21 @@ splitDotted n = match splitOnChar '.' n
 -- has no import form, an abstract type's is withheld by its declaring module,
 -- a public type's is brought by `(..)` on the declaring module.  No error when
 -- the spelling is not such an occurrence.
+-- `Alias.Ctor` where the aliased module exports `Ctor`'s type abstractly
+-- (#3313) is answered first: `env.imported` binds the dotted spelling once a
+-- type of that name is exported (a type and a same-named abstract constructor
+-- share one string under an alias), so `lookupValue` reports it bound; the alias
+-- and the type both resolve, only the constructor is hidden.
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
-unboundCtorErrs env n cur = match typeOnlyCtorErrs env n cur
-  [] if spellingNs n == NsCtor
-    && omHasKey n env.imported
-    && not (omHasKey n env.values || omHasKey n env.ctors)
-    && isNone (namespaceBinding env.bareScope NsCtor n) =>
-    typeSpelledCtorErrs env n cur
-  errs => errs
+unboundCtorErrs env n cur
+  | isSome (aliasAbstractCtorMod env n) = aliasAbstractCtorErrs env n cur
+  | otherwise = match typeOnlyCtorErrs env n cur
+    [] if spellingNs n == NsCtor
+      && omHasKey n env.imported
+      && not (omHasKey n env.values || omHasKey n env.ctors)
+      && isNone (namespaceBinding env.bareScope NsCtor n) =>
+      typeSpelledCtorErrs env n cur
+    errs => errs
 
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs env n cur
@@ -2114,8 +2058,8 @@ checkInterp cur env scope (InterpExpr e) = checkExpr cur env scope e
 checkFieldAssign : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 checkFieldAssign cur env scope (FieldAssign _ e) = checkExpr cur env scope e
 
--- record create `C { f = v, … }`: head must be a record type / named ctor; if so,
--- each field must belong to it; then check the value exprs
+-- record create `C { f = v, … }`: the head is a constructor occurrence; if it is
+-- bound, each field must belong to it; then check the value exprs
 checkRecordCreate : Option Loc ->
   Env ->
   Scope ->
@@ -2126,14 +2070,9 @@ checkRecordCreate cur env scope name fs =
   recCreateHead cur env name fs ++ flatMap (checkFieldAssign cur env scope) fs
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
-recCreateHead cur env name fs
-  -- #1110: the expression-position peer of `recPatHead` — same head, same two sets,
-  -- same single verdict; see that site's comment and `ambiguousHeadErrors` (#1253).
-  | omHasKey name env.types
-    || omHasKey name env.imported
-    || omHasKey name env.ctors =
-    ambiguousHeadErrors env name cur ++ flatMap (recCreateField cur env name) fs
-  | otherwise = [UnknownType name cur (suggestType env name)]
+recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
+  [] => flatMap (recCreateField cur env name) fs
+  errs => errs
 
 recCreateField : Option Loc -> Env -> String -> FieldAssign -> List ResError
 recCreateField cur env owner (FieldAssign fname _) =
@@ -4257,7 +4196,7 @@ withResErrorLoc _ e = e
 -- field-ownership pairs whose owner is an exported type/ctor (copied into scope
 -- so field access / record patterns over imported records resolve)
 -- Under `import m as A` a record head is spelled `A.Rec` at every use site, so
--- that is the owner `recPatHead`/`recCreateHead` and the field verdicts compare
+-- that is the owner `checkRecPat`/`recCreateHead` and the field verdicts compare
 -- against.  The BARE pair is kept alongside it, because `checkRecordUpdate`'s
 -- owner-agnostic "is this field known to any record at all" verdict reads the
 -- same index and must not narrow when a module is imported under an alias.
@@ -5749,8 +5688,8 @@ unqualCtorOcc ctx n =
     Some r => ERef base r
     None => EVar base
 
--- A record/map/set head names a TYPE **or one of its CONSTRUCTORS** — the same
--- two sets `recPatHead` and `recCreateHead` consult, and for the same reason.
+-- A record head names a constructor (`ctorOccurrenceErrs`), a map or set literal
+-- head a type.
 unqualHead : AliasCtx -> String -> String
 unqualHead = unqualIfExported (n answer =>
   bindsIn NsCtor answer n || bindsIn NsType answer n)

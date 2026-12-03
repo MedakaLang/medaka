@@ -128,7 +128,6 @@ import frontend.name_scope.{
   declaredValueSets,
   namespaceBinding,
   occurrenceBinding,
-  recordHeadBinding,
   spellingNs,
 }
 import types.tc_foreign.{
@@ -785,7 +784,7 @@ scopeAnswersOf rp =
     saHeadReference =
       answerFrom
         scopes
-        (scopeOf => n => referenceOf (recordHeadBinding (scopeOf ()) n))
+        (scopeOf => n => referenceOf (namespaceBinding (scopeOf ()) NsCtor n))
         (_ => None)
         coreScope,
     saNamespace =

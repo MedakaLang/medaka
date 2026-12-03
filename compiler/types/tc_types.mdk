@@ -3715,8 +3715,8 @@ public export data MarkSets = MarkSets {
   -- top-level binder holds.  Nothing when the scope binds none or two.
   msReference : String -> String -> Option NameRef,
   -- The declaration a module's scope binds a constructor or record head to, by
-  -- module id and spelling: `msReference`'s constructor answer, else, for a
-  -- spelling no constructor binds, the type (`recordHeadBinding`).
+  -- module id and spelling: the constructor its spelling binds
+  -- (`namespaceBinding` at `NsCtor`); a head no constructor binds is rejected.
   msHeadReference : String -> String -> Option NameRef,
   -- Whether the module graph declares the identity: a value, interface method
   -- or constructor of the module it names, private declarations included.
