@@ -1669,7 +1669,20 @@ What the language server shows, whether or not the open file imports anything:
   is not on disk, every other open document whose last analysis read the file is then
   analysed again in the same step, the most recently edited first, so what each states of
   the file and of itself is read from disk; the close of a buffer equal to the disk text
-  analyses nothing again. A project that stops reading a manifest, or that an open document has left once
+  analyses nothing again. A `didChange` or a `didOpen` whose text differs from what the open
+  readers of the file read (the newest open buffer of the file, else the disk) analyses, in
+  the same message and after the document's own analysis, every other open document whose
+  last analysis read the file, the most recently edited first, so a fault an edit causes in
+  a reader, or clears there, is published in the step of the edit; a change to the same
+  text, and an open equal to what the readers read, analyse nothing again. On an edit or an
+  open another open URI of the same file is not a reader, since it reads its own buffer
+  first. A `didClose` of a URI that is not open analyses nothing; the close keeps the
+  readers above, so an open URI of the closed file's own file is still one. Every reader is
+  analysed in the message that changed the file, with no deferral and no timer, so the
+  time of an edit grows with the number of open readers, one analysis each: measured on one
+  box, about 6 ms per reader with 10 open readers and 11 to 13 ms per reader with 160, the
+  rise per reader being the collector marking a live heap that grows with the readers, not
+  a per-reader loop; a measurement, not a bound. A project that stops reading a manifest, or that an open document has left once
   its directory holds no manifest, takes its statement back, and the file shows what the owners that still read it state
   (the latest of each owner, and for a fault the root's graph decides every owner's). The notes of replaced requirements stay on their
   manifest when the module walk then fails.
