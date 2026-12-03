@@ -60,6 +60,17 @@ the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
+Inline `source` is checked in no project: the working directory's `medaka.toml` is not
+read and a module of the working directory is not found. Its imports are the stdlib's, so
+an unknown module is `R-MODULE-LOAD` `unknown module: <name>; available modules: …`, and
+a name a stdlib module does not export is `R-PRIVATE-NAME`
+``module `list` has no export `nosuchname` ``, as `medaka check` words them. The
+diagnostics are filed under `<source>`.
+
+`medaka_references` names an absolute `file` in the answer as the language server names
+it (`file:///…`); a relative one keeps `file://` plus the relative path (`./a.mdk` is
+answered as `file://./a.mdk`).
+
 For a file request, `medaka_check` reads verified syntax and checked interfaces
 for imported stdlib modules. A missing file falls back to source for that stage.
 If a file fails validation, the tool uses the source and includes the reason in
@@ -68,7 +79,7 @@ a tool error. The server continues handling subsequent requests.
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document |
+| `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document; inline `source` is checked in no project |
 | `medaka_type_at` | `file`, `line`, `col` \| `symbol` | Infer the type/scheme at a position (stateless hover) |
 | `medaka_symbols` | `file` | List top-level declarations with source ranges (document outline) |
 | `medaka_definition` | `file`, `line`, `col` \| `symbol` | Find the declaration defining the identifier at a position (intra-file only) |
