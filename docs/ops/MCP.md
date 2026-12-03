@@ -69,7 +69,11 @@ diagnostics are filed under `<source>`.
 
 `medaka_references` names an absolute `file` in the answer as the language server names
 it (`file:///…`); a relative one keeps `file://` plus the relative path (`./a.mdk` is
-answered as `file://./a.mdk`).
+answered as `file://./a.mdk`; a path under a directory, such as `sub/a.mdk`, as
+`file://sub/a.mdk`). A relative `file` is a path, never a URI scheme: one with no `/`
+in it (`a.mdk`), or with a `:` before its first `/` (`proj:x/main.mdk`), is named with
+`./` in front (`file://./a.mdk`, `file://./proj%3Ax/main.mdk`), so it answers as
+`./a.mdk` does. `medaka_type_at` reads its `file` by the same rule.
 
 For a file request, `medaka_check` reads verified syntax and checked interfaces
 for imported stdlib modules. A missing file falls back to source for that stage.

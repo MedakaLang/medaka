@@ -133,7 +133,7 @@ import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, toInt}
+import string.{stripCR, toInt, indexOf}
 import regex.{Regex, Match, mustCompile, escape, findAll, find}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..)}
@@ -191,9 +191,10 @@ export data Kept =
   | KeptOne String HoverEnv
   | KeptGraph String GraphId PartialAnalysis
 
--- Exported alongside `Docs`/`uriOfPath` so medaka_references (mcp.mdk) can
--- build a single-buffer table and reuse `referencesResult` verbatim — the
--- SAME code path the LSP handler runs, per #254's "one code path" design.
+-- Exported alongside `Docs`, `docsPut` and `mcpDocumentKey` so medaka_references
+-- (mcp.mdk) can build a single-buffer table and reuse `referencesResult`
+-- verbatim — the SAME code path the LSP handler runs, per #254's "one code
+-- path" design.
 export
 emptyDocs : Docs
 emptyDocs = docsWithFiles None
@@ -214,6 +215,21 @@ docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
   :: docsRemove uri generations) (next + 1) { cache |
   ecSyntax = invalidateSyntax uri cache.ecSyntax,
 }
+
+-- The key an MCP door gives a caller's `file` path as a document's uri.  The
+-- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
+-- its first `/` holds a `:` would name a scheme, and a path with no `/` would
+-- name no directory.  Those two get `./` in front; an absolute path, a path
+-- already starting `./` or `../`, and any other relative path keep their text.
+export
+mcpDocumentKey : String -> String
+mcpDocumentKey path
+  | startsWith "/" path || startsWith "./" path || startsWith "../" path = path
+  | otherwise = match indexOf "/" path
+    None => "./" ++ path
+    Some slash => match indexOf ":" path
+      Some colon => if colon < slash then "./" ++ path else path
+      None => path
 
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
@@ -778,10 +794,11 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
   if allList isNone names then
     map (_ => None) cols
   else
-    -- The document is keyed by the caller's path itself: a scheme-less key
-    -- names that path, where `file://` before a relative one names a host.
-    let docs = docsPut filePath src emptyDocs
-    match hoverEnvFor runtimeSrc coreSrc stdlibDir filePath src docs
+    -- A scheme-less key names the caller's path, where `file://` before a
+    -- relative one names a host.
+    let key = mcpDocumentKey filePath
+    let docs = docsPut key src emptyDocs
+    match hoverEnvFor runtimeSrc coreSrc stdlibDir key src docs
       None => map (_ => None) cols
       Some env =>
         let parsed = map snd (parseWithPositionsOpt src)
