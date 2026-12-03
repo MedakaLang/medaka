@@ -188,6 +188,139 @@ A non-positive `n` produces an empty sequence without examining the source.
 [10, 11, 12]
 ```
 
+### `drop`
+
+```
+drop : Int -> Seq a -> Seq a
+drop n source
+```
+
+A sequence without its first `n` elements.
+
+A non-positive `n` leaves the sequence whole, and an `n` past the end
+leaves it empty. The skipped elements are examined when the first element
+of the result is requested.
+
+```medaka
+> toList (drop 2 (fromList [1, 2, 3, 4, 5]))
+[3, 4, 5]
+```
+
+### `takeWhile`
+
+```
+takeWhile : (a -> Bool) -> Seq a -> Seq a
+takeWhile predicate source
+```
+
+The longest prefix whose elements all satisfy a predicate.
+
+The sequence ends at the first element that fails, so it ends an infinite
+source.
+
+```medaka
+> toList (takeWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+[1, 2]
+```
+
+### `dropWhile`
+
+```
+dropWhile : (a -> Bool) -> Seq a -> Seq a
+dropWhile predicate source
+```
+
+A sequence without its longest prefix of elements that satisfy a predicate.
+
+The prefix is examined when the first element of the result is requested.
+
+```medaka
+> toList (dropWhile (n => n < 3) (fromList [1, 2, 3, 4, 1]))
+[3, 4, 1]
+```
+
+### `zip`
+
+```
+zip : Seq a -> Seq b -> Seq (a, b)
+zip xs ys
+```
+
+A sequence of pairs of corresponding elements.
+
+It is as long as the shorter sequence, so one side may be infinite.
+
+```medaka
+> toList (zip (fromList [1, 2, 3]) (fromList ["a", "b"]))
+[(1, "a"), (2, "b")]
+```
+
+### `indexed`
+
+```
+indexed : Seq a -> Seq (Int, a)
+indexed source
+```
+
+A sequence of each element paired with its position, counting from `0`.
+
+```medaka
+> toList (indexed (fromList ["a", "b"]))
+[(0, "a"), (1, "b")]
+```
+
+### `scanLeft`
+
+```
+scanLeft : (b -> a -> b) -> b -> Seq a -> Seq b
+scanLeft f seed source
+```
+
+A sequence of the running values of a left fold, starting with the seed.
+
+It is one element longer than a finite source, and it works on an infinite
+one. The function runs only when the corresponding element is requested.
+
+```medaka
+> toList (scanLeft (acc n => acc + n) 0 (fromList [1, 2, 3]))
+[0, 1, 3, 6]
+```
+
+### `chunks`
+
+```
+chunks : Int -> Seq a -> Seq (List a)
+chunks n source
+```
+
+A sequence of consecutive groups of `n` elements, in source order.
+
+The last group is shorter when the source does not divide evenly. The
+sequence is empty when `n` is not positive. A group is collected when it is
+requested.
+
+```medaka
+> toList (chunks 2 (fromList [1, 2, 3, 4, 5]))
+[[1, 2], [3, 4], [5]]
+```
+
+### `flatMap`
+
+```
+flatMap : (a -> Seq b) -> Seq a -> Seq b
+flatMap f source
+```
+
+A sequence of the elements of the sequences a function returns.
+
+The inner sequences are concatenated in order, and empty ones are skipped.
+The function runs only when the elements it produces are requested.
+
+```medaka
+> toList (flatMap (n => fromList [n, n * 10]) (fromList [1, 2]))
+[1, 10, 2, 20]
+```
+
 ## Consumption
 
 ### `toList`
