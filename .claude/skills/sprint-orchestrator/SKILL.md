@@ -268,10 +268,14 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 - **Merge by the reported SHA**, never by branch name; verify a "landed on
   main" claim with `git merge-base --is-ancestor <sha> origin/main`.
-- **A "Not probed" / "Not covered" line that names something runnable** (a probe, a caller
-  class, a gate by name), in a slice report or an end review, **is run, or struck with a
+- **A line or sentence saying a runnable thing was not probed, run or measured** ("Not
+  probed", "Not covered", "I did not probe it"; a probe, a caller class, a gate by name), in a
+  slice report or an end review, **is run, or struck with a
   one-line reason, before the next step** (accepting the report, opening the MR). Writing it
-  down as a RECORD item is not a third option.
+  down as a RECORD item is not a third option. Until `sprint-report-check.sh` lists these
+  sentences itself (MedakaLang/medaka#5554), `rg -n -i "did not (probe|run|measure|check)|not probed|unprobed|not covered|not run" <report>`
+  at intake finds them: `packages-every-uri`'s S0 (a colon in a relative MCP `file`) sat in a
+  report as "I did not probe it".
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when
