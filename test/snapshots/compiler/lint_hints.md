@@ -33,7 +33,7 @@ import frontend.ast.{Expr(..), Decl(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..), parseResult}
 import driver.diagnostics.{Severity(..)}
-import string.{split, isLower, isDigit}
+import string.{split, isLowerAscii, isDigit}
 import support.util.{lookupAssoc}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
@@ -92,13 +92,13 @@ public export data Hint = Hint {
 -- A metavariable: one lowercase letter, then digits.
 isMeta : String -> Bool
 isMeta n = match toList (stringToChars n)
-  c :: rest => isLower c && all isDigit rest
+  c :: rest => isLowerAscii c && all isDigit rest
   [] => False
 
 -- A head: a lowercase literal name, the kind a file can rebind.
 isHeadName : String -> Bool
 isHeadName n = match toList (stringToChars n)
-  c :: _ => isLower c || c == '_'
+  c :: _ => isLowerAscii c || c == '_'
   [] => False
 
 exprOfText : String -> Result String Expr
@@ -427,7 +427,7 @@ ownsName _ _ = False
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "parseResult" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLower" false) (mem "isDigit" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLowerAscii" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
@@ -439,9 +439,9 @@ ownsName _ _ = False
 (DData Private "Tmpl" () ((variant "TMeta" (ConPos (TyCon "String"))) (variant "TName" (ConPos (TyCon "String") (TyCon "Bool"))) (variant "TApp" (ConPos (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TBin" (ConPos (TyCon "String") (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TLeaf" (ConPos (TyCon "String")))) ())
 (DData Public "Hint" () ((variant "Hint" (ConNamed (field "hintRow" (TyCon "HintRow")) (field "hintKind" (TyCon "ExprKind")) (field "hintLhs" (TyCon "Tmpl")) (field "hintRhs" (TyCon "Expr")) (field "hintIntro" (TyApp (TyCon "List") (TyCon "String"))) (field "hintKey" (TyCon "String"))))) ())
 (DTypeSig false "isMeta" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMeta" ((PVar "n")) (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") (PVar "rest")) () (EBinOp "&&" (EApp (EVar "isLower") (EVar "c")) (EApp (EApp (EVar "all") (EVar "isDigit")) (EVar "rest")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isMeta" ((PVar "n")) (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") (PVar "rest")) () (EBinOp "&&" (EApp (EVar "isLowerAscii") (EVar "c")) (EApp (EApp (EVar "all") (EVar "isDigit")) (EVar "rest")))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "isHeadName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHeadName" ((PVar "n")) (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") PWild) () (EBinOp "||" (EApp (EVar "isLower") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isHeadName" ((PVar "n")) (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") PWild) () (EBinOp "||" (EApp (EVar "isLowerAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "exprOfText" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
 (DFunDef false "exprOfText" ((PVar "text")) (EMatch (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "hint = ")) (EVar "text")) (ELit (LString "\n")))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild PWild (PList) (PVar "body") PWild PWild))) () (EApp (EVar "Ok") (EVar "body"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "does not parse as an expression: ")) (EVar "text"))))))
 (DTypeSig false "templateOf" (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
@@ -550,7 +550,7 @@ ownsName _ _ = False
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "ExprKind" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "parseResult" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLower" false) (mem "isDigit" false))))
+(DUse false (UseGroup ("string") ((mem "split" false) (mem "isLowerAscii" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false))))
@@ -562,9 +562,9 @@ ownsName _ _ = False
 (DData Private "Tmpl" () ((variant "TMeta" (ConPos (TyCon "String"))) (variant "TName" (ConPos (TyCon "String") (TyCon "Bool"))) (variant "TApp" (ConPos (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TBin" (ConPos (TyCon "String") (TyCon "Tmpl") (TyCon "Tmpl"))) (variant "TLeaf" (ConPos (TyCon "String")))) ())
 (DData Public "Hint" () ((variant "Hint" (ConNamed (field "hintRow" (TyCon "HintRow")) (field "hintKind" (TyCon "ExprKind")) (field "hintLhs" (TyCon "Tmpl")) (field "hintRhs" (TyCon "Expr")) (field "hintIntro" (TyApp (TyCon "List") (TyCon "String"))) (field "hintKey" (TyCon "String"))))) ())
 (DTypeSig false "isMeta" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isMeta" ((PVar "n")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") (PVar "rest")) () (EBinOp "&&" (EApp (EVar "isLower") (EVar "c")) (EApp (EApp (EDictApp "all") (EVar "isDigit")) (EVar "rest")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isMeta" ((PVar "n")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") (PVar "rest")) () (EBinOp "&&" (EApp (EVar "isLowerAscii") (EVar "c")) (EApp (EApp (EDictApp "all") (EVar "isDigit")) (EVar "rest")))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "isHeadName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHeadName" ((PVar "n")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") PWild) () (EBinOp "||" (EApp (EVar "isLower") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isHeadName" ((PVar "n")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "n"))) (arm (PCons (PVar "c") PWild) () (EBinOp "||" (EApp (EVar "isLowerAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "exprOfText" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
 (DFunDef false "exprOfText" ((PVar "text")) (EMatch (EApp (EVar "parseResult") (EBinOp "++" (EBinOp "++" (ELit (LString "hint = ")) (EVar "text")) (ELit (LString "\n")))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild PWild (PList) (PVar "body") PWild PWild))) () (EApp (EVar "Ok") (EVar "body"))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "does not parse as an expression: ")) (EVar "text"))))))
 (DTypeSig false "templateOf" (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Expr"))))
