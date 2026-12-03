@@ -212,9 +212,10 @@ byId = Wid
       refName (mangledName "app" "byId") app,
     )
 
--- A hub carrying the record type `R` without its constructor gives the alias
--- the head `H.R { .. }` alone; resolve stamps it with rmod's declaration.
-test "an alias of a hub carrying a record type binds its head by identity only" =
+-- A hub carrying the record type `R` without its constructor offers the alias
+-- no constructor, not even by identity: resolve rejects `H.R { .. }`.  This
+-- stamps `byId` with rmod's declaration by hand.
+test "an alias of a hub carrying a record type offers no head" =
   let stamp d = match (d, mkIdent NsCtor (OriginModule "rmod") "R")
     (DFunDef p "byId" ps _ site bid, Some i) =>
       DFunDef p "byId" ps (ERef "R" (Global i)) site bid
@@ -232,7 +233,7 @@ byId = R
     other => other
   let app = declsOf "app" (snd (mangleUnits [] graph))
   expectEqual
-    (Some "R", Some "m726d6f64__R")
+    (Some "R", Some "R")
     (
       refName (mangledName "app" "bare") app,
       refName (mangledName "app" "byId") app,
@@ -266,9 +267,9 @@ test "wildcard re-export and wildcard import resolve to the original definer" =
       ("app", useIn "import bmod.*"),
     ])
 
-test "bare ctor member of a re-export resolves to the original definer" =
+test "a bare ctor member of a re-export binds no constructor" =
   expectEqual
-    (Some "m616d6f64__Gad")
+    (Some "Gad")
     (refName
       "main"
       (declsOf
@@ -340,9 +341,9 @@ main = Tq
   ]
 
 -- docs/spec/SYNTAX.md's import table: `import na.{N}` binds na's type alone, so
--- `N` is nb's constructor; alone, the member's spelling
--- still names its record head's symbol.
-test "a plain member's constructor ranks below every constructor an import binds" = expectAll
+-- `N` is nb's constructor; alone, the member binds none and `N` stays
+-- unrewritten (resolve rejects it).
+test "a plain member binds no constructor, so another import's constructor answers" = expectAll
   [
     expectEqual
       (Some "m6e62__N")
@@ -360,7 +361,7 @@ main = N
 """),
           ]))),
     expectEqual
-      (Some "m6e61__N")
+      (Some "N")
       (refName
         "main"
         (declsOf
@@ -401,7 +402,7 @@ test "a private ctor spelled like a public type is not offered" =
         (mangled [
           ("mp", "public export data Zz = Mk Int\ndata Hidden = Zz Int Int\n"),
           ("mq", "public export data Q = Zz Int\n"),
-          ("app", "import mp.{Zz(..)}\nimport mq.{Zz}\nmain = Zz\n"),
+          ("app", "import mp.{Zz(..)}\nimport mq.{Q(..)}\nmain = Zz\n"),
         ])))
 
 test "reserved constructors are never mangled" = expectAll [

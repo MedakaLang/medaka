@@ -9,7 +9,7 @@
 -- module fixtures, except the value rows', which a property over hub chains
 -- checks here.
 
-import test.{expectSatisfies, Expectation, expectEach, expectEqual}
+import test.{expectSatisfies, Expectation, expectEach, expectEqual, expectNone}
 import frontend.ast.{
   Decl(..),
   Loc(..),
@@ -25,6 +25,7 @@ import frontend.visibility.{
   ExportView(..),
   ModuleExports,
   Spelling(..),
+  TypeDeclKind(..),
   ValueDecl(..),
   buildExportsWith,
   coreExports,
@@ -44,6 +45,7 @@ import frontend.visibility.{
   privilegedCarry,
   pubIfaceMethodSets,
   typeCtorsOf,
+  typeDeclOf,
   useModId,
   valueDeclsByName,
   valueOriginRows,
@@ -731,6 +733,82 @@ test "a re-export carries a constructor only through (..) or a wildcard, never a
     (
       "the type's (..) set through a plain member",
       expectEqual (Some None) (hubTypeCtors "export import m.{T}\n" "T"),
+    ),
+  ]
+
+-- One type of each declaration kind, declared in `m`.
+declKindSrc : String
+declKindSrc =
+  """
+public export data D = DA Int
+export data A = AA Int
+export newtype N = NN Int
+export type L = Int
+
+export mk : Int
+mk = 1
+"""
+
+-- What `typeDeclOf` makes of [name] on module [mid] of [known], the declaring
+-- module's surface read through [declarer].
+declOfVia : (String -> Option ModuleExports) ->
+  OrdMap ModuleExports ->
+  String ->
+  String ->
+  Option (String, TypeDeclKind)
+declOfVia declarer known mid name = do
+  exp <- omLookup mid known
+  typeDeclOf declarer exp name
+
+declOfIn : OrdMap ModuleExports ->
+  String ->
+  String ->
+  Option (String, TypeDeclKind)
+declOfIn known = declOfVia (m => omLookup m known) known
+
+test "typeDeclOf reads the kind from the declaring module, however many hubs carry the type" =
+  expectEach
+    (flatMap
+      (hub =>
+        map
+          ((name, kind) => (
+            "\{name} read from `\{hub}`",
+            expectEqual (Some ("m", kind)) (declOfIn declKnown hub name),
+          ))
+          [
+            ("D", DeclData),
+            ("A", DeclAbstractData),
+            ("N", DeclNewtype),
+            ("L", DeclAlias),
+          ])
+      ["m", "h", "g"])
+
+declKnown : OrdMap ModuleExports
+declKnown = chainKnown [
+  ("m", declKindSrc),
+  ("h", "export import m.{D, A, N, L}\n"),
+  ("g", "export import h.{D, A, N, L}\n"),
+]
+
+test "typeDeclOf answers None for a name that is no exported type and for a declaring module with no surface" = expectEach
+  [
+    (
+      "a value",
+      expectNone (declOfIn declKnown "h" "mk"),
+    ),
+    (
+      "a constructor",
+      expectNone (declOfIn declKnown "h" "DA"),
+    ),
+    (
+      "a declaring module that has no surface",
+      expectNone (declOfVia (_ => None) declKnown "h" "D"),
+    ),
+    (
+      "the declaring module itself needs no other surface",
+      expectEqual
+        (Some ("m", DeclAlias))
+        (declOfVia (_ => None) declKnown "m" "L"),
     ),
   ]
 

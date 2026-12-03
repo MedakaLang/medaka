@@ -2503,10 +2503,10 @@ implHeadNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DD
 -- keyed by declaration identity, so a head expands with the aliases of the
 -- module that wrote it.  [inputs] gives what each module's scope answers: the
 -- declaration a spelling names in a namespace (`saNamespace`), which every head,
--- label and interface occurrence is stamped from and the strip reads, and for a
--- constructor or record head (`saHeadReference`), which an alias-qualified
--- constructor or head the strip shortens is stamped with.  A drive whose inputs
--- carry no answers is refused (`driveScopeAnswers`).
+-- label and interface occurrence is stamped from and the strip reads, and which
+-- an alias-qualified constructor or head the strip shortens is stamped with, from
+-- the same answer at `NsCtor`.  A drive whose inputs carry no answers is refused
+-- (`driveScopeAnswers`).
 export
 stampGraphDecls : DriveInputs ->
   List Decl ->
@@ -2515,11 +2515,7 @@ stampGraphDecls : DriveInputs ->
 stampGraphDecls inputs coreDecls0 modules0 =
   let answers = driveScopeAnswers inputs.diScopeAnswers
   let (coreDecls, modules) =
-    stampGraphTyOrigins
-      answers.saHeadReference
-      answers.saNamespace
-      coreDecls0
-      modules0
+    stampGraphTyOrigins answers.saNamespace coreDecls0 modules0
   let aliases = flatMap graphAliasRow (coreDecls ++ flatMap snd modules)
   if isEmptyL aliases then
     (coreDecls, modules)

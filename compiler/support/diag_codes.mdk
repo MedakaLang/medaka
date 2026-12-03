@@ -88,7 +88,6 @@ public export data DiagCode =
   | PUnexpectedEof
   | PWhereBodySameLine
   | RAbstractCtorImport
-  | RAbstractField
   | RAmbiguousCtor
   | RAmbiguousEffect
   | RAmbiguousInterface
@@ -303,7 +302,6 @@ codeText PReservedKeyword = "P-RESERVED-KEYWORD"
 codeText PUnexpectedEof = "P-UNEXPECTED-EOF"
 codeText PWhereBodySameLine = "P-WHERE-BODY-SAME-LINE"
 codeText RAbstractCtorImport = "R-ABSTRACT-CTOR-IMPORT"
-codeText RAbstractField = "R-ABSTRACT-FIELD"
 codeText RAmbiguousCtor = "R-AMBIGUOUS-CTOR"
 codeText RAmbiguousEffect = "R-AMBIGUOUS-EFFECT"
 codeText RAmbiguousInterface = "R-AMBIGUOUS-INTERFACE"
@@ -495,13 +493,13 @@ allDiagCodes = [
   PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig,
   PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
   PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
-  RAbstractField, RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface,
-  RAmbiguousOccurrence, RAmbiguousType, RAsPatternMisplaced, RBareCtorImport,
-  RBuildFailed, RCannotDerive, RClauseArity, RDupBinder, RDupBinding,
-  RDuplicateBinding, RDuplicateDef, RDuplicateIfaceMethod,
-  RDuplicateMethodValue, RDuplicateSignature, REffectLabelNoMembers,
-  RExternWithBody, RFieldNotInRecord, RFileNotFound, RFileNotUtf8,
-  RImmutableAssign, RImportOwnName, RInternalExtern, RMethodNotInInterface,
+  RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,
+  RAmbiguousType, RAsPatternMisplaced, RBareCtorImport, RBuildFailed,
+  RCannotDerive, RClauseArity, RDupBinder, RDupBinding, RDuplicateBinding,
+  RDuplicateDef, RDuplicateIfaceMethod, RDuplicateMethodValue,
+  RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
+  RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
+  RImportOwnName, RInternalExtern, RMethodNotInInterface,
   RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
   RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,

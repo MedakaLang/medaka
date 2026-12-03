@@ -1,0 +1,6 @@
+-- `a.{R(..)}` binds a's constructor `R` and `b.{R}` binds b's type alone, so
+-- the head is a's record: 7
+import a.{R(..)}
+import b.{R, mkb}
+
+main = println (debug ((R { v = 7 }).v))

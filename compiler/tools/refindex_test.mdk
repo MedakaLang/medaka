@@ -5,7 +5,7 @@
 -- wildcard of the same name whichever is written first
 -- (docs/spec/SHADOW-SEMANTICS.md L2, L3).
 
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 import frontend.parser.{parse}
 import hash_map.{new as hmNew, get as hmGet}
 import tools.refindex.{
@@ -78,8 +78,8 @@ importedCtorN src =
   hmGet "\{nsCtor}\{sep}N" env
 
 -- docs/spec/SYNTAX.md's import table: a plain member or a dotted name binds the
--- type alone, so another import's constructor answers;
--- alone, the member's spelling still reaches its record head.
+-- type alone, so another import's constructor answers, and with no other import
+-- the constructor namespace holds nothing for the spelling.
 test "a plain member or a dotted name binds no constructor over another import's" = expectEach
   [
     (
@@ -116,7 +116,8 @@ import b.*
         (importedCtorN "import a.{N(..)}\n"),
     ),
     (
-      "the member alone, for its record head",
-      expectEqual (Some (mkKey "a" nsCtor "N")) (importedCtorN "import a.{N}\n"),
+      "the member alone",
+      expectNone (importedCtorN "import a.{N}\n"),
     ),
+    ("the dotted name alone", expectNone (importedCtorN "import a.N\n")),
   ]

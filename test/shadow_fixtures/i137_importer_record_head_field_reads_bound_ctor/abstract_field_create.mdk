@@ -1,0 +1,5 @@
+-- The construction form of the same head: one unknown field
+import abs.{Point}
+import q.{Q(..)}
+
+main = println (debug (Point { x = 1 }))

@@ -1,0 +1,6 @@
+-- `w.*` binds w's record constructor `R`, the only one in scope, and it
+-- declares the field `w`: 4
+import a.{R}
+import w.*
+
+main = println (debug ((R { w = 4 }).w))

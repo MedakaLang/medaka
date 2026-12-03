@@ -19,8 +19,8 @@
 
 import test.{Expectation, expectAll, expectEqual, fail}
 import lib.writer.{
-  TableSchema,
-  Column,
+  TableSchema(..),
+  Column(..),
   ColType(..),
   buildTableWithIndexes,
 }

@@ -1,0 +1,4 @@
+export data Q = Q Int
+
+export unQ : Q -> Int
+unQ (Q n) = n

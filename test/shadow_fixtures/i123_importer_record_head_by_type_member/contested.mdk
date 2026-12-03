@@ -1,5 +1,5 @@
--- The head `R` names a's type while `b.*` binds the constructor `R`: contested,
--- an ambiguity at the head on every verb
+-- The head `R` is b's constructor, the only one in scope; it is positional and
+-- has no field `v`, so `R { v = 4 }` is one unknown-field error on every verb
 import a.{R, getV}
 import b.*
 
