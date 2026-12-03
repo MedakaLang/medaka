@@ -344,16 +344,6 @@ docsLookup uri ((k, v) :: rest)
   | k == uri = Some v
   | otherwise = docsLookup uri rest
 
--- The key an open document at [path] is held under, else [path]'s own URI.
--- A client may spell a URI raw or encoded, so a key matches under either.
-docsKeyOf : String -> Docs -> String
-docsKeyOf path (Docs xs _ _ _ _ _ _) = go xs
-  where
-    go [] = uriOfPath path
-    go ((uri, _) :: rest)
-      | elem path (uriSpellings uri) = uri
-      | otherwise = go rest
-
 docsLedger : Docs -> Ledger
 docsLedger (Docs _ ledger _ _ _ _ _) = ledger
 
@@ -852,6 +842,7 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
       (placementOf stdlibDir uri)
+      uri
       docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
@@ -860,11 +851,17 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
       (keptGraph uri src docs)
       load)
 
--- Unsaved buffers supply their own text. The loader checks its content memo
--- first, then asks for verified syntax for the exact dependency it read.
-editorProjectLoad : PreludeInputs -> Placement -> Docs -> <IO> ProjectLoad
-editorProjectLoad prelude placement docs =
+-- Unsaved buffers supply their own text, found by the file of the document
+-- open under [uri] first. The loader checks its content memo first, then asks
+-- for verified syntax for the exact dependency it read.
+editorProjectLoad : PreludeInputs ->
+  Placement ->
+  String ->
+  Docs ->
+  <IO> ProjectLoad
+editorProjectLoad prelude placement uri docs =
   let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
+  let read = readIn (openNamesOf uri docs) docs
   let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
@@ -892,7 +889,7 @@ editorProjectLoad prelude placement docs =
     plParseCache = projectParseCache,
     plParse = stdlibModuleParser True notice prelude,
     plFacts = map prepare cache.ecFiles,
-    plRead = readIn docs,
+    plRead = read,
     plEntry = entryFile,
     plRoots = roots,
     plRuntimeSrc = prelude.pnRuntimeSrc,
@@ -1779,10 +1776,14 @@ projectCache = Ref []
 projectParseCache : Ref (OrdMap (List Decl))
 projectParseCache = Ref omEmpty
 
+-- Keep the last-good source of each file a document is open for.  The load
+-- names a file by its own path, which may spell it other than the URI does,
+-- so both sides are compared by ledger key.
 retainOpenProjectSources : Docs -> <FileRead> Unit
 retainOpenProjectSources (Docs xs _ _ _ _ _ _) =
-  let openPaths = omFromNames (filterMap ((uri, _) => pathOfUri uri) xs) omEmpty
-  projectCache := filter ((path, _) => omHasKey path openPaths) !projectCache
+  let openKeys = omFromNames (map ((uri, _) => documentKey uri) xs) omEmpty
+  projectCache :=
+    filter ((path, _) => omHasKey (ledgerKey path) openKeys) !projectCache
 
 clearSessionSourceOwners : Unit -> Unit
 clearSessionSourceOwners () =
@@ -1884,6 +1885,7 @@ projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
       placement
+      uri
       docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
   -- stdlib's modules, and the entry project's own when its manifest grants
@@ -1984,24 +1986,27 @@ dependencyPlacement judged = match judged.gjResult
 
 -- The path the project load reads the open document [placement] places at,
 -- and the reader that answers a path the load names from the open documents of
--- a `Docs`.  An index or a diagnostic names the document at that path, and its
--- text is the document's open buffer.  A document with no file is the load's
--- `textEntry`.
+-- a `Docs`, named as `openNames` names them.  An index or a diagnostic names
+-- the document at that path, and its text is the document's open buffer.  A
+-- document with no file is the load's `textEntry`.  The reader is built once
+-- per table and asked once per file the load reads.
 lspEntryReadIn : String ->
   Placement ->
-  <IO> (String, Docs -> String -> Option String)
+  <IO> (String, List (String, String) -> Docs -> <FileRead> (String -> <FileRead> Option String))
 lspEntryReadIn stdlibDir (OnDisk rootFile derived) =
   let entryFile =
     entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
   (
     entryFile,
-    docs path =>
-      docsGet (docsKeyOf (bufferPath rootFile entryFile path) docs) docs,
+    opens docs =>
+      let read = openReader stdlibDir opens docs
+      path => read (bufferPath rootFile entryFile path),
   )
-lspEntryReadIn _ (NoFile uri) = (
+lspEntryReadIn stdlibDir (NoFile uri) = (
   textEntry,
-  docs path =>
-    docsGet (if path == textEntry then uri else docsKeyOf path docs) docs,
+  opens docs =>
+    let read = openReader stdlibDir opens docs
+    path => if path == textEntry then docsGet uri docs else read path,
 )
 
 -- [path] as the open documents are keyed: a file the load reads at the real
@@ -2216,11 +2221,35 @@ isSchemeLessKey key = uriLocalPath key == Some key
 nameOfPath : List (String, String) -> String -> <FileRead> String
 nameOfPath opens path
   | not (startsWith "/" path) = uriOfPath path
-  | otherwise =
-    let key = ledgerKey path
-    match docsLookup key opens
-      Some uri => if isSchemeLessKey uri then uriOfPath uri else uri
-      None => fileUri key
+  | otherwise = match openDocumentAt opens path
+    (_, Some uri) => if isSchemeLessKey uri then uriOfPath uri else uri
+    (key, None) => fileUri key
+
+-- The ledger key of the file at [path], and the URI of the open document of
+-- that file [opens] lists first, if one is open.
+openDocumentAt : List (String, String) ->
+  String ->
+  <FileRead> (String, Option String)
+openDocumentAt opens path =
+  let key = ledgerKey path
+  (key, docsLookup key opens)
+
+-- The open buffer of the file at [path], by the open document [opens] names it
+-- by.  A path under [stdlibDir] is read from disk without a lookup when no
+-- open document's file is under it.
+openReader : String ->
+  List (String, String) ->
+  Docs ->
+  <FileRead> (String -> <FileRead> Option String)
+openReader stdlibDir opens docs =
+  let stdlibRoot = "\{canonicalOrSelf stdlibDir}/"
+  let stdlibOpen = any ((key, _) => startsWith stdlibRoot key) opens
+  path =>
+    if not stdlibOpen && startsWith "\{stdlibDir}/" path then
+      None
+    else match openDocumentAt opens path
+      (_, Some uri) => docsGet uri docs
+      (_, None) => None
 
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
@@ -2449,17 +2478,23 @@ cursorIdentifier src params = do
   name <- identifierAt src line col
   Some (line, col, name)
 
+-- The index of the project [rootFile] is in, read through the open documents
+-- [opens] names (`openNames`).
 projectRefIndexPrepared : String ->
   String ->
   String ->
   DerivedProject ->
   String ->
+  List (String, String) ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
+projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile opens docs =
   let projectDir = projectDirOf derived
   let (entryFile, readIn) = lspEntryReadIn stdlibDir (OnDisk rootFile derived)
-  let rootUri = docsKeyOf rootFile docs
+  let openUri = path => snd (openDocumentAt opens path)
+  let rootUri = match openUri rootFile
+    Some uri => uri
+    None => uriOfPath rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
   let (Docs _ _ _ _ _ _ cache) = docs
@@ -2472,11 +2507,13 @@ projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
             None => 1
             Some _ => 0)))
   let root = Ref rootPrepared
-  let read = path => readIn !current path
+  let read = readIn opens docs
   let parse =
     path0 src =>
       let path = bufferPath rootFile entryFile path0
-      let uri = docsKeyOf path !current
+      let uri = match openUri path
+        Some opened => opened
+        None => uriOfPath path
       match docsGet uri !current
         Some text if text == src =>
           let before =
@@ -2543,6 +2580,7 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
         docs,
       )
       placement@(OnDisk rootFile derived) =>
+        let opens = openNamesOf uri docs
         let (idx, updated, root) =
           projectRefIndexPrepared
             runtimeSrc
@@ -2550,6 +2588,7 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             stdlibDir
             derived
             rootFile
+            opens
             docs
         let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
         let result = match binderAt idx entryFile (line + 1) col
@@ -2561,8 +2600,8 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
           Some key =>
             jArray
               (locationsJson
-                (readIn updated)
-                (openNamesOf uri updated)
+                (readIn opens updated)
+                opens
                 (sortBy compareUseLoc (defsOf idx key)))
         (result, updated)
 
@@ -2723,6 +2762,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
       -- A document in no project has no index to search.
       NoFile _ => (jArray [], docs)
       placement@(OnDisk rootFile derived) =>
+        let opens = openNamesOf uri docs
         let (idx, updated, _) =
           projectRefIndexPrepared
             runtimeSrc
@@ -2730,6 +2770,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
             stdlibDir
             derived
             rootFile
+            opens
             docs
         let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
         let result = match binderAt idx entryFile (line + 1) col
@@ -2737,8 +2778,8 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
           Some key =>
             jArray
               (referenceLocations
-                (readIn updated)
-                (openNamesOf uri updated)
+                (readIn opens updated)
+                opens
                 idx
                 key
                 (includeDeclarationOf params))
@@ -2774,7 +2815,7 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
 -- index was built). #912 bounced the merge queue on exactly this — one
 -- runner's golden didn't match another's. The def site is sorted IN with the
 -- uses, not pinned to the front — nothing in the spec/F6 requires it first.
-referenceLocations : (String -> Option String) ->
+referenceLocations : (String -> <FileRead> Option String) ->
   List (String, String) ->
   RefIndex ->
   String ->
@@ -2797,7 +2838,9 @@ compareUseLoc (p1, Loc _ sl1 sc1 _ _) (p2, Loc _ sl2 sc2 _ _) =
       Eq => compare sc1 sc2
 
 -- The text of [path]: what [read] holds for it, else the file on disk.
-sourceForPath : (String -> Option String) -> String -> <IO> Option String
+sourceForPath : (String -> <FileRead> Option String) ->
+  String ->
+  <IO> Option String
 sourceForPath read path = match read path
   Some src => Some src
   None => match readFile path
@@ -2807,7 +2850,7 @@ sourceForPath read path = match read path
 -- Each location's range is measured against the text the index was built from,
 -- so [read] must answer a path the load names with the open buffer, not with
 -- the file on disk.
-locationsJson : (String -> Option String) ->
+locationsJson : (String -> <FileRead> Option String) ->
   List (String, String) ->
   List (String, Loc) ->
   <IO> List Json
@@ -2816,7 +2859,7 @@ locationsJson read opens ((path, loc) :: rest) =
   let index = map indexSource (sourceForPath read path)
   locationsForPath read opens path index ((path, loc) :: rest)
 
-locationsForPath : (String -> Option String) ->
+locationsForPath : (String -> <FileRead> Option String) ->
   List (String, String) ->
   String ->
   Option SourceIndex ->
