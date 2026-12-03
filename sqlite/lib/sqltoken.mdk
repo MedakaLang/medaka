@@ -21,7 +21,7 @@ import parsec.lib.parser.{
   attempt,
   label,
 }
-import string.{toUpperAscii, fromChars, isAlpha, isAlphaNum}
+import string.{toUpperAscii, fromChars, isAlphaAscii, isAlphaNumAscii}
 
 -- ---------------------------------------------------------------------------
 -- Token helpers (a `lexeme` discipline: every token eats its TRAILING space,
@@ -57,11 +57,11 @@ symbol s = label "expected '\{s}'" (attempt (lexeme (string s)))
 
 -- Characters that may START an identifier: a letter or `_`.
 identStart : Char -> Bool
-identStart c = isAlpha c || c == '_'
+identStart c = isAlphaAscii c || c == '_'
 
 -- Characters that may CONTINUE an identifier: alphanumeric or `_`.
 identChar : Char -> Bool
-identChar c = isAlphaNum c || c == '_'
+identChar c = isAlphaNumAscii c || c == '_'
 
 -- | One identifier-shaped word: no trailing-space consumption, no reserved-word
 --   check.  Exported for the statement parser, which uses it to NAME whatever
