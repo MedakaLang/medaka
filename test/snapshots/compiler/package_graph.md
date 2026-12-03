@@ -796,8 +796,8 @@ export
 isName : String -> Bool
 isName key = match toList (Str.toChars key)
   first :: rest =>
-    (Str.isAlpha first || first == '_')
-      && all (c => Str.isAlphaNum c || c == '_') rest
+    (Str.isAlphaAscii first || first == '_')
+      && all (c => Str.isAlphaNumAscii c || c == '_') rest
       && key /= "_"
   [] => False
 
@@ -834,7 +834,7 @@ export
 isCommitId : String -> Bool
 isCommitId s =
   stringLength s == 40
-    && all (c => isHexDigit c && not (Str.isUpper c)) (Str.toChars s)
+    && all (c => isHexDigit c && not (Str.isUpperAscii c)) (Str.toChars s)
 
 -- The directory a line names: a git source's cache entry when the package
 -- cache [cache] is known, else the value joined onto [dir].
@@ -870,7 +870,7 @@ dropTrailingSlashes s = match Str.stripSuffix "/" s
 
 safeChar : Char -> Char
 safeChar c =
-  if Str.isAlphaNum c || c == '.' || c == '_' || c == '-' then c else '_'
+  if Str.isAlphaNumAscii c || c == '.' || c == '_' || c == '-' then c else '_'
 
 -- The package cache, `pkg` under the medaka cache directory, absolute; `None`
 -- when no cache directory applies.  The one place a git source's directory is
@@ -2177,7 +2177,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "keyFault" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FormFault")))))
 (DFunDef false "keyFault" ((PVar "quote") (PVar "key")) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "Some") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "Some") (EVar "NotAName")) (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EApp (EVar "QuotedName") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "")))))) (EVar "quote")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "isName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EVar "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlpha") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EVar "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlphaAscii") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "||" (EApp (EVar "Str.isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "gitSourceOf" (TyFun (TyCon "String") (TyCon "DepSource")))
 (DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
 (DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
@@ -2185,7 +2185,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
 (DTypeSig true "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
+(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpperAscii") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
 (DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
 (DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))
 (DFunDef false "sourceDir" (PWild (PVar "dir") (PVar "written") PWild) (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written")))
@@ -2196,7 +2196,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "dropTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dropTrailingSlashes" ((PVar "s")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/"))) (EVar "s")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "dropTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "s"))))
 (DTypeSig false "safeChar" (TyFun (TyCon "Char") (TyCon "Char")))
-(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
+(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
 (DTypeSig true "packageCacheRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageCacheRoot" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (ELam ((PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg"))))))))
 (DTypeSig false "codeOf" (TyFun (TyCon "String") (TyCon "String")))
@@ -2581,7 +2581,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "keyFault" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FormFault")))))
 (DFunDef false "keyFault" ((PVar "quote") (PVar "key")) (EIf (EApp (EApp (EVar "Str.contains") (ELit (LString "."))) (EVar "key")) (EApp (EVar "Some") (EVar "DottedName")) (EIf (EApp (EVar "not") (EApp (EVar "isName") (EVar "key"))) (EApp (EVar "Some") (EVar "NotAName")) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EApp (EVar "QuotedName") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "")))))) (EVar "quote")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "isName" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlpha") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
+(DFunDef false "isName" ((PVar "key")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "Str.toChars") (EVar "key"))) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "Str.isAlphaAscii") (EVar "first")) (EBinOp "==" (EVar "first") (ELit (LChar "_")))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "||" (EApp (EVar "Str.isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (EBinOp "/=" (EVar "key") (ELit (LString "_"))))) (arm (PList) () (EVar "False"))))
 (DTypeSig false "gitSourceOf" (TyFun (TyCon "String") (TyCon "DepSource")))
 (DFunDef false "gitSourceOf" ((PVar "rest")) (EMatch (EApp (EApp (EVar "Str.lastIndexOf") (ELit (LString "#"))) (EVar "rest")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EVar "gitSourceAt") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "rest"))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "rest"))) (EVar "rest")))) (arm (PCon "None") () (EIf (EApp (EVar "allowedTransport") (EVar "rest")) (EApp (EVar "BadSource") (EApp (EVar "NotACommit") (ELit (LString "")))) (EApp (EVar "BadSource") (EApp (EVar "TransportNotAllowed") (EVar "rest")))))))
 (DTypeSig false "gitSourceAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "DepSource"))))
@@ -2589,7 +2589,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig true "allowedTransport" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "allowedTransport" ((PVar "url")) (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EApp (EApp (EVar "startsWith") (EVar "s")) (EVar "url")))) (EListLit (ELit (LString "https://")) (ELit (LString "ssh://")) (ELit (LString "file://")))))
 (DTypeSig true "isCommitId" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpper") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
+(DFunDef false "isCommitId" ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 40))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "isHexDigit") (EVar "c")) (EApp (EVar "not") (EApp (EVar "Str.isUpperAscii") (EVar "c")))))) (EApp (EVar "Str.toChars") (EVar "s")))))
 (DTypeSig false "sourceDir" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "DepSource") (TyCon "String"))))))
 (DFunDef false "sourceDir" ((PCon "Some" (PVar "cache")) PWild PWild (PCon "GitSource" (PVar "url") (PVar "commit"))) (EApp (EApp (EApp (EVar "gitCacheEntry") (EVar "cache")) (EVar "url")) (EVar "commit")))
 (DFunDef false "sourceDir" (PWild (PVar "dir") (PVar "written") PWild) (EApp (EApp (EVar "joinPathL") (EVar "dir")) (EVar "written")))
@@ -2600,7 +2600,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "dropTrailingSlashes" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dropTrailingSlashes" ((PVar "s")) (EMatch (EApp (EApp (EVar "Str.stripSuffix") (ELit (LString "/"))) (EVar "s")) (arm (PCon "Some" (PVar "shorter")) () (EApp (EVar "dropTrailingSlashes") (EVar "shorter"))) (arm (PCon "None") () (EVar "s"))))
 (DTypeSig false "safeChar" (TyFun (TyCon "Char") (TyCon "Char")))
-(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
+(DFunDef false "safeChar" ((PVar "c")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "Str.isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EVar "c") (ELit (LChar "_"))))
 (DTypeSig true "packageCacheRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "packageCacheRoot" (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (ELam ((PVar "root")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "root")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "canonicalOrSelf") (ELit (LString "."))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/pkg"))))))))
 (DTypeSig false "codeOf" (TyFun (TyCon "String") (TyCon "String")))
