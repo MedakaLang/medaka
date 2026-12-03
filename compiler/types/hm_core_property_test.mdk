@@ -11,7 +11,7 @@ import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, elemIndex, filter, lookup, nub, reverse}
-import string.{isAlphaNum, join, toChars}
+import string.{isAlphaNumAscii, join, toChars}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEqual,
   expectTrue
@@ -119,7 +119,7 @@ startsAtom (token :: _) = token == "(" || isIdent token
 
 isIdent : String -> Bool
 isIdent token = match toList (toChars token)
-  c :: _ => isAlphaNum c
+  c :: _ => isAlphaNumAscii c
   [] => False
 
 parseAtom : List String -> (Ty, List String)
