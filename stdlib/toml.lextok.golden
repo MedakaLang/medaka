@@ -51,7 +51,7 @@ IDENT "toDigit"
 COMMA
 IDENT "padLeft"
 COMMA
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 RBRACE
 NEWLINE
 IMPORT
@@ -1757,7 +1757,7 @@ NEWLINE
 IDENT "isBareKeyChar"
 IDENT "c"
 EQUAL
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 IDENT "c"
 OR
 IDENT "c"
