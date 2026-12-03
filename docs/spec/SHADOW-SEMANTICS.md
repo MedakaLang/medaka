@@ -14,7 +14,7 @@ occurrence: it is outside the ladder and is answered by L10.
 Constructors, types, interfaces and effect labels have a ladder of their own
 (`name_scope`'s `namespaceBinding`), with their own ambiguity errors (`R-AMBIGUOUS-CTOR`
 and the ambiguous type, interface and effect-label errors). It follows Rust's import
-rule, with two exceptions and one deferral:
+rule, with one exception and one deferral:
 
 - **NS1 (own over imports).** The module's own declaration of a name answers over every
   import of that name in its namespace. An explicit import of it (a member list, a dotted
@@ -24,7 +24,7 @@ rule, with two exceptions and one deferral:
 - **NS2 (explicit over wildcard).** A type, interface or effect label an explicit import
   binds answers over one a wildcard import binds, in either order, as L3 says for values.
   Two declarations at one rung are a located ambiguity error at the occurrence. The
-  type-origin stamp the typechecker reads follows the same rule.
+  type-origin stamp the typechecker reads is the module's scope's answer, so it follows the same rule.
 - **NS3 (constructors: one import rung, deferred).** Every unaliased import binds a
   constructor at one rung, so an explicit `T(..)` and a wildcard that bring two
   constructors of one spelling are ambiguous, in either order. Every engine picks a
@@ -34,9 +34,12 @@ rule, with two exceptions and one deferral:
   label it exports, a bare import and a module alias included: an import that names the
   label (a member list or a dotted name) at the explicit rung, any other import at the
   wildcard rung. Two installed labels of one spelling at one rung are ambiguous.
-- **NS5 (the prelude is no rung; exception).** An own declaration or an import of a type,
+- **NS5 (the prelude is the last rung).** An own declaration or an import of a type,
   interface or label spelled like a prelude one answers over the prelude's, and a
-  program's constructor cannot reuse a prelude constructor's name.
+  program's constructor cannot reuse a prelude constructor's name. The prelude answers
+  last in the type, interface, effect-label and constructor namespaces, takes part in no
+  ambiguity and names no importer; a language-provided head or label (`Int`, a tuple head,
+  `IO`) answers as an identity of the builtin origin.
 
 Only a `T(..)` member, a wildcard and a module alias bind a constructor. A plain member
 or a dotted name binds the type alone, a self-named one included: after `import m.{T}`

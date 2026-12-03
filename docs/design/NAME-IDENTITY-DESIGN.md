@@ -84,8 +84,8 @@ resolved; an identity is rendered to a string once, in the backend.
 | a local | `BinderId module ordinal` (`ast.mdk:1562`) | a parameter, a `let`, a pattern variable | `stampBinderIds`, at the end of desugar |
 
 `Ns` gains a seventh inhabitant, `NsEffect`. Effect labels are already a namespace with
-their own ambiguity list (`effectAmbiguous`, `resolve.mdk:478`) and their own string tag
-in the origin table (`effectKey`), so they are a collision surface the six-namespace
+their own ambiguity list (`effectAmbiguous`, `resolve.mdk:478`) and their own namespace
+in the module's scope, so they are a collision surface the six-namespace
 count missed.
 
 A method is `Ident NsMethod module name`. #5260 sketched a separate `Method Ident
@@ -293,7 +293,7 @@ differential and by the selfhost fixpoint.
 | step | change | issue | reads the answer |
 |---|---|---|---|
 | a | `ERef` replaces `EVarId`. The existing stamp walk, still called from the typechecker, gives every local occurrence its `BinderId`. `PropParam` gains one. The validator's clauses 2 and 4 run. The two dead stampers are deleted. | #5261 | nothing new; `ERef n _` is read as `EVar n` was |
-| b | The stamp walk takes the module's `NameScope` and gives every top-level occurrence its `Ident`. `name_scope` covers the remaining namespaces. Constructors in patterns gain their origin field. Clauses 1 and 3 run. Cut into sub-steps b1 to b7 in §5.4. | #5262 | nothing new |
+| b | The stamp walk takes the module's `NameScope` and gives every top-level occurrence its `Ident`. `name_scope` covers the remaining namespaces. Constructors in patterns gain their origin field. Clauses 1 and 3 run. Cut into sub-steps b1 to b8 in §5.4. | #5262 | nothing new |
 | c | The walk moves in front of the typechecker and merges with the check walk. `ResolvedModule` is the typecheck drivers' input. The mark pass reads `Global (Ident NsMethod …)` instead of asking `scopeClassIn`. | #5263 | the mark pass |
 | d | `refindex`, the LSP and rename read the tree. | #5264 | tooling |
 
@@ -363,6 +363,7 @@ Steps b and c need not merge: the stamp-first arm reaches identity with the walk
 | b5 | The stamp reads the scope: the stamp's top table answers rungs 2 to 5 and the qualified spellings from the module's `NameScope`, so an imported, prelude, generated (`$core.n`) or qualified value or method occurrence, and a bare constructor in an expression, becomes `ERef n (Global i)` | #5262 | 3 | IR identity; the census; no clause-3 fault on the compiler's own graph | nothing new; landed in NM10 (§5.5) |
 | b6 | The marked nodes keep the reference they consumed: the field is `EMethodAt String NameRef EvId` and `EDictAt String NameRef EvId`, the `NameRef` of the `ERef` the mark pass read, never one looked up in a scope. The field is total (no `Option`): the mark pass leaves an `EVar` unmarked, so a module resolve rejected keeps its `EVar` and `doc` and `lint` reach it. The interface file's elab format version moves from 10 to 11 | #5262; #5266 reads it | 3, over the marked nodes | IR identity | nothing new |
 | b7 | The origin field of §3.3 on `PCon`, `PRec`, `ERecordCreate` and `EVariantUpdate`, written `OriginUnresolved` by the parser and filled by resolve, in one merge (N10): the alias strip fills an alias-bearing module's heads from the spelling written (`unqualPatHead`, `unqualRecordHead`), and the term stamp fills the rest (`stampPat`, `fillRecordNode` through `headOrigin`). Landed in names-nm12 (§5.5, Fourth) | #5262 (N5) | 1 | IR identity; clause 1 over the census | nothing new |
+| b8 | The type, interface and label namespaces: the prelude rung, the stamp reading the scope, the old producer deleted | #5262 (step b's last item), #5547 | 1 | IR identity; the origin dump over the census equal to the cut's | nothing new; landed in names-nm13 (§5.5, Fifth) |
 
 b5 needs `name_scope` to answer an `Ident` for the module's own declarations and to answer constructors (the names-nm8 sprint's changes to `name_scope`, merged before step b). b4 needs b2 and b3. b1 needs nothing and can be cut first.
 
@@ -396,7 +397,7 @@ Each is sized for one review; each slice leaves the compiler's IR identical (sam
 >
 > **Fourth: the origin field, the type-origin stamp, clause 1's origin half.** Landed as names-nm12, the origin half. In the order it landed: an own constructor `Ref` answers over the catalog's extern `Ref`, because a constructor occurrence is answered by the constructor row, not by the value row (MedakaLang/medaka#5520); a member list and a dotted import bind no constructor, `T(..)` is the constructor import, and the engines' own binders moved with that rule (`memberCells` in `compiler/eval/eval.mdk`, `compiler/types/private_mangle.mdk`); a record head reached through a plain member is answered from the type namespace after the constructor answer, as the type column of SYNTAX.md's table gives (MedakaLang/medaka#5478, MedakaLang/medaka#5443). b7 landed: `PCon`, `PRec`, `ERecordCreate` and `EVariantUpdate` carry `TyConOrigin` right after the name; the parser writes `OriginUnresolved`; the alias strip fills an alias-bearing module's heads from the spelling written, and resolve's term stamp, which runs after it, fills every head still unresolved. Clause 1's origin half runs inside the term half's body walk, so it adds no walk. The elab format is 12 (`compiler/types/prelude_elab.mdk`).
 >
-> **Fifth: what stays open.** The type-origin stamp reading the scope is open for every type, interface and label: the prelude rung it needs does not exist for those namespaces (`compiler/frontend/name_scope.mdk`, ~`:307-311`: the prelude answers a bare constructor and no type, interface or label), so one producer does not yet answer type identity. Constructor row (i) of N13 waits for constructor identity in the consumers (`Names: NM4`; MedakaLang/medaka#1319, MedakaLang/medaka#4115). Open language question: whether `R { … }` through `import m.{R}` should be rejected as `R 5` is, which would extend the member rule (MedakaLang/medaka#5478) to record syntax. A record head reached only through the prelude, with no constructor of its spelling, gets no origin and would fault loudly in clause 1; the census found none.
+> **Fifth: the type, interface and label namespaces (names-nm13).** The scope has a prelude rung for them: `PreludeNames` holds core's exported types, interfaces and effect labels by declaring module and the language's builtin heads and labels as identities of the builtin origin, below every own declaration and import, binding no ambiguity and naming no importer (`compiler/frontend/name_scope.mdk`, `preludeNsBindings`, the last arm of `namespaceBinding`). The type-origin stamp reads it: `stampGraphTyOrigins` (`compiler/frontend/resolve.mdk`) fills every type head, interface occurrence, effect atom and kind authority from the module's scope (`ScopeAnswers.saNamespace` in `compiler/types/tc_types.mdk`, filled by `namespaceReferenceOf` in `compiler/types/tc_mark.mdk`); the alias strip shortens `A.x` only when the scope binds the dotted spelling as an identity of the namespace being stripped (`bindsIn`), so a qualified value stays qualified; the runtime catalog's signatures are stamped from the prelude rung (`saPrelude`); and the old producer, an export table threaded through the graph under a last-wins precedence fold, is deleted, so one producer answers type identity. Resolve's own check of a constructor-spelled expression occurrence asks the same scope (`typeSpelledCtor`, `compiler/frontend/resolve.mdk`), so a `newtype` constructor imported as a plain member is one resolve error, `R-UNKNOWN-CTOR` (MedakaLang/medaka#5541). A record head spelled as a prelude type with no constructor of its spelling now answers that type at `recordHeadBinding`, and the program is rejected as before. **What stays open:** constructor row (i) of N13 waits for constructor identity in the consumers (`Names: NM4`; MedakaLang/medaka#1319, MedakaLang/medaka#4115); a record head through `import m.{R}` is to be rejected as `R 5` is (MedakaLang/medaka#5546, the next names sprint, with MedakaLang/medaka#5540, MedakaLang/medaka#5542, MedakaLang/medaka#5544 and MedakaLang/medaka#5545); a pattern occurrence of a newtype name is still rejected by the typechecker, not by resolve; step c of §5.2.
 
 ## 6. The consumers
 
@@ -581,10 +582,10 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
 - #5261: also covers the `PropParam` binder. `EVarAt`, `annotateProgram` and `Addr` leave under `Names: NM4`
   with #5266 (Core IR carries the identity).
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
-  type and can start on the dotted string. Its sub-steps are b1 to b7
+  type and can start on the dotted string. Its sub-steps are b1 to b8
   (§5.4), cut as three sprints in §5.5 (NM9 and NM10 landed b1 to b5 and clause 3): the stamp runs before the mark pass (N8), the scope
   travels in `ResolvedModule` (N9), the mark pass's own scope goes in b4 (N11), and the
-  origin field lands with its filler (N10). NM11 landed b6 and clause 1's term half; names-nm12 landed b7 and clause 1's origin half. Still open: the type-origin stamp reading the scope (the Fifth paragraph of §5.5).
+  origin field lands with its filler (N10). NM11 landed b6 and clause 1's term half; names-nm12 landed b7 and clause 1's origin half. names-nm13 landed the type-origin stamp reading the scope (§5.5, Fifth), which completes step b.
 - #4313 and #2640 stay open; step b changes neither (N12). #4313 is retitled to its
   mechanism, two readers of core's surface, and closes with the mangler's table under
   `Names: NM4` once #2640 has answered whether a private core value is bindable.
