@@ -1336,12 +1336,12 @@ The program's own standard input and output as a byte channel, for the async sch
 Operations on `String` and `Char`.
 
 - [`isDigit`](string.md#isdigit)
-- [`isAlpha`](string.md#isalpha)
-- [`isAlphaNum`](string.md#isalphanum)
+- [`isAlphaAscii`](string.md#isalphaascii)
+- [`isAlphaNumAscii`](string.md#isalphanumascii)
 - [`isSpace`](string.md#isspace)
-- [`isUpper`](string.md#isupper)
-- [`isLower`](string.md#islower)
-- [`isPunct`](string.md#ispunct)
+- [`isUpperAscii`](string.md#isupperascii)
+- [`isLowerAscii`](string.md#islowerascii)
+- [`isPunctAscii`](string.md#ispunctascii)
 - [`fromDigit`](string.md#fromdigit)
 - [`toDigit`](string.md#todigit)
 - [`fromChar`](string.md#fromchar)
@@ -1406,6 +1406,11 @@ Operations on `String` and `Char`.
 - [`nextChar`](string.md#nextchar)
 - [`toSeq`](string.md#toseq)
 - [`sliceBetween`](string.md#slicebetween)
+- [`isAlpha`](string.md#isalpha)
+- [`isAlphaNum`](string.md#isalphanum)
+- [`isUpper`](string.md#isupper)
+- [`isLower`](string.md#islower)
+- [`isPunct`](string.md#ispunct)
 
 ## [`temp`](temp.md)
 
