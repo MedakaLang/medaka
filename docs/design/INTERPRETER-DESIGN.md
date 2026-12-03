@@ -853,7 +853,8 @@ A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonac
 variant in 17 ms in fresh processes. These timings exclude validating a reusable source
 cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).
 
-A native prototype validated the installed package, interface files, source graph, execution options and bytecode before replay in one fresh process. Four-import startup took 19.5–23.1 ms on repeat and 285–376 ms for the first preparation and execution. The release rehearsal still misses both first-use budgets. Production reuse needs input records from the compilation that produced the object.
+A native prototype validated the installed package, interface files, source graph, execution options and bytecode before replay in one fresh process. Four-import startup took 19.5–23.1 ms on repeat and 285–376 ms for the first preparation and execution. The release rehearsal still misses both first-use budgets. A subsequent prototype records the compiler's actual reads and publishes the bytecode before executing the already prepared program. The four-import probe took 193–211 ms on first use and 32 ms on repeat. Changes between compilation and publication invalidated the entry.
+[Input validation, first-use measurements and reproduction](../../archive/perf/2026-12-03-observed-bytecode-inputs.9zhYM4wP/REPORT.md).
 [Installed-input validation](../../archive/perf/2026-12-02-vm-repeat-source-validation.TCLvw8Ib/REPORT.md) · [Native replay and first-use measurements](../../archive/perf/2026-12-02-validated-vm-replay.KO5AQFTP/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
