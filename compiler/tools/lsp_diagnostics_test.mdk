@@ -7,7 +7,7 @@ import frontend.parse_diagnostic.{
   ParseDiagnosticKind(..)
 }
 import test.{expectEach, expectEqual}
-import json.{Json(..), jObject, jArray}
+import json.{Json(..), jObject, jArray, get}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 import driver.diagnostic_value.{Diag(..), DiagId(..), Fix(..), Severity(..)}
 
@@ -191,5 +191,73 @@ test "a located diagnostic that does not fit its text takes the fallback range" 
       expectEqual
         (expected fallback)
         (diagnosticJsonOr index fallback (diagnostic None)),
+    ),
+  ]
+
+test "a fix whose location does not fit its text is omitted, the diagnostic stays" =
+  let index = indexSource "ab\ncd\n"
+  let rangeOf sl sc el ec = jObject [
+    ("start", jObject [("line", JInt sl), ("character", JInt sc)]),
+    ("end", jObject [("line", JInt el), ("character", JInt ec)]),
+  ]
+  let fits = Loc "" 2 0 2 2
+  let past = Loc "" 9 0 9 3
+  let fallback = rangeOf 0 0 2 0
+  let diagnostic fix =
+    diagnosticJsonOr
+      index
+      fallback
+      (Diag SevError (LintRule "r") "m" None None fix)
+  let fixOf = get "fix"
+  expectEach [
+    (
+      "fitting single edit",
+      expectEqual
+        (Some
+          (jObject [
+            ("range", rangeOf 1 0 1 2),
+            ("replacement", JString "x"),
+          ]))
+        (fixOf (diagnostic (Some (Fix fits "x")))),
+    ),
+    (
+      "single edit past the end",
+      expectEqual None (fixOf (diagnostic (Some (Fix past "x")))),
+    ),
+    (
+      "fitting multi edit",
+      expectEqual
+        (Some
+          (jObject [
+            ("applicability", JString "safe"),
+            (
+              "edits",
+              jArray [
+                jObject [
+                  ("range", rangeOf 1 0 1 2),
+                  ("replacement", JString "x"),
+                ],
+              ],
+            ),
+          ]))
+        (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x")])))),
+    ),
+    (
+      "multi edit with one edit past the end",
+      expectEqual
+        None
+        (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x"), (past, "y")])))),
+    ),
+    (
+      "the diagnostic is still published without the fix",
+      expectEqual
+        (jObject [
+          ("range", fallback),
+          ("severity", JInt 1),
+          ("source", JString "medaka"),
+          ("message", JString "m"),
+          ("code", JString "r"),
+        ])
+        (diagnostic (Some (Fix past "x"))),
     ),
   ]
