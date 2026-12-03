@@ -1,0 +1,38 @@
+"""Instrument dictionary allocations in a separate control or candidate checkout."""
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]) / "runtime/vm/dictionary.c"
+text = source.read_text()
+start = text.index("static const char dictionary_identity")
+text = text[:start] + r'''
+#include <stdio.h>
+#include <stdlib.h>
+static unsigned long long allocs[3], bytes, reused, hits, queries;
+
+static void __attribute__((destructor)) dump_dictionary_counts(void) {
+  const char *path = getenv("VM_DICT_STATS");
+  if (!path) return;
+  FILE *fp = fopen(path, "w");
+  if (!fp) abort();
+  fprintf(fp, "%llu %llu %llu %llu %llu %llu %llu\n",
+          allocs[0], allocs[1], allocs[2], bytes, reused, hits, queries);
+  fclose(fp);
+}
+''' + text[start:]
+
+needle = "  if (!value || (value & 1)) return NULL;"
+assert text.count(needle) == 1
+text = text.replace(needle, "  ++queries;\n" + needle)
+text = text.replace(
+    "if (known && known->prepared == value) return known;",
+    "if (known && known->prepared == value) { ++hits; return known; }",
+)
+text = text.replace("    return t->prepared;", "    { ++reused; return t->prepared; }", 1)
+needle = "  base[0] = (mdk_vm_word)"
+assert text.count(needle) == 1
+text = text.replace(needle, """  uint64_t count = (uint64_t)t->supers + t->requirements;
+  ++allocs[count > 2 ? 2 : count];
+  bytes += words * sizeof(*base);
+""" + needle)
+source.write_text(text)
