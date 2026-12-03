@@ -755,13 +755,13 @@ declaredIn units =
 -- whichever module resolve scoped as `core`; its occurrences are stamped from
 -- core's scope under both ids a drive checks core by: `""`, the prelude pass,
 -- and `core`, core's text as the program's module.  A type, interface or label
--- of core's text is answered by the program's prelude rung, which binds core's
--- EXPORTED types, interfaces and labels only (`preludeNsBindings` over
--- `expTypeOrigins`, `expIfaceOrigins` and `expEffectOrigins`), not every
--- declaration core's own scope binds: `coreSpaces` answers `""` and `core` from
--- that rung.  A private type, interface or label of core would therefore stamp
--- unresolved on a drive that builds the prelude from source, so core must declare
--- none.
+-- of core's text is answered by the program's own `core` module's scope when the
+-- program has one (core's text under test), else by the program's prelude rung,
+-- which binds core's EXPORTED types, interfaces and labels only
+-- (`preludeNsBindings` over `expTypeOrigins`, `expIfaceOrigins` and
+-- `expEffectOrigins`), not every declaration core's own scope binds.  A private
+-- type, interface or label of core would therefore stamp unresolved on a drive
+-- that builds the prelude from source, so core must declare none.
 export
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeAnswersOf rp =

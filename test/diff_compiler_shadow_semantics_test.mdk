@@ -51,7 +51,6 @@ import string.{
 import test.{
   Expectation,
   expectAll,
-  expectAtLeast,
   expectEach,
   expectEqual,
   expectLineContainsAll,
@@ -1787,8 +1786,15 @@ oneDiagnosticCell r =
 
 test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --json" =
   let cells = filter isOneDiagnostic table
+  let named = [
+    "i134_importer_ctor_occurrence_reads_scope/main.mdk",
+    "i134_importer_ctor_occurrence_reads_scope/dotted.mdk",
+    "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk",
+  ]
   expectAll [
-    expectAtLeast 3 (length cells),
+    expectEqual
+      named
+      (filter (e => any (n => n == e) named) (map rowEntry cells)),
     expectEach (map oneDiagnosticCell cells),
   ]
 
