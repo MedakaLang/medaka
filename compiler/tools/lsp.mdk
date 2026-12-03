@@ -151,7 +151,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, zipWith, maximumBy, partition}
+import list.{sortBy, take, zipWith, maximumBy, partition, findMap}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -2305,25 +2305,82 @@ publishJudged docs uri sources judged =
 -- most recently edited first, so what it states is read from disk.
 handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
 handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
+  analyseReaders
+    runtimeSrc
+    coreSrc
+    stdlibDir
+    (closeReaders uri docs)
+    (closedDocs uri docs)
+
+-- Each of [readers] still open in [docs], analysed again as an edit analyses
+-- it, in order.
+analyseReaders : String -> String -> String -> List String -> Docs -> <IO> Docs
+analyseReaders runtimeSrc coreSrc stdlibDir readers docs =
   fold
     (acc reader => match docsGet reader acc
       Some text => publishFor runtimeSrc coreSrc stdlibDir reader text acc
       None => acc)
-    (closedDocs uri docs)
-    (closeReaders uri docs)
+    docs
+    readers
+
+-- The open documents other than [uri] whose last analysis read the file of
+-- the document open under [uri], without the other URIs of that file: those
+-- read their own buffer first, so analysing them again states nothing new.
+readersOfFile : String -> Docs -> <FileRead> List String
+readersOfFile uri (Docs xs ledger _ _ _ _ _) =
+  let key = documentKey uri
+  filter (r => documentKey r /= key) (readersOf uri key (map fst xs) ledger)
 
 -- The open documents whose last analysis read the file of the document open
 -- under [uri], when its buffer is not that file's text on disk (or the file
--- is not on disk); none when it is, as what they read does not change.
+-- is not on disk); none when it is, as what they read does not change, and
+-- none when no document is open under [uri].
 closeReaders : String -> Docs -> <IO> List String
-closeReaders uri (Docs xs ledger _ _ _ _ _) =
-  let disk = do
-    path <- pathOfUri uri
-    sourceForPath (_ => None) path
-  if disk == docsLookup uri xs then
-    []
-  else
-    readersOf uri (documentKey uri) (map fst xs) ledger
+closeReaders uri (Docs xs ledger _ _ _ _ _) = match docsLookup uri xs
+  None => []
+  buffer =>
+    let disk = do
+      path <- pathOfUri uri
+      sourceForPath (_ => None) path
+    if disk == buffer then
+      []
+    else
+      readersOf uri (documentKey uri) (map fst xs) ledger
+
+-- The text the open readers of the file of [uri] read: the newest open buffer
+-- of that file, else its text on disk.
+readersText : String -> Docs -> <IO> Option String
+readersText uri (Docs xs _ _ _ _ _ _) =
+  let key = documentKey uri
+  let buffer =
+    findMap ((u, text) => if documentKey u == key then Some text else None) xs
+  match buffer
+    Some text => Some text
+    None => do
+      path <- pathOfUri uri
+      sourceForPath (_ => None) path
+
+-- Open or change the document under [uri] to [text] and publish it; when
+-- [text] is not what the readers of its file read before, each open reader is
+-- then analysed again after it.
+publishEdit : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Option Int ->
+  Docs ->
+  <IO> Docs
+publishEdit runtimeSrc coreSrc stdlibDir uri text version docs =
+  let docs2 = docsSetVersion uri version (docsPut uri text docs)
+  let docs3 = publishFor runtimeSrc coreSrc stdlibDir uri text docs2
+  match readersOfFile uri docs3
+    [] => docs3
+    readers =>
+      if readersText uri docs == Some text then
+        docs3
+      else
+        analyseReaders runtimeSrc coreSrc stdlibDir readers docs3
 
 -- [docs] without the document open under [uri], each URI the close changes
 -- published.
@@ -2401,8 +2458,7 @@ handleDidOpen runtimeSrc coreSrc stdlibDir params docs =
       None => docs
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        let docs2 = docsSetVersion uri version (docsPut uri text docs)
-        publishFor runtimeSrc coreSrc stdlibDir uri text docs2
+        publishEdit runtimeSrc coreSrc stdlibDir uri text version docs
 
 handleDidChange : String -> String -> String -> Json -> Docs -> <IO> Docs
 handleDidChange runtimeSrc coreSrc stdlibDir params docs =
@@ -2412,8 +2468,7 @@ handleDidChange runtimeSrc coreSrc stdlibDir params docs =
       None => docs
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        let docs2 = docsSetVersion uri version (docsPut uri text docs)
-        publishFor runtimeSrc coreSrc stdlibDir uri text docs2
+        publishEdit runtimeSrc coreSrc stdlibDir uri text version docs
 
 samePosition : Json -> Json -> Bool
 samePosition a b =
