@@ -6,7 +6,10 @@
 # `.githooks/pre-commit` enforces, per STAGED file, a MAX RATCHET for every gated
 # rule (any NEW finding fails the commit), a per-file COUNT ratchet for every
 # baselined rule (the tree is not yet clean of it), and a project-wide scan for
-# the gated rules that compare a body against other files. All three are
+# the gated rules that compare a body against other files. The hook refuses a
+# staged file outside those roots only for the cross-file errors its commit adds
+# (test/precommit_cross_ratchet.awk, asserted in assertion 3); this gate has no
+# such allowance. All three are
 # per-commit and all three are bypassable: `git commit --no-verify` skips every
 # hook, and a hook is not installed at all in a fresh clone. This gate makes the
 # whole-tree assertion where neither can be routed around -- on every PR:
@@ -269,7 +272,95 @@ if [ "$crossstatus" -ne 0 ]; then
   exit 1
 fi
 
-rows="$(grep -c '^\[\[entry\]\]' "$BASELINE")"
 rm -f "$log" "$crosslog"
+
+# ── assertion 3: the hook's allowance for a staged file outside the roots ───
+# `.githooks/pre-commit` passes over a cross-file error that involves a staged
+# file outside CROSS_ROOTS when the lint of that file's HEAD blob prints the
+# same error; test/precommit_cross_ratchet.awk makes that decision. Cases a-f
+# run it on lint output written here, and the last row runs it on the real tree.
+RATCHET_AWK="$ROOT/test/precommit_cross_ratchet.awk"
+[ -f "$RATCHET_AWK" ] || { echo "FAIL: missing test/precommit_cross_ratchet.awk"; exit 1; }
+rdir="$(mktemp -d)"
+trap 'rm -rf "$LINT_CACHE_SCRATCH" "$rdir"' EXIT INT TERM
+dupmsg() { # <fn> <file:line:col> <other file>
+  printf "error: %s: [rule-duplicate-body] function '%s' has a body structurally identical to a definition in %s — consolidate into a shared module\n" "$2" "$1" "$3"
+}
+# <staged lint output> <HEAD lint output or ""> -> the awk's decisions
+ratchet() {
+  awk -v staged=" out/p.mdk " -v outroot=" out/p.mdk " -v headfile="$2" \
+    -v prefix="$rdir/head/" -f "$RATCHET_AWK" "$1"
+}
+ratchet_expect() { # <case> <got> <want>
+  if [ "$2" != "$3" ]; then
+    echo "FAIL: precommit_cross_ratchet.awk case $1"
+    echo "  want:"
+    printf '%s\n' "$3" | sed 's/^/    /'
+    echo "  got:"
+    printf '%s\n' "$2" | sed 's/^/    /'
+    exit 1
+  fi
+}
+pair() { # <fn> <line in out/p.mdk> <line in lib/q.mdk> <path prefix of out/p.mdk>
+  dupmsg "$1" "$4out/p.mdk:$2:1" "lib/q.mdk"
+  dupmsg "$1" "lib/q.mdk:$3:1" "$4out/p.mdk"
+}
+{ echo "cross-file:"; pair f 10 20 ""; } >"$rdir/a.staged"
+{ echo "cross-file:"; pair f 12 25 "$rdir/head/"; } >"$rdir/a.head"
+ratchet_expect "a (the same pair at other lines passes)" \
+  "$(ratchet "$rdir/a.staged" "$rdir/a.head" | sort)" \
+  "I out/p.mdk
+I out/p.mdk
+P out/p.mdk
+P out/p.mdk"
+{ echo "cross-file:"; pair f 10 20 ""; pair g 30 40 ""; } >"$rdir/b.staged"
+ratchet_expect "b (only the added pair blocks)" \
+  "$(ratchet "$rdir/b.staged" "$rdir/a.head" | sed -n 's/^B //p' | sort)" \
+  "lib/q.mdk:40:1
+out/p.mdk:30:1"
+{ echo "cross-file:"; dupmsg f lib/q.mdk:20:1 lib/r.mdk; dupmsg f lib/r.mdk:5:1 lib/q.mdk; } >"$rdir/c.staged"
+ratchet_expect "c (a pair inside the roots blocks)" \
+  "$(ratchet "$rdir/c.staged" "$rdir/c.staged" | sed -n 's/^B //p' | sort)" \
+  "lib/q.mdk:20:1
+lib/r.mdk:5:1"
+: >"$rdir/empty"
+ratchet_expect "d (a new file has no earlier errors)" \
+  "$(ratchet "$rdir/a.staged" "$rdir/empty" | sed -n 's/^B //p' | sort)" \
+  "lib/q.mdk:20:1
+out/p.mdk:10:1"
+printf 'cross-file:\nerror: lib/q.mdk: [rule-duplicate-body] no location\n' >"$rdir/e.staged"
+ratchet_expect "e (an error with no location blocks)" \
+  "$(ratchet "$rdir/e.staged" "$rdir/e.staged" | sed -n 's/^B //p')" \
+  "(finding without a location)"
+printf "error: out/p.mdk:3:1: [rule-x] function 'f' is bad\ncross-file:\n" >"$rdir/f.staged"
+ratchet_expect "f (an error outside the cross-file section blocks)" \
+  "$(ratchet "$rdir/f.staged" "$rdir/f.staged" | sed -n 's/^B //p')" \
+  "out/p.mdk:3:1"
+
+# The live row: parsec/lib/parser.mdk as the staged file outside the roots, its
+# HEAD blob as the HEAD side. It asserts no block and that every cross-file
+# error printed was passed over, not their number.
+live=parsec/lib/parser.mdk
+if [ -f "$ROOT/$live" ] && git cat-file -e "HEAD:$live" 2>/dev/null; then
+  mkdir -p "$rdir/head/parsec/lib"
+  git show "HEAD:$live" >"$rdir/head/$live"
+  # shellcheck disable=SC2086
+  "$MEDAKA" lint --cache --internal --baseline="$BASELINE" --exempt="$EXEMPT" \
+    --only="$ONLY" --deny="$LINT_DENY" $crosstargets "$live" >"$rdir/live.staged" 2>/dev/null
+  # shellcheck disable=SC2086
+  "$MEDAKA" lint --cache --internal --baseline="$BASELINE" --exempt="$EXEMPT" \
+    --only="$ONLY" --deny="$LINT_DENY" $crosstargets "$rdir/head/$live" >"$rdir/live.head" 2>/dev/null
+  live_out="$(awk -v staged=" $live " -v outroot=" $live " -v headfile="$rdir/live.head" \
+    -v prefix="$rdir/head/" -f "$RATCHET_AWK" "$rdir/live.staged")"
+  live_blocking="$(printf '%s\n' "$live_out" | grep -c '^B ')"
+  live_passed="$(printf '%s\n' "$live_out" | grep -c '^P ')"
+  live_errors="$(awk '/^cross-file:$/ { c = 1 } c && /^error: / { n++ } END { print n + 0 }' "$rdir/live.staged")"
+  if [ "$live_blocking" -ne 0 ] || [ "$live_passed" -ne "$live_errors" ]; then
+    echo "FAIL: $live against its HEAD blob: $live_blocking blocking, $live_passed passed over, $live_errors cross-file error(s) printed"
+    exit 1
+  fi
+fi
+
+rows="$(grep -c '^\[\[entry\]\]' "$BASELINE")"
 echo "-- lint enforcement floor: ok ($rows pinned baseline row(s), $exempt_entries exempt file(s), cross-file clean, roots: $targets)"
 exit 0
