@@ -1,5 +1,5 @@
 # META
-source_lines=170
+source_lines=166
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{fixEditsJson}
@@ -62,10 +62,6 @@ fixJson index (Fix loc replacement) = jObject [
 ]
 fixJson index (FixEdits applicability edits) =
   fixEditsJson (jRangeOfLoc index) applicability edits
-
-export
-diagnosticJson : SourceIndex -> Diag -> Json
-diagnosticJson index d = diagnosticJsonOr index JNull d
 
 export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
@@ -199,8 +195,6 @@ parseDiagnosticActions snapshot diagnostics =
 (DTypeSig false "fixJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Fix") (TyCon "Json"))))
 (DFunDef false "fixJson" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))
 (DFunDef false "fixJson" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (EApp (EVar "jRangeOfLoc") (EVar "index"))) (EVar "applicability")) (EVar "edits")))
-(DTypeSig true "diagnosticJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Diag") (TyCon "Json"))))
-(DFunDef false "diagnosticJson" ((PVar "index") (PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "JNull")) (EVar "d")))
 (DTypeSig true "diagnosticJsonOr" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json")))))
 (DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EVar "index")) (EVar "fix")))))))
 (DTypeSig true "snapshotJson" (TyFun (TyCon "SourceSnapshot") (TyCon "Json")))
@@ -238,8 +232,6 @@ parseDiagnosticActions snapshot diagnostics =
 (DTypeSig false "fixJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Fix") (TyCon "Json"))))
 (DFunDef false "fixJson" ((PVar "index") (PCon "Fix" (PVar "loc") (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "loc"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EVar "replacement"))))))
 (DFunDef false "fixJson" ((PVar "index") (PCon "FixEdits" (PVar "applicability") (PVar "edits"))) (EApp (EApp (EApp (EVar "fixEditsJson") (EApp (EVar "jRangeOfLoc") (EMethodRef "index"))) (EVar "applicability")) (EVar "edits")))
-(DTypeSig true "diagnosticJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Diag") (TyCon "Json"))))
-(DFunDef false "diagnosticJson" ((PVar "index") (PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "JNull")) (EVar "d")))
 (DTypeSig true "diagnosticJsonOr" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyCon "Json")))))
 (DFunDef false "diagnosticJsonOr" ((PVar "index") (PVar "fallback") (PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EBlock (DoLet false false (PVar "range") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "l")))) (arm (PCon "None") () (EVar "fallback")))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "fields") (EVar "range")) (EVar "d")) (EApp (EApp (EVar "fixField") (EMethodRef "index")) (EVar "fix")))))))
 (DTypeSig true "snapshotJson" (TyFun (TyCon "SourceSnapshot") (TyCon "Json")))

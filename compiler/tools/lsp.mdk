@@ -2234,6 +2234,13 @@ openDocumentAt opens path =
   let key = ledgerKey path
   (key, docsLookup key opens)
 
+-- The URI of the open document of the file at [path] that [opens] lists first,
+-- else the `file:` URI of [path] itself.
+openUriOrPath : List (String, String) -> String -> <FileRead> String
+openUriOrPath opens path = match snd (openDocumentAt opens path)
+  Some uri => uri
+  None => uriOfPath path
+
 -- The open buffer of the file at [path], by the open document [opens] names it
 -- by.  A path under [stdlibDir] is read from disk without a lookup when no
 -- open document's file is under it.
@@ -2491,10 +2498,7 @@ projectRefIndexPrepared : String ->
 projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile opens docs =
   let projectDir = projectDirOf derived
   let (entryFile, readIn) = lspEntryReadIn stdlibDir (OnDisk rootFile derived)
-  let openUri = path => snd (openDocumentAt opens path)
-  let rootUri = match openUri rootFile
-    Some uri => uri
-    None => uriOfPath rootFile
+  let rootUri = openUriOrPath opens rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
   let (Docs _ _ _ _ _ _ cache) = docs
@@ -2511,9 +2515,7 @@ projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile opens docs
   let parse =
     path0 src =>
       let path = bufferPath rootFile entryFile path0
-      let uri = match openUri path
-        Some opened => opened
-        None => uriOfPath path
+      let uri = openUriOrPath opens path
       match docsGet uri !current
         Some text if text == src =>
           let before =
