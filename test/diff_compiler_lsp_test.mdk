@@ -4745,6 +4745,131 @@ test "an open file that links into a nested package is loaded in that package" =
             ),
           ])
 
+-- | Packages `a` and `b`; `a/src/ln.mdk` and `a/src/lz.mdk` are links to
+-- `b/lib/y.mdk` (a type error, no import) and `b/lib/z.mdk` (imports `zh`,
+-- which only package `b` has).
+crossLinkedProject : String -> <FileWrite, Exec, IO> Result String Unit
+crossLinkedProject dir = do
+  _ <- layOut "\{dir}/a" [("medaka.toml", "[package]\nname = \"a\"\n")]
+  _ <- layOut "\{dir}/b" [
+    ("medaka.toml", "[package]\nname = \"b\"\n"),
+    ("zh.mdk", "export\nzz : Int\nzz = 3\n"),
+  ]
+  _ <- layOut "\{dir}/b/lib" [
+    ("y.mdk", crossLinkedFault),
+    ("z.mdk", crossLinkedUse),
+  ]
+  _ <- mkdirAll "\{dir}/a/src"
+  _ <- makeSymlink "../../b/lib/y.mdk" "\{dir}/a/src/ln.mdk"
+  makeSymlink "../../b/lib/z.mdk" "\{dir}/a/src/lz.mdk"
+
+crossLinkedFault : String
+crossLinkedFault = "main : <IO> Unit\nmain = println (1 + \"a\")\n"
+
+crossLinkedUse : String
+crossLinkedUse =
+  "import zh.{zz}\n\nmain : <IO> Unit\nmain = println (intToString zz)\n"
+
+-- | One session over the open link [uri] whose text is [src]: open, then the
+-- same text plus a blank line, then hover and references (declaration
+-- included) at [line] [col]. The hover is reply 2, the references reply 3.
+crossLinkedSession : String ->
+  String ->
+  Int ->
+  Int ->
+  <Exec, IO> (List String, List Json)
+crossLinkedSession uri src line col =
+  let (errors, out) = drive [
+    initCaps,
+    didOpenMsg uri src,
+    didChangeMsg uri (src ++ "\n"),
+    rpc 2 "textDocument/hover" (posParams uri line col),
+    rpc
+      3
+      "textDocument/references"
+      (jObject [
+        ("textDocument", jObject [("uri", JString uri)]),
+        ("position", coordPos line 0),
+        ("context", jObject [("includeDeclaration", JBool True)]),
+      ]),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => (errors ++ [e], [])
+    Ok objs => (errors, objs)
+
+-- A link into a package with no import: the fault is the real file's, and
+-- every location is named by the URI of the link the client opened.
+test "an open link into another package keeps its URI for diagnostics, hover and references" = withScratchDir
+  (dir => match crossLinkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let link = "file://\{dir}/a/src/ln.mdk"
+      let (errors, objs) = crossLinkedSession link crossLinkedFault 1 0
+      let diags = onUri objs link
+      let perPublish =
+        publishes objs |> filter (p => uriOf p == link) |> map diagsOf
+      expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the fault is published on open and on change, once each",
+          expectEqual
+            [["T-NO-IMPL"], ["T-NO-IMPL"]]
+            (map (ds => map (strField "code") ds) perPublish),
+        ),
+        (
+          "at the use of `+`",
+          expectEqual
+            [["1:16"], ["1:16"]]
+            (map (ds => map (endpoint "start") ds) perPublish),
+        ),
+        (
+          "the message",
+          expectTextContainsAll
+            ["no impl of Num for String"]
+            (join "\n" (map (strField "message") diags)),
+        ),
+        (
+          "hover",
+          expectTextContainsAll ["main : <IO> Unit"] (hoverValue 2 objs),
+        ),
+        (
+          "references",
+          expectEqual
+            (Some (jArray [coordLocation link 0 0 4, coordLocation link 1 0 4]))
+            (resultTo 3 objs),
+        ),
+      ])
+
+-- A link whose import only the package it points into can resolve.
+test "an open link whose import resolves in the package it points into loads clean" = withScratchDir
+  (dir => match crossLinkedProject dir
+    Err e => fail e
+    Ok _ =>
+      let link = "file://\{dir}/a/src/lz.mdk"
+      let (errors, objs) = crossLinkedSession link crossLinkedUse 3 26
+      let codes = publishes objs |> flatMap diagsOf |> map (strField "code")
+      expectEach [
+        ("process", expectEqual [] errors),
+        ("no diagnostic on the link", expectEqual [] (onUri objs link)),
+        (
+          "no module-load fault anywhere",
+          expectEqual False (elem "R-MODULE-LOAD" codes),
+        ),
+        (
+          "hover",
+          expectTextContainsAll
+            ["intToString : Int -> String"]
+            (hoverValue 2 objs),
+        ),
+        (
+          "references",
+          expectEqual
+            (Some (jArray [coordLocation link 2 0 4, coordLocation link 3 0 4]))
+            (resultTo 3 objs),
+        ),
+      ])
+
 -- The `references` replies at `who` for the open file [uri], before and after
 -- the buffer becomes `main = println (who ++ who)`.
 referencesAcrossEdit : String ->
