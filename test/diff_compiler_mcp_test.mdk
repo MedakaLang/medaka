@@ -1599,3 +1599,234 @@ stdlibTypeAtReply dir request =
 
 test "mcp medaka_type_at names a stdlib function for a server started in a project" =
   withScratchDir stdlibTypeAtRun
+
+inlineHomeCalls : List (Int, String)
+inlineHomeCalls = [
+  (2, """import util.{f}
+
+main : <IO> Unit
+main = println (f "a")
+"""),
+  (3, """import nosuch
+
+main : <IO> Unit
+main = println 1
+"""),
+  (4, """import list.{nosuchname}
+
+main : <IO> Unit
+main = println 1
+"""),
+  (
+    5,
+    """main : <IO> Unit
+main = println (arrayGetUnsafe 0 (arrayFromList [1]))
+""",
+  ),
+]
+
+inlineHomeRequest : String
+inlineHomeRequest =
+  stringConcat
+    (map
+      (c => stringConcat [
+        coordinateCall
+          (fst c)
+          "medaka_check"
+          (jObject [("source", JString (snd c))]),
+        "\n",
+      ])
+      inlineHomeCalls)
+
+inlineHomeCase : String -> <Exec, IO, FileRead> Expectation
+inlineHomeCase dir =
+  let home = "\{dir}/home"
+  let request = "\{dir}/inline.jsonl"
+  let staged = do
+    _ <- mkdirAll home
+    _ <- writeFile "\{home}/util.mdk" """export f : String -> String
+f x = x
+"""
+    _ <- writeFile
+      "\{home}/medaka.toml"
+      "[package]\nname = \"pj\"\nversion = \"0.1.0\"\nx = junk\n"
+    writeFile request inlineHomeRequest
+  match staged
+    Err e => fail e
+    Ok _ => match boundedVerbSeconds 60 "sh" [
+      "-c",
+      "cd \"$1\" || exit 1; MEDAKA_ROOT=\"$2\" exec \"$3\" mcp < \"$4\"",
+      "sh",
+      home,
+      medakaRoot (),
+      medakaBin (),
+      request,
+    ]
+      Err e => fail e
+      Ok (code, out, err) => match map coordinateResponse (split "\n" out)
+        (Some util) :: (Some nosuch) :: (Some private) :: (Some internal) :: _ => expectEach
+          [
+            (
+              "exit",
+              if code == 0 then pass else fail "medaka mcp exited \{code}",
+            ),
+            (
+              "a module of the working directory is unknown",
+              expectTextContainsAll
+                ["R-MODULE-LOAD", "unknown module: util; available modules: "]
+                util,
+            ),
+            (
+              "a manifest of the working directory is not read",
+              expectAll [
+                expectTextContainsAll
+                  [
+                    "R-MODULE-LOAD",
+                    "unknown module: nosuch; available modules: "
+                  ]
+                  nosuch,
+                expectFalse
+                  (contains
+                    "junk"
+                    (stringConcat [nosuch, private, internal, err])),
+              ],
+            ),
+            (
+              "an import the stdlib does not export is refused",
+              expectTextContainsAll
+                ["R-PRIVATE-NAME", "module `list` has no export `nosuchname`"]
+                private,
+            ),
+            (
+              "no project grants an internal primitive",
+              expectTextContainsAll
+                [
+                  "R-INTERNAL-EXTERN",
+                  "add a `medaka.toml` with `allow-internal = true` next to the file"
+                ]
+                internal,
+            ),
+          ]
+        other => fail (debug other)
+
+test "mcp inline source: imports resolve over the stdlib alone, whatever the working directory holds" =
+  withScratchDir inlineHomeCase
+
+-- One `Location` as `medaka_references` prints it, one character wide.
+pathKeyLocation : String -> Int -> Int -> String
+pathKeyLocation uri line col = stringConcat [
+  "{\"uri\":\"",
+  uri,
+  "\",\"range\":{\"start\":{\"line\":",
+  intToString line,
+  ",\"character\":",
+  intToString col,
+  "},\"end\":{\"line\":",
+  intToString line,
+  ",\"character\":",
+  intToString (col + 1),
+  "}}}",
+]
+
+pathKeyLocations : List String -> String
+pathKeyLocations xs = stringConcat ["[", join "," xs, "]"]
+
+pathKeyUtil : String
+pathKeyUtil = "export\nf : Int -> Int\nf x = x + 1\n\ng : Int\ng = f 1 + f 2\n"
+
+pathKeyCalls : List String
+pathKeyCalls = [
+  coordinateCall
+    1
+    "medaka_type_at"
+    (jObject [
+      ("file", JString "proj:x/main.mdk"),
+      ("line", JInt 3),
+      ("symbol", JString "f"),
+    ]),
+  coordinateCall
+    2
+    "medaka_references"
+    (jObject [
+      ("file", JString "proj:x/main.mdk"),
+      ("line", JInt 3),
+      ("col", JInt 29),
+    ]),
+  coordinateCall
+    3
+    "medaka_references"
+    (jObject [("file", JString "a.mdk"), ("line", JInt 2), ("col", JInt 0)]),
+  coordinateCall
+    4
+    "medaka_references"
+    (jObject [("file", JString "./a.mdk"), ("line", JInt 2), ("col", JInt 0)]),
+]
+
+-- The server runs in [dir]/w over the relative `file` arguments of
+-- `pathKeyCalls`: a path whose first segment holds a colon, a bare name, and
+-- a `./` name.
+pathKeyCase : String -> <Exec, IO, FileRead> Expectation
+pathKeyCase dir =
+  let work = "\{dir}/w"
+  let request = "\{dir}/path_key.jsonl"
+  match (
+    mkdirAll "\{work}/proj:x",
+    writeOk "\{work}/proj:x/medaka.toml" "[package]\nname = \"px\"\n",
+    writeOk "\{work}/proj:x/util.mdk" "export\nf : Int -> Int\nf x = x + 1\n",
+    writeOk
+      "\{work}/proj:x/main.mdk"
+      "import util.{f}\n\nmain : <IO> Unit\nmain = println (intToString (f 1))\n",
+    writeOk "\{work}/a.mdk" pathKeyUtil,
+    writeOk request (join "\n" pathKeyCalls ++ "\n"),
+  )
+    (Ok _, Ok _, Ok _, Ok _, Ok _, Ok _) => pathKeyReply work request
+    _ => fail "could not stage the project"
+
+pathKeyReply : String -> String -> <Exec, IO, FileRead> Expectation
+pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
+  "-c",
+  projectScript,
+  "sh",
+  work,
+  medakaBin (),
+  request,
+]
+  Err e => fail e
+  Ok (code, out, _) => match filterMap coordinateResponse (split "\n" out)
+    [typeAt, colonRefs, bareRefs, dotRefs] =>
+      let aLocations =
+        uri => pathKeyLocations [
+          pathKeyLocation uri 1 0,
+          pathKeyLocation uri 2 0,
+          pathKeyLocation uri 5 4,
+          pathKeyLocation uri 5 10,
+        ]
+      expectEach [
+        ("exit", if code == 0 then pass else fail "exit \{intToString code}"),
+        (
+          "a colon in the first segment is a directory, not a scheme: type_at",
+          expectEqual "f : Int -> Int" typeAt,
+        ),
+        (
+          "a colon in the first segment is a directory, not a scheme: references",
+          expectEqual
+            (pathKeyLocations [
+              pathKeyLocation "file://./proj%3Ax/main.mdk" 3 29,
+              pathKeyLocation "file://./proj%3Ax/util.mdk" 1 0,
+              pathKeyLocation "file://./proj%3Ax/util.mdk" 2 0,
+            ])
+            colonRefs,
+        ),
+        (
+          "a bare name has a directory",
+          expectEqual (aLocations "file://./a.mdk") bareRefs,
+        ),
+        (
+          "a ./ name answers as it is named",
+          expectEqual (aLocations "file://./a.mdk") dotRefs,
+        ),
+      ]
+    other => fail (debug other)
+
+test "mcp references and type_at read a relative file as a path, never a scheme" =
+  withScratchDir pathKeyCase
