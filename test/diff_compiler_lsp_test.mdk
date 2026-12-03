@@ -4784,7 +4784,7 @@ test "an open file that links into a nested package is loaded in that package" =
         Err e => fail e
         Ok objs =>
           let pubs = filter (p => uriOf p == uri) (publishes objs)
-          let defUris = map (strField "uri") (elems (resultTo 2 objs))
+          let defUris = resultTo 2 objs |> elems |> map (strField "uri")
           expectEach [
             ("process", expectEqual [] errors),
             (
@@ -5001,7 +5001,7 @@ referenceUris (uri, text) others =
         ++ [rpc 2 "textDocument/references" (posParams uri 3 29), bye])
   match decodeFrames out
     Err e => (errors ++ [e], [])
-    Ok objs => (errors, map (strField "uri") (elems (resultTo 2 objs)))
+    Ok objs => (errors, resultTo 2 objs |> elems |> map (strField "uri"))
 
 test "references name a file the client has open by the URI it opened it under" = withScratchDir
   (dir => match utilProject "\{dir}/real" goodUtil
@@ -5167,7 +5167,7 @@ test "hover reads an import's buffer open through a link, definition names the l
           "definition",
           expectEqual
             [util, util]
-            (map (strField "uri") (elems (resultTo 3 objs))),
+            (resultTo 3 objs |> elems |> map (strField "uri")),
         ),
       ])
 
@@ -5195,6 +5195,95 @@ test "a file open under two URIs is read from the newest buffer" = withScratchDi
           expectEqual
             [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
             (codesOn objs main),
+        ),
+      ])
+
+-- `goodUtil` and `stringUtil` with a use of `f` at the last line, column 4.
+usedGoodUtil : String
+usedGoodUtil = """export
+f : Int -> Int
+f x = x
+
+g : Int
+g = f 1
+"""
+
+-- Two lines longer before `f` than `usedGoodUtil`, so a reply read from the
+-- wrong buffer names other lines.
+usedStringUtil : String
+usedStringUtil =
+  """export
+
+
+f : String -> Int
+f x = 1
+
+g : Int
+g = f "a"
+"""
+
+-- The 0-based start lines of the locations in the reply to `idn` that name [u].
+locationLinesOn : Int -> String -> List Json -> List Int
+locationLinesOn idn u objs =
+  resultTo idn objs
+    |> elems
+    |> filter (l => strField "uri" l == u)
+    |> map (l => match dig ["range", "start", "line"] l
+      Some (JInt n) => n
+      _ => -1)
+
+-- `posParams` with the declaration included, as `references` takes it.
+refParams : String -> Int -> Int -> Json
+refParams uri line ch = jObject [
+  ("textDocument", jObject [("uri", JString uri)]),
+  ("position", jObject [("line", JInt line), ("character", JInt ch)]),
+  ("context", jObject [("includeDeclaration", JBool True)]),
+]
+
+-- A request on one of the two URIs a file is open under reads the buffer of
+-- that URI, though the other was opened last: `references` and `definition`
+-- name the lines of that buffer. The hovers pin nothing about the order: a
+-- hover reads the text of the document it names.
+test "a request on a file open under two URIs reads the buffer of the URI it names" = withScratchDir
+  (dir =>
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real usedGoodUtil,
+      didOpenMsg link usedStringUtil,
+      rpc 2 "textDocument/references" (refParams real 5 4),
+      rpc 3 "textDocument/references" (refParams link 7 4),
+      rpc 4 "textDocument/definition" (posParams real 5 4),
+      rpc 5 "textDocument/definition" (posParams link 7 4),
+      rpc 6 "textDocument/hover" (posParams real 5 4),
+      rpc 7 "textDocument/hover" (posParams link 7 4),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "references on the real URI name the real buffer's lines",
+          expectEqual [1, 2, 5] (locationLinesOn 2 real objs),
+        ),
+        (
+          "references on the link URI name the link buffer's lines",
+          expectEqual [3, 4, 7] (locationLinesOn 3 link objs),
+        ),
+        (
+          "definition on the real URI names the real buffer's lines",
+          expectEqual [1, 2] (locationLinesOn 4 real objs),
+        ),
+        (
+          "definition on the link URI names the link buffer's lines",
+          expectEqual [3, 4] (locationLinesOn 5 link objs),
+        ),
+        (
+          "hover on the real URI",
+          expectTextContainsAll ["f : Int -> Int"] (hoverValue 6 objs),
+        ),
+        (
+          "hover on the link URI",
+          expectTextContainsAll ["f : String -> Int"] (hoverValue 7 objs),
         ),
       ])
 
@@ -5349,75 +5438,61 @@ codeAndRange d = Reported {
   to = endpoint "end" d,
 }
 
+-- The manifest of a project named `app`.
+appManifest : String
+appManifest = """[package]
+name = "app"
+"""
+
+-- The document opened under [uri], in a project whose `main.mdk` imports
+-- `util`, is published clean once and hovers on the imported name.
+openedByUri : String -> <Exec, IO> Expectation
+openedByUri uri =
+  let (errors, out) = drive [
+    didOpenMsg uri utilImportMain,
+    rpc 2 "textDocument/hover" (posParams uri 2 28),
+    bye,
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      ("published clean, once", expectEqual [[]] (publishedOn objs uri)),
+      (
+        "hover answers the imported name",
+        expectTextContainsAll
+          ["f : Int"]
+          (optionOr "" (map stringify (resultTo 2 objs))),
+      ),
+    ]
+
 -- `localhost` names this machine (RFC 8089 §2), so the document is its
 -- project's file, as under `file:///`.
 test "a file://localhost document is analysed in its project, under the URI it was opened by" = withScratchDir
   (dir => match layOut "\{dir}/app" [
-    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("medaka.toml", appManifest),
     ("util.mdk", plainUtilF),
     ("main.mdk", utilImportMain),
   ]
     Err e => fail e
-    Ok _ =>
-      let uri = "file://localhost\{dir}/app/main.mdk"
-      let (errors, out) = drive [
-        didOpenMsg uri utilImportMain,
-        rpc 2 "textDocument/hover" (posParams uri 2 28),
-        bye,
-      ]
-      match decodeFrames out
-        Err e => fail e
-        Ok objs => expectEach [
-          ("process", expectEqual [] errors),
-          ("published clean, once", expectEqual [[]] (publishedOn objs uri)),
-          (
-            "hover answers the imported name",
-            expectTextContainsAll
-              ["f : Int"]
-              (optionOr "" (map stringify (resultTo 2 objs))),
-          ),
-        ])
+    Ok _ => openedByUri "file://localhost\{dir}/app/main.mdk")
 
 -- A `file:` URI's path ends at its first `?` or `#` (RFC 3986 §3): a query or a
 -- fragment names no file, so the document is its project's file, published
 -- under the URI the client opened it by.
 test "a document whose URI carries a query or a fragment is its file, under the URI it was opened by" = withScratchDir
   (dir => match layOut "\{dir}/app" [
-    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("medaka.toml", appManifest),
     ("util.mdk", plainUtilF),
     ("main.mdk", utilImportMain),
   ]
     Err e => fail e
     Ok _ =>
-      let spelled = ["?x=1", "#L3"]
       expectEach
         (map
           (suffix =>
-            let uri = "file://\{dir}/app/main.mdk\{suffix}"
-            let (errors, out) = drive [
-              didOpenMsg uri utilImportMain,
-              rpc 2 "textDocument/hover" (posParams uri 2 28),
-              bye,
-            ]
-            match decodeFrames out
-              Err e => (suffix, fail e)
-              Ok objs => (
-                suffix,
-                expectEach [
-                  ("process", expectEqual [] errors),
-                  (
-                    "published clean, once",
-                    expectEqual [[]] (publishedOn objs uri),
-                  ),
-                  (
-                    "hover answers the imported name",
-                    expectTextContainsAll
-                      ["f : Int"]
-                      (optionOr "" (map stringify (resultTo 2 objs))),
-                  ),
-                ],
-              ))
-          spelled))
+            (suffix, openedByUri "file://\{dir}/app/main.mdk\{suffix}"))
+          ["?x=1", "#L3"]))
 
 -- A document whose URI names no local file is in no project: neither the
 -- manifest of the server's directory nor a module beside it is read for it.

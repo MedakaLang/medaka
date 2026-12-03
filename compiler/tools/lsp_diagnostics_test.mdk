@@ -1,4 +1,5 @@
 import tools.lsp_diagnostics.{diagnosticJsonOr, parseDiagnosticActions}
+import tools.syntax_queries.{jRange}
 import support.source_index.{indexSource}
 import tools.source_snapshot.{makeSnapshot}
 import frontend.ast.{Loc(..)}
@@ -154,11 +155,7 @@ test "adapter selects the first machine edit" =
 
 test "a located diagnostic that does not fit its text takes the fallback range" =
   let index = indexSource "ab\ncd\n"
-  let rangeOf sl sc el ec = jObject [
-    ("start", jObject [("line", JInt sl), ("character", JInt sc)]),
-    ("end", jObject [("line", JInt el), ("character", JInt ec)]),
-  ]
-  let fallback = rangeOf 0 0 2 0
+  let fallback = jRange 0 0 2 0
   let diagnostic loc = Diag SevError (LintRule "r") "m" loc None None
   let expected range = jObject [
     ("range", range),
@@ -171,7 +168,7 @@ test "a located diagnostic that does not fit its text takes the fallback range" 
     (
       "fitting",
       expectEqual
-        (expected (rangeOf 1 0 1 2))
+        (expected (jRange 1 0 1 2))
         (diagnosticJsonOr index fallback (diagnostic (Some (Loc "" 2 0 2 2)))),
     ),
     (
@@ -196,13 +193,9 @@ test "a located diagnostic that does not fit its text takes the fallback range" 
 
 test "a fix whose location does not fit its text is omitted, the diagnostic stays" =
   let index = indexSource "ab\ncd\n"
-  let rangeOf sl sc el ec = jObject [
-    ("start", jObject [("line", JInt sl), ("character", JInt sc)]),
-    ("end", jObject [("line", JInt el), ("character", JInt ec)]),
-  ]
   let fits = Loc "" 2 0 2 2
   let past = Loc "" 9 0 9 3
-  let fallback = rangeOf 0 0 2 0
+  let fallback = jRange 0 0 2 0
   let diagnostic fix =
     diagnosticJsonOr
       index
@@ -215,7 +208,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
       expectEqual
         (Some
           (jObject [
-            ("range", rangeOf 1 0 1 2),
+            ("range", jRange 1 0 1 2),
             ("replacement", JString "x"),
           ]))
         (fixOf (diagnostic (Some (Fix fits "x")))),
@@ -234,7 +227,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
               "edits",
               jArray [
                 jObject [
-                  ("range", rangeOf 1 0 1 2),
+                  ("range", jRange 1 0 1 2),
                   ("replacement", JString "x"),
                 ],
               ],

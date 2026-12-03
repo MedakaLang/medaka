@@ -60,10 +60,6 @@ fixJson index (FixEdits applicability edits) =
   fixEditsJson (jRangeOfLoc index) applicability edits
 
 export
-diagnosticJson : SourceIndex -> Diag -> Json
-diagnosticJson index d = diagnosticJsonOr index JNull d
-
-export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
 diagnosticJsonOr index fallback (Diag sev code msg loc help fix) =
   let range = match loc
