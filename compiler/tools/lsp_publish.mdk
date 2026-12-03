@@ -148,6 +148,14 @@ closing uri opens ledger =
       files
   recorded looked after
 
+-- Of the documents open under [open], in their order, those other than [uri]
+-- whose last analysis stated the file at the real path [path].
+export
+readersOf : String -> String -> List String -> Ledger -> List String
+readersOf uri path open ledger =
+  let statements = M.getOr (M.fromList []) path ledger.lgStated
+  filter (u => u /= uri && M.has (OwnerDoc u) statements) open
+
 -- [xs] without the entries under [uri].
 notUnder : String -> List (String, List Diag) -> List (String, List Diag)
 notUnder uri xs = filter ((u, _) => u /= uri) xs
@@ -341,15 +349,26 @@ spellingText : PathSpelling -> String
 spellingText (Plain text) = text
 spellingText (Percent text) = text
 
--- The path of a `file:` URI whose text after the scheme is [rest].
+-- The path of a `file:` URI whose text after the scheme is [whole]: the text
+-- between its authority and its first `?` or `#`, which open the query and the
+-- fragment (RFC 3986 §3); an escaped `%3F` or `%23` is part of the path.
 localPart : String -> Option String
-localPart rest = match stripPrefix "//" rest
+localPart whole = pathAfterAuthority (beforeFirst "#" (beforeFirst "?" whole))
+
+pathAfterAuthority : String -> Option String
+pathAfterAuthority rest = match stripPrefix "//" rest
   None => if startsWith "/" rest then Some rest else None
   Some authorityAndPath => match split "/" authorityAndPath
     host :: segment :: more if host == ""
       || equalsIgnoreCaseAscii host "localhost" =>
       Some ("/" ++ join "/" (segment :: more))
     _ => None
+
+-- The text of [s] before the first occurrence of [mark].
+beforeFirst : String -> String -> String
+beforeFirst mark s = match split mark s
+  before :: _ => before
+  [] => s
 
 -- [uri]'s scheme and the text after its first `:`. A scheme is a letter, then
 -- letters, digits, `+`, `-` or `.` (RFC 3986 §3.1), so a path that is not a
