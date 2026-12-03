@@ -1,0 +1,5 @@
+-- MedakaLang/medaka#5541: `import a as A` binds `A.W` the type and no `A.W`
+-- constructor (SYNTAX.md import table), so the occurrence is one resolve error.
+import a as A
+
+main = println (A.unW (A.W 3))

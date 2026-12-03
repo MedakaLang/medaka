@@ -1029,6 +1029,22 @@ table = [
     "i133_importer_alias_shared_ctor_rebind/main.mdk"
     "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
     "no\n",
+  rejects
+    "i134_importer_ctor_occurrence_reads_scope/main.mdk"
+    "MedakaLang/medaka#5541: `import a.{W}` binds a newtype's type and no constructor, so the occurrence `W` is one resolve error on every verb"
+    "a `newtype` constructor is bound by no import",
+  rejects
+    "i134_importer_ctor_occurrence_reads_scope/dotted.mdk"
+    "MedakaLang/medaka#5541: `import a as A` binds no `A.W` constructor of a newtype, so the occurrence `A.W` is one resolve error on every verb"
+    "a `newtype` constructor is bound by no import",
+  rejects
+    "i134_importer_ctor_occurrence_reads_scope/data_type.mdk"
+    "A `data` type named without `(..)` binds none of its constructors, so the occurrence `MkT` names the `(..)` import"
+    "without `(..)` binds none of its constructors",
+  rejects
+    "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk"
+    "An imported type `Shape` with no constructor of that spelling leaves the occurrence `Shape` one unknown-constructor resolve error"
+    "unknown constructor `Shape`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
