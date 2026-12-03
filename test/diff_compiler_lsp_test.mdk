@@ -5700,11 +5700,6 @@ main = println (1 + "a")
       ),
     ]
 
--- The definition at `R` where the module declares its own constructor `R` beside
--- a plain member `import a.{R}`, which binds the type alone (docs/spec/SYNTAX.md's
--- import table): the module's own `data Q` on line 2 of `main.mdk`, not the
--- member's type in `a.mdk`.  First in an expression `R 5`, then at a record head
--- `R { w = 7 }`.
 -- The server answers `definition` at (line, col) of a `main.mdk` that imports
 -- the member `a.{R}` of a one-type module, with the project named `name`.
 definitionInScratch : String ->
@@ -5736,6 +5731,11 @@ definitionInScratch name text line col dir = match layOut dir [
         ),
       ]
 
+-- The definition at `R` where the module declares its own constructor `R` beside
+-- a plain member `import a.{R}`, which binds the type alone (docs/spec/SYNTAX.md's
+-- import table): the module's own `data Q` on line 2 of `main.mdk`, not the
+-- member's type in `a.mdk`.  First in an expression `R 5`, then at a record head
+-- `R { w = 7 }`.
 test "definition on an own constructor beside a plain member of the same spelling" =
   withScratchDir (definitionInScratch "ownctor" ownCtorExpr 7 26)
 

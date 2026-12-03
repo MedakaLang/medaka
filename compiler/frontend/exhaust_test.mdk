@@ -123,24 +123,44 @@ warningsWhenRejecting rejects src =
       []
       (parse src))
 
--- The second clause nests `C` under another constructor; the first clause has
--- no `Some`, so the group misses `Some D` unless the rejected spelling stops the
--- coverage claim.
-rejectedNestedGroup : String
-rejectedNestedGroup =
-  "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n"
+-- Each group's second clause nests `C` under another pattern form and its first
+-- clause omits a constructor, so the group misses a case unless the rejected
+-- spelling stops the coverage claim. One source per nested arm of
+-- `holdsRejectedCtor`: constructor argument, tuple, cons, record field.
+rejectedNestedGroups : List (String, String)
+rejectedNestedGroups = [
+  (
+    "a constructor argument",
+    "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n",
+  ),
+  (
+    "a tuple component",
+    "data K = C | D | E\nf : (K, Int) -> Int\nf (D, x) = x\nf (C, x) = x\n",
+  ),
+  (
+    "a cons head",
+    "data K = C | D\nf : List K -> Int\nf [] = 0\nf (C :: t) = 1\n",
+  ),
+  (
+    "a record field",
+    "data K = C | D | E\ndata W = W { k : K }\nf : W -> Int\nf (W { k = D }) = 0\nf (W { k = C }) = 1\n",
+  ),
+]
 
-test "a group whose later clause nests a rejected constructor spelling makes no coverage claim" = expectEach
-  [
-    (
-      "the spelling resolve rejected",
-      expectEqual 0 (warningsWhenRejecting True rejectedNestedGroup),
-    ),
-    (
-      "the control, every spelling accepted",
-      expectEqual 1 (warningsWhenRejecting False rejectedNestedGroup),
-    ),
-  ]
+test "a group whose later clause nests a rejected constructor spelling makes no coverage claim" =
+  expectEach
+    (flatMap
+      ((label, src) => [
+        (
+          "\{label}: the spelling resolve rejected",
+          expectEqual 0 (warningsWhenRejecting True src),
+        ),
+        (
+          "\{label}: the control, every spelling accepted",
+          expectEqual 1 (warningsWhenRejecting False src),
+        ),
+      ])
+      rejectedNestedGroups)
 
 readBuiltinOracle : Int -> Int -> Int
 readBuiltinOracle 0 found = found
