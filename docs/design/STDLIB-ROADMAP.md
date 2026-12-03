@@ -14,11 +14,11 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Sixteen sprints landed since 2026-11-26. Their tracking issues hold the
+Seventeen sprints landed since 2026-11-26. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
 `MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
-`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, and the
+`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, `MedakaLang/medaka#5582`, and the
 two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Built
@@ -29,7 +29,7 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates |
-| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`) |
+| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
@@ -110,7 +110,8 @@ add when a caller appears.
   its header says. Likewise `toSeq` is exported by `map`, `set` and `string`, and
   `toSeqFrom` by `map` and `set`, so two of those wildcard imports in one file make the bare
   name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
-- `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpper` and `isLower` still test ASCII letters only.
+- `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpperAscii` and `isLowerAscii` test ASCII letters only.
+- `string.isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`. The first four behave as before; `isPunctAscii` is now true for all 32 ASCII punctuation characters, where `isPunct` was false for ``$ + < = > ^ ` | ~``. The old names are gone, so a program that uses one no longer compiles; the error does not name the new one. `isDigit` and `isSpace` are unchanged.
 
 ## 1. Summary
 
@@ -235,7 +236,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 
 | Area | Medaka today | Reference norm | Verdict |
 |---|---|---|---|
-| Strings | 64 names, always valid UTF-8, an opaque cursor | Elixir `String` | solid for ASCII; case mapping follows Unicode 17.0, character classification is ASCII (`MedakaLang/medaka#417`) |
+| Strings | 64 names, always valid UTF-8, an opaque cursor | Elixir `String` | solid for ASCII; case mapping follows Unicode 17.0, character classification is ASCII, under `Ascii` names (`isAlphaAscii` and the rest) (`MedakaLang/medaka#417`) |
 | Unicode | grapheme clusters at Unicode 17 | Elixir, Go `unicode`, Rust `char` | thin: no general categories, no normalization, no caseless comparison |
 | Number formatting | interpolation, `toFixed`, `groupThousands`, padding, `toHex` on fixed widths, `fromIntRadix` and `toIntRadix` | Go `strconv`, Rust `fmt` | thin: no exponent or precision control |
 | Bytes and binary | `bytes`, `mut_bytes`, `bytebuilder`, `byteparser`, hex, base32, base64 (padded and unpadded), percent, uvarint | Go `bytes` and `encoding/binary` | solid |
@@ -308,7 +309,7 @@ Approved or already filed. No placement question remains; only signatures. State
 
 State as of 2026-11-29: B1 to B4 went through the surface review. What the tree has
 callers for is built or being built; the rest of each row is held (section 0). B5 has
-its step 1 built (the `Ascii` names); B6 is untouched, B7 has its JSON depth ceiling built, and B8 is built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`).
+steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii` predicates); B6 is untouched, B7 has its JSON depth ceiling built, and B8 is built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`).
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
@@ -316,7 +317,7 @@ its step 1 built (the `Ascii` names); B6 is untouched, B7 has its JSON depth cei
 | B2 | `map`: `alter`, `update`, `mapKeys`, `partition`, `filterMap`, `unions`, `fromListWith`, `split` at a key. `set`: `filter`, `partition`, `isDisjoint`, `unions`, an element map under a non-clashing name | Haskell `containers` | **Built:** `map.unions`, `set.filter` (`map.filterMap` already existed through `Filterable`). Held: the rest |
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** `last`, `tail`, `reduce`. Held: the rest. Total peers are licensed by convention 1 |
 | B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
-| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2 is **built**: full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize` (`MedakaLang/medaka#417`). Step 3 is **approved** by Val on 2026-12-02 and not built (`MedakaLang/medaka#417`): the `string` predicates `isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct`, all ASCII today, are renamed `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`, with the old names removed in the same change. No Unicode predicate is added, so the plain names stay free for one. `isDigit` and `isSpace` are unchanged, and the runtime's `charToUpper`, `charToLower` and `charIs*` keep their names. Left on `toUpper`/`toLower` on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`. Tables generated from UCD 17.0.0 by `test/case_fixtures/generate.py` into a private region of `string.mdk`. `string` is pinned. See decision U below |
+| B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2 is **built**: full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize` (`MedakaLang/medaka#417`). Step 3 is **built** (`MedakaLang/medaka#5582`; approved by Val on 2026-12-02 on `MedakaLang/medaka#417`): the `string` predicates `isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`, with the old names removed; `isPunctAscii` is true for all 32 ASCII punctuation characters. No Unicode predicate is added, so the plain names stay free for one. `isDigit` and `isSpace` are unchanged, and the runtime's `charToUpper`, `charToLower` and `charIs*` keep their names. Left on `toUpper`/`toLower` on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`. Tables generated from UCD 17.0.0 by `test/case_fixtures/generate.py` into a private region of `string.mdk`. `string` is pinned. See decision U below |
 | B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
 | B8 | `seq`: instances (`Foldable`, `Semigroup`, `Monoid`), `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat`, `cycle`, and the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`, `string.toSeq` | OCaml `Seq`, Elixir `Stream` | **Built** (approved by Val on 2026-12-01; section 0; the tables are on `MedakaLang/medaka#5535`). `append` became the `Semigroup` instance and `scan` became `scanLeft`. `seq` is edited after B5 step 2, which also edits `string` |
@@ -420,7 +421,7 @@ Adopted under decision triage. Each can be overturned in one line.
 | # | Decision | Settled by |
 |---|---|---|
 | R | The three rings and the tests in section 3 | Restates the rulings of 2026-09-16, 2026-09-24 and 2026-11-17; Go (`golang.org/x`), Elm (`elm/*`) and Haskell's boot packages all run a first-party ring |
-| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name (confirmed by Val, 2026-11-30 and 2026-12-01) | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
+| U | `toUpper` and `toLower` perform full Unicode case mapping; the ASCII forms get `Ascii` in the name (confirmed by Val, 2026-11-30 and 2026-12-01); the `Char` predicates take `Ascii` names too, the old names removed and `isPunctAscii` the 32-character ASCII set (Val, 2026-12-02) | Rust, Go, Elixir, Python and Haskell `text` all do this, and OCaml renamed its functions to `uppercase_ascii` after regretting the ambiguity |
 | Z | The standard library carries UTC and fixed offsets; named time zones are a package | Elixir ships exactly this split and does not regret it; Rust ships less |
 | N | Arbitrary-precision integers are not planned for ring 1 | Rust and OCaml leave them to a package without regret; no consumer in the tree |
 | M | `Reader`, `Writer` and `State` monads are declined | One mechanism: the effect system |
