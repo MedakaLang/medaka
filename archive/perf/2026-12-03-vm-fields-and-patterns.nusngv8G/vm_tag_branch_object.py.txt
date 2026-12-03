@@ -1,0 +1,35 @@
+from pathlib import Path
+import struct
+u=lambda n:struct.pack('<I',n)
+def text(s):
+    b=s.encode();return u(len(b))+b
+def op(n,*inputs):return bytes([n])+b''.join(map(u,inputs))
+def obj(arity,matched,mid,local,depth):
+    tag='None' if not arity else 'Some';ordinal=1-arity if not local else 1
+    refs=(b'\x0a'+text('m')+text('Local')+u(17) if local else b'\x03'+text('core')+text('Option'))+b'\x04'+u(0)+text('C' if local else tag)+u(ordinal)+u(arity)
+    const=lambda n:b'\x00\x00'+struct.pack('<q',n)
+    constants=u(5)+const(42)+b'\x05'+u(1)+const(7)+b'\x03\x01'+b'\x03\x00'
+    code=bytearray();labels={};fix=[]
+    def emit(n,*operands):
+        code.append(n)
+        for k in operands:
+            if isinstance(k,str):fix.append((len(code),k));code.extend(u(0))
+            else:code.extend(u(k))
+    if matched:
+        for i in range(arity):emit(0,0)
+        emit(11,1,arity)
+    else:emit(0,0)
+    emit(2,0)
+    for i in range(depth):emit(0,0)
+    if mid:
+        emit(0,3);emit(20,'start')
+        if mid==1:emit(1,0);emit(19,'test')
+        if mid==2:emit(0,3 if matched else 4);emit(19,'branch')
+    labels['start']=len(code);emit(1,0);labels['test']=len(code);emit(21,1)
+    labels['branch']=len(code);emit(20,'no');emit(0,0);emit(19,'end')
+    labels['no']=len(code);emit(0,2);labels['end']=len(code);emit(2,0)
+    for i in range(depth):emit(3)
+    emit(1,0);emit(35)
+    for i,k in fix:code[i:i+4]=u(labels[k])
+    f=u(1)+text('main')+u(0)+u(1)+u(0)+u(len(code))+code+u(1)+b'\0\0'
+    return b'MDKB'+u(7)+u(9)+u(4)+text('m')+b'\0'+u(0)+constants+u(2)+refs+f
