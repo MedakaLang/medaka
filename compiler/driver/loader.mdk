@@ -984,7 +984,7 @@ export type ModuleParser = String -> String -> <IO> Result ParseError (List Decl
 -- placeholder-loc parseResult).  A parse failure becomes a `LoadParseFailed`
 -- tagged with this module's path and the exact source `parseFn` saw.
 readModuleAt : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   <IO> Result LoadError (List Decl)
 readModuleAt parseFn read path = match read path
@@ -2124,7 +2124,7 @@ isTestFile path = endsWith testFileSuffix (canonicalOrSelf path)
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
 visitModF : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2383,7 +2383,7 @@ overrideNote (replaced, chosen) = OverrideNote {
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
 visitModChecked : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2500,7 +2500,7 @@ notImportableMessage m file =
   "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
 visitModsF : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2535,7 +2535,7 @@ visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0
 -- another file (`probe.perm.mdk` is not `probe/perm.mdk`); otherwise its id is
 -- resolved like an import from the entry's package.
 walkFromEntry : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
@@ -2545,7 +2545,7 @@ walkFromEntry parseFn read typed roots =
 -- `walkFromEntry` beside the judgement of the load's package graph: the walk's
 -- result has no graph when the walk fails after a valid one.
 walkJudged : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> JudgedWalk
@@ -2559,7 +2559,7 @@ walkJudged parseFn read typed roots =
     }
 
 walkGraph : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   List String ->
   String ->
   PackageGraph ->
@@ -2678,7 +2678,7 @@ withoutNotes = map fst
 -- A `read` of `(_ => None)` is exactly `loadProgram` (disk-only) plus paths.
 -- Uses placeholder-loc `parseResult`.
 export
-loadProgramFilesE : (String -> Option String) ->
+loadProgramFilesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2693,7 +2693,7 @@ loadProgramFilesE read entry roots =
 -- this so type-error diagnostics get expr-level ranges, mirroring the single-doc
 -- `analyzeFrom` over `parseLocated`.
 export
-loadProgramFilesLocatedE : (String -> Option String) ->
+loadProgramFilesLocatedE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2703,7 +2703,7 @@ loadProgramFilesLocatedE read entry roots =
 -- `loadProgramFilesLocatedE` also handing back the requirements the root
 -- manifest replaced, for a surface that prints them.
 export
-loadProgramFilesLocatedNotesE : (String -> Option String) ->
+loadProgramFilesLocatedNotesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2712,7 +2712,7 @@ loadProgramFilesLocatedNotesE read entry roots =
 
 export
 loadProgramFilesUsing : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2790,7 +2790,7 @@ finishCachedLoad _ (Err e) = Err e
 
 export
 loadProgramFilesLocatedCached : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result String (List (String, String, List Decl))
@@ -2801,7 +2801,7 @@ loadProgramFilesLocatedCached parseCacheRef read entry roots =
 
 export
 loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2819,7 +2819,7 @@ loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
 export
 loadProgramFilesLocatedCachedNotesE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2835,7 +2835,7 @@ loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
 
 export
 loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
@@ -2854,7 +2854,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 export
 loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
@@ -2873,7 +2873,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 export
 loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> JudgedLoad

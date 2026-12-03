@@ -8,12 +8,13 @@ import string.{
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
-  startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower, toUpper,
-  toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft, trimRight,
-  unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii, fromIntRadix,
-  toIntRadix, capitalize
+  toSeq, startsWith, stripCR, stripPrefix, stripSuffix, take, toInt, toLower,
+  toUpper, toFixed, toLowerAscii, toUpperAscii, trim, trimAscii, trimLeft,
+  trimRight, unlines, unwords, utf8ByteLength, words, equalsIgnoreCaseAscii,
+  fromIntRadix, toIntRadix, capitalize
 }
 import math.{floorMod}
+import seq as Q
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -1712,3 +1713,24 @@ test "toUpperAscii and toLowerAscii never change a non-ASCII code point" = expec
     expectEqual "STRAßE" (toUpperAscii "straße"),
     expectEqual "hÉllo" (toLowerAscii "HÉllo"),
   ]
+
+-- # toSeq
+
+test "string toSeq yields the code points in order" = expectAll [
+  expectEqual ['h', 'é', 'l', 'l', 'o'] (toList (toSeq "héllo")),
+  expectEqual [] (toList (toSeq "")),
+  expectEqual ['a', '😀', 'b'] (toList (toSeq "a😀b")),
+]
+
+big : Int
+big = 100000
+
+test "string toSeq over a string of 100000 code points" =
+  let s = repeat big "é"
+  expectAll [
+    expectEqual big (length (toSeq s)),
+    expectEqual ['é', 'é'] (toList (Q.take 2 (toSeq s))),
+  ]
+
+prop "string toSeq yields the code points that toChars does" (s : String) =
+  toList (toSeq s) == toList (toChars s)

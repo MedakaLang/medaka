@@ -274,8 +274,7 @@ The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
   one-line reason, before the next step** (accepting the report, opening the MR). Writing it
   down as a RECORD item is not a third option. Until `sprint-report-check.sh` lists these
   sentences itself (MedakaLang/medaka#5554), `rg -n -i "did not (probe|run|measure|check)|not probed|unprobed|not covered|not run" <report>`
-  at intake finds them: `packages-every-uri`'s S0 (a colon in a relative MCP `file`) sat in a
-  report as "I did not probe it".
+  at intake finds them.
 - **Issue filing and PR writes are yours alone** — no dispatched agent
   touches `gh` write operations; they draft, you file.
 - **Status to Val**: short, outcome-first, at phase boundaries or when

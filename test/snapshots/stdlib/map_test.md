@@ -1,15 +1,19 @@
 # META
-source_lines=252
+source_lines=432
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
+-- Tests for `countBy`, `groupByKey`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
 -- the visit order of the walkers in `stdlib/map.mdk`.
 
-import list.{reverse}
+import list.{reverse, take}
 import map.{countBy, entries, groupByKey}
-import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual,
+  expectTrue
+}
 import map as M
 import hash_map as HM
+import seq as Q
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -254,12 +258,189 @@ test "unions of 100000 singletons" =
 test "unions of 100000 maps on 1000 keys keeps the earliest" =
   let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
   expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)
+
+-- # toSeq and toSeqFrom
+
+-- The first n even keys 0, 2, ..., 2n - 2, each paired with 10 times its index.
+evenEntries : Int -> List (Int, Int)
+evenEntries n = map (i => (2 * i, 10 * i)) [0..=n - 1]
+
+evenMap : Int -> M.Map Int Int
+evenMap n = M.fromList (evenEntries n)
+
+-- The entries of `evenMap n` whose key is at least k, in ascending key order.
+evenEntriesAtLeast : Int -> Int -> List (Int, Int)
+evenEntriesAtLeast n k = filter (entry => fst entry >= k) (evenEntries n)
+
+-- A key whose `compare` counts its calls on the counter it carries.
+data CountedKey = CountedKey (Ref Int) Int
+
+impl Eq CountedKey where
+  eq (CountedKey _ a) (CountedKey _ b) = a == b
+
+impl Ord CountedKey where
+  compare (CountedKey calls a) (CountedKey _ b) =
+    calls := !calls + 1
+    compare a b
+
+keyNumber : CountedKey -> Int
+keyNumber (CountedKey _ n) = n
+
+test "map toSeq and toSeqFrom compare no keys until the first entry is requested" =
+  let calls = Ref 0
+  let m = M.fromList (map (i => (CountedKey calls i, i)) [0..=1000])
+  calls := 0
+  let whole = M.toSeq m
+  let fromMiddle = M.toSeqFrom (CountedKey calls 500) m
+  let builtCalls = !calls
+  let firstFrom = map (entry => keyNumber (fst (fst entry))) (Q.next fromMiddle)
+  let fromCalls = !calls
+  let keys = map (entry => keyNumber (fst entry)) (toList whole)
+  expectAll [
+    expectEqual 0 builtCalls,
+    expectEqual (Some 500) firstFrom,
+    expectGreaterThan 0 fromCalls,
+    expectEqual [0..=1000] keys,
+    expectEqual fromCalls !calls,
+  ]
+
+test "map toSeq walks the entries in ascending key order" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(1, "a"), (2, "b"), (3, "c"), (5, "e")] (toList (M.toSeq m)),
+    expectEqual [] (toList (M.toSeq (M.fromList ([] : List (Int, String))))),
+  ]
+
+test "map toSeqFrom: present, absent, below every key and above every key" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(2, "b"), (3, "c"), (5, "e")] (toList (M.toSeqFrom 2 m)),
+    expectEqual [(5, "e")] (toList (M.toSeqFrom 4 m)),
+    expectEqual [] (toList (M.toSeqFrom 9 m)),
+    expectEqual
+      [(1, "a"), (2, "b"), (3, "c"), (5, "e")]
+      (toList (M.toSeqFrom 0 m)),
+  ]
+
+test "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" =
+  expectAll
+    (map
+      (n =>
+        expectAll
+          (map
+            (k =>
+              expectEqual
+                (evenEntriesAtLeast n k)
+                (toList (M.toSeqFrom k (evenMap n))))
+            [-1, 0, 1, 2, 2 * n - 1, 2 * n]))
+      [0, 1, 2, 3, 15, 16, 17])
+
+test "map toSeq over a map of 100000 entries" =
+  let m = M.unions (tabulate big (i => M.singleton i i))
+  expectAll [
+    expectEqual big (length (M.toSeq m)),
+    expectEqual
+      [(99998, 99998), (99999, 99999)]
+      (toList (M.toSeqFrom (big - 2) m)),
+    expectEqual [(0, 0), (1, 1)] (toList (Q.take 2 (M.toSeq m))),
+  ]
+
+prop "map toSeq yields the entries that entries does" (xs : List (Int, Int)) =
+  toList (M.toSeq (M.fromList xs)) == M.entries (M.fromList xs)
+
+prop "map toSeqFrom yields the entries that entriesFrom does" (xs : List (Int, Int)) (k : Int) =
+  toList (M.toSeqFrom k (M.fromList xs))
+    == M.entriesFrom (Some k) None (M.fromList xs)
+
+-- # Eq and Ord walk both maps in lockstep
+
+-- The verdicts the entry lists give, which is what the instances must agree with.
+-- A copy of `sameVerdicts` in set_test.mdk: a test sibling cannot import another test file.
+sameVerdicts : M.Map Int Int -> M.Map Int Int -> Expectation
+sameVerdicts a b = expectAll [
+  expectEqual (eq (entries a) (entries b)) (a == b),
+  expectEqual (compare (entries a) (entries b)) (compare a b),
+  expectEqual (eq (entries b) (entries a)) (b == a),
+  expectEqual (compare (entries b) (entries a)) (compare b a),
+]
+
+-- Sizes on both sides of each chunk boundary of the walk (16, then 32, 64, ...).
+-- A copy of `lockstepSizes` in set_test.mdk: a test sibling cannot import another test file.
+lockstepSizes : List Int
+lockstepSizes = [0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 100]
+
+test "map Eq and Ord agree with the entry lists when equal, a prefix or a proper extension" =
+  expectAll
+    (map
+      (n =>
+        let a = evenMap n
+        expectAll [
+          sameVerdicts a (M.fromList (reverse (entries a))),
+          sameVerdicts a (M.fromList (take (n / 2) (entries a))),
+          sameVerdicts a (M.set (2 * n) 0 a),
+          sameVerdicts a (M.fromList (take (n - 1) (entries a))),
+        ])
+      lockstepSizes)
+
+test "map Eq and Ord agree with the entry lists when one value or the first key differs" =
+  expectAll
+    (map
+      (n =>
+        let a = evenMap n
+        expectAll [
+          sameVerdicts a (M.set (2 * (n - 1)) (-1) a),
+          sameVerdicts a (M.set (2 * (n - 1)) 1000000 a),
+          sameVerdicts a (M.set 0 (-1) a),
+          sameVerdicts a (M.set (-2) 0 (M.delete 0 a)),
+          sameVerdicts a (M.set 1 0 (M.delete 0 a)),
+        ])
+      lockstepSizes)
+
+test "map Eq and Ord of empty maps" =
+  let e = M.fromList ([] : List (Int, Int))
+  expectAll [
+    expectEqual e e,
+    expectEqual Eq (compare e e),
+    expectEqual Lt (compare e (M.singleton 1 1)),
+    expectEqual Gt (compare (M.singleton 1 1) e),
+    expectNotEqual e (M.singleton 1 1),
+  ]
+
+test "map Eq and Ord of two maps of 100000 entries" =
+  let a = Q.fold (acc i => M.set i i acc) (M.fromList []) (Q.range 0 big)
+  let b = M.unions (tabulate big (i => M.singleton i i))
+  expectAll [expectEqual a b, expectEqual Eq (compare a b)]
+
+prop "map Eq agrees with the entry lists" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  M.fromList xs
+    == M.fromList ys
+    == (entries (M.fromList xs) == entries (M.fromList ys))
+
+prop "map Ord agrees with the entry lists" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  compare (M.fromList xs) (M.fromList ys)
+    == compare (entries (M.fromList xs)) (entries (M.fromList ys))
+
+-- Whether `==` and `compare` on two maps give the verdicts of the entry lists.
+agreesAfter : M.Map Int Int -> M.Map Int Int -> Bool
+agreesAfter a b =
+  a == b == (entries a == entries b)
+    && compare a b == compare (entries a) (entries b)
+    && compare b a == compare (entries b) (entries a)
+
+prop "map Eq and Ord agree with the entry lists after one set" (xs : List (Int, Int)) (k : Int) (v : Int) =
+  let a = M.fromList xs
+  agreesAfter a (M.set k v a)
+
+prop "map Eq and Ord agree with the entry lists on a prefix" (xs : List (Int, Int)) (n : Int) =
+  let a = M.fromList xs
+  agreesAfter a (M.fromList (take n (entries a)))
 # DESUGAR
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectGreaterThan" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -324,12 +505,45 @@ test "unions of 100000 maps on 1000 keys keeps the earliest" =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
 (DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))
+(DTypeSig false "evenEntries" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "evenEntries" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true)))
+(DTypeSig false "evenMap" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "evenMap" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EVar "evenEntries") (EVar "n"))))
+(DTypeSig false "evenEntriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "evenEntriesAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "filter") (ELam ((PVar "entry")) (EBinOp ">=" (EApp (EVar "fst") (EVar "entry")) (EVar "k")))) (EApp (EVar "evenEntries") (EVar "n"))))
+(DData Private "CountedKey" () ((variant "CountedKey" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Int")))) ())
+(DImpl false "Eq" ((TyCon "CountedKey")) () ((im "eq" ((PCon "CountedKey" PWild (PVar "a")) (PCon "CountedKey" PWild (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))))
+(DImpl false "Ord" ((TyCon "CountedKey")) () ((im "compare" ((PCon "CountedKey" (PVar "calls") (PVar "a")) (PCon "CountedKey" PWild (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")))))))
+(DTypeSig false "keyNumber" (TyFun (TyCon "CountedKey") (TyCon "Int")))
+(DFunDef false "keyNumber" ((PCon "CountedKey" PWild (PVar "n"))) (EVar "n"))
+(DTest false "map toSeq and toSeqFrom compare no keys until the first entry is requested" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EApp (EApp (EVar "CountedKey") (EVar "calls")) (EVar "i")) (EVar "i")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 1000)) true)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (ELit (LInt 0)))) (DoLet false false (PVar "whole") (EApp (EVar "M.toSeq") (EVar "m"))) (DoLet false false (PVar "fromMiddle") (EApp (EApp (EVar "M.toSeqFrom") (EApp (EApp (EVar "CountedKey") (EVar "calls")) (ELit (LInt 500)))) (EVar "m"))) (DoLet false false (PVar "builtCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "firstFrom") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EApp (EVar "keyNumber") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "entry")))))) (EApp (EVar "Q.next") (EVar "fromMiddle")))) (DoLet false false (PVar "fromCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EApp (EVar "keyNumber") (EApp (EVar "fst") (EVar "entry"))))) (EApp (EVar "toList") (EVar "whole")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "builtCalls")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 500)))) (EVar "firstFrom")) (EApp (EApp (EVar "expectGreaterThan") (ELit (LInt 0))) (EVar "fromCalls")) (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 1000)) true)) (EVar "keys")) (EApp (EApp (EVar "expectEqual") (EVar "fromCalls")) (EUnOp "!" (EVar "calls"))))))))
+(DTest false "map toSeq walks the entries in ascending key order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))))))))
+(DTest false "map toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 2))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 4))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 9))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 0))) (EVar "m")))))))))
+(DTest false "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evenEntriesAtLeast") (EVar "n")) (EVar "k"))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "evenMap") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "map toSeq over a map of 100000 entries" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 99998)) (ELit (LInt 99998))) (ETuple (ELit (LInt 99999)) (ELit (LInt 99999))))) (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EBinOp "-" (EVar "big") (ELit (LInt 2)))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "M.toSeq") (EVar "m"))))))))))
+(DProp false "map toSeq yields the entries that entries does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs")))))
+(DProp false "map toSeqFrom yields the entries that entriesFrom does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EApp (EApp (EVar "M.entriesFrom") (EApp (EVar "Some") (EVar "k"))) (EVar "None")) (EApp (EVar "M.fromList") (EVar "xs")))))
+(DTypeSig false "sameVerdicts" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyCon "Expectation"))))
+(DFunDef false "sameVerdicts" ((PVar "a") (PVar "b")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "eq") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b")))) (EBinOp "==" (EVar "a") (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "compare") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b")))) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "eq") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a")))) (EBinOp "==" (EVar "b") (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "compare") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a")))) (EApp (EApp (EVar "compare") (EVar "b")) (EVar "a"))))))
+(DTypeSig false "lockstepSizes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "lockstepSizes" () (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 33)) (ELit (LInt 47)) (ELit (LInt 48)) (ELit (LInt 49)) (ELit (LInt 100))))
+(DTest false "map Eq and Ord agree with the entry lists when equal, a prefix or a proper extension" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "evenMap") (EVar "n"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EVar "reverse") (EApp (EVar "entries") (EVar "a"))))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EBinOp "/" (EVar "n") (ELit (LInt 2)))) (EApp (EVar "entries") (EVar "a"))))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EVar "n"))) (ELit (LInt 0))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "entries") (EVar "a"))))))))))) (EVar "lockstepSizes"))))
+(DTest false "map Eq and Ord agree with the entry lists when one value or the first key differs" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "evenMap") (EVar "n"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EUnOp "-" (ELit (LInt 1)))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 1000000))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 0))) (EApp (EApp (EVar "M.delete") (ELit (LInt 0))) (EVar "a")))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "M.delete") (ELit (LInt 0))) (EVar "a")))))))))) (EVar "lockstepSizes"))))
+(DTest false "map Eq and Ord of empty maps" (EBlock (DoLet false false (PVar "e") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "e")) (EVar "e")) (EApp (EApp (EVar "expectEqual") (EVar "Eq")) (EApp (EApp (EVar "compare") (EVar "e")) (EVar "e"))) (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EApp (EApp (EVar "compare") (EVar "e")) (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EApp (EApp (EVar "compare") (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1)))) (EVar "e"))) (EApp (EApp (EVar "expectNotEqual") (EVar "e")) (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1)))))))))
+(DTest false "map Eq and Ord of two maps of 100000 entries" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "Q.fold") (ELam ((PVar "acc") (PVar "i")) (EApp (EApp (EApp (EVar "M.set") (EVar "i")) (EVar "i")) (EVar "acc")))) (EApp (EVar "M.fromList") (EListLit))) (EApp (EApp (EVar "Q.range") (ELit (LInt 0))) (EVar "big")))) (DoLet false false (PVar "b") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "expectEqual") (EVar "Eq")) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b"))))))))
+(DProp false "map Eq agrees with the entry lists" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EBinOp "==" (EApp (EVar "M.fromList") (EVar "xs")) (EApp (EVar "M.fromList") (EVar "ys"))) (EBinOp "==" (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "ys"))))))
+(DProp false "map Ord agrees with the entry lists" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EApp (EVar "compare") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))) (EApp (EApp (EVar "compare") (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "ys"))))))
+(DTypeSig false "agreesAfter" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyCon "Bool"))))
+(DFunDef false "agreesAfter" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")))) (EBinOp "==" (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b"))))) (EBinOp "==" (EApp (EApp (EVar "compare") (EVar "b")) (EVar "a")) (EApp (EApp (EVar "compare") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a"))))))
+(DProp false "map Eq and Ord agree with the entry lists after one set" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int")) (pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EVar "k")) (EVar "v")) (EVar "a"))))))
+(DProp false "map Eq and Ord agree with the entry lists on a prefix" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EVar "n")) (EApp (EVar "entries") (EVar "a"))))))))
 # MARK
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("map") ((mem "countBy" false) (mem "entries" false) (mem "groupByKey" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectGreaterThan" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("hash_map") "HM"))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "countBy of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "countBy counts each key" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2))) (ETuple (ELit (LInt 1)) (ELit (LInt 3))))) (EApp (EVar "entries") (EApp (EApp (EVar "countBy") (ELam ((PVar "x")) (EBinOp "%" (EVar "x") (ELit (LInt 2))))) (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))))))
 (DTest false "groupByKey of an empty list is empty" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "entries") (EApp (EApp (EVar "groupByKey") (ELam ((PVar "x")) (EVar "x"))) (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -394,3 +608,35 @@ test "unions of 100000 maps on 1000 keys keeps the earliest" =
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTest false "unions of 100000 singletons" (EBlock (DoLet false false (PVar "u") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "-" (EVar "big") (ELit (LInt 1)))))) (ETuple (EApp (EVar "M.size") (EVar "u")) (EApp (EApp (EVar "M.get") (ELit (LInt 0))) (EVar "u")) (EApp (EApp (EVar "M.get") (EBinOp "-" (EVar "big") (ELit (LInt 1)))) (EVar "u")))))))
 (DTest false "unions of 100000 maps on 1000 keys keeps the earliest" (EBlock (DoLet false false (PVar "w") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EBinOp "%" (EVar "i") (ELit (LInt 1000)))) (EVar "i")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 1000)) (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 999))))) (ETuple (EApp (EVar "M.size") (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 7))) (EVar "w")) (EApp (EApp (EVar "M.get") (ELit (LInt 999))) (EVar "w")))))))
+(DTypeSig false "evenEntries" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "evenEntries" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EBinOp "*" (ELit (LInt 2)) (EVar "i")) (EBinOp "*" (ELit (LInt 10)) (EVar "i"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true)))
+(DTypeSig false "evenMap" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "evenMap" ((PVar "n")) (EApp (EVar "M.fromList") (EApp (EVar "evenEntries") (EVar "n"))))
+(DTypeSig false "evenEntriesAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "evenEntriesAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "entry")) (EBinOp ">=" (EApp (EVar "fst") (EVar "entry")) (EVar "k")))) (EApp (EVar "evenEntries") (EVar "n"))))
+(DData Private "CountedKey" () ((variant "CountedKey" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Int")))) ())
+(DImpl false "Eq" ((TyCon "CountedKey")) () ((im "eq" ((PCon "CountedKey" PWild (PVar "a")) (PCon "CountedKey" PWild (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))))
+(DImpl false "Ord" ((TyCon "CountedKey")) () ((im "compare" ((PCon "CountedKey" (PVar "calls") (PVar "a")) (PCon "CountedKey" PWild (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")))))))
+(DTypeSig false "keyNumber" (TyFun (TyCon "CountedKey") (TyCon "Int")))
+(DFunDef false "keyNumber" ((PCon "CountedKey" PWild (PVar "n"))) (EVar "n"))
+(DTest false "map toSeq and toSeqFrom compare no keys until the first entry is requested" (EBlock (DoLet false false (PVar "calls") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EApp (EApp (EVar "CountedKey") (EVar "calls")) (EVar "i")) (EVar "i")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 1000)) true)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "calls")) (ELit (LInt 0)))) (DoLet false false (PVar "whole") (EApp (EVar "M.toSeq") (EVar "m"))) (DoLet false false (PVar "fromMiddle") (EApp (EApp (EVar "M.toSeqFrom") (EApp (EApp (EVar "CountedKey") (EVar "calls")) (ELit (LInt 500)))) (EVar "m"))) (DoLet false false (PVar "builtCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "firstFrom") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EApp (EVar "keyNumber") (EApp (EVar "fst") (EApp (EVar "fst") (EVar "entry")))))) (EApp (EVar "Q.next") (EVar "fromMiddle")))) (DoLet false false (PVar "fromCalls") (EUnOp "!" (EVar "calls"))) (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EApp (EVar "keyNumber") (EApp (EVar "fst") (EVar "entry"))))) (EApp (EMethodRef "toList") (EVar "whole")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EVar "builtCalls")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 500)))) (EVar "firstFrom")) (EApp (EApp (EVar "expectGreaterThan") (ELit (LInt 0))) (EVar "fromCalls")) (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 1000)) true)) (EVar "keys")) (EApp (EApp (EVar "expectEqual") (EVar "fromCalls")) (EUnOp "!" (EVar "calls"))))))))
+(DTest false "map toSeq walks the entries in ascending key order" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))))))))
+(DTest false "map toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 5)) (ELit (LString "e")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 2))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 4))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 9))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 1)) (ELit (LString "a"))) (ETuple (ELit (LInt 2)) (ELit (LString "b"))) (ETuple (ELit (LInt 3)) (ELit (LString "c"))) (ETuple (ELit (LInt 5)) (ELit (LString "e"))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (ELit (LInt 0))) (EVar "m")))))))))
+(DTest false "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evenEntriesAtLeast") (EVar "n")) (EVar "k"))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "evenMap") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "map toSeq over a map of 100000 entries" (EBlock (DoLet false false (PVar "m") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EApp (EVar "M.toSeq") (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 99998)) (ELit (LInt 99998))) (ETuple (ELit (LInt 99999)) (ELit (LInt 99999))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EBinOp "-" (EVar "big") (ELit (LInt 2)))) (EVar "m")))) (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0))) (ETuple (ELit (LInt 1)) (ELit (LInt 1))))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "M.toSeq") (EVar "m"))))))))))
+(DProp false "map toSeq yields the entries that entries does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "M.toSeq") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs")))))
+(DProp false "map toSeqFrom yields the entries that entriesFrom does" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EApp (EVar "M.toSeqFrom") (EVar "k")) (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EApp (EApp (EVar "M.entriesFrom") (EApp (EVar "Some") (EVar "k"))) (EVar "None")) (EApp (EVar "M.fromList") (EVar "xs")))))
+(DTypeSig false "sameVerdicts" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyCon "Expectation"))))
+(DFunDef false "sameVerdicts" ((PVar "a") (PVar "b")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "eq") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b")))) (EBinOp "==" (EVar "a") (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "compare") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b")))) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "eq") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a")))) (EBinOp "==" (EVar "b") (EVar "a"))) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "compare") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a")))) (EApp (EApp (EMethodRef "compare") (EVar "b")) (EVar "a"))))))
+(DTypeSig false "lockstepSizes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "lockstepSizes" () (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 33)) (ELit (LInt 47)) (ELit (LInt 48)) (ELit (LInt 49)) (ELit (LInt 100))))
+(DTest false "map Eq and Ord agree with the entry lists when equal, a prefix or a proper extension" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "evenMap") (EVar "n"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EVar "reverse") (EApp (EVar "entries") (EVar "a"))))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EBinOp "/" (EVar "n") (ELit (LInt 2)))) (EApp (EVar "entries") (EVar "a"))))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EVar "n"))) (ELit (LInt 0))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "entries") (EVar "a"))))))))))) (EVar "lockstepSizes"))))
+(DTest false "map Eq and Ord agree with the entry lists when one value or the first key differs" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "evenMap") (EVar "n"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (EUnOp "-" (ELit (LInt 1)))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EBinOp "*" (ELit (LInt 2)) (EBinOp "-" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 1000000))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EVar "a"))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EUnOp "-" (ELit (LInt 2)))) (ELit (LInt 0))) (EApp (EApp (EVar "M.delete") (ELit (LInt 0))) (EVar "a")))) (EApp (EApp (EVar "sameVerdicts") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "M.delete") (ELit (LInt 0))) (EVar "a")))))))))) (EVar "lockstepSizes"))))
+(DTest false "map Eq and Ord of empty maps" (EBlock (DoLet false false (PVar "e") (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "e")) (EVar "e")) (EApp (EApp (EVar "expectEqual") (EVar "Eq")) (EApp (EApp (EMethodRef "compare") (EVar "e")) (EVar "e"))) (EApp (EApp (EVar "expectEqual") (EVar "Lt")) (EApp (EApp (EMethodRef "compare") (EVar "e")) (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EVar "Gt")) (EApp (EApp (EMethodRef "compare") (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1)))) (EVar "e"))) (EApp (EApp (EVar "expectNotEqual") (EVar "e")) (EApp (EApp (EVar "M.singleton") (ELit (LInt 1))) (ELit (LInt 1)))))))))
+(DTest false "map Eq and Ord of two maps of 100000 entries" (EBlock (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "Q.fold") (ELam ((PVar "acc") (PVar "i")) (EApp (EApp (EApp (EVar "M.set") (EVar "i")) (EVar "i")) (EVar "acc")))) (EApp (EVar "M.fromList") (EListLit))) (EApp (EApp (EVar "Q.range") (ELit (LInt 0))) (EVar "big")))) (DoLet false false (PVar "b") (EApp (EVar "M.unions") (EApp (EApp (EVar "tabulate") (EVar "big")) (ELam ((PVar "i")) (EApp (EApp (EVar "M.singleton") (EVar "i")) (EVar "i")))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "expectEqual") (EVar "Eq")) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b"))))))))
+(DProp false "map Eq agrees with the entry lists" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EBinOp "==" (EApp (EVar "M.fromList") (EVar "xs")) (EApp (EVar "M.fromList") (EVar "ys"))) (EBinOp "==" (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "ys"))))))
+(DProp false "map Ord agrees with the entry lists" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "ys" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.fromList") (EVar "ys"))) (EApp (EApp (EMethodRef "compare") (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "xs")))) (EApp (EVar "entries") (EApp (EVar "M.fromList") (EVar "ys"))))))
+(DTypeSig false "agreesAfter" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyCon "Bool"))))
+(DFunDef false "agreesAfter" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "==" (EApp (EVar "entries") (EVar "a")) (EApp (EVar "entries") (EVar "b")))) (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "entries") (EVar "a"))) (EApp (EVar "entries") (EVar "b"))))) (EBinOp "==" (EApp (EApp (EMethodRef "compare") (EVar "b")) (EVar "a")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "entries") (EVar "b"))) (EApp (EVar "entries") (EVar "a"))))))
+(DProp false "map Eq and Ord agree with the entry lists after one set" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "k" (TyCon "Int")) (pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EApp (EApp (EVar "M.set") (EVar "k")) (EVar "v")) (EVar "a"))))))
+(DProp false "map Eq and Ord agree with the entry lists on a prefix" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))) (pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "a") (EApp (EVar "M.fromList") (EVar "xs"))) (DoExpr (EApp (EApp (EVar "agreesAfter") (EVar "a")) (EApp (EVar "M.fromList") (EApp (EApp (EVar "take") (EVar "n")) (EApp (EVar "entries") (EVar "a"))))))))

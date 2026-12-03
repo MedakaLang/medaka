@@ -1,11 +1,15 @@
--- Tests for `countBy`, `groupByKey`, the `Hashable` and `Foldable` instances and
+-- Tests for `countBy`, `groupByKey`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
 -- the visit order of the walkers in `stdlib/map.mdk`.
 
-import list.{reverse}
+import list.{reverse, take}
 import map.{countBy, entries, groupByKey}
-import test.{Expectation, expectAll, expectEqual, expectNotEqual, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectGreaterThan, expectNotEqual,
+  expectTrue
+}
 import map as M
 import hash_map as HM
+import seq as Q
 
 test "countBy of an empty list is empty" =
   expectEqual [] (entries (countBy (x => x) ([] : List Int)))
@@ -250,3 +254,179 @@ test "unions of 100000 singletons" =
 test "unions of 100000 maps on 1000 keys keeps the earliest" =
   let w = M.unions (tabulate big (i => M.singleton (i % 1000) i))
   expectEqual (1000, Some 7, Some 999) (M.size w, M.get 7 w, M.get 999 w)
+
+-- # toSeq and toSeqFrom
+
+-- The first n even keys 0, 2, ..., 2n - 2, each paired with 10 times its index.
+evenEntries : Int -> List (Int, Int)
+evenEntries n = map (i => (2 * i, 10 * i)) [0..=n - 1]
+
+evenMap : Int -> M.Map Int Int
+evenMap n = M.fromList (evenEntries n)
+
+-- The entries of `evenMap n` whose key is at least k, in ascending key order.
+evenEntriesAtLeast : Int -> Int -> List (Int, Int)
+evenEntriesAtLeast n k = filter (entry => fst entry >= k) (evenEntries n)
+
+-- A key whose `compare` counts its calls on the counter it carries.
+data CountedKey = CountedKey (Ref Int) Int
+
+impl Eq CountedKey where
+  eq (CountedKey _ a) (CountedKey _ b) = a == b
+
+impl Ord CountedKey where
+  compare (CountedKey calls a) (CountedKey _ b) =
+    calls := !calls + 1
+    compare a b
+
+keyNumber : CountedKey -> Int
+keyNumber (CountedKey _ n) = n
+
+test "map toSeq and toSeqFrom compare no keys until the first entry is requested" =
+  let calls = Ref 0
+  let m = M.fromList (map (i => (CountedKey calls i, i)) [0..=1000])
+  calls := 0
+  let whole = M.toSeq m
+  let fromMiddle = M.toSeqFrom (CountedKey calls 500) m
+  let builtCalls = !calls
+  let firstFrom = map (entry => keyNumber (fst (fst entry))) (Q.next fromMiddle)
+  let fromCalls = !calls
+  let keys = map (entry => keyNumber (fst entry)) (toList whole)
+  expectAll [
+    expectEqual 0 builtCalls,
+    expectEqual (Some 500) firstFrom,
+    expectGreaterThan 0 fromCalls,
+    expectEqual [0..=1000] keys,
+    expectEqual fromCalls !calls,
+  ]
+
+test "map toSeq walks the entries in ascending key order" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(1, "a"), (2, "b"), (3, "c"), (5, "e")] (toList (M.toSeq m)),
+    expectEqual [] (toList (M.toSeq (M.fromList ([] : List (Int, String))))),
+  ]
+
+test "map toSeqFrom: present, absent, below every key and above every key" =
+  let m = M.fromList [(3, "c"), (1, "a"), (2, "b"), (5, "e")]
+  expectAll [
+    expectEqual [(2, "b"), (3, "c"), (5, "e")] (toList (M.toSeqFrom 2 m)),
+    expectEqual [(5, "e")] (toList (M.toSeqFrom 4 m)),
+    expectEqual [] (toList (M.toSeqFrom 9 m)),
+    expectEqual
+      [(1, "a"), (2, "b"), (3, "c"), (5, "e")]
+      (toList (M.toSeqFrom 0 m)),
+  ]
+
+test "map toSeqFrom agrees with the even entries at or above the key on trees of 0 to 17 entries" =
+  expectAll
+    (map
+      (n =>
+        expectAll
+          (map
+            (k =>
+              expectEqual
+                (evenEntriesAtLeast n k)
+                (toList (M.toSeqFrom k (evenMap n))))
+            [-1, 0, 1, 2, 2 * n - 1, 2 * n]))
+      [0, 1, 2, 3, 15, 16, 17])
+
+test "map toSeq over a map of 100000 entries" =
+  let m = M.unions (tabulate big (i => M.singleton i i))
+  expectAll [
+    expectEqual big (length (M.toSeq m)),
+    expectEqual
+      [(99998, 99998), (99999, 99999)]
+      (toList (M.toSeqFrom (big - 2) m)),
+    expectEqual [(0, 0), (1, 1)] (toList (Q.take 2 (M.toSeq m))),
+  ]
+
+prop "map toSeq yields the entries that entries does" (xs : List (Int, Int)) =
+  toList (M.toSeq (M.fromList xs)) == M.entries (M.fromList xs)
+
+prop "map toSeqFrom yields the entries that entriesFrom does" (xs : List (Int, Int)) (k : Int) =
+  toList (M.toSeqFrom k (M.fromList xs))
+    == M.entriesFrom (Some k) None (M.fromList xs)
+
+-- # Eq and Ord walk both maps in lockstep
+
+-- The verdicts the entry lists give, which is what the instances must agree with.
+-- A copy of `sameVerdicts` in set_test.mdk: a test sibling cannot import another test file.
+sameVerdicts : M.Map Int Int -> M.Map Int Int -> Expectation
+sameVerdicts a b = expectAll [
+  expectEqual (eq (entries a) (entries b)) (a == b),
+  expectEqual (compare (entries a) (entries b)) (compare a b),
+  expectEqual (eq (entries b) (entries a)) (b == a),
+  expectEqual (compare (entries b) (entries a)) (compare b a),
+]
+
+-- Sizes on both sides of each chunk boundary of the walk (16, then 32, 64, ...).
+-- A copy of `lockstepSizes` in set_test.mdk: a test sibling cannot import another test file.
+lockstepSizes : List Int
+lockstepSizes = [0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 100]
+
+test "map Eq and Ord agree with the entry lists when equal, a prefix or a proper extension" =
+  expectAll
+    (map
+      (n =>
+        let a = evenMap n
+        expectAll [
+          sameVerdicts a (M.fromList (reverse (entries a))),
+          sameVerdicts a (M.fromList (take (n / 2) (entries a))),
+          sameVerdicts a (M.set (2 * n) 0 a),
+          sameVerdicts a (M.fromList (take (n - 1) (entries a))),
+        ])
+      lockstepSizes)
+
+test "map Eq and Ord agree with the entry lists when one value or the first key differs" =
+  expectAll
+    (map
+      (n =>
+        let a = evenMap n
+        expectAll [
+          sameVerdicts a (M.set (2 * (n - 1)) (-1) a),
+          sameVerdicts a (M.set (2 * (n - 1)) 1000000 a),
+          sameVerdicts a (M.set 0 (-1) a),
+          sameVerdicts a (M.set (-2) 0 (M.delete 0 a)),
+          sameVerdicts a (M.set 1 0 (M.delete 0 a)),
+        ])
+      lockstepSizes)
+
+test "map Eq and Ord of empty maps" =
+  let e = M.fromList ([] : List (Int, Int))
+  expectAll [
+    expectEqual e e,
+    expectEqual Eq (compare e e),
+    expectEqual Lt (compare e (M.singleton 1 1)),
+    expectEqual Gt (compare (M.singleton 1 1) e),
+    expectNotEqual e (M.singleton 1 1),
+  ]
+
+test "map Eq and Ord of two maps of 100000 entries" =
+  let a = Q.fold (acc i => M.set i i acc) (M.fromList []) (Q.range 0 big)
+  let b = M.unions (tabulate big (i => M.singleton i i))
+  expectAll [expectEqual a b, expectEqual Eq (compare a b)]
+
+prop "map Eq agrees with the entry lists" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  M.fromList xs
+    == M.fromList ys
+    == (entries (M.fromList xs) == entries (M.fromList ys))
+
+prop "map Ord agrees with the entry lists" (xs : List (Int, Int)) (ys : List (Int, Int)) =
+  compare (M.fromList xs) (M.fromList ys)
+    == compare (entries (M.fromList xs)) (entries (M.fromList ys))
+
+-- Whether `==` and `compare` on two maps give the verdicts of the entry lists.
+agreesAfter : M.Map Int Int -> M.Map Int Int -> Bool
+agreesAfter a b =
+  a == b == (entries a == entries b)
+    && compare a b == compare (entries a) (entries b)
+    && compare b a == compare (entries b) (entries a)
+
+prop "map Eq and Ord agree with the entry lists after one set" (xs : List (Int, Int)) (k : Int) (v : Int) =
+  let a = M.fromList xs
+  agreesAfter a (M.set k v a)
+
+prop "map Eq and Ord agree with the entry lists on a prefix" (xs : List (Int, Int)) (n : Int) =
+  let a = M.fromList xs
+  agreesAfter a (M.fromList (take n (entries a)))

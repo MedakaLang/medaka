@@ -2070,7 +2070,7 @@ main = println (last [1])
       "stdlib imports that resolve and a clean text answer no diagnostic",
       expectAll [
         expectEqual
-          "{\"files\":[{\"file\":\"stdlib/list.mdk\",\"diagnostics\":[]},{\"file\":\"stdlib/map.mdk\",\"diagnostics\":[]},{\"file\":\"<source>\",\"diagnostics\":[]}]}"
+          "{\"files\":[{\"file\":\"stdlib/list.mdk\",\"diagnostics\":[]},{\"file\":\"stdlib/seq.mdk\",\"diagnostics\":[]},{\"file\":\"stdlib/map.mdk\",\"diagnostics\":[]},{\"file\":\"<source>\",\"diagnostics\":[]}]}"
           clean,
         expectFalse cleanErr,
       ],

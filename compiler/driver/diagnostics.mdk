@@ -1499,9 +1499,9 @@ cacheRemove f ((k, v) :: rest)
 wrappedRead : Ref (List (String, String)) ->
   Ref (List (String, Diag)) ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedRead cacheRef staleRef parseCacheRef read path = do
   src <- read path
   match parseCachedLocated parseCacheRef src
@@ -1519,7 +1519,7 @@ wrappedRead cacheRef staleRef parseCacheRef read path = do
 wrappedReadFor : ProjectLoad ->
   Ref (List (String, Diag)) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedReadFor load staleRef path =
   wrappedRead load.plCache staleRef load.plParseCache load.plRead path
 
@@ -1603,7 +1603,7 @@ public export data ProjectLoad = ProjectLoad {
   plParseCache : Ref (OrdMap (List Decl)),
   plParse : ModuleParser,
   plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
-  plRead : String -> Option String,
+  plRead : String -> <FileRead> Option String,
   plEntry : String,
   plRoots : List String,
   plRuntimeSrc : String,
@@ -1622,7 +1622,7 @@ public export data ProjectQuery = ProjectQuery {
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
 -- call (the LSP's session caches) builds its own `ProjectLoad`.
 export
-freshLoad : (String -> Option String) ->
+freshLoad : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   String ->

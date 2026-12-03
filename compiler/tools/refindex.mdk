@@ -1699,7 +1699,7 @@ processParsed ctx ((mid, path, decls, positions) :: rest) =
   indexParsed ctx mid path decls positions
   processParsed ctx rest
 
-getSrc : (String -> Option String) -> String -> <IO> Option String
+getSrc : (String -> <FileRead> Option String) -> String -> <IO> Option String
 getSrc read path = match read path
   Some s => Some s
   None => match readFile path
@@ -1904,8 +1904,8 @@ midsOf [] = []
 midsOf ((mid, _) :: rest) = mid :: midsOf rest
 
 topoVisitAll : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   HashMap String String ->
   HashMap String Unit ->
   Ref (List (String, String, List Decl, Positions)) ->
@@ -1924,8 +1924,8 @@ topoVisitAll ctx read parse byMid visited acc xs0 = go xs0
 -- in `acc` than its dependent. `mid`s outside the enumerated set (`byMid`
 -- miss) or a file that fails to parse both no-op (F2: best-effort).
 topoVisit : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   HashMap String String ->
   HashMap String Unit ->
   Ref (List (String, String, List Decl, Positions)) ->
@@ -1957,8 +1957,8 @@ topoVisit ctx read parse byMid visited acc mid = match hmGetC ctx visited mid
 -- twice) exactly once, regardless of how many OTHER files import it. The
 -- result carries each module's parse, so indexing needs no second read.
 topoOrderModules : Ctx ->
-  (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+  (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   List (String, String) ->
   <IO> List (String, String, List Decl, Positions)
 topoOrderModules ctx read parse midPaths =
@@ -1988,8 +1988,8 @@ buildRefIndexProject read projectRoot runtimeSrc coreSrc =
     coreSrc
 
 export
-buildRefIndexProjectWithParsed : (String -> Option String) ->
-  (String -> String -> Option (List Decl, Positions)) ->
+buildRefIndexProjectWithParsed : (String -> <FileRead> Option String) ->
+  (String -> String -> <FileRead> Option (List Decl, Positions)) ->
   String ->
   String ->
   String ->
