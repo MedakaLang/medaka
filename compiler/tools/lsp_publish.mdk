@@ -23,8 +23,8 @@ import set as S
 import list.{lookup, maximumBy, nub, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
-  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlpha,
-  isAlphaNum, toChars, startCursor, nextChar
+  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
+  isAlphaNumAscii, toChars, startCursor, nextChar
 }
 import support.util.{dedupBy}
 
@@ -362,8 +362,8 @@ schemeOf uri = match split ":" uri
 
 isScheme : String -> Bool
 isScheme s = match nextChar (startCursor s)
-  Some (first, _) => isAlpha first && all isSchemeChar (toChars s)
+  Some (first, _) => isAlphaAscii first && all isSchemeChar (toChars s)
   None => False
 
 isSchemeChar : Char -> Bool
-isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
+isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'

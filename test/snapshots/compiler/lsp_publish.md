@@ -27,8 +27,8 @@ import set as S
 import list.{lookup, maximumBy, nub, sortOn}
 import percent.{decodeString, encodeString}
 import string.{
-  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlpha,
-  isAlphaNum, toChars, startCursor, nextChar
+  join, split, stripPrefix, startsWith, equalsIgnoreCaseAscii, isAlphaAscii,
+  isAlphaNumAscii, toChars, startCursor, nextChar
 }
 import support.util.{dedupBy}
 
@@ -366,11 +366,11 @@ schemeOf uri = match split ":" uri
 
 isScheme : String -> Bool
 isScheme s = match nextChar (startCursor s)
-  Some (first, _) => isAlpha first && all isSchemeChar (toChars s)
+  Some (first, _) => isAlphaAscii first && all isSchemeChar (toChars s)
   None => False
 
 isSchemeChar : Char -> Bool
-isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
+isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -378,7 +378,7 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlpha" false) (mem "isAlphaNum" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -449,9 +449,9 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlpha") (EVar "first")) (EApp (EApp (EVar "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlphaAscii") (EVar "first")) (EApp (EApp (EVar "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isSchemeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
+(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
@@ -459,7 +459,7 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "maximumBy" false) (mem "nub" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("percent") ((mem "decodeString" false) (mem "encodeString" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlpha" false) (mem "isAlphaNum" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "stripPrefix" false) (mem "startsWith" false) (mem "equalsIgnoreCaseAscii" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "toChars" false) (mem "startCursor" false) (mem "nextChar" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
 (DData Public "Owner" () ((variant "OwnerDoc" (ConPos (TyCon "String"))) (variant "OwnerProject" (ConPos (TyCon "String"))) (variant "OwnerRootGraph" (ConPos (TyCon "String"))) (variant "OwnerRootKeys" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "Owner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OwnerDoc" (PVar "$der$a0")) (PCon "OwnerDoc" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerProject" (PVar "$der$a0")) (PCon "OwnerProject" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootGraph" (PVar "$der$a0")) (PCon "OwnerRootGraph" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "OwnerRootKeys" (PVar "$der$a0")) (PCon "OwnerRootKeys" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -530,6 +530,6 @@ isSchemeChar c = isAlphaNum c || c == '+' || c == '-' || c == '.'
 (DTypeSig false "schemeOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "schemeOf" ((PVar "uri")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "uri")) (arm (PCons (PVar "scheme") (PCons (PVar "next") (PVar "more"))) ((GBool (EApp (EVar "isScheme") (EVar "scheme")))) (EApp (EVar "Some") (ETuple (EVar "scheme") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EBinOp "::" (EVar "next") (EVar "more")))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "isScheme" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlpha") (EVar "first")) (EApp (EApp (EDictApp "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isScheme" ((PVar "s")) (EMatch (EApp (EVar "nextChar") (EApp (EVar "startCursor") (EVar "s"))) (arm (PCon "Some" (PTuple (PVar "first") PWild)) () (EBinOp "&&" (EApp (EVar "isAlphaAscii") (EVar "first")) (EApp (EApp (EDictApp "all") (EVar "isSchemeChar")) (EApp (EVar "toChars") (EVar "s"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isSchemeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNum") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
+(DFunDef false "isSchemeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "-")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
