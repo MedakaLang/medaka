@@ -1,0 +1,20 @@
+from pathlib import Path
+import tempfile,sys,os,subprocess as sp,collections
+r,d,prior,s=map(Path,sys.argv[1:]);exe=d/'placed-install/medaka'
+w=Path(tempfile.mkdtemp(dir=s,prefix='vm-binder-rebase-'));print(w,flush=True)
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_IMAGE'))};env.update(VM_IMAGE_VERIFY_DESUGAR='1',MEDAKA_VM_LINK='require',GC_MARKERS='1')
+candidates={'all':(prior/'imports.mdk',b'ok\n',59),'async':(r/'test/engine_fixtures/async_main_dispatch.mdk',b'start\n[1, 2, 3]\n46\n',1),'startup':(r/'test/stage_count_fixtures/startup4.mdk',b'hi\n',11)}
+def app(name,imports,expected):
+    p=w/(name+'.mdk');p.write_text('\n'.join(imports)+'\nmain = println "ok"\n');candidates[name]=(p,b'ok\n',expected)
+(w/'local.mdk').write_text('export\napply x = (z => z) x\n')
+app('interleaved',['import fs as F','import local as Local','import json as J','import regex as R','import map as M'],11)
+app('reversed',['import map as M','import json as J','import regex as R','import fs as F'],11)
+for name,(p,out,least) in candidates.items():
+    route=w/(name+'.route')
+    x=sp.run([exe,'run',p],cwd=w,env={**env,'MEDAKA_VM_LINK_REPORT':str(route)},capture_output=True,timeout=180)
+    assert (x.returncode,x.stdout)==(0,out),(name,x.returncode,x.stderr[:1200])
+    rows=x.stderr.decode().splitlines();assert len(rows)>=least and all(row.startswith('verified-desugar ') for row in rows),(name,rows[:32])
+    assert len({l.split()[1] for l in rows})==len(rows)
+    assert 'local' not in {l.split()[1] for l in rows}
+    assert route.read_text().startswith('path=linked ')
+    deltas=[int(l.split('=')[-1]) for l in rows];print(name,len(rows),'nonzero',sum(a!=0 for a in deltas),'range',min(deltas),max(deltas),flush=True)
