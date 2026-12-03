@@ -44,6 +44,7 @@ import frontend.ast.{
   UsePath(..),
   identModule,
   identOriginBuiltin,
+  mapFieldAssign,
   mkIdent,
   useMemberLoc,
   useMemberLocal,
@@ -1107,15 +1108,12 @@ fillRecordNode : (String -> TyConOrigin -> TyConOrigin) ->
   Expr ->
   Expr
 fillRecordNode fill g (ERecordCreate n o fs) =
-  ERecordCreate n (fill n o) (map (fillFieldAssign g) fs)
+  ERecordCreate n (fill n o) (map (mapFieldAssign g) fs)
 fillRecordNode _ g (ERecordUpdate e fs r) =
-  ERecordUpdate (g e) (map (fillFieldAssign g) fs) r
+  ERecordUpdate (g e) (map (mapFieldAssign g) fs) r
 fillRecordNode fill g (EVariantUpdate n o e fs) =
-  EVariantUpdate n (fill n o) (g e) (map (fillFieldAssign g) fs)
+  EVariantUpdate n (fill n o) (g e) (map (mapFieldAssign g) fs)
 fillRecordNode _ _ e = e
-
-fillFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-fillFieldAssign g (FieldAssign n e) = FieldAssign n (g e)
 
 -- Each name at the prelude rung, by the first origin of it that [mint] names an
 -- identity for.

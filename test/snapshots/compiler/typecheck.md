@@ -1,5 +1,5 @@
 # META
-source_lines=3248
+source_lines=3247
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -3044,10 +3044,9 @@ checkOneErrorsWithRuntime inputs resolved =
 -- `checkOneDiags` is the wrapper this delegates to precisely because it hands the
 -- two halves back SEPARATE, so the split needs no new projection.
 --
--- The `ResolvedProgram`'s empty core is what makes the seed identical to the `Flat` wrapper's
--- hand-built `externSchemes (runtimeExternTyOriginScope []) runtimeDecls`: `graphPreamble`
--- computes `externSchemes (runtimeExternTyOriginScope coreDecls) runtimeDecls`, which
--- collapses to the same expression at `coreDecls = []`.
+-- The `ResolvedProgram`'s empty core is what makes the seed the prelude-less catalog:
+-- `graphPreamble` computes `externSchemes initial (drivePrelude inputs coreDecls)
+-- runtimeDecls`, and at `coreDecls = []` the prelude rung holds no declaration of core.
 export
 checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
 checkOneMatchToLines inputs resolved =

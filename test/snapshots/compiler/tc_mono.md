@@ -614,29 +614,29 @@ boundTvarId boundIds mono = match normalize mono
 --
 -- why that membership is enough — and it is NOT "the `Ty` layer answers from
 -- the same list", which is what this comment said first and is false.  The `Ty`
--- layer answers from `tyOriginScope`, a LAST-WINS fold in which the builtin layer
--- has the LOWEST precedence (`frontend/resolve.mdk`) — so membership alone would
--- not stop an own/prelude/import layer from overriding a name this mint still
--- calls builtin.  What actually closes it is that `primitiveTypes` is ALSO
+-- layer answers from the module scope (`frontend/name_scope.mdk`), whose ladder puts
+-- the builtin names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership
+-- alone would not stop an own/prelude/import rung from overriding a name this mint
+-- still calls builtin.  What actually closes it is that `primitiveTypes` is ALSO
 -- refused as a type name: `duplicateErrors`'
 -- `reservedClashes "built-in type" primitiveTypes` (unconditionally, whatever
 -- `programIsCore` says), so NO module — not even `stdlib/core.mdk` — can
 -- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`,
--- `data Ref a = …` each give "'<N>' is a built-in type".  The higher layers are therefore empty at these keys, which is
--- exactly what resolve's own comment means by *"the prelude beats builtins only
--- vacuously (they are disjoint today)"*.
+-- `data Ref a = …` each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these names: the prelude
+-- rung answers core's declarations ahead of the builtin names, and the two are
+-- disjoint today.
 --
 -- "A TYPE of that name" is the load-bearing narrowing, and it needs a SECOND
 -- leg.  `primitiveTypes` is refused only as a TYPE name, not as an interface's — so an
 -- `interface Int a where …` is ACCEPTED (measured: exit 0, no diagnostic).  It
--- cannot reach this key anyway, because interfaces are keyed `iface:<Name>`
--- (`ifaceKey`/`ownIfaceOrigin`) while the builtin layer holds the BARE name, and
+-- cannot reach this key anyway, because an interface occurrence asks the scope in
+-- the interface namespace (`NsIface`) while the builtin names are type names, and
 -- the two namespaces are disjoint by construction.  In-tree witness:
 -- `test/references_fixtures/iface_ty_collide/`.
 --
 -- so the property is conditional on that rejection.  Relax duplicate-type
--- rejection — resolve's comment already contemplates *"a future prelude `data
--- List`"* — and an occurrence of `List` carries `OriginModule "core"` while this
+-- rejection — say, a future prelude `data
+-- List` — and an occurrence of `List` carries `OriginModule "core"` while this
 -- mint still hands out `OriginBuiltin`.  The gate stays GREEN, because it checks
 -- MEMBERSHIP, not AGREEMENT.  Whoever relaxes it owes this site.
 export
@@ -646,7 +646,7 @@ tconBuiltin n = TCon n OriginBuiltin
 -- The builtin unsaturated tuple head (`__tupleN__`).  `OriginBuiltin` for the
 -- same reason and by the same authority as the parser's own
 -- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parser.mdk:2132`) — the tuple
--- heads sit beside `primitiveTypes` in resolve's `builtinTyOrigins`.
+-- heads sit beside `primitiveTypes` in resolve's `builtinNames`.
 export
 tconTupleHead : Int -> Mono
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin

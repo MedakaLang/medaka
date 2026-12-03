@@ -4134,7 +4134,7 @@ and reverting — not landed:
 
 - **`main = println 1` and `compiler/driver/medaka_cli.mdk`** (a user program importing the
   prelude, in flat/no-module-graph mode) — CLEAN with the leg removed. #1227 already closed
-  this shape: the flat occurrence layer (`flatTyOriginScope`) stamps a prelude interface occurrence
+  this shape: the flat occurrence layer stamps a prelude interface occurrence
   `core` even with no module graph, and `checkProgramSeededSplit` separately stamps the
   prelude's OWN declarations `core` too, so goal and impl already agree on identity without
   the leg.

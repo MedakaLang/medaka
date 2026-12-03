@@ -347,7 +347,7 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- would collapse into one node, `mod_a.Same requires mod_b.Same` could be reported as a
 -- self-cycle it is not, and a genuine cycle could be masked by the other module's row
 -- winning the scan, with import order selecting the symptom.  `Super` carries `superOrigin`
--- and `resolve.mdk` stamps it through the SAME `mapSuperOcc`/`tyOriginScope` walk that stamps
+-- and `resolve.mdk` stamps it through the SAME `mapSuperOcc` walk, answered by the module scope, that stamps
 -- a `DImpl`'s `implOrigin`, so the occurrence and the `DInterface`'s `ifaceOrigin`
 -- declaration layer meet for the same reason `ifaceTabKey`'s header argues for the
 -- impl-head key.  The `done` set and the DFS `path` are keyed on `regKeyRender` rather than
