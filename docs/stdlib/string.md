@@ -32,20 +32,20 @@ True
 False
 ```
 
-### `isAlpha`
+### `isAlphaAscii`
 
 ```
-isAlpha : Char -> Bool
-isAlpha c
+isAlphaAscii : Char -> Bool
+isAlphaAscii c
 ```
 
 Whether `c` is an ASCII letter.
 
-### `isAlphaNum`
+### `isAlphaNumAscii`
 
 ```
-isAlphaNum : Char -> Bool
-isAlphaNum c
+isAlphaNumAscii : Char -> Bool
+isAlphaNumAscii c
 ```
 
 Whether `c` is an ASCII letter or digit.
@@ -69,36 +69,36 @@ line and paragraph separators.
 True
 ```
 
-### `isUpper`
+### `isUpperAscii`
 
 ```
-isUpper : Char -> Bool
-isUpper c
+isUpperAscii : Char -> Bool
+isUpperAscii c
 ```
 
 Whether `c` is an ASCII uppercase letter.
 
 Non-ASCII letters such as `É` are not, though `toLower` maps them.
 
-### `isLower`
+### `isLowerAscii`
 
 ```
-isLower : Char -> Bool
-isLower c
+isLowerAscii : Char -> Bool
+isLowerAscii c
 ```
 
 Whether `c` is an ASCII lowercase letter.
 
 Non-ASCII letters such as `é` are not, though `toUpper` maps them.
 
-### `isPunct`
+### `isPunctAscii`
 
 ```
-isPunct : Char -> Bool
-isPunct c
+isPunctAscii : Char -> Bool
+isPunctAscii c
 ```
 
-Whether `c` is ASCII punctuation.
+Whether `c` is ASCII punctuation: printable, not a letter, digit or space.
 
 ### `fromDigit`
 
@@ -1239,6 +1239,41 @@ otherwise this panics, and the result is never an invalid string.
 ```medaka
 > sliceBetween (startCursor "héllo") (startCursor "héllo")
 ""
+```
+
+### `isAlpha`
+
+```
+isAlpha : Char -> Bool
+isAlpha c
+```
+
+### `isAlphaNum`
+
+```
+isAlphaNum : Char -> Bool
+isAlphaNum c
+```
+
+### `isUpper`
+
+```
+isUpper : Char -> Bool
+isUpper c
+```
+
+### `isLower`
+
+```
+isLower : Char -> Bool
+isLower c
+```
+
+### `isPunct`
+
+```
+isPunct : Char -> Bool
+isPunct c
 ```
 
 ## Instances

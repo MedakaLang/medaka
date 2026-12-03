@@ -41,13 +41,13 @@ INT 57
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isAlpha"
+IDENT "isAlphaAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isAlpha"
+IDENT "isAlphaAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsAlpha"
@@ -55,13 +55,13 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsAlpha"
@@ -159,13 +159,13 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isUpper"
+IDENT "isUpperAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isUpper"
+IDENT "isUpperAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsUpper"
@@ -173,13 +173,13 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isLower"
+IDENT "isLowerAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isLower"
+IDENT "isLowerAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsLower"
@@ -187,17 +187,30 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isPunct"
+IDENT "isPunctAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isPunct"
+IDENT "isPunctAscii"
 IDENT "c"
 EQUAL
-IDENT "charIsPunct"
+IDENT "charCode"
 IDENT "c"
+GT
+INT 32
+AND
+IDENT "charCode"
+IDENT "c"
+LT
+INT 127
+AND
+IDENT "not"
+LPAREN
+IDENT "isAlphaNumAscii"
+IDENT "c"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -5914,6 +5927,76 @@ IDENT "stringToChars"
 STRING "''..::AZ^^``az¨¨ªª­­¯¯´´µµ·¸ººÀÖØöøƺƼƿǄʓʖʯʰʸʹʿˀˁ˂˟ˠˤ˥̈́ͅͅ͆ͯͰͳʹ͵ͶͷͺͺͻͽͿͿ΄΅ΆΆ··ΈΊΌΌΎΡΣϵϷҁ҃҉ҊԯԱՖՙՙ՟՟ՠֈֽ֑ֿֿׁׂׅׄׇׇ״״؀؅ؚؐ؜؜ــًٟٰٰۖ۝۟ۨ۪ۭ܏܏ܑܑܰ݊ަް߫ߵߺߺ߽߽ࠖ࠭࡙࡛࢈࢈࢐࢑ࢗ࢟ࣉंऺऺ़़ुै््॑ॗॢॣॱॱঁঁ়়ুৄ্্ৢৣ৾৾ਁਂ਼਼ੁੂੇੈੋ੍ੑੑੰੱੵੵઁં઼઼ુૅેૈ્્ૢૣૺ૿ଁଁ଼଼ିିୁୄ୍୍୕ୖୢୣஂஂீீ்்ఀఀఄఄ఼఼ాీెైొ్ౕౖౢౣಁಁ಼಼ಿಿೆೆೌ್ೢೣഀഁ഻഼ുൄ്്ൢൣඁඁ්්ිුූූััิฺๆ๎ັັິຼໆໆ່໎༘༙༵༵༷༷༹༹ཱཾ྄ྀ྆྇ྍྗྙྼ࿆࿆ိူဲ့္်ွှၘၙၞၠၱၴႂႂႅႆႍႍႝႝႠჅჇჇჍჍაჺჼჼჽჿ፝፟ᎠᏵᏸᏽᜒ᜔ᜲᜳᝒᝓᝲᝳ឴឵ិួំំ៉៓ៗៗ៝៝᠋᠏ᡃᡃᢅᢆᢩᢩᤠᤢᤧᤨᤲᤲ᤻᤹ᨘᨗᨛᨛᩖᩖᩘᩞ᩠᩠ᩢᩢᩥᩬᩳ᩼᩿᩿ᪧᪧ᪰᫝᫠᫫ᬀᬃ᬴᬴ᬶᬺᬼᬼᭂᭂ᭫᭳ᮀᮁᮢᮥᮨᮩ᮫ᮭ᯦᯦ᯨᯩᯭᯭᯯᯱᰬᰳᰶ᰷ᱸᱽᲀᲊᲐᲺᲽᲿ᳐᳒᳔᳠᳢᳨᳭᳭᳴᳴᳸᳹ᴀᴫᴬᵪᵫᵷᵸᵸᵹᶚᶛᶿ᷿᷀ḀἕἘἝἠὅὈὍὐὗὙὙὛὛὝὝὟώᾀᾴᾶᾼ᾽᾽ιι᾿῁ῂῄῆῌ῍῏ῐΐῖΊ῝῟ῠῬ῭`ῲῴῶῼ´῾​‏‘’․․‧‧‪‮⁠⁤⁦⁯ⁱⁱⁿⁿₐₜ⃐⃰ℂℂℇℇℊℓℕℕℙℝℤℤΩΩℨℨKℭℯℴℹℹℼℿⅅⅉⅎⅎⅠⅿↃↄⒶⓩⰀⱻⱼⱽⱾⳤⳫⳮ⳯⳱Ⳳⳳⴀⴥⴧⴧⴭⴭⵯⵯ⵿⵿ⷠⷿⸯⸯ々々〪〭〱〵〻〻゙ゞーヾꀕꀕꓸꓽꘌꘌꙀꙭ꙯꙲ꙴ꙽ꙿꙿꚀꚛꚜꚝꚞꚟ꛰꛱꜀꜡Ꜣꝯꝰꝰꝱꞇꞈ꞊ꞋꞎꞐꟜ꟱ꟴꟵꟶꟸꟹꟺꟺꠂꠂ꠆꠆ꠋꠋꠥꠦ꠬꠬꣄ꣅ꣠꣱ꣿꣿꤦ꤭ꥇꥑꦀꦂ꦳꦳ꦶꦹꦼꦽꧏꧏꧥꧦꨩꨮꨱꨲꨵꨶꩃꩃꩌꩌꩰꩰꩼꩼꪰꪰꪴꪲꪷꪸꪾ꪿꫁꫁ꫝꫝꫬꫭꫳꫴ꫶꫶ꬰꭚ꭛꭛ꭜꭟꭠꭨꭩꭩ꭪꭫ꭰꮿꯥꯥꯨꯨ꯭꯭ﬀﬆﬓﬗﬞﬞ﮲﯂︀️︓︓︠︯﹒﹒﹕﹕﻿﻿＇＇．．：：ＡＺ＾＾｀｀ａｚｰｰﾞﾟ￣￣￹￻𐇽𐇽𐋠𐋠𐍶𐍺𐐀𐑏𐒰𐓓𐓘𐓻𐕰𐕺𐕼𐖊𐖌𐖒𐖔𐖕𐖗𐖡𐖣𐖱𐖳𐖹𐖻𐖼𐞀𐞀𐞁𐞂𐞃𐞅𐞇𐞰𐞲𐞺𐨁𐨃𐨅𐨆𐨌𐨏𐨺𐨸𐨿𐨿𐫦𐫥𐲀𐲲𐳀𐳲𐴤𐴧𐵎𐵎𐵐𐵥𐵩𐵭𐵯𐵯𐵰𐶅𐺫𐺬𐻅𐻅𐻺𐻿𐽆𐽐𐾅𐾂𑀁𑀁𑀸𑁆𑁰𑁰𑁳𑁴𑁿𑂁𑂳𑂶𑂺𑂹𑂽𑂽𑃂𑃂𑃍𑃍𑄀𑄂𑄧𑄫𑄭𑄴𑅳𑅳𑆀𑆁𑆶𑆾𑇉𑇌𑇏𑇏𑈯𑈱𑈴𑈴𑈶𑈷𑈾𑈾𑉁𑉁𑋟𑋟𑋣𑋪𑌀𑌁𑌻𑌼𑍀𑍀𑍦𑍬𑍰𑍴𑎻𑏀𑏎𑏎𑏐𑏐𑏒𑏒𑏡𑏢𑐸𑐿𑑂𑑄𑑆𑑆𑑞𑑞𑒳𑒸𑒺𑒺𑒿𑓀𑓃𑓂𑖲𑖵𑖼𑖽𑗀𑖿𑗜𑗝𑘳𑘺𑘽𑘽𑘿𑙀𑚫𑚫𑚭𑚭𑚰𑚵𑚷𑚷𑜝𑜝𑜟𑜟𑜢𑜥𑜧𑜫𑠯𑠷𑠺𑠹𑢠𑣟𑤻𑤼𑤾𑤾𑥃𑥃𑧔𑧗𑧚𑧛𑧠𑧠𑨁𑨊𑨳𑨸𑨻𑨾𑩇𑩇𑩑𑩖𑩙𑩛𑪊𑪖𑪘𑪙𑭠𑭠𑭢𑭤𑭦𑭦𑰰𑰶𑰸𑰽𑰿𑰿𑲒𑲧𑲪𑲰𑲲𑲳𑲵𑲶𑴱𑴶𑴺𑴺𑴼𑴽𑴿𑵅𑵇𑵇𑶐𑶑𑶕𑶕𑶗𑶗𑷙𑷙𑻳𑻴𑼀𑼁𑼶𑼺𑽀𑽀𑽂𑽂𑽚𑽚𓐰𓑀𓑇𓑕𖄢𖄭𖄯𖫰𖫴𖬰𖬶𖭀𖭃𖵀𖵂𖵫𖵬𖹀𖹿𖺠𖺸𖺻𖻓𖽏𖽏𖾏𖾟𖿠𖿡𖿣𖿤𖿲𖿳𚿰𚿳𚿵𚿻𚿽𚿾𛲝𛲞𛲠𛲣𜼀𜼭𜼰𜽆𝅧𝅩𝅳𝆂𝆋𝆅𝆪𝆭𝉂𝉄𝐀𝑔𝑖𝒜𝒞𝒟𝒢𝒢𝒥𝒦𝒩𝒬𝒮𝒹𝒻𝒻𝒽𝓃𝓅𝔅𝔇𝔊𝔍𝔔𝔖𝔜𝔞𝔹𝔻𝔾𝕀𝕄𝕆𝕆𝕊𝕐𝕒𝚥𝚨𝛀𝛂𝛚𝛜𝛺𝛼𝜔𝜖𝜴𝜶𝝎𝝐𝝮𝝰𝞈𝞊𝞨𝞪𝟂𝟄𝟋𝨀𝨶𝨻𝩬𝩵𝩵𝪄𝪄𝪛𝪟𝪡𝪯𝼀𝼉𝼋𝼞𝼥𝼪𞀀𞀆𞀈𞀘𞀛𞀡𞀣𞀤𞀦𞀪𞀰𞁭𞂏𞂏𞄰𞄽𞊮𞊮𞋬𞋯𞓫𞓯𞗯𞗮𞛣𞛣𞛦𞛦𞛮𞛯𞛵𞛵𞛿𞛿𞣐𞣖𞤀𞥃𞥄𞥋🄰🅉🅐🅩🅰🆉🏻🏿󠀁󠀁󠀠󠁿󠄀󠇯"
 NEWLINE
 DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "isAlpha"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isAlpha"
+IDENT "c"
+EQUAL
+IDENT "isAlphaAscii"
+IDENT "c"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "isAlphaNum"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isAlphaNum"
+IDENT "c"
+EQUAL
+IDENT "isAlphaNumAscii"
+IDENT "c"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "isUpper"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isUpper"
+IDENT "c"
+EQUAL
+IDENT "isUpperAscii"
+IDENT "c"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "isLower"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isLower"
+IDENT "c"
+EQUAL
+IDENT "isLowerAscii"
+IDENT "c"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "isPunct"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isPunct"
+IDENT "c"
+EQUAL
+IDENT "isPunctAscii"
+IDENT "c"
 NEWLINE
 NEWLINE
 EOF

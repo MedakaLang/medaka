@@ -4,7 +4,8 @@
 -- byte offset would show.
 
 import string.{
-  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
+  isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
@@ -361,7 +362,35 @@ test "words splits on a no-break space and an ideographic space" =
   expectEqual ["a", "b", "c"] (words "a b　c")
 
 test "isSpace accepts exactly the 29 whitespace code points" =
-  expectEqual spaceCodePoints acceptedCodePoints
+  expectEqual spaceCodePoints (acceptedCodePoints isSpace)
+
+test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
+  expectEqual asciiAlphaCodes (acceptedCodePoints isAlphaAscii),
+  expectEqual asciiAlphaNumCodes (acceptedCodePoints isAlphaNumAscii),
+  expectEqual asciiUpperCodes (acceptedCodePoints isUpperAscii),
+  expectEqual asciiLowerCodes (acceptedCodePoints isLowerAscii),
+  expectEqual asciiPunctCodes (acceptedCodePoints isPunctAscii),
+]
+
+-- Written from the definition of `isAlphaAscii`: the ASCII letters.
+asciiAlphaCodes : List Int
+asciiAlphaCodes = [65..=90] ++ [97..=122]
+
+-- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
+asciiAlphaNumCodes : List Int
+asciiAlphaNumCodes = [48..=57] ++ [65..=90] ++ [97..=122]
+
+-- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
+asciiUpperCodes : List Int
+asciiUpperCodes = [65..=90]
+
+-- Written from the definition of `isLowerAscii`: the ASCII lowercase letters.
+asciiLowerCodes : List Int
+asciiLowerCodes = [97..=122]
+
+-- The 32 ASCII punctuation characters: printable, not a letter, digit or space.
+asciiPunctCodes : List Int
+asciiPunctCodes = [33..=47] ++ [58..=64] ++ [91..=96] ++ [123..=126]
 
 -- Python's whitespace set, written out from its definition.
 spaceCodePoints : List Int
@@ -370,27 +399,30 @@ spaceCodePoints =
     ++ [8192..=8202]
     ++ [8232, 8233, 8239, 8287, 12288]
 
--- Every code point 0..=1114111, swept in blocks so that no recursion is
--- deeper than one block (the eval engine has no tail calls).
-acceptedCodePoints : List Int
-acceptedCodePoints = acceptedBlocks 271 []
+-- Every code point 0..=1114111 that `p` accepts, swept in blocks so that no
+-- recursion is deeper than one block (the eval engine has no tail calls).
+acceptedCodePoints : (Char -> Bool) -> List Int
+acceptedCodePoints p = acceptedBlocks p 271 []
 
 -- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
-acceptedBlocks : Int -> List Int -> List Int
-acceptedBlocks b acc
+acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
+acceptedBlocks p b acc
   | b < 0 = acc
   | otherwise =
     acceptedBlocks
+      p
       (b - 1)
-      (acceptedIn (b * 4096) (min (b * 4096 + 4095) 1114111) acc)
+      (acceptedIn p (b * 4096) (min (b * 4096 + 4095) 1114111) acc)
 
--- The code points from `hi` down to `lo` that `isSpace` accepts, ascending.
-acceptedIn : Int -> Int -> List Int -> List Int
-acceptedIn lo hi acc
-  | hi < lo = acc
-  | otherwise = match charFromCode hi
-    Some c => acceptedIn lo (hi - 1) (if isSpace c then hi :: acc else acc)
-    None => acceptedIn lo (hi - 1) acc
+-- The code points from `hi` down to `lo` that `p` accepts, ascending.
+acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
+acceptedIn p lo hi acc0 = go hi acc0
+  where
+    go h acc
+      | h < lo = acc
+      | otherwise = match charFromCode h
+        Some c => go (h - 1) (if p c then h :: acc else acc)
+        None => go (h - 1) acc
 
 test "trim of a single space character" =
   expectEqual ("", "", "") (trim " ", trimLeft " ", trimRight " ")
