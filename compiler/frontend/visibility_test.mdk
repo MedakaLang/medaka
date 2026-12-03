@@ -9,7 +9,7 @@
 -- module fixtures, except the value rows', which a property over hub chains
 -- checks here.
 
-import test.{expectSatisfies, Expectation, expectEach, expectEqual}
+import test.{expectSatisfies, Expectation, expectEach, expectEqual, expectNone}
 import frontend.ast.{
   Decl(..),
   Loc(..),
@@ -794,15 +794,15 @@ test "typeDeclOf answers None for a name that is no exported type and for a decl
   [
     (
       "a value",
-      expectEqual None (declOfIn declKnown "h" "mk"),
+      expectNone (declOfIn declKnown "h" "mk"),
     ),
     (
       "a constructor",
-      expectEqual None (declOfIn declKnown "h" "DA"),
+      expectNone (declOfIn declKnown "h" "DA"),
     ),
     (
       "a declaring module that has no surface",
-      expectEqual None (declOfVia (_ => None) declKnown "h" "D"),
+      expectNone (declOfVia (_ => None) declKnown "h" "D"),
     ),
     (
       "the declaring module itself needs no other surface",

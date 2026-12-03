@@ -466,17 +466,25 @@ oblOver iface args = UObligation {
 -- the typechecker reads the record a head names by that origin.
 export
 stamped : List Decl -> List Decl
-stamped decls =
-  let (top, _) = stampTopScope "m" decls
-  map (stampDeclWith libValue mCtor top) decls
+stamped = stampedBy libValue mCtor "m"
 
 -- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
 -- the declarations leave to the module's scope.
 export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
-stampedUnder reference mid decls =
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference reference top) decls
+  map (stampDeclWith valueRef ctorRef top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)

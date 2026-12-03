@@ -13,6 +13,7 @@ import frontend.exhaust.{
   buildOracleOver,
   builtinOracle,
   checkGuardExhaustivenessWith,
+  otherwiseUnbound,
   oracleAccEmpty,
   oracleAccExtend,
   desugarPat,
@@ -34,6 +35,7 @@ import test.{
   expectAll,
   expectAtLeast,
   expectAtMost,
+  expectEach,
   expectEqual,
   expectNoFindings,
   expectNone,
@@ -109,6 +111,36 @@ test "a guard spelled otherwise asks whether it is bound" =
     (snd
       (otherwiseAsks
         "g : Int -> Int\ng x\n  | x > 100 = 1\n  | otherwise = 2\n"))
+
+-- The warnings of `src` when resolve rejected the constructor spelling `C`
+-- (`rejects`) or accepted every spelling (`False`).
+warningsWhenRejecting : Bool -> String -> Int
+warningsWhenRejecting rejects src =
+  length
+    (checkGuardExhaustivenessWith
+      otherwiseUnbound
+      (c => rejects && c == "C")
+      []
+      (parse src))
+
+-- The second clause nests `C` under another constructor; the first clause has
+-- no `Some`, so the group misses `Some D` unless the rejected spelling stops the
+-- coverage claim.
+rejectedNestedGroup : String
+rejectedNestedGroup =
+  "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n"
+
+test "a group whose later clause nests a rejected constructor spelling makes no coverage claim" = expectEach
+  [
+    (
+      "the spelling resolve rejected",
+      expectEqual 0 (warningsWhenRejecting True rejectedNestedGroup),
+    ),
+    (
+      "the control, every spelling accepted",
+      expectEqual 1 (warningsWhenRejecting False rejectedNestedGroup),
+    ),
+  ]
 
 readBuiltinOracle : Int -> Int -> Int
 readBuiltinOracle 0 found = found

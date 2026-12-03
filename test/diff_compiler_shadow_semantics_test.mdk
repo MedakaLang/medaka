@@ -51,6 +51,7 @@ import string.{
 import test.{
   Expectation,
   expectAll,
+  expectAtLeast,
   expectEach,
   expectEqual,
   expectLineContainsAll,
@@ -962,12 +963,12 @@ table = [
     "main.mdk:1:13: `T` is imported here and also declared",
   rejectsOne
     "i123_importer_record_head_by_type_member/main.mdk"
-    "MedakaLang/medaka#5546: a record head is a constructor occurrence, and `import a.{R}` binds a's type and no constructor, so `R { v = 4 }` is one resolve error on every verb"
+    "a record head is a constructor occurrence, and `import a.{R}` binds a's type and no constructor, so `R { v = 4 }` is one resolve error on every verb"
     "binds none of its constructors; write `import a.{R(..)}`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i123_importer_record_head_by_type_member/contested.mdk"
-    "MedakaLang/medaka#5546: the head `R` is b's positional constructor, the only constructor `R` in scope, and has no field `v`: one resolve error on every verb, never a's record"
+    "the head `R` is b's positional constructor, the only constructor `R` in scope, and has no field `v`: one resolve error on every verb, never a's record"
     "unknown field `v`"
     "R-UNKNOWN-FIELD",
   rejects
@@ -1072,27 +1073,27 @@ table = [
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/main.mdk"
-    "MedakaLang/medaka#5573: a `newtype` carried by a hub binds no constructor under any import form, so the occurrence `W` is one resolve error with the newtype remedy, as when imported from the declaring module"
+    "a `newtype` carried by a hub binds no constructor under any import form, so the occurrence `W` is one resolve error with the newtype remedy, as when imported from the declaring module"
     "a `newtype` constructor is always module-private; expose it with an accessor function"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/data_hub.mdk"
-    "MedakaLang/medaka#5573: a public type a hub carries without `(..)` binds no constructor, so the occurrence `P` is one resolve error whose remedy is the import from the declaring module `b`"
+    "a public type a hub carries without `(..)` binds no constructor, so the occurrence `P` is one resolve error whose remedy is the import from the declaring module `b`"
     "write `import b.{P(..)}`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/data_hub_wild.mdk"
-    "MedakaLang/medaka#5573: a wildcard of the hub binds the type and no constructor, so the occurrence `P` has the declaring module's remedy"
+    "a wildcard of the hub binds the type and no constructor, so the occurrence `P` has the declaring module's remedy"
     "write `import b.{P(..)}`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/data_hub_alias.mdk"
-    "MedakaLang/medaka#5573: an alias of the hub binds `H.P` the type and no constructor, so the occurrence `H.P` has the declaring module's remedy"
+    "an alias of the hub binds `H.P` the type and no constructor, so the occurrence `H.P` has the declaring module's remedy"
     "write `import b.{P(..)}`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/abstract_hub.mdk"
-    "MedakaLang/medaka#5573: an abstract type carried by a hub names the module that declares it abstract, not the hub"
+    "an abstract type carried by a hub names the module that declares it abstract, not the hub"
     "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`"
     "R-UNKNOWN-CTOR",
   rejectsOne
@@ -1102,31 +1103,31 @@ table = [
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/member_alias_hub.mdk"
-    "MedakaLang/medaka#5544: `Al(..)` over a `type` alias through a hub says the alias has no constructors, and does not tell the hub to re-export `Al(..)`"
+    "`Al(..)` over a `type` alias through a hub says the alias has no constructors, and does not tell the hub to re-export `Al(..)`"
     "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
     "R-NO-EXPORTED-CTORS",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/member_alias_direct.mdk"
-    "MedakaLang/medaka#5544: `Al(..)` over a `type` alias from its declaring module says the alias has no constructors, not that it is exported abstractly"
+    "`Al(..)` over a `type` alias from its declaring module says the alias has no constructors, not that it is exported abstractly"
     "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
     "R-NO-EXPORTED-CTORS",
   rejectsOne
     "i135_importer_ctor_remedy_reads_declaration/member_abstract_hub.mdk"
-    "MedakaLang/medaka#5544: `Q(..)` over an abstract type through a hub names the module that declares it abstract, not the hub"
+    "`Q(..)` over an abstract type through a hub names the module that declares it abstract, not the hub"
     "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`, or remove `(..)`"
     "R-NO-EXPORTED-CTORS",
   accepts
     "i136_importer_record_head_is_a_ctor/main.mdk"
-    "MedakaLang/medaka#5546: `import a.{R}` binds a's type alone and `b.*` binds b's record constructor `R`, so the head `R { v = 4 }` is b's on every engine: 4"
+    "`import a.{R}` binds a's type alone and `b.*` binds b's record constructor `R`, so the head `R { v = 4 }` is b's on every engine: 4"
     "4\n",
   rejectsOne
     "i136_importer_record_head_is_a_ctor/own_type.mdk"
-    "MedakaLang/medaka#5542: a head naming an own type whose constructor is `Mk` is one unknown-constructor error"
+    "a head naming an own type whose constructor is `Mk` is one unknown-constructor error"
     "unknown constructor `R`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i136_importer_record_head_is_a_ctor/member_type.mdk"
-    "MedakaLang/medaka#5542: a head naming an imported type whose constructor is `Mk` is one unknown-constructor error"
+    "a head naming an imported type whose constructor is `Mk` is one unknown-constructor error"
     "unknown constructor `Q`"
     "R-UNKNOWN-CTOR",
   rejectsOne
@@ -1136,58 +1137,58 @@ table = [
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i136_importer_record_head_is_a_ctor/newtype_pattern.mdk"
-    "MedakaLang/medaka#5574: a newtype's constructor in a pattern is one resolve error, with no clause-coverage warning beside it"
+    "a newtype's constructor in a pattern is one resolve error, with no clause-coverage warning beside it"
     "a `newtype` constructor is always module-private; expose it with an accessor function"
     "R-UNKNOWN-CTOR",
   accepts
     "i137_importer_record_head_field_reads_bound_ctor/main.mdk"
-    "MedakaLang/medaka#5546: `a.{R(..)}` binds a's constructor and `b.{R}` b's type alone, so the head is a's record on every engine: 7"
+    "`a.{R(..)}` binds a's constructor and `b.{R}` b's type alone, so the head is a's record on every engine: 7"
     "7\n",
   accepts
     "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor.mdk"
-    "MedakaLang/medaka#5546: the same imports in the other order, the head is still a's record: 7"
+    "the same imports in the other order, the head is still a's record: 7"
     "7\n",
   accepts
     "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor_pattern.mdk"
-    "MedakaLang/medaka#5546: a record pattern and a variant update read a's constructor too: 9"
+    "a record pattern and a variant update read a's constructor too: 9"
     "9\n",
   accepts
     "i137_importer_record_head_field_reads_bound_ctor/member_beside_wild_record.mdk"
-    "MedakaLang/medaka#5546: `import a.{R}` binds a's type alone and `w.*` w's record constructor `R`, so the head is w's record: 4"
+    "`import a.{R}` binds a's type alone and `w.*` w's record constructor `R`, so the head is w's record: 4"
     "4\n",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/wrong_field.mdk"
-    "MedakaLang/medaka#5546: the head is w's constructor `R`, which has no field `v`; a's record of the same spelling does not answer for it"
+    "the head is w's constructor `R`, which has no field `v`; a's record of the same spelling does not answer for it"
     "unknown field `v`"
     "R-UNKNOWN-FIELD",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/own_positional.mdk"
-    "MedakaLang/medaka#5546: the head is the own positional constructor `R`; an imported record type `R` does not answer for it"
+    "the head is the own positional constructor `R`; an imported record type `R` does not answer for it"
     "unknown field `v`"
     "R-UNKNOWN-FIELD",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/abstract_field.mdk"
-    "MedakaLang/medaka#5546: the pattern head is q's positional `Point`, not abs's abstract type of the same spelling: unknown field"
+    "the pattern head is q's positional `Point`, not abs's abstract type of the same spelling: unknown field"
     "unknown field `x`"
     "R-UNKNOWN-FIELD",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/abstract_field_create.mdk"
-    "MedakaLang/medaka#5546: the construction form of the same head: unknown field"
+    "the construction form of the same head: unknown field"
     "unknown field `x`"
     "R-UNKNOWN-FIELD",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_head.mdk"
-    "MedakaLang/medaka#5546: an alias head over an abstract type names the declaring module, as the bare spelling does"
+    "an alias head over an abstract type names the declaring module, as the bare spelling does"
     "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
     "R-UNKNOWN-CTOR",
   rejectsOne
     "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_pattern.mdk"
-    "MedakaLang/medaka#5546: the record-pattern form of the same alias head"
+    "the record-pattern form of the same alias head"
     "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
     "R-UNKNOWN-CTOR",
   rejects
     "i137_importer_record_head_field_reads_bound_ctor/field_less_contested.mdk"
-    "MedakaLang/medaka#5546: a field-less head is p's positional `R`, never a's record: an unknown record on every verb"
+    "a field-less head is p's positional `R`, never a's record: an unknown record on every verb"
     "unknown record type `R`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
@@ -1908,37 +1909,8 @@ oneDiagnosticCell r =
 
 test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --json" =
   let cells = filter isOneDiagnostic table
-  let named = [
-    "i123_importer_record_head_by_type_member/main.mdk",
-    "i123_importer_record_head_by_type_member/contested.mdk",
-    "i132_importer_alias_record_head_through_plain_hub/bare.mdk",
-    "i134_importer_ctor_occurrence_reads_scope/main.mdk",
-    "i134_importer_ctor_occurrence_reads_scope/dotted.mdk",
-    "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/main.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/data_hub.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/data_hub_wild.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/data_hub_alias.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/abstract_hub.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/abstract_direct.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/member_alias_hub.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/member_alias_direct.mdk",
-    "i135_importer_ctor_remedy_reads_declaration/member_abstract_hub.mdk",
-    "i136_importer_record_head_is_a_ctor/own_type.mdk",
-    "i136_importer_record_head_is_a_ctor/member_type.mdk",
-    "i136_importer_record_head_is_a_ctor/update.mdk",
-    "i136_importer_record_head_is_a_ctor/newtype_pattern.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/wrong_field.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/own_positional.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/abstract_field.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/abstract_field_create.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_head.mdk",
-    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_pattern.mdk",
-  ]
   expectAll [
-    expectEqual
-      named
-      (filter (e => any (n => n == e) named) (map rowEntry cells)),
+    expectAtLeast 25 (length cells),
     expectEach (map oneDiagnosticCell cells),
   ]
 

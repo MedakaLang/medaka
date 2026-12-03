@@ -1,5 +1,5 @@
 # META
-source_lines=6230
+source_lines=6229
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -869,10 +869,9 @@ ambiguousTypeErrors env n loc =
 -- The ambiguity verdict of a constructor occurrence the scope binds, one for every
 -- position a constructor is written in (an expression, `checkVar`; a pattern or a
 -- record head, `ctorOccurrenceErrs`), so `MkT 1` and `MkT { fx = 1 }` cannot get
--- different verdicts: two imports declaring `MkT` once compiled the record form
--- with the winner decided by import order (#1253).  A pattern head or a record head
+-- different verdicts.  A pattern head or a record head
 -- is a position no local binder can take, so it gets no `scopeMem` guard.
--- The two are DISJOINT by construction and the `match` relies on it: a bare
+-- The two arms of the `match` are DISJOINT by construction and it relies on it: a bare
 -- base this module declares answers over every import in the module's scope and
 -- is dropped from the post-strip set by `keepAmbiguous`, and `aliasShadowedCtors`
 -- enters only names it declares — so no occurrence is in
@@ -1382,7 +1381,7 @@ splitDotted n = match splitOnChar '.' n
 -- a public type's is brought by `(..)` on the declaring module.  No error when
 -- the spelling is not such an occurrence.
 -- `Alias.Ctor` where the aliased module exports `Ctor`'s type abstractly
--- (#3313) is answered first: `env.imported` binds the dotted spelling once a
+-- is answered first: `env.imported` binds the dotted spelling once a
 -- type of that name is exported (a type and a same-named abstract constructor
 -- share one string under an alias), so `lookupValue` reports it bound; the alias
 -- and the type both resolve, only the constructor is hidden.

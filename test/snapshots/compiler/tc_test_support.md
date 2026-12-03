@@ -1,5 +1,5 @@
 # META
-source_lines=485
+source_lines=493
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -470,17 +470,25 @@ oblOver iface args = UObligation {
 -- the typechecker reads the record a head names by that origin.
 export
 stamped : List Decl -> List Decl
-stamped decls =
-  let (top, _) = stampTopScope "m" decls
-  map (stampDeclWith libValue mCtor top) decls
+stamped = stampedBy libValue mCtor "m"
 
 -- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
 -- the declarations leave to the module's scope.
 export
 stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
-stampedUnder reference mid decls =
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
   let (top, _) = stampTopScope mid decls
-  map (stampDeclWith reference reference top) decls
+  map (stampDeclWith valueRef ctorRef top) decls
 
 libValue : String -> Option NameRef
 libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
@@ -620,9 +628,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "stamped" ((PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (ELit (LString "m"))) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "libValue")) (EVar "mCtor")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
 (DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
 (DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EVar "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
 (DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
@@ -760,9 +770,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "oblOver" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "UObligation"))))
 (DFunDef false "oblOver" ((PVar "iface") (PVar "args")) (ERecordCreate "UObligation" ((fa "pred" (ERecordCreate "Predicate" ((fa "iface" (EVar "iface")) (fa "args" (EVar "args"))))) (fa "originId" (ELit (LInt 0))) (fa "prov" (EVar "PNumLit")) (fa "loc" (EVar "None")) (fa "uoScope" (EApp (EVar "ScopeId") (ELit (LInt 0)))) (fa "oblProj" (EVar "OpProjected")))))
 (DTypeSig true "stamped" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "stamped" ((PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (ELit (LString "m"))) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "libValue")) (EVar "mCtor")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stamped" () (EApp (EApp (EApp (EVar "stampedBy") (EVar "libValue")) (EVar "mCtor")) (ELit (LString "m"))))
 (DTypeSig true "stampedUnder" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "stampedUnder" ((PVar "reference") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "reference")) (EVar "reference")) (EVar "top"))) (EVar "decls")))))
+(DFunDef false "stampedUnder" ((PVar "reference")) (EApp (EApp (EVar "stampedBy") (EVar "reference")) (EVar "reference")))
+(DTypeSig true "stampedBy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "stampedBy" ((PVar "valueRef") (PVar "ctorRef") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") PWild) (EApp (EApp (EVar "stampTopScope") (EVar "mid")) (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "stampDeclWith") (EVar "valueRef")) (EVar "ctorRef")) (EVar "top"))) (EVar "decls")))))
 (DTypeSig false "libValue" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "libValue" ((PVar "n")) (EApp (EApp (EMethodRef "map") (EVar "Global")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "lib")))) (EVar "n"))))
 (DTypeSig false "mCtor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))
