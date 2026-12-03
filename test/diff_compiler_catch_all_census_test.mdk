@@ -30,7 +30,8 @@ import test.{
 }
 import string.{
   lines, split, join, trim, trimLeft, drop, startsWith, endsWith, contains,
-  toChars, fromChars, isSpace, isUpper, isLower, isAlphaNum, toInt
+  toChars, fromChars, isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii,
+  toInt
 }
 import list.{nub, sort, sortBy, takeWhile, dropWhile}
 
@@ -212,10 +213,10 @@ barCtor t = if startsWith "|" t then upperName (trimLeft (drop 1 t)) else None
 -- Character helpers, mirroring the census regexes.
 
 isNameChar : Char -> Bool
-isNameChar c = isAlphaNum c || c == '_' || c == '\''
+isNameChar c = isAlphaNumAscii c || c == '_' || c == '\''
 
 isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_'
+isIdentChar c = isAlphaNumAscii c || c == '_'
 
 headIs : Char -> List Char -> Bool
 headIs _ [] = False
@@ -223,7 +224,7 @@ headIs c (x :: _) = x == c
 
 startsLower : List Char -> Bool
 startsLower [] = False
-startsLower (x :: _) = isLower x || x == '_'
+startsLower (x :: _) = isLowerAscii x || x == '_'
 
 startsSpace : List Char -> Bool
 startsSpace [] = False
@@ -236,7 +237,7 @@ upperName p = upperFrom (toList (toChars p))
 upperFrom : List Char -> Option String
 upperFrom [] = None
 upperFrom (cs@(x :: _)) =
-  if isUpper x then Some (fromChars (takeWhile isIdentChar cs)) else None
+  if isUpperAscii x then Some (fromChars (takeWhile isIdentChar cs)) else None
 
 -- ---------------------------------------------------------------------------
 -- Clause heads: one `name <params> =` line at column 0.

@@ -67,7 +67,7 @@ import string.{
   endsWith,
   fromChars,
   indexOf,
-  isAlphaNum,
+  isAlphaNumAscii,
   join,
   lines,
   replaceAll,
@@ -146,7 +146,7 @@ plusEntry (Ok sources) = map (sources ++ _) (entrySources ())
 
 -- | Whether `c` can occur in an identifier — awk's `[A-Za-z0-9_]`.
 isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_'
+isIdentChar c = isAlphaNumAscii c || c == '_'
 
 {- | The maximal runs of identifier characters in `s`.
 

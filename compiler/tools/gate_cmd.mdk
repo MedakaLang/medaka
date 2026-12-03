@@ -106,8 +106,8 @@ import support.util.{
 import string.{
   contains as strContains,
   fromChars,
-  isAlpha,
-  isAlphaNum,
+  isAlphaAscii,
+  isAlphaNumAscii,
   isDigit,
   split as strSplit,
   stripPrefix,
@@ -2031,7 +2031,7 @@ data GateChunk = GateChunk {
 }
 
 isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_' || c == '\''
+isIdentChar c = isAlphaNumAscii c || c == '_' || c == '\''
 
 charAtOr : Array Char -> Int -> Int -> Char
 charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
@@ -2096,7 +2096,7 @@ startsChunk l =
     False
   else
     let c = arrayGetUnsafe 0 cs
-    isAlpha c || c == '_'
+    isAlphaAscii c || c == '_'
 
 identPrefix : String -> String
 identPrefix s =

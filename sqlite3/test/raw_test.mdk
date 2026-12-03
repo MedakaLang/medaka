@@ -13,8 +13,8 @@ import probe_support.{
 }
 import string as S
 import string.{
-  contains, cutBetween, endsWith, indexOf, isAlphaNum, join, lastIndexOf, lines,
-  replaceAll, split, startsWith, stripPrefix, toChars, toInt, trim, words
+  contains, cutBetween, endsWith, indexOf, isAlphaNumAscii, join, lastIndexOf,
+  lines, replaceAll, split, startsWith, stripPrefix, toChars, toInt, trim, words
 }
 import test.{Expectation, expectEach, expectEqual, expectNoFindings, fail, pass}
 import test_process.{boundedVerbSeconds, medakaBin}
@@ -229,7 +229,7 @@ flattenEntry s =
   stripComments s |> words |> join " " |> replaceAll "SQLITE_API " ""
 
 isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || c == '_'
+isIdentChar c = isAlphaNumAscii c || c == '_'
 
 -- Splits `const char *name` into (`const char *`, `name`): the trailing
 -- identifier is the name.

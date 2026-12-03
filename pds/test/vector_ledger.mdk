@@ -25,8 +25,8 @@ import array.{foldWithIndex}
 import io.{runVerb}
 import list.{lookup, nub, reverse, sort}
 import string.{
-  endsWith, isAlpha, isDigit, lines, startsWith, stripPrefix, toChars, trim,
-  words
+  endsWith, isAlphaAscii, isDigit, lines, startsWith, stripPrefix, toChars,
+  trim, words
 }
 
 -- One `[impl]` or `[vector]` stanza: its header word and its `key: value`
@@ -343,7 +343,7 @@ headerOf t =
   if startsWith "[" t
     && endsWith "]" t
     && inner /= ""
-    && allChars isAlpha inner then
+    && allChars isAlphaAscii inner then
     Some inner
   else
     None
