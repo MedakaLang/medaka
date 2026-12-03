@@ -2729,6 +2729,9 @@ test "a document that stops importing a module leaves the other importer's fault
           ),
         ])
 
+-- util's clean buffer differs from its faulted disk text, so the close
+-- analyses a and b again, and their analyses publish the fault once more after
+-- the close's own publication.
 test "a closed module shows the fault its importer still states" = withScratchDir
   (dir => match utilProject dir badUtil
     Err e => fail e
@@ -2749,8 +2752,8 @@ test "a closed module shows the fault its importer still states" = withScratchDi
         Ok objs => expectEach [
           ("process", expectEqual [] errors),
           (
-            "faulted twice, its own clean buffer, then a's fault again",
-            expectEqual [1, 1, 0, 1] (countsOn objs utilUri),
+            "faulted twice, its own clean buffer, then the fault at the close and again",
+            expectEqual [1, 1, 0, 1, 1] (countsOn objs utilUri),
           ),
         ])
 
@@ -2839,6 +2842,12 @@ test "a closed buffer's fault that does not fit the disk text is published on th
               [("0:0", "3:0")]
               (rangesOn objs (encodedUri "\{realDir dir}/sp ace/util.mdk")),
           ),
+          (
+            "the file's own URI ends with the disk's clean text",
+            expectEqual
+              (Some [])
+              (finalOn objs (encodedUri "\{realDir dir}/sp ace/util.mdk")),
+          ),
         ])
 
 test "a closed buffer open through a link is published on the whole document at the real path" = withScratchDir
@@ -2866,6 +2875,12 @@ test "a closed buffer open through a link is published on the whole document at 
               expectEqual
                 [("0:0", "3:0")]
                 (rangesOn objs "file://\{realDir dir}/real/util.mdk"),
+            ),
+            (
+              "the real path ends with the disk's clean text",
+              expectEqual
+                (Some [])
+                (finalOn objs "file://\{realDir dir}/real/util.mdk"),
             ),
           ])
 
@@ -5310,6 +5325,99 @@ test "a close keeps the last-good source of a buffer the load reads through a li
           expectEqual [[], []] (codesOn objs main),
         ),
       ])
+
+-- The code and start of each diagnostic of the last publication on [u], or
+-- `None` when [u] was never published.
+finalOn : List Json -> String -> Option (List (String, String))
+finalOn objs u = match reverse (publishesOn objs u)
+  [] => None
+  p :: _ =>
+    Some (map (d => (strField "code" d, endpoint "start" d)) (diagsOf p))
+
+test "closing a faulted buffer read through a link leaves its file the disk's statement" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg util goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg util badUtil,
+      didChangeMsg main (utilMain ++ "\n"),
+      notify "textDocument/didClose" (docParams util),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the real path",
+          expectEqual
+            (Some [])
+            (finalOn objs "file://\{realDir dir}/real/util.mdk"),
+        ),
+        ("the reader", expectEqual (Some []) (finalOn objs main)),
+      ])
+
+-- `util.mdk` under the directory [spelling] (`real` or the link `lnk`) holds
+-- `goodUtil` over the disk's `stringUtil`, so `a.mdk` reads it clean until it
+-- closes.
+closedFixingBuffer : String -> String -> <FileWrite, Exec, IO> Expectation
+closedFixingBuffer spelling dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/\{spelling}/util.mdk"
+  match linkedUtilSession dir stringUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    notify "textDocument/didClose" (docParams util),
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "clean while the buffer is open",
+        expectEqual [[]] (take 1 (codesOn objs main)),
+      ),
+      (
+        "the disk's fault once it closes",
+        expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+      ),
+    ]
+
+test "closing a buffer that fixed its reader states the disk's fault on the reader" = expectEach
+  [
+    ("one spelling", withScratchDir (closedFixingBuffer "real")),
+    ("through a link", withScratchDir (closedFixingBuffer "lnk")),
+  ]
+
+-- The URI and diagnostic count of each publication of [objs], in order.
+publicationCounts : List Json -> List (String, Int)
+publicationCounts objs =
+  map (p => (uriOf p, length (diagsOf p))) (publishes objs)
+
+test "closing a buffer equal to the disk text publishes nothing" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{dir}/lnk/util.mdk"
+    let opened = [didOpenMsg main utilMain, didOpenMsg util goodUtil]
+    match linkedUtilSession dir goodUtil opened
+      Err e => fail e
+      Ok (errors, objs) =>
+        let (closeErrors, closeOut) =
+          drive
+            ([initCaps]
+              ++ opened
+              ++ [
+                notify "textDocument/didClose" (docParams util),
+                bye,
+              ])
+        match decodeFrames closeOut
+          Err e => fail e
+          Ok closeObjs => expectEach [
+            ("process", expectEqual [] (errors ++ closeErrors)),
+            (
+              "the same publications with and without the close",
+              expectEqual (publicationCounts objs) (publicationCounts closeObjs),
+            ),
+          ])
 
 -- # An open file whose import names no module
 

@@ -108,7 +108,7 @@ import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  fileUri, uriLocalPath, uriSpellings, projectOwners
+  readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -2299,9 +2299,36 @@ publishJudged docs uri sources judged =
   docsSetLedger published docs
 
 -- Forget the document open under [uri], and publish each other URI of a file
--- it stated whose diagnostics the remaining analyses change.
-handleDidClose : String -> Docs -> <IO> Docs
-handleDidClose uri (Docs xs ledger kept versions generations next cache) =
+-- it stated whose diagnostics the remaining analyses change.  When its buffer
+-- is not its file's text on disk, each other open document whose last
+-- analysis read the file is then analysed again as an edit analyses it, the
+-- most recently edited first, so what it states is read from disk.
+handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
+handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
+  fold
+    (acc reader => match docsGet reader acc
+      Some text => publishFor runtimeSrc coreSrc stdlibDir reader text acc
+      None => acc)
+    (closedDocs uri docs)
+    (closeReaders uri docs)
+
+-- The open documents whose last analysis read the file of the document open
+-- under [uri], when its buffer is not that file's text on disk (or the file
+-- is not on disk); none when it is, as what they read does not change.
+closeReaders : String -> Docs -> <IO> List String
+closeReaders uri (Docs xs ledger _ _ _ _ _) =
+  let disk = do
+    path <- pathOfUri uri
+    sourceForPath (_ => None) path
+  if disk == docsLookup uri xs then
+    []
+  else
+    readersOf uri (documentKey uri) (map fst xs) ledger
+
+-- [docs] without the document open under [uri], each URI the close changes
+-- published.
+closedDocs : String -> Docs -> <IO> Docs
+closedDocs uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
   let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
@@ -2992,7 +3019,7 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
       else if meth == "textDocument/didClose" then
         let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
         let docs2 = match uri
-          Some u => handleDidClose u docs
+          Some u => handleDidClose runtimeSrc coreSrc stdlibDir u docs
           None => docs
         let _ = match docs2
           Docs xs _ _ _ _ _ cache =>
