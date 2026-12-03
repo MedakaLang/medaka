@@ -41,6 +41,7 @@ import core.{
   FromEntries,
 }
 import list.{intersperse, isSortedBy, sort, sortBy}
+import seq.{Seq, unfold}
 
 {- | The set type.
 
@@ -354,6 +355,41 @@ foldrSet f z (Bin _ x l r) = foldrSet f (f x (foldrSet f z r)) l
 foldlSet : (b -> a -> <e> b) -> b -> Set a -> <e> b
 foldlSet _f z Tip = z
 foldlSet f z (Bin _ x l r) = foldlSet f (f (foldlSet f z l) x) r
+
+-- The elements still to visit: the next element, its right subtree, and the
+-- frames above it. Invariant: every element in a frame's right subtree is
+-- above the frame's element and below the element of the frame above it, so
+-- the head of an `Enum` is always the smallest element not yet produced.
+data Enum a = End | More a (Set a) (Enum a)
+
+consEnum : Set a -> Enum a -> Enum a
+consEnum Tip e = e
+consEnum (Bin _ x l r) e = consEnum l (More x r e)
+
+consEnumFrom : Ord a => a -> Set a -> Enum a -> Enum a
+consEnumFrom _ Tip e = e
+consEnumFrom from (Bin _ x l r) e =
+  if x < from then consEnumFrom from r e else consEnumFrom from l (More x r e)
+
+stepEnum : Enum a -> Option (a, Enum a)
+stepEnum End = None
+stepEnum (More x r e) = Some (x, consEnum r e)
+
+{- | The elements in ascending order, produced on demand.
+
+   > toList (toSeq (fromList [3, 1, 2]))
+   [1, 2, 3] -}
+export
+toSeq : Set a -> Seq a
+toSeq s = unfold stepEnum (consEnum s End)
+
+{- | The elements that are at least `from`, in ascending order.
+
+   > toList (toSeqFrom 2 (fromList [3, 1, 2]))
+   [2, 3] -}
+export
+toSeqFrom : Ord a => a -> Set a -> Seq a
+toSeqFrom from s = unfold stepEnum (consEnumFrom from s End)
 
 -- ── Split / join ────────────────────────────────────────────────────────
 

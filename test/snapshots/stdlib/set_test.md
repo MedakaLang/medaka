@@ -1,5 +1,5 @@
 # META
-source_lines=101
+source_lines=157
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `Hashable (Set a)` impl and the `Foldable` `foldUntil` in `stdlib/set.mdk`.
@@ -7,7 +7,8 @@ stages=DESUGAR,MARK
 import set as S
 import hash_map as HM
 import list.{reverse}
-import test.{expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNotEqual}
+import seq as Q
 
 test "Hashable Set: equal sets built in different orders hash equal" =
   expectEqual (hash (S.fromList [1, 2, 3])) (hash (S.fromList [3, 1, 2, 2]))
@@ -103,11 +104,67 @@ test "set filter over a set of 100000 keeps the evens" =
   expectEqual
     (50000, 50000, True, True, False)
     (S.size kept, count, ordered, S.has 99998 kept, S.has 99999 kept)
+
+-- # toSeq and toSeqFrom
+
+-- The set of the first n even numbers: 0, 2, ..., 2n - 2.
+evenSet : Int -> S.Set Int
+evenSet n = S.fromList (map (2 * _) [0..=n - 1])
+
+-- The evens below 2n that are at least k, in ascending order.
+evensAtLeast : Int -> Int -> List Int
+evensAtLeast n k = atLeast k (map (2 * _) [0..=n - 1])
+
+atLeast : Int -> List Int -> List Int
+atLeast _ [] = []
+atLeast k (x :: xs) = if x >= k then x :: atLeast k xs else atLeast k xs
+
+test "set toSeq walks the elements in ascending order" = expectAll [
+  expectEqual [1, 2, 3, 5] (toList (S.toSeq (S.fromList [3, 1, 2, 5]))),
+  expectEqual [] (toList (S.toSeq (S.fromList ([] : List Int)))),
+]
+
+test "set toSeqFrom: present, absent, below every key and above every key" =
+  let st = S.fromList [3, 1, 2, 5]
+  expectAll [
+    expectEqual [2, 3, 5] (toList (S.toSeqFrom 2 st)),
+    expectEqual [5] (toList (S.toSeqFrom 4 st)),
+    expectEqual [] (toList (S.toSeqFrom 9 st)),
+    expectEqual [1, 2, 3, 5] (toList (S.toSeqFrom 0 st)),
+  ]
+
+test "set toSeqFrom agrees with the evens at or above the key on trees of 0 to 17 elements" =
+  expectAll
+    (map
+      (n =>
+        expectAll
+          (map
+            (k =>
+              expectEqual
+                (evensAtLeast n k)
+                (toList (S.toSeqFrom k (evenSet n))))
+            [-1, 0, 1, 2, 2 * n - 1, 2 * n]))
+      [0, 1, 2, 3, 15, 16, 17])
+
+test "set toSeq over a set of 100000 elements" =
+  let s = buildRange 0 100000
+  expectAll [
+    expectEqual 100000 (length (S.toSeq s)),
+    expectEqual [99998, 99999] (toList (S.toSeqFrom 99998 s)),
+    expectEqual [0, 1] (toList (Q.take 2 (S.toSeq s))),
+  ]
+
+prop "set toSeq yields the elements that toList does" (xs : List Int) =
+  toList (S.toSeq (S.fromList xs)) == toList (S.fromList xs)
+
+prop "set toSeqFrom yields the elements at or above the key" (xs : List Int) (k : Int) =
+  toList (S.toSeqFrom k (S.fromList xs)) == atLeast k (toList (S.fromList xs))
 # DESUGAR
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNotEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false))))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "Hashable Set: equal sets built in different orders hash equal" (EApp (EApp (EVar "expectEqual") (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))))))
 (DTest false "Hashable Set: different elements hash differently" (EApp (EApp (EVar "expectNotEqual") (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EVar "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "Hashable Set: a Set is a usable HashMap key" (EBlock (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (ELit (LString "x")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "x")))) (EApp (EApp (EVar "HM.get") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))) (EVar "t"))))))
@@ -125,11 +182,25 @@ test "set filter over a set of 100000 keeps the evens" =
 (DTypeSig false "ascendingStep" (TyFun (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Int")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Int")))))
 (DFunDef false "ascendingStep" ((PTuple (PVar "prev") (PVar "ok") (PVar "n")) (PVar "x")) (ETuple (EVar "x") (EBinOp "&&" (EVar "ok") (EBinOp "<" (EVar "prev") (EVar "x"))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))
 (DTest false "set filter over a set of 100000 keeps the evens" (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "S.filter") (EVar "isEven")) (EApp (EApp (EVar "buildRange") (ELit (LInt 0))) (ELit (LInt 100000))))) (DoLet false false (PTuple PWild (PVar "ordered") (PVar "count")) (EApp (EApp (EApp (EVar "fold") (EVar "ascendingStep")) (ETuple (EUnOp "-" (ELit (LInt 1))) (EVar "True") (ELit (LInt 0)))) (EVar "kept"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (ELit (LInt 50000)) (EVar "True") (EVar "True") (EVar "False"))) (ETuple (EApp (EVar "S.size") (EVar "kept")) (EVar "count") (EVar "ordered") (EApp (EApp (EVar "S.has") (ELit (LInt 99998))) (EVar "kept")) (EApp (EApp (EVar "S.has") (ELit (LInt 99999))) (EVar "kept")))))))
+(DTypeSig false "evenSet" (TyFun (TyCon "Int") (TyApp (TyCon "S.Set") (TyCon "Int"))))
+(DFunDef false "evenSet" ((PVar "n")) (EApp (EVar "S.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "evensAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "evensAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "atLeast") (EVar "k")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "atLeast" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "atLeast" (PWild (PList)) (EListLit))
+(DFunDef false "atLeast" ((PVar "k") (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp ">=" (EVar "x") (EVar "k")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "atLeast") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "atLeast") (EVar "k")) (EVar "xs"))))
+(DTest false "set toSeq walks the elements in ascending order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EVar "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5))))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))))))
+(DTest false "set toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "st") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 2))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 5)))) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 4))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 9))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 0))) (EVar "st")))))))))
+(DTest false "set toSeqFrom agrees with the evens at or above the key on trees of 0 to 17 elements" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evensAtLeast") (EVar "n")) (EVar "k"))) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (EVar "k")) (EApp (EVar "evenSet") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "set toSeq over a set of 100000 elements" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "buildRange") (ELit (LInt 0))) (ELit (LInt 100000)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EVar "length") (EApp (EVar "S.toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 99998)) (ELit (LInt 99999)))) (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 99998))) (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "S.toSeq") (EVar "s"))))))))))
+(DProp false "set toSeq yields the elements that toList does" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EVar "toList") (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "set toSeqFrom yields the elements at or above the key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EApp (EVar "S.toSeqFrom") (EVar "k")) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EVar "atLeast") (EVar "k")) (EApp (EVar "toList") (EApp (EVar "S.fromList") (EVar "xs"))))))
 # MARK
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNotEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNotEqual" false))))
+(DUse false (UseAlias ("seq") "Q"))
 (DTest false "Hashable Set: equal sets built in different orders hash equal" (EApp (EApp (EVar "expectEqual") (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))) (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 2)))))))
 (DTest false "Hashable Set: different elements hash differently" (EApp (EApp (EVar "expectNotEqual") (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))))) (EApp (EMethodRef "hash") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 3)))))))
 (DTest false "Hashable Set: a Set is a usable HashMap key" (EBlock (DoLet false false (PVar "t") (EApp (EVar "HM.fromList") (EListLit (ETuple (EApp (EVar "S.fromList") (EListLit (ELit (LInt 1)) (ELit (LInt 2)))) (ELit (LString "x")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "x")))) (EApp (EApp (EVar "HM.get") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 2)) (ELit (LInt 1))))) (EVar "t"))))))
@@ -147,3 +218,16 @@ test "set filter over a set of 100000 keeps the evens" =
 (DTypeSig false "ascendingStep" (TyFun (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Int")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Int")))))
 (DFunDef false "ascendingStep" ((PTuple (PVar "prev") (PVar "ok") (PVar "n")) (PVar "x")) (ETuple (EVar "x") (EBinOp "&&" (EVar "ok") (EBinOp "<" (EVar "prev") (EVar "x"))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))
 (DTest false "set filter over a set of 100000 keeps the evens" (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "S.filter") (EVar "isEven")) (EApp (EApp (EVar "buildRange") (ELit (LInt 0))) (ELit (LInt 100000))))) (DoLet false false (PTuple PWild (PVar "ordered") (PVar "count")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "ascendingStep")) (ETuple (EUnOp "-" (ELit (LInt 1))) (EVar "True") (ELit (LInt 0)))) (EVar "kept"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 50000)) (ELit (LInt 50000)) (EVar "True") (EVar "True") (EVar "False"))) (ETuple (EApp (EVar "S.size") (EVar "kept")) (EDictApp "count") (EVar "ordered") (EApp (EApp (EVar "S.has") (ELit (LInt 99998))) (EVar "kept")) (EApp (EApp (EVar "S.has") (ELit (LInt 99999))) (EVar "kept")))))))
+(DTypeSig false "evenSet" (TyFun (TyCon "Int") (TyApp (TyCon "S.Set") (TyCon "Int"))))
+(DFunDef false "evenSet" ((PVar "n")) (EApp (EVar "S.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "evensAtLeast" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "evensAtLeast" ((PVar "n") (PVar "k")) (EApp (EApp (EVar "atLeast") (EVar "k")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s")))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "n") (ELit (LInt 1))) true))))
+(DTypeSig false "atLeast" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "atLeast" (PWild (PList)) (EListLit))
+(DFunDef false "atLeast" ((PVar "k") (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp ">=" (EVar "x") (EVar "k")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "atLeast") (EVar "k")) (EVar "xs"))) (EApp (EApp (EVar "atLeast") (EVar "k")) (EVar "xs"))))
+(DTest false "set toSeq walks the elements in ascending order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5))))))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int"))))))))))
+(DTest false "set toSeqFrom: present, absent, below every key and above every key" (EBlock (DoLet false false (PVar "st") (EApp (EVar "S.fromList") (EListLit (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 5))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 2))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 4))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 9))) (EVar "st")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 5)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 0))) (EVar "st")))))))))
+(DTest false "set toSeqFrom agrees with the evens at or above the key on trees of 0 to 17 elements" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "evensAtLeast") (EVar "n")) (EVar "k"))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (EVar "k")) (EApp (EVar "evenSet") (EVar "n"))))))) (EListLit (EUnOp "-" (ELit (LInt 1))) (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (EBinOp "-" (EBinOp "*" (ELit (LInt 2)) (EVar "n")) (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 2)) (EVar "n"))))))) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 15)) (ELit (LInt 16)) (ELit (LInt 17))))))
+(DTest false "set toSeq over a set of 100000 elements" (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "buildRange") (ELit (LInt 0))) (ELit (LInt 100000)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100000))) (EApp (EMethodRef "length") (EApp (EVar "S.toSeq") (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 99998)) (ELit (LInt 99999)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (ELit (LInt 99998))) (EVar "s")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Q.take") (ELit (LInt 2))) (EApp (EVar "S.toSeq") (EVar "s"))))))))))
+(DProp false "set toSeq yields the elements that toList does" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EVar "S.toSeq") (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EMethodRef "toList") (EApp (EVar "S.fromList") (EVar "xs")))))
+(DProp false "set toSeqFrom yields the elements at or above the key" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBinOp "==" (EApp (EMethodRef "toList") (EApp (EApp (EVar "S.toSeqFrom") (EVar "k")) (EApp (EVar "S.fromList") (EVar "xs")))) (EApp (EApp (EVar "atLeast") (EVar "k")) (EApp (EMethodRef "toList") (EApp (EVar "S.fromList") (EVar "xs"))))))
