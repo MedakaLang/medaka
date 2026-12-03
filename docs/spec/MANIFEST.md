@@ -1696,7 +1696,8 @@ What the language server shows, whether or not the open file imports anything:
   path, not a URI, and keeps every character (`h#q/u.mdk` names a file in a directory
   `h#q`).
 - Every diagnostic the language server publishes has a range. A located diagnostic whose
-  location does not fit the text it is measured against is shown over the whole text.
+  location does not fit the text it is measured against is shown over the whole text, and a
+  fix any of whose locations does not fit is left out of the diagnostic.
 - The editor places every manifest fault at its line on the manifest's URI, 0-based and
   at column 0: a fault on line 5 is at `4:0`. That holds for a refused line, a key fault,
   a `[target]` fault, a missing dependency and a fault in a dependency's manifest, which
