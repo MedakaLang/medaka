@@ -1,0 +1,38 @@
+--- a/load.c
++++ b/load.c
+@@ -76,0 +77 @@
++static void observe_input(word,word,word,word,word,size_t);
+@@ -78,0 +80 @@
++  int rowset=!strcmp((const char*)(intptr_t)mid+24,"@link-rows");
+@@ -81 +83,2 @@
+-  int mutable=pre && !strcmp((const char*)(intptr_t)mid+24,"@prelude-facts");
++  int scope=!strncmp((const char*)(intptr_t)mid+24,"@scope:",7);
++  int mutable=scope || pre && !strcmp((const char*)(intptr_t)mid+24,"@prelude-facts");
+@@ -90 +93 @@
+-      if(value && getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",pre?"prelude":"facts",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
++      if(value && getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",scope?"scope":pre?"prelude":"facts",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
+@@ -99,2 +102,4 @@
+-    if(getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",pre?"prelude":pkg?"package":facts?"facts":"syntax",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
+-    return (word)(uintptr_t)(arena+e->roots[4]);
++    if(getenv("VM_IMAGE_TRACE"))fprintf(stderr,"%s-image %.*s\n",rowset?"link-rows":pre?"prelude":pkg?"package":facts?"facts":"syntax",(int)((word*)(intptr_t)mid)[1],(char*)(intptr_t)mid+24);
++    word wrapped=(word)(uintptr_t)(arena+e->roots[4]);
++    observe_input(mid,compiler,src,bytes,wrapped,j);
++    return wrapped;
+@@ -113,0 +119,2 @@
++
++#include "observe.c"
+--- a/capture.c
++++ b/capture.c
+@@ -55 +55 @@
+-  word h=p[0];size_t n=0;unsigned char type='v';
++  word h=p[0];if(h==MDK_TAG_CONS && bound>=24)exact=24;size_t n=0;unsigned char type='v';
+@@ -66,0 +67 @@
++static void observe_input(word,word,word,word,word,size_t);
+@@ -71,0 +73 @@
++  observe_input(mid,compiler,src,bytes,result,captured);
+@@ -74 +76 @@
+-  capturing_facts=mid==compiler || !strcmp(chars(mid),"@prelude-facts");
++  capturing_facts=mid==compiler || !strncmp(chars(mid),"@scope:",7) || !strcmp(chars(mid),"@prelude-facts");
+@@ -95,0 +98,2 @@
++
++#include "observe.c"

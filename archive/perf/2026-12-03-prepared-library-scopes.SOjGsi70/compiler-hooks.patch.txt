@@ -1,0 +1,178 @@
+--- a/compiler/driver/loader.mdk
++++ b/compiler/driver/loader.mdk
+@@ -1678,2 +1678,11 @@
+-rewriteDecls _ [] = []
+-rewriteDecls edges ((DUse exported path loc) :: ds) =
++rewriteDecls edges prog =
++  if any importKeyChanged edges then rewriteImports edges prog else prog
++
++importKeyChanged : ImportEdge -> Bool
++importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
++importKeyChanged (EdgeMissing _ _ _) = False
++
++rewriteImports : List ImportEdge -> List Decl -> List Decl
++rewriteImports [] prog = prog
++rewriteImports _ [] = []
++rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
+@@ -1681,6 +1690,4 @@
+-    DUse exported path loc :: rewriteDecls edges ds
+-  else match edges
+-    e :: rest =>
+-      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
+-    [] => DUse exported path loc :: rewriteDecls [] ds
+-rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
++    d :: rewriteImports edges ds
++  else
++    DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
++rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -22 +22 @@
+-  seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText
++  seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText, fileKeyText
+@@ -314 +314 @@
+-  registerPreludeDecls src (_ => map (pd => placed (pick pd)) (value ()))
++  registerPreludeDecls src (_ => map (pd => let tree = pick pd in studyScopePrelude tree (placed tree)) (value ()))
+@@ -317,0 +318,12 @@
++studySeedTicks : Ref Int
++studySeedTicks = Ref 0
++
++studyScopePrelude : PreludeTree -> List Decl -> List Decl
++studyScopePrelude tree decls =
++  studySeedTicks := !studySeedTicks + 1
++  if tree.ptBinders < 0 then tree.ptDecls else decls
++
++studyScopeFile : String -> String -> String -> Unit
++studyScopeFile mid src key =
++  if mid /= src && key /= "" then studySeedTicks := !studySeedTicks + 1
++
+@@ -1007,0 +1020 @@
++            studyScopeFile m.lmId m.lmSource (fileKeyText key)
+--- a/compiler/frontend/name_scope.mdk
++++ b/compiler/frontend/name_scope.mdk
+@@ -264,0 +265,20 @@
++
++export data StudyScope = StudyScope (OrdMap NameBinding) (OrdMap (List String)) (List NameCollision)
++
++export
++studyScopeFields : NameScope -> StudyScope
++studyScopeFields scope = StudyScope scope.scBound scope.scImporters scope.scCollisions
++
++export
++studyScopeRestore : String -> PreludeNames -> List Decl -> List ImportedSurface -> StudyScope -> NameScope
++studyScopeRestore key prelude prog surfaces (StudyScope bound importers collisions) = NameScope {
++  scBound = bound,
++  scImporters = importers,
++  scCollisions = collisions,
++  scPrelude = prelude.pnBindings,
++  scPreludeCtors = prelude.pnCtors,
++  scExterns = prelude.pnExterns,
++  scAliases = fold insertAlias omEmpty surfaces,
++  scSpaces = Ref None,
++  scSpacesOf = _ => spaceTables key prog surfaces,
++}
+--- a/compiler/frontend/resolve.mdk
++++ b/compiler/frontend/resolve.mdk
+@@ -182 +182 @@
+-  NameScope,
++  NameScope, StudyScope, studyScopeFields, studyScopeRestore,
+@@ -4505,0 +4506,20 @@
++studyResolveTicks : Ref Int
++studyResolveTicks = Ref 0
++
++studyScopeKnown : ModuleExports -> Bool
++studyScopeKnown e =
++  studyResolveTicks := !studyResolveTicks + 1
++  e.modId == ""
++
++studyCheckedImport : OrdMap ModuleExports -> Decl -> Bool
++studyCheckedImport known (DAttrib _ d) = studyCheckedImport known d
++studyCheckedImport known (DUse _ path _) =
++  let mid = useModId path
++  mid == "core" || option False studyScopeKnown (findExports mid known)
++studyCheckedImport _ _ = True
++
++studyScopeSlot : String -> List Decl -> List Decl -> List Decl -> Option (ModuleExports, StudyScope) -> Option (ModuleExports, StudyScope)
++studyScopeSlot mid tree runtime prelude result =
++  studyResolveTicks := !studyResolveTicks + 1
++  if mid == "" then None else result
++
+@@ -4520,19 +4540,22 @@
+-  let scope =
+-    nameScopeWith
+-      modId
+-      ps.psNames
+-      prog
+-      (flatMap (importedSurfaces (surfaceOfModule ps seen)) prog)
+-  let (env, importErrs) = buildEnvMM scope ps seen prog internalGuard
+-  let declErrors =
+-    if checked then [] else buildErrors scope preludeDecls ps.psCoreExports prog
+-  let errs =
+-    dedupResErrors
+-      (map
+-        (privateAmbiguity known subject)
+-        (declErrors
+-          ++ importErrs
+-          ++ privilegedReexportErrors known seen subject prog
+-          ++ (if checked then [] else flatMap (checkDecl env) prog)))
+-  let exp = buildExports ps.psCoreExports known modId prog env
+-  (exp, errs, scope)
++  let surfaces = flatMap (importedSurfaces (surfaceOfModule ps seen)) prog
++  let eligible = checked && isNone subject && all (studyCheckedImport seen) prog
++  let slot = studyScopeSlot modId prog runtimeDecls preludeDecls
++  match (if eligible then slot None else None)
++    Some (exp, fields) => (exp, [], studyScopeRestore modId ps.psNames prog surfaces fields)
++    None =>
++      let scope = nameScopeWith modId ps.psNames prog surfaces
++      let (env, importErrs) = buildEnvMM scope ps seen prog internalGuard
++      let declErrors =
++        if checked then [] else buildErrors scope preludeDecls ps.psCoreExports prog
++      let errs =
++        dedupResErrors
++          (map
++            (privateAmbiguity known subject)
++            (declErrors
++              ++ importErrs
++              ++ privilegedReexportErrors known seen subject prog
++              ++ (if checked then [] else flatMap (checkDecl env) prog)))
++      let exp = buildExports ps.psCoreExports known modId prog env
++      let observed = if eligible && isEmpty errs then slot (Some (exp, studyScopeFields scope)) else None
++      if isSome observed then studyResolveTicks := !studyResolveTicks + 1
++      (exp, errs, scope)
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -226,0 +227,8 @@
++
++studyCookTicks : Ref Int
++studyCookTicks = Ref 0
++
++studyScopeCooked : String -> List Decl -> List Decl -> List Decl
++studyScopeCooked mid raw cooked =
++  studyCookTicks := !studyCookTicks + 1
++  if mid == "" then raw else cooked
+@@ -293 +301 @@
+-      let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
++      let modsD = map ((mid, ds) => (mid, studyScopeCooked mid ds (desugarIn mid ds))) mods
+--- a/compiler/backend/package_interface.mdk
++++ b/compiler/backend/package_interface.mdk
+@@ -366,0 +367,17 @@
++  let base = match studyLinkRows p None
++    Some rows => rows
++    None =>
++      let built = packageCatalogRows p
++      option built identity (studyLinkRows p (Some built))
++  { base | linkedUnfoldings = map (relocateUnfolding stdlibRoot) p.unfoldings }
++
++studyRowTicks : Ref Int
++studyRowTicks = Ref 0
++
++studyLinkRows : PackageInterface -> Option LinkedRows -> Option LinkedRows
++studyLinkRows pkg rows =
++  studyRowTicks := !studyRowTicks + 1
++  if pkg.nativeRanges then rows else None
++
++packageCatalogRows : PackageInterface -> LinkedRows
++packageCatalogRows p =
+@@ -398 +415 @@
+-    (map (relocateUnfolding stdlibRoot) p.unfoldings)
++    []
