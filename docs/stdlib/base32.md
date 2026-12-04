@@ -7,9 +7,9 @@ Base32 encoding and decoding, per RFC 4648.
 padding, non-alphabet characters, non-zero residual bits, and
 non-canonical lengths are rejected rather than normalized.
 
-Under the interpreter (`medaka run`, `medaka test`), both overflow the
-stack on inputs of more than a few kilobytes. Native builds have no such
-limit.
+Under the interpreter (`medaka run`, `medaka test`), `base32Decode`
+overflows the stack on inputs of more than a few kilobytes. Native builds
+have no such limit.
 
 ## `base32Encode`
 

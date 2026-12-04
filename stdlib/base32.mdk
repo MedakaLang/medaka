@@ -5,9 +5,9 @@
    padding, non-alphabet characters, non-zero residual bits, and
    non-canonical lengths are rejected rather than normalized.
 
-   Under the interpreter (`medaka run`, `medaka test`), both overflow the
-   stack on inputs of more than a few kilobytes. Native builds have no such
-   limit. -}
+   Under the interpreter (`medaka run`, `medaka test`), `base32Decode`
+   overflows the stack on inputs of more than a few kilobytes. Native builds
+   have no such limit. -}
 
 -- base32Encode/base32Decode declare the same signatures as base64's
 -- encode/decode — a signature-only match between two distinct codecs; the
@@ -22,7 +22,7 @@
 
 import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
-import string.{fromChars, toChars}
+import string.{toChars}
 import list.{reverse}
 import math.{floorMod}
 import u8 as U8
@@ -36,28 +36,22 @@ alphabetChars = toChars alphabet
 alphabetAt : Int -> Char
 alphabetAt i = alphabetChars[i]
 
-byteList : Bytes -> Int -> List Int
-byteList bs i =
-  if i >= B.length bs then [] else U8.toInt bs[i] :: byteList bs (i + 1)
+-- The byte at `i` of an `n`-byte input, or `0` past its end: the last
+-- character's missing low bits are zero.
+byteOrZero : Bytes -> Int -> Int -> Int
+byteOrZero bs n i = if i < n then U8.toInt bs[i] else 0
 
-encodeGo : List Int -> Int -> Int -> List Char
-encodeGo [] bits buffer =
-  if bits == 0 then
-    []
-  else
-    [alphabetAt (bitAnd (shiftLeft buffer (5 - bits)) 31)]
-encodeGo (b :: rest) bits buffer =
-  let next = bitOr (shiftLeft buffer 8) b
-  emitGroups rest (bits + 8) next
-
-emitGroups : List Int -> Int -> Int -> List Char
-emitGroups rest bits buffer =
-  if bits < 5 then
-    encodeGo rest bits buffer
-  else
-    let remaining = bits - 5
-    alphabetAt (bitAnd (shiftRight buffer remaining) 31)
-      :: emitGroups rest remaining (bitAnd buffer (shiftLeft 1 remaining - 1))
+-- Output character `j` holds the five bits that start at bit `5 * j`, most
+-- significant first; they lie in byte `5 * j / 8` and possibly the next.
+-- `arrayMakeWith` calls it once per character, so an encode builds no list
+-- and its recursion depth does not grow with the input, which keeps it inside
+-- `medaka run`'s call-depth limit.
+encodedChar : Bytes -> Int -> Int -> Char
+encodedChar bs n j =
+  let bit = 5 * j
+  let i = bit / 8
+  let pair = bitOr (shiftLeft (byteOrZero bs n i) 8) (byteOrZero bs n (i + 1))
+  alphabetAt (bitAnd (shiftRight pair (11 - bit % 8)) 31)
 
 {- | The bytes as lowercase, unpadded base32.
 
@@ -65,7 +59,9 @@ emitGroups rest bits buffer =
    "mzxw6" -}
 export
 base32Encode : Bytes -> String
-base32Encode bs = fromChars (encodeGo (byteList bs 0) 0 0)
+base32Encode bs =
+  let n = B.length bs
+  stringFromChars (arrayMakeWith ((8 * n + 4) / 5) (encodedChar bs n))
 
 -- RFC 4648 test vectors, padding stripped (this module's canonical form has
 -- none).
