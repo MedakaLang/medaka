@@ -122,6 +122,69 @@ static __attribute__((noinline)) const char *start_frame(const mdk_vm_program *p
   return NULL;
 }
 
+static const char *u64_operand_error(unsigned opcode) {
+  switch (opcode) {
+    case MDK_VM_U64_CHAIN_ADD: case MDK_VM_U64_CHAIN_SUB: case MDK_VM_U64_CHAIN_MUL:
+    case MDK_BC_ADD: case MDK_BC_SUB: case MDK_BC_MUL:
+      return "invalid numeric operands or allocation failure";
+    default:
+      return "invalid integer primitive operand or allocation failure";
+  }
+}
+
+/* A chain never pushes above its entry height. Charge each original instruction
+   and leave its offset available for faults, including entry through a branch. */
+static const char *u64_sequence(mdk_vm_budget *budget, mdk_vm_u64_cache *recent,
+                                const mdk_vm_function *function, unsigned opcode,
+                                uint32_t pc, uint32_t *offset) {
+  mdk_vm_stack *stack = budget->stack;
+  size_t bottom = stack->frames[stack->frame_count - 1].operands;
+  size_t top = stack->word_count - 1;
+  uint64_t bits;
+  if (opcode == MDK_VM_U64_CHAIN_TRUNCATE) {
+    mdk_vm_word integer = stack->words[top];
+    if (!(integer & 1)) return "invalid integer primitive operand or allocation failure";
+    bits = (uint64_t)((integer - 1) / 2);
+  } else if (!mdk_vm_u64_bits(recent, stack->words[top], &bits)) {
+    return u64_operand_error(opcode);
+  }
+  for (;;) {
+    int continues = opcode >= MDK_VM_U64_CHAIN_ADD;
+    if (opcode == MDK_BC_U64_TO_INT) {
+      uint64_t tagged = (bits << 1) | 1;
+      memcpy(stack->words + top, &tagged, sizeof(tagged));
+      break;
+    }
+    if (opcode != MDK_VM_U64_CHAIN_TRUNCATE) {
+      if (top == bottom) return "VM operand stack underflow";
+      uint64_t left;
+      if (!mdk_vm_u64_bits(recent, stack->words[--top], &left)) return u64_operand_error(opcode);
+      switch (opcode) {
+        case MDK_VM_U64_CHAIN_ADD: case MDK_BC_ADD: bits = left + bits; break;
+        case MDK_VM_U64_CHAIN_SUB: case MDK_BC_SUB: bits = left - bits; break;
+        case MDK_VM_U64_CHAIN_MUL: case MDK_BC_MUL: bits = left * bits; break;
+        case MDK_VM_U64_CHAIN_AND: case MDK_BC_U64_AND: bits = left & bits; break;
+        case MDK_VM_U64_CHAIN_OR: case MDK_BC_U64_OR: bits = left | bits; break;
+        case MDK_VM_U64_CHAIN_XOR: case MDK_BC_U64_XOR: bits = left ^ bits; break;
+        default: return "unsupported U64 sequence operation";
+      }
+    }
+    if (!continues) {
+      mdk_vm_word result = mdk_vm_box_u64(recent, bits);
+      if (!result) return u64_operand_error(opcode);
+      stack->words[top] = result;
+      break;
+    }
+    *offset = pc;
+    if (!mdk_vm_budget_tick(budget)) return "VM instruction limit reached";
+    opcode = function->code[pc];
+    pc += 1 + 4 * ((function->layout[pc] - 1u) & 3u);
+  }
+  *offset = pc;
+  mdk_vm_stack_shrink(stack, top + 1);
+  return NULL;
+}
+
 static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word closure,
                    const mdk_vm_word *arguments, uint32_t count, mdk_vm_limits limits,
                    mdk_vm_result *result, mdk_vm_fault *fault) {
@@ -133,6 +196,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     return mdk_vm_error(fault, entry, 0, "VM entry arity mismatch");
   if (!closure && program->functions[entry].captures)
     return mdk_vm_error(fault, entry, 0, "VM entry requires a closure");
+  mdk_vm_u64_cache recent = {0};
   mdk_vm_stack stack;
   if (!mdk_vm_stack_init(&stack, limits.words, limits.frames))
     return mdk_vm_error(fault, entry, 0, "invalid VM stack limits");
@@ -146,6 +210,10 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
   struct mdk_file_bound *file_checkpoint = mdk_file_bound_checkpoint();
 
   static void *const dispatch[MDK_VM_DISPATCH_COUNT] = {
+    [MDK_VM_U64_CHAIN_ADD] = &&u64_chain, [MDK_VM_U64_CHAIN_SUB] = &&u64_chain,
+    [MDK_VM_U64_CHAIN_MUL] = &&u64_chain, [MDK_VM_U64_CHAIN_AND] = &&u64_chain,
+    [MDK_VM_U64_CHAIN_OR] = &&u64_chain, [MDK_VM_U64_CHAIN_XOR] = &&u64_chain,
+    [MDK_VM_U64_CHAIN_TRUNCATE] = &&u64_chain,
     [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
     [MDK_VM_SLOT_INT_BRANCH] = &&slot_int_branch,
     [MDK_VM_SLOT_INT_CALL] = &&slot_int_call,
@@ -599,7 +667,7 @@ binary:
     mdk_vm_word left = stack.words[stack.word_count - 2];
     const struct mdk_source_location *source = count_operands == 2 ? &program->sites[OPERAND(1)] : NULL;
     if (kind != MDK_BC_KIND_INT && kind <= MDK_BC_KIND_I64) {
-      if (!mdk_vm_number_binary_source(opcode, kind, left, right, &value, source)) {
+      if (!mdk_vm_number_binary_source(opcode, kind, left, right, &value, source, &recent)) {
         reason = "invalid numeric operands or allocation failure"; goto failed;
       }
     } else if (kind == MDK_BC_KIND_STRING) {
@@ -613,10 +681,21 @@ binary:
     }
   }
   goto replace_pair;
+u64_chain: {
+    uint32_t offset = at;
+    const char *fault_reason = u64_sequence(&budget, &recent, function, opcode, pc, &offset);
+    if (fault_reason) {
+      at = offset;
+      reason = fault_reason;
+      goto failed;
+    }
+    pc = offset;
+    goto next_instruction;
+  }
 integer:
   {
     size_t base = stack.word_count - (size_t)pops;
-    if (!mdk_vm_integer(opcode, stack.words + base, &value)) {
+    if (!mdk_vm_integer_cached(opcode, stack.words + base, &value, &recent)) {
       reason = "invalid integer primitive operand or allocation failure"; goto failed;
     }
     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
