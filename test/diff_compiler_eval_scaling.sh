@@ -1,7 +1,7 @@
 #!/bin/sh
 # shell-because: instrumentation — valgrind/cachegrind/wall-clock instrumentation plus statistics; wrap gains nothing
 # diff_compiler_eval_scaling.sh — scaling checks for eval, Core eval and the VM.
-# Required at merge; the VM arm measures execution Ir and peak stack space.
+# The VM arm grades stack growth, execution Ir and four-import startup allocation.
 #
 # THE HOLE THIS CLOSES
 # --------------------
@@ -88,6 +88,72 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Absolute budgets cover regressions that preserve the closed runner's growth
+# rate. The four-import count includes all managed allocations before main.
+# Callgrind counts only the linked VM execution of a runtime-supplied argument.
+linked_vm_budget() (
+  set -eu
+  work=$1
+  mkdir "$work/install"
+  ln -s "$ROOT/stdlib" "$work/install/stdlib"
+  ln -s "$ROOT/runtime" "$work/install/runtime"
+  export MEDAKA_ROOT="$work/install" MEDAKA_STRICT=1 MEDAKA_VM_LINK=require GC_MARKERS=1
+  cli="$ROOT/medaka"
+
+  cat > "$work/imports.mdk" <<'MDK'
+import fs
+import regex
+import json
+import map
+
+main = println (floatToInt (allocBytes ()))
+MDK
+  cat > "$work/fib.mdk" <<'MDK'
+fib : Int -> Int
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+main = match args ()
+  [n] => println (fib (optionOr 0 (stringToInt n)))
+  _ => println 0
+MDK
+
+  MEDAKA_VM_LINK_REPORT="$work/imports.route" "$cli" run --engine vm "$work/imports.mdk" > "$work/bytes"
+  awk 'NR == 1 && NF == 1 && $1 ~ /^[0-9]+$/ && $1 > 0 && $1 <= 201326592 {ok=1}
+       END {exit !(NR == 1 && ok)}' "$work/bytes" || {
+    echo "FAIL: linked VM four-import startup budget is 192 MiB, observed bytes: $(cat "$work/bytes")"
+    exit 1
+  }
+  for n in 0 25; do
+    MEDAKA_VM_LINK_REPORT="$work/fib-$n.route" valgrind --tool=callgrind \
+      --collect-atstart=no --toggle-collect=mdk_vm_run --log-file="$work/fib-$n.log" \
+      --callgrind-out-file="$work/fib-$n.cg" "$cli" run --engine vm "$work/fib.mdk" "$n" > "$work/fib-$n.out" || {
+        cat "$work/fib-$n.log" >&2; exit 1
+      }
+    case "$n" in 0) answer=0 ;; 25) answer=75025 ;; esac
+    printf '%s\n' "$answer" > "$work/expected"
+    cmp "$work/expected" "$work/fib-$n.out"
+    awk '$1 == "events:" && NF == 2 && $2 == "Ir" {events++}
+         $1 == "totals:" && NF == 2 && $2 ~ /^[0-9]+$/ {rows++; ir=$2}
+         END {if (events != 1 || rows != 1 || ir <= 0) exit 1; print ir}' \
+      "$work/fib-$n.cg" > "$work/fib-$n.ir" || { echo "FAIL: missing linked VM Ir for fib $n"; exit 1; }
+  done
+  for route in "$work/imports.route" "$work/fib-0.route" "$work/fib-25.route"; do
+    awk '/(^| )path=linked( |$)/ && /(^| )libraryFrames=0( |$)/ && /(^| )lowered=user( |$)/ {ok=1}
+         END {exit !(NR == 1 && ok)}' "$route" || {
+      echo "FAIL: expected user bytecode linked against the installed library"
+      cat "$route" >&2
+      exit 1
+    }
+  done
+  small=$(cat "$work/fib-0.ir")
+  large=$(cat "$work/fib-25.ir")
+  if [ "$large" -le "$small" ] || [ "$large" -gt 125000000 ]; then
+    echo "FAIL: linked VM fib 25 budget is 125000000 Ir, observed $large (fib 0: $small)"
+    exit 1
+  fi
+  echo "PASS: linked VM four imports $(cat "$work/bytes") bytes; fib 0/25 $small/$large Ir"
+)
+
 # Profile only execution of an already checked, encoded and initialized object.
 # Bytecode dispatch counts cannot see quadratic work inside a C instruction;
 # inclusive machine instructions include that work and stack growth copies.
@@ -173,6 +239,7 @@ vm_scaling() (
       END {if (NR != 3 || bad) {print "FAIL: VM execution or tail space does not scale"; exit 1}}
     ' "$work_vm/metrics"
   done
+  linked_vm_budget "$work_vm"
   echo "PASS: VM scaling checked 3 shapes at 3 sizes with Ir and stack metrics"
 )
 
