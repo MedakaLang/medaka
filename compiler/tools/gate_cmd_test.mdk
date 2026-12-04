@@ -28,8 +28,8 @@ import tools.gate_cost.{
 import tools.gate_cmd.{
   ImportTarget(..), GateResult(..), RunEnv(..), gradeViolations,
   duplicateBaselineKeyViolations, verifyClasses, staleBannerLines,
-  explainRelative, explainTargetIn, runOneGate, invalidPrepareViolations,
-  failureDetail
+  explainRelative, explainTargetIn, explainOutput, runOneGate,
+  invalidPrepareViolations, failureDetail
 }
 import test_process.{withScratchDir}
 import path.{normalize}
@@ -854,6 +854,32 @@ test "a missing path that climbs out of the root with .. fails closed" =
   expectErrContains
     "outside the repo root"
     (explainTargetIn "/src/medaka" "/src/medaka/../nowhere/x.mdk")
+
+blastTomlRow : String -> String -> String -> String -> String
+blastTomlRow name cost sources toolchain =
+  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"s\"\nproject = \"p\"\ntiers = [\"pr\"]\ncost = \"\{cost}\"\nkind = \"shell\"\nmigration = \"none\"\nrun = \"test/\{name}.sh\"\noracles = []\nsources = \{sources}\ncorpus = []\ntoolchain = \{toolchain}\nprepare = []\nlink = \"production\"\n"
+
+blastExplainText : String
+blastExplainText =
+  "  FULL      blast-radius:stdlib/*\n"
+    ++ "  (registry-level policy, not per-entry data: a blast-radius path runs the\n"
+    ++ "   WHOLE suite whatever any entry's sources say — design doc §2.)\n"
+    ++ "  GATE      tooled  (sources:stdlib/*.mdk; cost medium; toolchain wasm-tools, node>=24)\n"
+    ++ "  GATE      plain  (sources:stdlib/*.mdk; cost cheap)\n"
+
+test "a blast-radius verdict lists the path's own entries, with cost, and toolchain only when declared" =
+  expectOkThen
+    (gs => expectEqual blastExplainText (explainOutput "stdlib/x.mdk" gs))
+    (parseRegistry
+      (joinNl [
+        blastTomlRow
+          "tooled"
+          "medium"
+          "[\"stdlib/*.mdk\"]"
+          "[\"wasm-tools\", \"node>=24\"]",
+        blastTomlRow "plain" "cheap" "[\"stdlib/*.mdk\"]" "[]",
+        blastTomlRow "unrelated" "cheap" "[\"compiler/*.mdk\"]" "[]",
+      ]))
 
 test "lexical normalisation drops . and empty segments and pops .." =
   expectEqual "/src/x" (normalize "/src/medaka/../x//./")
