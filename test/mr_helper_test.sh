@@ -319,6 +319,10 @@ check "shallow clone, merge-base body is not JSON: ERROR" 9 "verdict: ERROR" lan
 long_clone_same "shallow clone after a non-JSON lookup" 41
 long_clone 40; long_land "$LONG_HEAD"; MR_MOCK_GIT=""; printf '{"message":"no id"}' > "$MD/$(MBKEY "$LONG_HEAD").1"
 check "shallow clone, merge-base answer has no id: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+long_clone 40; long_land "$LONG_HEAD"
+check "shallow clone, abbreviated upper-case --sha: land MERGED" 0 "is an ancestor of main" land --iid 7 $W --sha "$(printf '%s' "$LONG_HEAD" | cut -c1-12 | tr 'a-f' 'A-F')"
+long_clone 40; long_land ""; MR_MOCK_GIT=""
+check "shallow clone, no head and a failed lookup: ERROR, never MERGED" 9 "verdict: ERROR" land --iid 7 $W
 fresh_full_main_only; long_land "$STRAY_SHA"; RUNDIR="$FULL"; MR_MOCK_GIT=""; MR_GIT_URL="$SERVER"
 check "complete clone lacking the head, lookup is an HTTP error: ERROR" 9 "verdict: ERROR" land --iid 7 $W
 full_stays_complete "full lacking head, failed lookup"

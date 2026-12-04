@@ -197,10 +197,11 @@ on_main_or_verdict() {
     mb="$(api GET "/repository/merge_base?refs%5B%5D=$head0&refs%5B%5D=main" 2>"$wdir/api.err" > "$wdir/mb.json" &&
           python3 -I -c "$PY_MERGE_BASE_ID" "$wdir/mb.json" 2>>"$wdir/api.err")" || mb=""
     case "$mb" in
-      "$head0") verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main" ;;
       *[!0-9a-f]* | "") verdict 9 ERROR "could not read the merge base of $(short "$head0") and main from the API, so I cannot prove the head landed" "$on_main_hint" ;;
     esac
     [ "${#mb}" -eq 40 ] || verdict 9 ERROR "the API's merge base of $(short "$head0") and main is not a commit id: $mb" "$on_main_hint"
+    # The API answers with the full lower-case id, whatever spelling of the head `--sha` gave.
+    case "$mb" in "$(printf '%s' "$head0" | tr 'A-F' 'a-f')"*) [ -z "$head0" ] || verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main" ;; esac
   fi
   verdict 8 NOT_ON_MAIN "merged, but the head $(short "$head0") is not on main (merge commit ${MR_MERGE_SHA:-unknown})" \
     "a commit pushed after the MR joined the train can miss the merge; re-open the missing commit as a new MR"

@@ -1,5 +1,5 @@
 # META
-source_lines=6142
+source_lines=6143
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -3965,9 +3965,10 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
     )
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
--- worker's stderr, and without one the first non-empty line. The runtime's
--- abort line ends the process, so the last line holding the marker is it: a
--- test body that printed a marker-shaped line earlier is not.
+-- worker's stderr, and without one the first non-empty line. When the worker
+-- aborted itself, the runtime's one-line abort message ends its stderr, so the
+-- last line holding the marker is it and a body's earlier marker-shaped line is
+-- not. A worker killed from outside has no abort line to find.
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
