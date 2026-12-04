@@ -59,7 +59,7 @@ import list.{drop, take}
 import string as Str
 import support.manifest.{Opener(..), readManifestText}
 import support.manifest_test.{pickFrom}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{expectSpawnOkLine, makeSymlink, medakaBin, withScratchDir}
@@ -1942,7 +1942,7 @@ namedTree : List Requirement -> List (String, String) -> Facts
 namedTree reqs stated =
   let facts = factsOf reqs
   { facts |
-    fNames = fold (acc kv => omInsert (fst kv) (snd kv) acc) omEmpty stated,
+    fNames = omFromPairs stated omEmpty,
   }
 
 -- The faults of [facts], none when it is accepted.
@@ -1979,12 +1979,32 @@ test "a key that is not the name of the package it names is one fault at its lin
     ),
   ]
 
+-- The requirements of the two tables that judge a line only when it is
+-- followed, placed and alone: `a` is the root's dependency and `g` is its
+-- own line.
+followedReqs : List Requirement
+followedReqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+
+-- The tree in which the names `g` two directories require are the two-roots
+-- fault's alone.
+twoRootsReqs : List Requirement
+twoRootsReqs = [
+  req "/r" "a" "/p1",
+  req "/r" "b" "/p2",
+  req "/p1" "g" "/p3",
+  req "/p2" "g" "/p1",
+]
+
+-- The root's line for `g`, which shadows a module of the stdlib.
+shadowedLine : LineFact
+shadowedLine = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
+  lfShadows = Some (shadowedAs StdlibPackage),
+}
+
 test "a line the key rule would fault is judged only when it is followed, placed and alone" =
-  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+  let reqs = followedReqs
   let named = [("/p1", "a"), ("/p2", "other")]
-  let shadowed = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
-    lfShadows = Some (shadowedAs StdlibPackage),
-  }
+  let shadowed = shadowedLine
   let withShadow = namedTree [req "/r" "g" "/p1"] [("/p1", "gamma")]
   expectEach [
     (
@@ -2011,14 +2031,7 @@ test "a line the key rule would fault is judged only when it is followed, placed
       expectEqual
         ["two g /p1 /p3"]
         (verdict
-          (namedTree
-            [
-              req "/r" "a" "/p1",
-              req "/r" "b" "/p2",
-              req "/p1" "g" "/p3",
-              req "/p2" "g" "/p1",
-            ]
-            [("/p1", "a"), ("/p2", "b"), ("/p3", "c")])),
+          (namedTree twoRootsReqs [("/p1", "a"), ("/p2", "b"), ("/p3", "c")])),
     ),
     (
       "the shadowing fault of the wrong key is not said beside it",
@@ -2036,7 +2049,7 @@ unnamedTree : List Requirement -> List (String, Unnamed) -> Facts
 unnamedTree reqs why =
   let facts = factsOf reqs
   { facts |
-    fUnnamed = fold (acc kv => omInsert (fst kv) (snd kv) acc) omEmpty why,
+    fUnnamed = omFromPairs why omEmpty,
   }
 
 test "a directory that is no package is one fault at its line, whichever way it is none" =
@@ -2060,6 +2073,22 @@ test "a directory that is no package is one fault at its line, whichever way it 
         ["unnamed /r/medaka.toml g TheStdlib"]
         (verdict
           (unnamedTree [req "/r" "g" "/stdlib"] [("/stdlib", NoManifest)])),
+    ),
+    (
+      "a directory inside the stdlib is the stdlib's: the same text, not a missing manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g TheStdlib"]
+        (verdict
+          (unnamedTree
+            [req "/r" "g" "/stdlib/crypto"]
+            [("/stdlib/crypto", NoManifest)])),
+    ),
+    (
+      "a directory beside the stdlib's, whose name begins with it, is not",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict
+          (unnamedTree [req "/r" "g" "/stdlib2"] [("/stdlib2", NoManifest)])),
     ),
     (
       "its site is the line",
@@ -2086,11 +2115,9 @@ namesNoPackage (NamesNoPackage _ _) = True
 namesNoPackage _ = False
 
 test "a line that names no package is judged only when it is followed, placed and alone" =
-  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+  let reqs = followedReqs
   let facts = unnamedTree reqs [("/p2", NoManifest)]
-  let shadowed = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
-    lfShadows = Some (shadowedAs StdlibPackage),
-  }
+  let shadowed = shadowedLine
   let withShadow = unnamedTree [req "/r" "g" "/p1"] [("/p1", NoManifest)]
   expectEach [
     (
@@ -2119,15 +2146,7 @@ test "a line that names no package is judged only when it is followed, placed an
       "a name two directories are required under: only the two-roots fault",
       expectEqual
         ["two g /p1 /p3"]
-        (verdict
-          (unnamedTree
-            [
-              req "/r" "a" "/p1",
-              req "/r" "b" "/p2",
-              req "/p1" "g" "/p3",
-              req "/p2" "g" "/p1",
-            ]
-            [("/p3", NoManifest)])),
+        (verdict (unnamedTree twoRootsReqs [("/p3", NoManifest)])),
     ),
     (
       "the shadowing fault of the line is not said beside it",

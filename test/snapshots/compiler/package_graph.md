@@ -1,5 +1,5 @@
 # META
-source_lines=2109
+source_lines=2114
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -36,7 +36,10 @@ stages=DESUGAR,MARK
 --   * A path line of a package that lies in a cache entry names a directory
 --     inside that entry.
 --   * A dependency is a package: its directory holds a `medaka.toml` that
---     states a `[package] name`, and is not the stdlib's.
+--     states a `[package] name`, and is not the stdlib's or inside it.
+--   * A dependency is declared under its package's own name: a line whose
+--     key is not the `[package] name` of the directory it names is the one
+--     fault of that line.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
 -- the decision is a function of what was read and not of the order it was read
@@ -1678,10 +1681,12 @@ namingFault facts clashing lf
       Some why => [NamesNoPackage lf.lfLine why]
       None => []
 
--- Whether the canonical directory [c] is the stdlib's.
+-- Whether the canonical directory [c] is the stdlib's or lies inside it.
 isStdlibDir : Facts -> String -> Bool
 isStdlibDir facts c = match facts.fStdlib
-  Some s => optionOr s (omLookup s facts.fCanon) == c
+  Some s =>
+    let root = optionOr s (omLookup s facts.fCanon)
+    c == root || startsWith "\{root}/" c
   None => False
 
 -- Whether the manifest of the package [c] has a line the reader refuses.
@@ -2447,7 +2452,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "namingFault" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError"))))))
 (DFunDef false "namingFault" ((PVar "facts") (PVar "clashing") (PVar "lf")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "clashing")) (EListLit) (EIf (EApp (EApp (EVar "isStdlibDir") (EVar "facts")) (EFieldAccess (EVar "lf") "lfCanon")) (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "TheStdlib"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lf") "lfCanon")) (EFieldAccess (EVar "facts") "fNames")) (arm (PCon "Some" (PVar "name")) () (EIf (EBinOp "/=" (EVar "name") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EListLit (EApp (EApp (EVar "KeyNotName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "name"))) (EListLit))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lf") "lfCanon")) (EFieldAccess (EVar "facts") "fUnnamed")) (arm (PCon "Some" (PCon "NoName")) () (EIf (EApp (EApp (EVar "hasUnread") (EVar "facts")) (EFieldAccess (EVar "lf") "lfCanon")) (EListLit) (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "NoName"))))) (arm (PCon "Some" (PVar "why")) () (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "why")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isStdlibDir" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isStdlibDir" ((PVar "facts") (PVar "c")) (EMatch (EFieldAccess (EVar "facts") "fStdlib") (arm (PCon "Some" (PVar "s")) () (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "omLookup") (EVar "s")) (EFieldAccess (EVar "facts") "fCanon"))) (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isStdlibDir" ((PVar "facts") (PVar "c")) (EMatch (EFieldAccess (EVar "facts") "fStdlib") (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "omLookup") (EVar "s")) (EFieldAccess (EVar "facts") "fCanon")))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "root")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "c")))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "hasUnread" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasUnread" ((PVar "facts") (PVar "c")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread"))))))
 (DTypeSig false "entryLeft" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -2868,7 +2873,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "namingFault" (TyFun (TyCon "Facts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "LineFact") (TyApp (TyCon "List") (TyCon "PackageError"))))))
 (DFunDef false "namingFault" ((PVar "facts") (PVar "clashing") (PVar "lf")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EVar "clashing")) (EListLit) (EIf (EApp (EApp (EVar "isStdlibDir") (EVar "facts")) (EFieldAccess (EVar "lf") "lfCanon")) (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "TheStdlib"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lf") "lfCanon")) (EFieldAccess (EVar "facts") "fNames")) (arm (PCon "Some" (PVar "name")) () (EIf (EBinOp "/=" (EVar "name") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlName")) (EListLit (EApp (EApp (EVar "KeyNotName") (EFieldAccess (EVar "lf") "lfLine")) (EVar "name"))) (EListLit))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lf") "lfCanon")) (EFieldAccess (EVar "facts") "fUnnamed")) (arm (PCon "Some" (PCon "NoName")) () (EIf (EApp (EApp (EVar "hasUnread") (EVar "facts")) (EFieldAccess (EVar "lf") "lfCanon")) (EListLit) (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "NoName"))))) (arm (PCon "Some" (PVar "why")) () (EListLit (EApp (EApp (EVar "NamesNoPackage") (EFieldAccess (EVar "lf") "lfLine")) (EVar "why")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isStdlibDir" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isStdlibDir" ((PVar "facts") (PVar "c")) (EMatch (EFieldAccess (EVar "facts") "fStdlib") (arm (PCon "Some" (PVar "s")) () (EBinOp "==" (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "omLookup") (EVar "s")) (EFieldAccess (EVar "facts") "fCanon"))) (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "isStdlibDir" ((PVar "facts") (PVar "c")) (EMatch (EFieldAccess (EVar "facts") "fStdlib") (arm (PCon "Some" (PVar "s")) () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "optionOr") (EVar "s")) (EApp (EApp (EVar "omLookup") (EVar "s")) (EFieldAccess (EVar "facts") "fCanon")))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "c") (EVar "root")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "c")))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "hasUnread" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasUnread" ((PVar "facts") (PVar "c")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "facts") "fUnread"))))))
 (DTypeSig false "entryLeft" (TyFun (TyCon "Facts") (TyFun (TyCon "String") (TyFun (TyCon "LineFact") (TyApp (TyCon "Option") (TyCon "String"))))))
