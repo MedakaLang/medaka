@@ -206,3 +206,33 @@ test "the scratch manifest's runtime dependency is a generated package, never th
           (readFile "\{shimDir}/rt.mdk"),
         expectEqual (Ok "export import io.*\n") (readFile "\{shimDir}/sys.mdk"),
       ])
+
+-- A scratch directory holding a flat file, a subdirectory two levels deep with
+-- files, and a symbolic link to the directory `outside`.
+stageTree : String -> String -> <Exec, IO, FileWrite> Result String Unit
+stageTree dir outside = do
+  _ <- makeDir "\{dir}/sub"
+  _ <- makeDir "\{dir}/sub/deep"
+  _ <- writeFile "\{dir}/flat.txt" "flat"
+  _ <- writeFile "\{dir}/sub/a.txt" "a"
+  _ <- writeFile "\{dir}/sub/deep/b.txt" "b"
+  _ <- writeFile "\{outside}/keep.txt" "kept"
+  match runCommand "ln" ["-s", outside, "\{dir}/link"]
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) => Err "ln -s exited \{code}: \{err}"
+    Err e => Err e
+
+test "the teardown removes a subdirectory with its files and a link without entering it" =
+  match (makeTempDir (), makeTempDir ())
+    (Ok dir, Ok outside) =>
+      let staged = stageTree dir outside
+      cleanupTempDir dir
+      let kept = readFile "\{outside}/keep.txt"
+      cleanupTempDir outside
+      match staged
+        Err e => fail e
+        Ok _ => expectAll [
+          expectFalse (fileExists dir),
+          expectEqual (Ok "kept") kept,
+        ]
+    _ => fail "could not make the scratch directories"
