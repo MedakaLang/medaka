@@ -256,8 +256,7 @@ addCommit stdlibDir dir url commit = match fetchEntry url commit
     putStrLn "medaka add: \{url} at \{commit}"
     match readPackageName entry
       Some key => match unusable key
-        Some why =>
-          refuse (byHand "the package's name `\{key}` \{why}" url commit)
+        Some why => refuse (cannotAdd "the package's name `\{key}` \{why}")
         None => write stdlibDir dir key "git+\{url}#\{commit}"
       None => refuse (unnamed entry url commit)
 
@@ -272,11 +271,12 @@ unusable key
       "is a reserved word of the language, so `import \{key}.x` cannot be written"
   | otherwise = None
 
--- [why] the package at [url] is not added under the name it gives itself, and
--- the line to write by hand under a name of one's own choosing.
-byHand : String -> String -> String -> String
-byHand why url commit =
-  "\{why}. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = \"git+\{url}#\{commit}\""
+-- [why] the package is not added under the name it gives itself.  A
+-- dependency is declared under its package's own name, so the package cannot
+-- be one until another commit of it names it otherwise.
+cannotAdd : String -> String
+cannotAdd why =
+  "\{why}. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name."
 
 -- What `add` says of a package it cannot name: a manifest's `name` line the
 -- reader refuses is named, since the package does have a name line.

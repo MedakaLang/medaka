@@ -575,22 +575,22 @@ test "graph message: a name that shadows a module or directory says which and ho
       "p5341a/app/main.mdk"
       "R-PACKAGE-MANIFEST"
       "\{crypto}/app/medaka.toml"
-      "\{crypto}/app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../fakecrypto\"`).",
+      "\{crypto}/app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either, and a package named `crypto` cannot be declared here. To declare it, rename the package in \{crypto}/app/../fakecrypto/medaka.toml and declare it under its new name.",
     saysSo
       "pbare/app/main.mdk"
       "R-PACKAGE-MANIFEST"
       "\{bare}/app/medaka.toml"
-      "\{bare}/app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../mylist\"`).",
+      "\{bare}/app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in \{bare}/app/../mylist/medaka.toml and declare it under its new name.",
     saysSo
       "p5341b/app/main.mdk"
       "R-PACKAGE-MANIFEST"
       "\{lib}/app/medaka.toml"
-      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../libdep\"`).",
+      "\{lib}/app/medaka.toml:6: dependency `lib` has the name of the directory `\{lib}/app/lib` of this package, so `import lib.x` could mean either, and a package named `lib` cannot be declared here. To declare it, rename the directory `\{lib}/app/lib`, or rename the package in \{lib}/app/../libdep/medaka.toml and declare it under its new name.",
     saysSo
       "prootname/app/main_ua.mdk"
       "R-PACKAGE-MANIFEST"
       "\{rootname}/app/../alpha/medaka.toml"
-      "\{rootname}/app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `\{rootname}/app/util` of the root package `app`, so `import util.x` could mean either. Rename the key: the key is the name imports use (`mylib = \"../utilpkg\"`).",
+      "\{rootname}/app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `\{rootname}/app/util` of the root package `app`, so `import util.x` could mean either, and a package named `util` cannot be declared here. To declare it, rename the directory `\{rootname}/app/util`, or rename the package in \{rootname}/app/../alpha/../utilpkg/medaka.toml and declare it under its new name.",
   ]
 
 test "graph message: a directory that does not exist is given as written and as resolved" =
@@ -1131,12 +1131,12 @@ nestedByName dir name = do
   ]
 
 -- A name that is no key a manifest takes (not one import segment, or the name
--- of a stdlib module) is not offered as one: the importer chooses the key,
--- `myapp` here, and the program loads.
-test "extent: a package whose name is no dependency key is declared under a key of the importer's choice" =
+-- of a stdlib module) is not offered as one: the package is renamed, and a key
+-- of the importer's choosing, `myapp` here, is no key either.
+test "extent: a package whose name is no dependency key is renamed in its own manifest" =
   expectAll
     (map
-      (name =>
+      ((name, why) =>
         labelFail
           name
           (withScratchDir (dir => needs (nestedByName dir name) (_ =>
@@ -1146,7 +1146,7 @@ test "extent: a package whose name is no dependency key is declared under a key 
                 []
                 entry
                 entry
-                "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to package `\{name}` (\{dir}/app/inner), not to `app`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
+                "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to package `\{name}` (\{dir}/app/inner), not to `app`. `\{name}` cannot be the key of that line: \{why}. Rename the package `\{name}` in \{dir}/app/inner/medaka.toml, then declare it under its new name.",
               appliedRefused
                 dir
                 [
@@ -1169,7 +1169,26 @@ test "extent: a package whose name is no dependency key is declared under a key 
                   "Rename the package in \{dir}/app/./inner/medaka.toml, then declare it under its new name.",
                 ],
             ]))))
-      ["my-app", "let", "2d", "list", "map", "core"])
+      [
+        ("my-app", "a dependency name is one import segment"),
+        (
+          "let",
+          "`let` is a reserved word of the language, so `import let.x` cannot be written",
+        ),
+        ("2d", "a dependency name is one import segment"),
+        (
+          "list",
+          "`list` is also the name of a module of the stdlib, so `import list.x` could mean either",
+        ),
+        (
+          "map",
+          "`map` is also the name of a module of the stdlib, so `import map.x` could mean either",
+        ),
+        (
+          "core",
+          "`core` is also the name of a module of the stdlib, so `import core.x` could mean either",
+        ),
+      ])
 
 -- The nested package has the importer's own name: a different package.
 test "extent: a nested package with the importer's own name is a different package" = withScratchDir
@@ -1180,7 +1199,7 @@ test "extent: a nested package with the importer's own name is a different packa
         []
         entry
         entry
-        "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to a different package that is also named `app` (\{dir}/app/inner), not to the one that imports it. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
+        "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to a different package that is also named `app` (\{dir}/app/inner), not to the one that imports it. Add `app = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import app.x`.",
       appliedRefused
         dir
         [
@@ -1206,8 +1225,8 @@ test "extent: a nested package with the importer's own name is a different packa
 -- `app` declares `d = "../d"` and has a directory `foo`, which an import of
 -- `foo` in `d` could mean; `d` holds the package `foo`, imported as `foo.y`
 -- by `d/api.mdk`.  The key `foo` is no key a manifest accepts there (the root
--- package's directory shadows it), so the importer chooses the key.
-test "extent: a package nested in a dependency, named like a directory of the root package, is declared under a key of the importer's choice" = withScratchDir
+-- package's directory shadows it), so the package is renamed.
+test "extent: a package nested in a dependency, named like a directory of the root package, is renamed in its own manifest" = withScratchDir
   (dir =>
     needs
       (do
@@ -1258,7 +1277,7 @@ test "extent: a package nested in a dependency, named like a directory of the ro
             []
             importer
             entry
-            "import `foo.y` in \{importer}: \{dir}/app/../d/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+            "import `foo.y` in \{importer}: \{dir}/app/../d/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/foo), not to `d`. `foo` cannot be the key of that line: `foo` is also the name of the directory `\{dir}/app/foo`, so `import foo.x` could mean either. Rename the package `foo` in \{dir}/app/../d/foo/medaka.toml, then declare it under its new name.",
           appliedRefused
             dir
             [
@@ -1285,9 +1304,9 @@ test "extent: a package nested in a dependency, named like a directory of the ro
 
 -- The importer's manifest declares `foo` for another directory, `other`; the
 -- nested package `sub/foo` is named `foo`.  A second line for `foo` would be
--- declared twice, so the importer chooses the key.  Here the importer is
+-- declared twice, so the package is renamed.  Here the importer is
 -- `app/main.mdk`, in the root package.
-test "extent: a nested package named like a key the root's manifest declares is declared under a key of the importer's choice" = withScratchDir
+test "extent: a nested package named like a key the root's manifest declares is renamed in its own manifest" = withScratchDir
   (dir =>
     needs
       (do
@@ -1320,7 +1339,7 @@ test "extent: a nested package named like a key the root's manifest declares is 
             []
             entry
             entry
-            "import `sub.foo.y` in \{entry}: \{dir}/app/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/sub/foo), not to `app`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.y`.",
+            "import `sub.foo.y` in \{entry}: \{dir}/app/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/sub/foo), not to `app`. `foo` cannot be the key of that line: `foo` is a key this manifest declares already. Rename the package `foo` in \{dir}/app/sub/foo/medaka.toml, then declare it under its new name.",
           appliedRefused
             dir
             [
@@ -1345,7 +1364,7 @@ test "extent: a nested package named like a key the root's manifest declares is 
 
 -- The same, with the importer `d/api.mdk` in a dependency `d` that declares
 -- `foo = "./other"`.
-test "extent: a nested package named like a key a dependency's manifest declares is declared under a key of the importer's choice" = withScratchDir
+test "extent: a nested package named like a key a dependency's manifest declares is renamed in its own manifest" = withScratchDir
   (dir =>
     needs
       (do
@@ -1395,7 +1414,7 @@ test "extent: a nested package named like a key a dependency's manifest declares
             []
             importer
             entry
-            "import `sub.foo.y` in \{importer}: \{dir}/app/../d/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/sub/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+            "import `sub.foo.y` in \{importer}: \{dir}/app/../d/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/sub/foo), not to `d`. `foo` cannot be the key of that line: `foo` is a key this manifest declares already. Rename the package `foo` in \{dir}/app/../d/sub/foo/medaka.toml, then declare it under its new name.",
           appliedRefused
             dir
             [
@@ -1678,7 +1697,7 @@ test "extent: an importer inside a fetched copy is an immutable copy whose manif
 
 -- `d` declares `g = "./inner"`; the root `app` declares `g = "../g2"`, which
 -- replaces the line for every package.
-test "extent: a root override of the importer's line is said, and a key of the importer's choice is offered" = withScratchDir
+test "extent: a root override of the importer's line is said, and the package is renamed" = withScratchDir
   (dir =>
     needs
       (do
@@ -1742,7 +1761,7 @@ test "extent: a root override of the importer's line is said, and a key of the i
             []
             importer
             entry
-            "import `inner.y` in \{importer}: \{dir}/app/../d/inner/y.mdk belongs to package `g` (\{dir}/app/../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
+            "import `inner.y` in \{importer}: \{dir}/app/../d/inner/y.mdk belongs to package `g` (\{dir}/app/../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. `g` cannot be the key of that line: `g` is a key this manifest declares already. Rename the package `g` in \{dir}/app/../d/inner/medaka.toml, then declare it under its new name.",
           appliedRefused
             dir
             [
@@ -2020,7 +2039,7 @@ test "sources: a dependency name is one import segment" =
     "cache"
     "pdotted/app/main.mdk"
     "\{s}/pdotted/app/medaka.toml"
-    "\{s}/pdotted/app/medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+    "\{s}/pdotted/app/medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest."
 
 test "sources: a dependency path names a directory, not a file" =
   let s = sourcesDir ()
@@ -2132,7 +2151,7 @@ test "forms: a dependency name that is not an identifier is a fault" =
   formRejected
     "[dependencies]\njson-5 = \"../json5\"\n"
     5
-    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+    "dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest."
 
 -- The fault of a TOML spelling of the dependencies that is not read, for the
 -- text [written] of the line or header and the name [name] its example uses.
@@ -2307,7 +2326,7 @@ test "forms: a dotted dependency key is a fault at its line" =
   formRejected
     "[dependencies]\na.b = \"x\"\n"
     5
-    "dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+    "dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest."
 
 test "forms: an inline table as a dependency value is a fault at its line" =
   formRejected
@@ -2580,7 +2599,7 @@ test "reader: a key with a prime is refused as a dependency name at its line" =
   readerRefused
     "prime-key"
     4
-    "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+    "dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest."
 
 -- The manifest line [line] of the probe [probe], as `check` prefixes a fault.
 readerAt : String -> Int -> <IO> String
@@ -5832,8 +5851,9 @@ test "add: the refusal of a package's name shows the name as the reader reads it
     ]))
 
 -- A name the graph accepts but `add` will not write: nothing is written, the
--- name is shown, and the line is left for the user to write under another.
-test "add: a reserved word is refused with the line to write by hand" = withScratchDir
+-- name is shown, and the package cannot be added under it: a dependency is
+-- declared under its package's own name.
+test "add: a reserved word is refused and the package cannot be added" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
     let named =
@@ -5848,8 +5868,7 @@ test "add: a reserved word is refused with the line to write by hand" = withScra
             1
             [
               "the package's name `\{name}` \{why}",
-              "Nothing was written",
-              "<name> = \"git+file://\{repo}#\{c}\"",
+              "Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name.",
             ]
             appManifest)
     needs (writeApp dir []) (_ => expectAll [
@@ -5863,6 +5882,26 @@ test "add: a reserved word is refused with the line to write by hand" = withScra
           "match"
           "is a reserved word of the language, so `import match.x`"),
     ]))
+
+-- The refusal of a reserved word offers no line to write: not by hand, not
+-- under a name of one's own choosing.
+test "add: a reserved word is refused with no line to write by hand" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let repo = "\{dir}/letpkg"
+    needs (commitFiles
+      repo
+      (packageFiles "let" (helloCore "x") [])) (_ => needs (writeApp
+      dir
+      []) (_ => match runFrom "\{dir}/app" env ["add", "file://\{repo}"]
+      Err e => fail "could not run `medaka add`: \{e}"
+      Ok (code, out) => expectAll [
+        labelFail "exit" (expectEqual 1 code),
+        labelFail "no line" (expectFalse (contains "<name>" out)),
+        labelFail "no own choosing" (expectFalse (contains "own choosing" out)),
+        labelFail "no by hand" (expectFalse (contains "by hand" out)),
+        labelFail "manifest" (expectEqualText appManifest (appToml dir)),
+      ])))
 
 -- The line to replace ends at an escaped quote the reader does not read as
 -- one: its tail is not the value's, so nothing is written, and the refusal

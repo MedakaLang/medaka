@@ -372,14 +372,14 @@ A name that is not one import segment (`json-5 = "../json5"`, line 5):
 
 <!-- fixture: forms/not-a-name -->
 ```
-./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
 ```
 
 A name with a `'` (`json5' = "../json5"`, line 4) reads the same with its own name:
 
 <!-- fixture: reader/prime-key -->
 ```
-./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
 ```
 
 A key that is no TOML key (`stdc++ = ""` under `[foreign-libraries]`, line 5) is a

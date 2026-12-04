@@ -11,6 +11,7 @@ import test.{
   expectEach,
   expectEqual,
   expectErrContains,
+  expectFalse,
   expectTextContainsAll,
   expectTrue,
 }
@@ -18,7 +19,14 @@ import test_process.{withScratchDir}
 import fs.{mkdirAll}
 import string.{contains}
 import tools.add_cmd.{
-  edited, resolveRef, shellWord, splitArg, staleLock, unnamed, unusable
+  cannotAdd,
+  edited,
+  resolveRef,
+  shellWord,
+  splitArg,
+  staleLock,
+  unnamed,
+  unusable,
 }
 
 sha1 : String
@@ -349,5 +357,25 @@ test "a package with no name line the reader reads says why, and names a refused
               "cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = \"<name>\"`, in double quotes. Nothing was written",
             ]
             said),
+    ),
+  ]
+
+-- The package cannot be a dependency under its name, so no line is offered to
+-- write by hand.
+test "a package whose name cannot be a dependency is refused with no line to write" =
+  let said =
+    cannotAdd
+      "the package's name `let` is a reserved word of the language, so `import let.x` cannot be written"
+  expectEach [
+    (
+      "the reason and the step",
+      expectEqual
+        "the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name."
+        said,
+    ),
+    ("no line to write", expectFalse (contains "<name>" said)),
+    (
+      "no name of one's own choosing",
+      expectFalse (contains "own choosing" said),
     ),
   ]
