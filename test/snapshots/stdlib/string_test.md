@@ -1,5 +1,5 @@
 # META
-source_lines=1736
+source_lines=1780
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -8,7 +8,8 @@ stages=DESUGAR,MARK
 -- byte offset would show.
 
 import string.{
-  StrCursor, caseChunk, isSpace, toChars, byteLength, center, countOccurrences,
+  StrCursor, caseChunk, isSpace, isAlphaAscii, isAlphaNumAscii, isUpperAscii,
+  isLowerAscii, isPunctAscii, toChars, byteLength, center, countOccurrences,
   cutBetween, dedent, drop, endsWith, fromChars, groupThousands, indent, repeat,
   replaceOnce, indexOf, join, lastIndexOf, lines, padLeft, padRight, replace,
   replaceAll, reverse, nextChar, sliceBetween, startCursor, split, splitAt,
@@ -365,7 +366,35 @@ test "words splits on a no-break space and an ideographic space" =
   expectEqual ["a", "b", "c"] (words "a b　c")
 
 test "isSpace accepts exactly the 29 whitespace code points" =
-  expectEqual spaceCodePoints acceptedCodePoints
+  expectEqual spaceCodePoints (acceptedCodePoints isSpace)
+
+test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
+  expectEqual asciiAlphaCodes (acceptedCodePoints isAlphaAscii),
+  expectEqual asciiAlphaNumCodes (acceptedCodePoints isAlphaNumAscii),
+  expectEqual asciiUpperCodes (acceptedCodePoints isUpperAscii),
+  expectEqual asciiLowerCodes (acceptedCodePoints isLowerAscii),
+  expectEqual asciiPunctCodes (acceptedCodePoints isPunctAscii),
+]
+
+-- Written from the definition of `isAlphaAscii`: the ASCII letters.
+asciiAlphaCodes : List Int
+asciiAlphaCodes = asciiUpperCodes ++ asciiLowerCodes
+
+-- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
+asciiAlphaNumCodes : List Int
+asciiAlphaNumCodes = [48..=57] ++ asciiAlphaCodes
+
+-- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
+asciiUpperCodes : List Int
+asciiUpperCodes = [65..=90]
+
+-- Written from the definition of `isLowerAscii`: the ASCII lowercase letters.
+asciiLowerCodes : List Int
+asciiLowerCodes = [97..=122]
+
+-- The 32 ASCII punctuation characters: printable, not a letter, digit or space.
+asciiPunctCodes : List Int
+asciiPunctCodes = [33..=47] ++ [58..=64] ++ [91..=96] ++ [123..=126]
 
 -- Python's whitespace set, written out from its definition.
 spaceCodePoints : List Int
@@ -374,27 +403,42 @@ spaceCodePoints =
     ++ [8192..=8202]
     ++ [8232, 8233, 8239, 8287, 12288]
 
--- Every code point 0..=1114111, swept in blocks so that no recursion is
--- deeper than one block (the eval engine has no tail calls).
-acceptedCodePoints : List Int
-acceptedCodePoints = acceptedBlocks 271 []
+-- The largest Unicode code point.
+maxCodePoint : Int
+maxCodePoint = 1114111
+
+-- The code points per block that the sweep walks.
+sweepBlockSize : Int
+sweepBlockSize = 4096
+
+-- Every code point 0..=maxCodePoint that `p` accepts, swept in blocks so that no
+-- recursion is deeper than one block (the eval engine has no tail calls).
+acceptedCodePoints : (Char -> Bool) -> List Int
+acceptedCodePoints p = acceptedBlocks p (maxCodePoint / sweepBlockSize) []
 
 -- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
-acceptedBlocks : Int -> List Int -> List Int
-acceptedBlocks b acc
+acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
+acceptedBlocks p b acc
   | b < 0 = acc
   | otherwise =
     acceptedBlocks
+      p
       (b - 1)
-      (acceptedIn (b * 4096) (min (b * 4096 + 4095) 1114111) acc)
+      (acceptedIn
+        p
+        (b * sweepBlockSize)
+        (min (b * sweepBlockSize + (sweepBlockSize - 1)) maxCodePoint)
+        acc)
 
--- The code points from `hi` down to `lo` that `isSpace` accepts, ascending.
-acceptedIn : Int -> Int -> List Int -> List Int
-acceptedIn lo hi acc
-  | hi < lo = acc
-  | otherwise = match charFromCode hi
-    Some c => acceptedIn lo (hi - 1) (if isSpace c then hi :: acc else acc)
-    None => acceptedIn lo (hi - 1) acc
+-- The code points from `hi` down to `lo` that `p` accepts, ascending.
+acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
+acceptedIn p lo hi acc0 = go hi acc0
+  where
+    go h acc
+      | h < lo = acc
+      | otherwise = match charFromCode h
+        Some c => go (h - 1) (if p c then h :: acc else acc)
+        None => go (h - 1) acc
 
 test "trim of a single space character" =
   expectEqual ("", "", "") (trim " ", trimLeft " ", trimRight " ")
@@ -1740,7 +1784,7 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
   toList (toSeq s) == toList (toChars s)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
@@ -1841,15 +1885,30 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "trimAscii keeps the separators 28 to 31 and the non-ASCII spaces" (EApp (EVar "expectEach") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EApp (EVar "intToString") (EVar "k")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EVar "None")) (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "map") (EVar "trimAscii")) (EApp (EVar "edged") (EVar "k"))))))))) (EListLit (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 12288))))))
 (DTest false "trimAscii keeps an interior space and gives empty for blank input" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "interior")) (EApp (EApp (EVar "expectEqual") (ELit (LString "a b"))) (EApp (EVar "trimAscii") (ELit (LString "a b"))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString ""))))) (ETuple (ELit (LString "all space")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString " \t\r\n"))))))))
 (DTest false "words splits on a no-break space and an ideographic space" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EVar "words") (ELit (LString "a b　c")))))
-(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EVar "acceptedCodePoints")))
+(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EApp (EVar "acceptedCodePoints") (EVar "isSpace"))))
+(DTest false "the Ascii predicates accept exactly their ASCII code points" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaNumCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaNumAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiUpperCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isUpperAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiLowerCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isLowerAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiPunctCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isPunctAscii"))))))
+(DTypeSig false "asciiAlphaCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiAlphaCodes" () (EBinOp "++" (EVar "asciiUpperCodes") (EVar "asciiLowerCodes")))
+(DTypeSig false "asciiAlphaNumCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiAlphaNumCodes" () (EBinOp "++" (ERangeList (ELit (LInt 48)) (ELit (LInt 57)) true) (EVar "asciiAlphaCodes")))
+(DTypeSig false "asciiUpperCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiUpperCodes" () (ERangeList (ELit (LInt 65)) (ELit (LInt 90)) true))
+(DTypeSig false "asciiLowerCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiLowerCodes" () (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true))
+(DTypeSig false "asciiPunctCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiPunctCodes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 33)) (ELit (LInt 47)) true) (ERangeList (ELit (LInt 58)) (ELit (LInt 64)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 96)) true)) (ERangeList (ELit (LInt 123)) (ELit (LInt 126)) true)))
 (DTypeSig false "spaceCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
 (DFunDef false "spaceCodePoints" () (EBinOp "++" (EBinOp "++" (EListLit (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 12)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 5760))) (ERangeList (ELit (LInt 8192)) (ELit (LInt 8202)) true)) (EListLit (ELit (LInt 8232)) (ELit (LInt 8233)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)))))
-(DTypeSig false "acceptedCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "acceptedCodePoints" () (EApp (EApp (EVar "acceptedBlocks") (ELit (LInt 271))) (EListLit)))
-(DTypeSig false "acceptedBlocks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "acceptedBlocks" ((PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "acceptedBlocks") (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "acceptedIn") (EBinOp "*" (EVar "b") (ELit (LInt 4096)))) (EApp (EApp (EVar "min") (EBinOp "+" (EBinOp "*" (EVar "b") (ELit (LInt 4096))) (ELit (LInt 4095)))) (ELit (LInt 1114111)))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "acceptedIn" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "acceptedIn" ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "hi")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "acceptedIn") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EIf (EApp (EVar "isSpace") (EVar "c")) (EBinOp "::" (EVar "hi") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "acceptedIn") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "maxCodePoint" (TyCon "Int"))
+(DFunDef false "maxCodePoint" () (ELit (LInt 1114111)))
+(DTypeSig false "sweepBlockSize" (TyCon "Int"))
+(DFunDef false "sweepBlockSize" () (ELit (LInt 4096)))
+(DTypeSig false "acceptedCodePoints" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "acceptedCodePoints" ((PVar "p")) (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "/" (EVar "maxCodePoint") (EVar "sweepBlockSize"))) (EListLit)))
+(DTypeSig false "acceptedBlocks" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "acceptedBlocks" ((PVar "p") (PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "acceptedIn") (EVar "p")) (EBinOp "*" (EVar "b") (EVar "sweepBlockSize"))) (EApp (EApp (EVar "min") (EBinOp "+" (EBinOp "*" (EVar "b") (EVar "sweepBlockSize")) (EBinOp "-" (EVar "sweepBlockSize") (ELit (LInt 1))))) (EVar "maxCodePoint"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "acceptedIn" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "acceptedIn" ((PVar "p") (PVar "lo") (PVar "hi") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "h") (PVar "acc")) (EIf (EBinOp "<" (EVar "h") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "h")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EIf (EApp (EVar "p") (EVar "c")) (EBinOp "::" (EVar "h") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "hi")) (EVar "acc0"))))
 (DTest false "trim of a single space character" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")) (ELit (LString "")))) (ETuple (EApp (EVar "trim") (ELit (LString " "))) (EApp (EVar "trimLeft") (ELit (LString " "))) (EApp (EVar "trimRight") (ELit (LString " "))))))
 (DTypeSig false "trimPool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "trimPool" () (EApp (EVar "arrayFromList") (EApp (EApp (EVar "flatMap") (ELam ((PVar "k")) (EMatch (EApp (EVar "charFromCode") (EVar "k")) (arm (PCon "Some" (PVar "c")) () (EListLit (EVar "c"))) (arm (PCon "None") () (EListLit))))) (EListLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 1680)) (ELit (LInt 6158)) (ELit (LInt 8192)) (ELit (LInt 8202)) (ELit (LInt 8203)) (ELit (LInt 8232)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)) (ELit (LInt 65279)) (ELit (LInt 173))))))
@@ -2117,7 +2176,7 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DProp false "string toSeq yields the code points that toChars does" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "toList") (EApp (EVar "toSeq") (EVar "s"))) (EApp (EVar "toList") (EApp (EVar "toChars") (EVar "s")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "isSpace" false) (mem "isAlphaAscii" false) (mem "isAlphaNumAscii" false) (mem "isUpperAscii" false) (mem "isLowerAscii" false) (mem "isPunctAscii" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "groupThousands" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replace" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toInt" false) (mem "toLower" false) (mem "toUpper" false) (mem "toFixed" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "utf8ByteLength" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "fromIntRadix" false) (mem "toIntRadix" false) (mem "capitalize" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
 (DUse false (UseAlias ("seq") "Q"))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
@@ -2218,15 +2277,30 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "trimAscii keeps the separators 28 to 31 and the non-ASCII spaces" (EApp (EVar "expectEach") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EApp (EVar "intToString") (EVar "k")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectNotEqual") (EVar "None")) (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "edged") (EVar "k"))) (EApp (EApp (EMethodRef "map") (EVar "trimAscii")) (EApp (EVar "edged") (EVar "k"))))))))) (EListLit (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 12288))))))
 (DTest false "trimAscii keeps an interior space and gives empty for blank input" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "interior")) (EApp (EApp (EVar "expectEqual") (ELit (LString "a b"))) (EApp (EVar "trimAscii") (ELit (LString "a b"))))) (ETuple (ELit (LString "empty")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString ""))))) (ETuple (ELit (LString "all space")) (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "trimAscii") (ELit (LString " \t\r\n"))))))))
 (DTest false "words splits on a no-break space and an ideographic space" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (EApp (EVar "words") (ELit (LString "a b　c")))))
-(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EVar "acceptedCodePoints")))
+(DTest false "isSpace accepts exactly the 29 whitespace code points" (EApp (EApp (EVar "expectEqual") (EVar "spaceCodePoints")) (EApp (EVar "acceptedCodePoints") (EVar "isSpace"))))
+(DTest false "the Ascii predicates accept exactly their ASCII code points" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiAlphaNumCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isAlphaNumAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiUpperCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isUpperAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiLowerCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isLowerAscii"))) (EApp (EApp (EVar "expectEqual") (EVar "asciiPunctCodes")) (EApp (EVar "acceptedCodePoints") (EVar "isPunctAscii"))))))
+(DTypeSig false "asciiAlphaCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiAlphaCodes" () (EBinOp "++" (EVar "asciiUpperCodes") (EVar "asciiLowerCodes")))
+(DTypeSig false "asciiAlphaNumCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiAlphaNumCodes" () (EBinOp "++" (ERangeList (ELit (LInt 48)) (ELit (LInt 57)) true) (EVar "asciiAlphaCodes")))
+(DTypeSig false "asciiUpperCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiUpperCodes" () (ERangeList (ELit (LInt 65)) (ELit (LInt 90)) true))
+(DTypeSig false "asciiLowerCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiLowerCodes" () (ERangeList (ELit (LInt 97)) (ELit (LInt 122)) true))
+(DTypeSig false "asciiPunctCodes" (TyApp (TyCon "List") (TyCon "Int")))
+(DFunDef false "asciiPunctCodes" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ERangeList (ELit (LInt 33)) (ELit (LInt 47)) true) (ERangeList (ELit (LInt 58)) (ELit (LInt 64)) true)) (ERangeList (ELit (LInt 91)) (ELit (LInt 96)) true)) (ERangeList (ELit (LInt 123)) (ELit (LInt 126)) true)))
 (DTypeSig false "spaceCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
 (DFunDef false "spaceCodePoints" () (EBinOp "++" (EBinOp "++" (EListLit (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 12)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 29)) (ELit (LInt 30)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 5760))) (ERangeList (ELit (LInt 8192)) (ELit (LInt 8202)) true)) (EListLit (ELit (LInt 8232)) (ELit (LInt 8233)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)))))
-(DTypeSig false "acceptedCodePoints" (TyApp (TyCon "List") (TyCon "Int")))
-(DFunDef false "acceptedCodePoints" () (EApp (EApp (EVar "acceptedBlocks") (ELit (LInt 271))) (EListLit)))
-(DTypeSig false "acceptedBlocks" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "acceptedBlocks" ((PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EVar "acceptedBlocks") (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "acceptedIn") (EBinOp "*" (EVar "b") (ELit (LInt 4096)))) (EApp (EApp (EMethodRef "min") (EBinOp "+" (EBinOp "*" (EVar "b") (ELit (LInt 4096))) (ELit (LInt 4095)))) (ELit (LInt 1114111)))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "acceptedIn" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "acceptedIn" ((PVar "lo") (PVar "hi") (PVar "acc")) (EIf (EBinOp "<" (EVar "hi") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "hi")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "acceptedIn") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EIf (EApp (EVar "isSpace") (EVar "c")) (EBinOp "::" (EVar "hi") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "acceptedIn") (EVar "lo")) (EBinOp "-" (EVar "hi") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "maxCodePoint" (TyCon "Int"))
+(DFunDef false "maxCodePoint" () (ELit (LInt 1114111)))
+(DTypeSig false "sweepBlockSize" (TyCon "Int"))
+(DFunDef false "sweepBlockSize" () (ELit (LInt 4096)))
+(DTypeSig false "acceptedCodePoints" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "acceptedCodePoints" ((PVar "p")) (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "/" (EVar "maxCodePoint") (EVar "sweepBlockSize"))) (EListLit)))
+(DTypeSig false "acceptedBlocks" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
+(DFunDef false "acceptedBlocks" ((PVar "p") (PVar "b") (PVar "acc")) (EIf (EBinOp "<" (EVar "b") (ELit (LInt 0))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "acceptedBlocks") (EVar "p")) (EBinOp "-" (EVar "b") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "acceptedIn") (EVar "p")) (EBinOp "*" (EVar "b") (EVar "sweepBlockSize"))) (EApp (EApp (EMethodRef "min") (EBinOp "+" (EBinOp "*" (EVar "b") (EVar "sweepBlockSize")) (EBinOp "-" (EVar "sweepBlockSize") (ELit (LInt 1))))) (EVar "maxCodePoint"))) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "acceptedIn" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "acceptedIn" ((PVar "p") (PVar "lo") (PVar "hi") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "h") (PVar "acc")) (EIf (EBinOp "<" (EVar "h") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EVar "charFromCode") (EVar "h")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EIf (EApp (EVar "p") (EVar "c")) (EBinOp "::" (EVar "h") (EVar "acc")) (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "h") (ELit (LInt 1)))) (EVar "acc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "hi")) (EVar "acc0"))))
 (DTest false "trim of a single space character" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "")) (ELit (LString "")))) (ETuple (EApp (EVar "trim") (ELit (LString " "))) (EApp (EVar "trimLeft") (ELit (LString " "))) (EApp (EVar "trimRight") (ELit (LString " "))))))
 (DTypeSig false "trimPool" (TyApp (TyCon "Array") (TyCon "Char")))
 (DFunDef false "trimPool" () (EApp (EVar "arrayFromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "k")) (EMatch (EApp (EVar "charFromCode") (EVar "k")) (arm (PCon "Some" (PVar "c")) () (EListLit (EVar "c"))) (arm (PCon "None") () (EListLit))))) (EListLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 9)) (ELit (LInt 10)) (ELit (LInt 11)) (ELit (LInt 13)) (ELit (LInt 28)) (ELit (LInt 31)) (ELit (LInt 32)) (ELit (LInt 133)) (ELit (LInt 160)) (ELit (LInt 1680)) (ELit (LInt 6158)) (ELit (LInt 8192)) (ELit (LInt 8202)) (ELit (LInt 8203)) (ELit (LInt 8232)) (ELit (LInt 8239)) (ELit (LInt 8287)) (ELit (LInt 12288)) (ELit (LInt 65279)) (ELit (LInt 173))))))

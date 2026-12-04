@@ -33,7 +33,7 @@ shapes:
   `sqlite/lib/select.mdk` `likeMatch` are both backtracking star matchers.
   Both are exponential on patterns like `%a%a%a%a%b` against a long run of
   `a`; the SQL one runs per row inside `WHERE` evaluation.
-- **Six copies of the ASCII class predicates** (`isDigit`, `isAlpha`, byte
+- **Six copies of the ASCII class predicates** (`isDigit`, `isAlphaAscii`, byte
   twins `digitByte`, `alphaByte`, `isHexByte`, `isDigitCode`) across
   `string.mdk`, `http.mdk`, `pds/lib/atsyntax.mdk`, `pds/lib/nsid.mdk`,
   `sqlite/lib/select.mdk`, `sqlite/lib/sqlparse.mdk`, and a thirteen-predicate
@@ -125,7 +125,7 @@ Go `regexp` contract. Consequences, all deliberate:
 one codepoint (`stdlib/string.mdk` header), so the engine matches over
 codepoints. `.` matches any codepoint except `\n` (flag `s` lifts that).
 `[a-z]` and `[^…]` are codepoint ranges. `\d \w \s \b` and case folding
-under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlpha` and
+under `(?i)` are ASCII only, exactly as `string.isDigit`, `isAlphaAscii` and
 `toUpperAscii` are. A non-ASCII letter is not `\w`. This keeps the module
 consistent with its neighbour; `string` ships Unicode case tables, but the
 engine does not consult them.
@@ -353,7 +353,7 @@ site above is. Two cheap levers once the module exists: a pointer in
 `AGENTS.md` § Dogfooding ("a scan over `toChars` with a char predicate is
 usually a `regex` call") and, later, a lint heuristic that flags a function
 whose body is a recursion over `arrayGetUnsafe i chars` guarded by
-`isDigit`/`isAlpha`/`== '…'` comparisons. The second is judgment-heavy and
+`isDigit`/`isAlphaAscii`/`== '…'` comparisons. The second is judgment-heavy and
 not a v1 item.
 
 ## 8. Syntax: no regex literal, and why
