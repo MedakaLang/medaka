@@ -1834,6 +1834,40 @@ test "a stale key is named before the sections are read" =
         ),
       ]
 
+-- [text] with the first character of the id of its first type variable replaced
+-- by a letter: an integer gone bad inside a scheme.
+export
+withBadTyvarId : String -> String
+withBadTyvarId text = match S.indexOf "(tv " text
+  Some i => "\{S.take (i + 4) text}x\{S.drop (i + 5) text}"
+  None => text
+
+test "the gated reader refuses a node deep in a scheme with the path it is at" =
+  match preludeInterface ()
+    Err e => fail e
+    Ok pi =>
+      let good = encodeInterface (fileOf [([[ioUnit]], pi)])
+      let said =
+        r => match r
+          Err f => renderFault f
+          Ok _ => "ok"
+      let deep = withBadTyvarId good
+      expectEach [
+        ("the file as written", expectEqual "ok" (said (readInterface good))),
+        (
+          "a bad integer in a scheme",
+          expectEqual
+            "file/0/section.2/interface.3/pop.1/0/1/0/sprow.3/pub/pub.1/forall.6/fun.1/tv.1: expected an integer"
+            (said (readInterfaceGated (_ => None) deep)),
+        ),
+        (
+          "a field of the wrong shape, gated reader",
+          expectEqual
+            "file/0/section.2/interface.16: expected an integer"
+            (said (readInterfaceGated (_ => None) (corrupted good))),
+        ),
+      ]
+
 test "the prelude's file round-trips with its key, joins and every row" =
   match preludeInterface ()
     Err e => fail e

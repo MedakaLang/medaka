@@ -36,6 +36,8 @@ import types.module_interface_sexp.{
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
 import types.prelude_interface.{joinKey}
+import types.module_tree_sexp.{decodeTreePayload}
+import types.interface_sexp_test.{withBadTyvarId}
 import types.publish.{TcDiag(..)}
 import types.runtime_types.{BinderRow(..), RuntimeType}
 import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
@@ -593,6 +595,33 @@ test "a reader refuses every file that is not whole and true" =
               (S.replace "(high \{intToString writerHigh}) " "" good))),
       ),
     ]
+
+-- [good], a file of one section, with its index entry's length replaced by [len]
+-- and the header's digest recomputed over the index.
+withEntryLength : String -> String -> String
+withEntryLength good len = match parseSExp (indexText good)
+  Ok (SList [i, n, h, c, SList [e, js, _, d]]) =>
+    withIndexText
+      good
+      "\{renderSExp (SList [i, n, h, c, SList [e, js, SAtom len, d]])}\n"
+  _ => good
+
+test "an index entry that is wrong is refused at its path" = match recorded ()
+  None => fail "no interface recorded"
+  Some (mi, good) => expectEach [
+    (
+      "a negative length",
+      expectEqual
+        "malformed index/0/entry.2: -1: a negative length"
+        (verdict (readFor mi (withEntryLength good "-1"))),
+    ),
+    (
+      "a length that is not a number",
+      expectEqual
+        "malformed index/0/entry.2: expected an integer"
+        (verdict (readFor mi (withEntryLength good "x"))),
+    ),
+  ]
 
 -- The header's high-water edited to [other], the rest of the file as written.
 withHeaderHigh : Int -> String -> String
@@ -1249,3 +1278,85 @@ test "a carried block that does not match its index is refused" =
             (verdict (carriedOfFile mi lying)),
         ),
       ]
+
+-- ── refusals carry the path of the node they name ───────────────────────────
+
+test "a node deep in a section is refused at its path by the whole-file and the served reader" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let bad = withSectionText good (withBadTyvarId (sectionsText good))
+      expectEach [
+        ("the file as written", expectEqual "ok" (verdict (readFor mi good))),
+        (
+          "a bad integer in a scheme, whole-file reader",
+          expectEqual
+            "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
+            (verdict (readFor mi bad)),
+        ),
+        (
+          "a bad integer in a scheme, served reader",
+          expectEqual
+            "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
+            (picked (decodeModuleSectionGated noGate (_ => True) mi.miKey bad)),
+        ),
+      ]
+
+-- [text] with the severity of the first carried row replaced by a letter, the
+-- carried entry's digest and the header's digest recomputed over the changes:
+-- only the row is wrong.
+withBadCarriedRow : String -> String
+withBadCarriedRow text =
+  let block = carriedBlockOf text
+  let at = optionOr 0 (S.indexOf " 2 " block)
+  let bad = "\{S.take (at + 1) block}x\{S.drop (at + 2) block}"
+  let changed = S.replace block bad text
+  match parseSExp (indexText changed)
+    Ok (SList (i :: n :: h :: (SList [c, len, _]) :: entries)) =>
+      withIndexText
+        changed
+        "\{renderSExp (SList (i :: n :: h :: SList [c, len, SAtom (sha256Hex bad)] :: entries))}\n"
+    _ => text
+
+test "a carried row whose node is wrong is refused at its path" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, _) =>
+      let text = carryingFile mi carriedRows
+      let bad = withBadCarriedRow text
+      expectEach [
+        ("the file as written", expectEqual "ok" (fullVerdict mi text)),
+        (
+          "a bad severity, served reader",
+          expectEqual
+            "malformed carried/0/tcdiag.2: expected an integer"
+            (verdict (carriedOfFile mi bad)),
+        ),
+        (
+          "a bad severity, whole-file reader",
+          expectEqual
+            "malformed carried/0/tcdiag.2: expected an integer"
+            (fullVerdict mi bad),
+        ),
+      ]
+
+test "a torn tree payload is refused at its path" =
+  let node = "(trees ((a (x))) () () () () () () () () () () () () ())"
+  expectEach [
+    (
+      "a pair deep in the first field",
+      expectEqual
+        "file/trees.1/0/1/0: expected an integer"
+        (match decodeTreePayload "()\n()\n()\n\{node}"
+          Err e => "\{e.sePath}: \{e.seWhat}"
+          Ok _ => "ok"),
+    ),
+    (
+      "a record of the wrong width",
+      expectEqual
+        "file: trees: expected 14 field(s)"
+        (match decodeTreePayload "()\n()\n()\n(trees)"
+          Err e => "\{e.sePath}: \{e.seWhat}"
+          Ok _ => "ok"),
+    ),
+  ]
