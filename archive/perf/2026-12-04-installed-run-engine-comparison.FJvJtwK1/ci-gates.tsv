@@ -1,0 +1,197 @@
+job	id	state	verdict	gate
+gates: [gates_1, 1]	18636068383	success	PASS	bootstrap_resolve
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_cli_reject_floor
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_engines_part3
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_flat_vs_onemodule
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_prose_classifier
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_rejection_parity
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_snapshot_bless
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_stdlib_conventions
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_vm_parity
+gates: [gates_1, 1]	18636068383	success	PASS	diff_compiler_vm_split
+gates: [gates_1, 1]	18636068383	success	PASS	effect_product_domain
+gates: [gates_1, 1]	18636068383	success	PASS	pds_test_dagcbor_cid_vectors
+gates: [gates_1, 1]	18636068383	success	PASS	pds_test_did_key_all_engines
+gates: [gates_1, 1]	18636068383	success	PASS	pds_test_mst_vectors
+gates: [gates_1, 1]	18636068383	success	PASS	pds_test_repo_vectors
+gates: [gates_1, 1]	18636068383	success	PASS	pds_test_scalar_vectors
+gates: [gates_1, 1]	18636068383	success	PASS	stdlib_wasm_suite
+gates: [gates_1, 1]	18636068383	success	PASS	wasm_edge_loader
+gates: [gates_2]	18636068384	success	PASS	compiler_tools_lint_rule_fixtures
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_build
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_bytes_census
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_ci_shard_coverage
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_error_quality_baseline
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_iface_order
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_internal_extern
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_ir_scaling
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_ir_size
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_lint_baseline
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_lint_cache
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_prelude_shadow_census
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_project_enrolment
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_stack_overflow
+gates: [gates_2]	18636068384	success	PASS	diff_compiler_variant_update
+gates: [gates_2]	18636068384	success	PASS	gzip_test_deflate_oracle
+gates: [gates_2]	18636068384	success	PASS	gzip_test_inflate_oracle
+gates: [gates_2]	18636068384	success	PASS	pds_test_atsyntax_vectors
+gates: [gates_2]	18636068384	success	PASS	pds_test_constant_time_signing
+gates: [gates_2]	18636068384	success	PASS	pds_test_signing_corpus
+gates: [gates_2]	18636068384	success	PASS	pr_helper_test
+gates: [gates_2]	18636068384	success	PASS	process_authority
+gates: [gates_2]	18636068384	success	PASS	selfcompile_emit
+gates: [gates_2]	18636068384	success	PASS	selfcompile_lex
+gates: [gates_2]	18636068384	success	PASS	sqlite3_test_db_query
+gates: [gates_2]	18636068384	success	PASS	sqlite3_test_differential
+gates: [gates_2]	18636068384	success	PASS	sqlite3_test_lib
+gates: [gates_2]	18636068384	success	PASS	sqlite3_test_value_gen
+gates: [gates_2]	18636068384	success	PASS	target_fixtures
+gates: [gates_3, 1]	18636068385	success	PASS	arch_boundaries
+gates: [gates_3, 1]	18636068385	success	PASS	bootstrap_eval
+gates: [gates_3, 1]	18636068385	success	PASS	bootstrap_lex
+gates: [gates_3, 1]	18636068385	success	PASS	bootstrap_typecheck
+gates: [gates_3, 1]	18636068385	success	PASS	check_syntax_examples
+gates: [gates_3, 1]	18636068385	success	PASS	compiler_tools_lint_cache
+gates: [gates_3, 1]	18636068385	success	PASS	compiler_types_target_profile_host
+gates: [gates_3, 1]	18636068385	success	PASS	cross_project_deps
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_check_cli_modules
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_check_json
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_check_policy
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_ci_guard_failsafe
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_codemod
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_dict_semantics_ir
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_doc_stdlib_reference
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_effect_polarity
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_eval_json
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_gate_registry
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_gc_stress
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_mcp_collector
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_package_identity
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_partition_stability
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_references_scaling
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_run_entry_subdir
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_slice_oob
+gates: [gates_3, 1]	18636068385	success	PASS	diff_compiler_wasm_single_traversal
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_ecdsa_vectors
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_lexjson_vectors
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_protocol_all_engines
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_read_routes_all_engines
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_rfc6979_vectors
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_signing_parity
+gates: [gates_3, 1]	18636068385	success	PASS	pds_test_vector_provenance
+gates: [gates_3, 1]	18636068385	success	PASS	stdlib_import_profiles
+gates: [gates_3, 1]	18636068385	success	PASS	wasm_edge_corpus
+gates: [gates_3, 1]	18636068385	success	PASS	wasm_host_probes
+gates: [gates_3, 1]	18636068385	success	PASS	wasm_jsffi
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_catch_all_census
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_cli_help_conformance
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_comment_shout_diff
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_fmt_write_safety
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_index_oob
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_let_refute
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_llvm
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_llvm_ffi
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_perf_stage_census
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_references_tool
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_run_check_agreement
+gates: [gates_4]	18636068386	success	PASS	diff_compiler_test_native
+gates: [gates_4]	18636068386	success	PASS	dist_install_smoke
+gates: [gates_4]	18636068386	success	PASS	effect_builtin_param_domain
+gates: [gates_4]	18636068386	success	PASS	lsp_harness
+gates: [gates_4]	18636068386	success	PASS	manifest_emit
+gates: [gates_4]	18636068386	success	PASS	parsec_test_check
+gates: [gates_4]	18636068386	success	PASS	pds_test_deploy_config_lint
+gates: [gates_4]	18636068386	success	PASS	pds_test_inlang_test_oracle
+gates: [gates_4]	18636068386	success	PASS	pds_test_secp256k1_point_vectors
+gates: [gates_4]	18636068386	success	PASS	process_runtime
+gates: [gates_4]	18636068386	success	PASS	sqlite_test_inlang_test_oracle
+gates: [gates_4]	18636068386	success	PASS	sqlite_test_oracle
+gates: [gates_4]	18636068386	success	PASS	sqlite_test_overflow_oracle
+gates: [gates_4]	18636068386	success	PASS	sqlite_test_sql_oracle
+gates: [gates_5]	18636068387	success	PASS	compiler_backend_extern_catalog_gate
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_dict_semantics
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_eval_scaling
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_fixture_corpus_coverage
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_perf_scaling
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_ported
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_snapshot_frontend
+gates: [gates_5]	18636068387	success	PASS	diff_compiler_stage_ir_scaling
+gates: [gates_5]	18636068387	success	PASS	effect_set_domain
+gates: [gates_5]	18636068387	success	PASS	pds_test_encodings_vectors
+gates: [gates_5]	18636068387	success	PASS	pds_test_pbkdf2
+gates: [gates_5]	18636068387	success	PASS	run_command_sigchld
+gates: [gates_5]	18636068387	success	PASS	stdio_async_runtime
+gates: [gates_6]	18636068388	success	PASS	build_cmd
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_argtag_matrix
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_call_arity
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_check
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_check_wrapper_callers
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_closure_alloc
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_core_ir_typed_modules
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_dict_semantics_permute
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_dispatch_shape
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_doc
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_emitted_code_floor
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_eval
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_import_order
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_index
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_lint_multi
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_llvm_typed
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_mcp
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_reach_fail_open
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_run_stdout_flush
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_runtime_c_abi
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_selfproc
+gates: [gates_6]	18636068388	success	PASS	diff_compiler_source_bytes
+gates: [gates_6]	18636068388	success	PASS	diff_interface_onoff
+gates: [gates_6]	18636068388	success	PASS	effect_param_domain
+gates: [gates_6]	18636068388	success	PASS	emit_identity_selftest
+gates: [gates_6]	18636068388	success	PASS	pds_test_lib_boundary
+gates: [gates_6]	18636068388	success	PASS	selfcompile_build_fixpoint
+gates: [gates_6]	18636068388	success	PASS	sqlite3_test_demo
+gates: [gates_6]	18636068388	success	PASS	sqlite3_test_raw
+gates: [gates_6]	18636068388	success	PASS	sqlite_test_writer_oracle
+gates: [gates_6]	18636068388	success	PASS	stage_counts
+gates: [gates_7]	18636068389	success	PASS	build_construct_coverage
+gates: [gates_7]	18636068389	success	PASS	check_build_oracles_for_consistency
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_check_ir_floor
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_fmt
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_fmt_roundtrip
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_llvm_modules
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_llvm_typed_ir
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_lsp
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_mcp_prototypes
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_parse_error_loc
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_rt_obj
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_shadow_semantics
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_snapshot_wasm_input
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_test_typecheck
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_tier_drift
+gates: [gates_7]	18636068389	success	PASS	diff_compiler_tmc_parity
+gates: [gates_7]	18636068389	success	PASS	diff_native_cli
+gates: [gates_7]	18636068389	success	PASS	diff_native_stack
+gates: [gates_7]	18636068389	success	PASS	pds_test_constant_time_public_key
+gates: [gates_7]	18636068389	success	PASS	pds_test_hmac_vectors
+gates: [gates_7]	18636068389	success	PASS	pds_test_opaque_field_scalar
+gates: [gates_7]	18636068389	success	PASS	pds_test_secp256k1_public_key
+gates: [gates_7]	18636068389	success	PASS	pds_test_serve_e2e
+gates: [gates_7]	18636068389	success	PASS	pds_test_sha256_vectors
+gates: [gates_7]	18636068389	success	PASS	pds_test_store_persistence
+gates: [gates_7]	18636068389	success	PASS	pds_test_trust_boundary_guards
+gates: [gates_8, 1]	18636068390	success	PASS	diff_async
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_engines_part1
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_engines_part2
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_guide_render
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_llvm_symbol_collision
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_os_entropy
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_preflight_base
+gates: [gates_8, 1]	18636068390	success	PASS	diff_compiler_prelude_obj
+gates: [gates_8, 1]	18636068390	success	PASS	diff_net
+gates: [gates_8, 1]	18636068390	success	PASS	native_fixtures_run
+gates: [gates_8, 1]	18636068390	success	PASS	pds_test_car_vectors
+gates: [gates_8, 1]	18636068390	success	PASS	pds_test_constant_time_parity
+gates: [gates_8, 1]	18636068390	success	PASS	pds_test_constant_time_reductions
+gates: [gates_8, 1]	18636068390	success	PASS	pds_test_field_vectors
+gates: [gates_8, 1]	18636068390	success	PASS	sqlite3_test_db_open
+gates: [gates_8, 1]	18636068390	success	PASS	sqlite_test_dml_oracle
+gates: [gates_8, 1]	18636068390	success	PASS	sqlite_test_index_write_oracle

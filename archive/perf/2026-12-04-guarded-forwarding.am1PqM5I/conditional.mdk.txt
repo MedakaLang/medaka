@@ -1,0 +1,18 @@
+@noinline
+target : Int -> Int -> Int
+target a b = a * 100 + b
+never = False
+always = True
+choose a b = if b < 2 then 7 else target a b
+legacy a b
+  | b < 2 = 7
+  | always = target a b
+  | otherwise = 11
+reject a b = if b < 2 then 7 else if never then target a b else 9
+shadow always b = if b < 2 then 7 else if always then 8 else 9
+main =
+  println (choose 3 2)
+  println (choose 3 1)
+  println (legacy 3 4)
+  println (reject 3 4)
+  println (shadow False 4)

@@ -1,0 +1,46 @@
+"""Measure checked source decompression over prefixes and repetitions of the same input."""
+import argparse, csv, gzip, os, random, statistics, subprocess, time, zlib
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__)
+for key in ('source','baseline','candidate','input','output'):
+    p.add_argument(key,type=Path)
+p.add_argument('--cpu',required=True,type=int)
+p.add_argument('--rounds',required=True,type=int)
+p.add_argument('--hardware',action='store_true')
+a=p.parse_args()
+out=a.output.resolve();out.mkdir()
+os.sched_setaffinity(0,{a.cpu})
+initial=gzip.decompress(a.input.read_bytes())
+assert len(initial)==65536
+raw={'4KiB':initial[:4096], '64KiB':initial, '512KiB':initial*8}
+for name,data in raw.items(): (out/(name+'.gz')).write_bytes(gzip.compress(data,compresslevel=6,mtime=0))
+roots={'base':a.baseline.resolve(), 'candidate':a.candidate.resolve()}
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+order=random.Random(3109+a.cpu)
+with (out/'results.tsv').open('w',buffering=1) as stream:
+    writer=csv.writer(stream,delimiter='\t',lineterminator='\n');writer.writerow(['round','size','arm','elapsed_ms','instructions','cycles'])
+    for lap in range(-1,a.rounds):
+        names=list(raw);order.shuffle(names)
+        for name in names:
+            arms=list(roots);order.shuffle(arms)
+            for arm in arms:
+                root=roots[arm];dest=out/'decoded';dest.unlink(missing_ok=True)
+                route=out/(name+'-'+arm+'.route')
+                cmd=[root/'medaka','run','--engine=vm',a.source/'gzip/inflate_demo.mdk',out/(name+'.gz'),dest]
+                settings=dict(env,MEDAKA_ROOT=str(root),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require')
+                if lap==-1:settings['MEDAKA_VM_LINK_REPORT']=str(route)
+                if a.hardware:
+                    settings['GC_MARKERS']='1'
+                    if lap>=0:cmd=['perf','stat','-x','\t','-e','instructions:u,cycles:u','-o',out/'events','--',*cmd]
+                start=time.monotonic_ns();v=subprocess.run(cmd,capture_output=True,env=settings,cwd=out,timeout=240)
+                elapsed=(time.monotonic_ns()-start)/1e6
+                assert (v.returncode,v.stdout,v.stderr)==(0,b'',b'') and dest.read_bytes()==raw[name],(name,arm,v.returncode,v.stderr[-350:])
+                if lap==-1:
+                    t=route.read_text();assert 'path=linked' in t and 'libraryFrames=0' in t and 'lowered=user' in t
+                else:
+                    counts=['NA','NA']
+                    if a.hardware:
+                        rows=[line.split('\t') for line in (out/'events').read_text().splitlines() if '\t' in line]
+                        assert [row[2] for row in rows]==['instructions:u','cycles:u'];counts=[int(row[0]) for row in rows]
+                    writer.writerow([lap,name,arm,round(elapsed,3),*counts])
+        print(lap,flush=True)

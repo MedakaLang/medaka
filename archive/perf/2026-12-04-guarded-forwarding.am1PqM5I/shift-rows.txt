@@ -1,0 +1,2 @@
+m753634__shiftLeft (g m753634__shiftLeft (at-least 1 0 (fwd 2 (var $extern$r12:u64ShiftLeft global) (<stdlib>/u64.mdk 173 16 173 28))))
+m753634__shiftRight (g m753634__shiftRight (at-least 1 0 (fwd 2 (var $extern$r13:u64ShiftRight global) (<stdlib>/u64.mdk 185 16 185 29))))

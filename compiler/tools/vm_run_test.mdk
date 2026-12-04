@@ -27,15 +27,15 @@ import tools.vm_run.{
   parseVmLinkPolicy, packageApplies, checkPackageSources, vmPathFor,
   linkReportLine, LinkReport(..), needsInProgramOrder, linkedSiteFiles,
   writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
-  linkedConfig, linkUserProgram, driverPins, libraryDeclaration, bodilessIn,
-  ServedStdlib(..), prepareServedVm, VmCompileInput(..), LinkVerdict(..),
-  compileSessionObject
+  linkedConfig, linkLowered, UserLowered(..), driverPins, libraryDeclaration,
+  bodilessIn, ServedStdlib(..), prepareServedVm, VmCompileInput(..),
+  LinkVerdict(..), compileSessionObject
 }
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), SiteFile(..)
 }
 import ir.core_ir.{noLinkedRows}
-import backend.bc_native_exports.{HeldInBytecode(..)}
+import backend.bc_native_exports.{HeldInBytecode(..), foreignNameSet}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, linkedRowsOfPackage
 }
@@ -1507,13 +1507,8 @@ userObjects () = do
           (withSymbolOrigins origins facts)
           pins
           units
-      (prepared, _) <- linkUserProgram
-        (interfaceDigest pkg)
-        pkg
-        "/lib"
-        unit
-        pins
-        program
+      let lowered = UserLowered unit pins program (foreignNameSet program)
+      (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
       Ok prepared.object
   let (coreW, modulesW, originsW) =
     mangleUnitsEvFor facts.pfSibling checked.core modules
@@ -1700,7 +1695,7 @@ linkedLikeEval lowering source = withScratchDir (dir =>
   let report = dir ++ "/report"
   let runs = do
     _ <- writeFile path source
-    eval <- boundedVerb (underRoot "medaka") ["run", path]
+    eval <- boundedVerb (underRoot "medaka") ["run", "--engine=eval", path]
     vm <- boundedVerb "env" [
       "MEDAKA_VM_LINK=require",
       "MEDAKA_VM_LINK_REPORT=\{report}",
@@ -1999,7 +1994,9 @@ test "a main that returns main under an argument exits 0 on every VM policy as e
         expectAll [
           expectEqual
             (Ok (0, "tick\n", ""))
-            (boundedVerb (underRoot "medaka") ["run", path, "1"]),
+            (boundedVerb (underRoot "medaka") [
+              "run", "--engine=eval", path, "1"
+            ]),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "auto"),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "require"),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "closed"),

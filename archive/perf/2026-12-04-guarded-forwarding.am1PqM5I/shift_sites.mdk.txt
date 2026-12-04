@@ -1,0 +1,47 @@
+import backend.bc_isa as VM
+import backend.bc_object.{
+  BytecodeObject(..), Reference(..), decodeObject, FunctionCode(..)
+}
+import bytes as B
+import array as A
+import string.{join}
+
+publicShift : Reference -> Option String
+publicShift (NativeFunction "u64" "m753634__shiftLeft" _) = Some "public-left"
+publicShift (NativeFunction "u64" "m753634__shiftRight" _) = Some "public-right"
+publicShift _ = None
+
+opcodes = A.fromList VM.opcodeRows
+
+shiftSite references (VM.Instruction opcode operands) = do
+  row <- A.get opcode opcodes
+  match row.name
+    "U64_SHL" => Some "opcode-left"
+    "U64_SHR" => Some "opcode-right"
+    _ => match (row.operands, operands)
+      (VM.Function :: _, index :: _) => do
+        reference <- A.get index references
+        direction <- publicShift reference
+        Some (direction ++ " " ++ row.name)
+      _ => None
+
+render : BytecodeObject -> String
+render object =
+  let references = A.fromList object.references
+  let sites entry = match VM.decodeInstructions (entry : FunctionCode).code
+    Ok instructions =>
+      map
+        (kind => kind ++ " " ++ entry.name)
+        (filterMap (shiftSite references) instructions)
+    Err reason => panic (display reason)
+  join "\n" (flatMap sites object.functions)
+
+main = match args ()
+  [path] => match readFileBytes path
+    Ok bytes => match B.fromArray bytes
+      Some block => match decodeObject block
+        Ok object => println (render object)
+        Err reason => panic (display reason)
+      None => panic "expected bytes"
+    Err reason => panic reason
+  _ => panic "expected one bytecode object"

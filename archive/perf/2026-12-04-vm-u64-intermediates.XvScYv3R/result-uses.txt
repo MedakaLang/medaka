@@ -1,0 +1,50 @@
+produced 124255136 Counter({'ADD': 44470984, 'U64_AND': 27269820, 'U64_OR': 19427920, 'SUB': 15920924, 'U64_TRUNCATE': 10308516, 'MUL': 6856864, 'U64_XOR': 108})
+dispositions Counter({'numeric use': 41075205, 'STORE_SLOT': 39237822, 'CALL_EXACT_AT': 32621386, 'TAIL_EXACT_AT': 11098371, 'RETURN': 222352})
+pair ('U64_AND', 'U64_OR', 1) 8020008
+pair ('MUL', 'ADD', 1) 5189530
+pair ('ADD', 'ADD', 0) 4985799
+pair ('SUB', 'MUL', 1) 4489517
+pair ('ADD', 'U64_TO_INT', 0) 4489517
+pair ('ADD', 'SUB', 0) 4238567
+pair ('SUB', 'SUB', 1) 3343596
+pair ('U64_TRUNCATE', 'ADD', 1) 1972090
+pair ('U64_TRUNCATE', 'SUB', 0) 1076060
+pair ('U64_AND', 'ADD', 1) 835360
+pair ('U64_AND', 'MUL', 1) 824710
+pair ('MUL', 'U64_TO_INT', 0) 824710
+pair ('U64_OR', 'U64_OR', 0) 329902
+pair ('U64_OR', 'U64_OR', 1) 223121
+pair ('U64_TRUNCATE', 'U64_OR', 1) 172434
+pair ('SUB', 'SUB', 0) 51758
+pattern ('U64_AND', (), 'U64_OR', 1) 8020008
+pattern ('MUL', (), 'ADD', 1) 5189530
+pattern ('SUB', (), 'MUL', 1) 4489517
+pattern ('ADD', (), 'U64_TO_INT', 0) 4489517
+pattern ('ADD', ('CONST',), 'ADD', 0) 4179495
+pattern ('ADD', ('CONST',), 'SUB', 0) 3413857
+pattern ('SUB', (), 'SUB', 1) 3343596
+pattern ('U64_TRUNCATE', (), 'ADD', 1) 1972090
+pattern ('U64_TRUNCATE', ('LOAD_SLOT',), 'SUB', 0) 1076060
+pattern ('U64_AND', (), 'ADD', 1) 835360
+pattern ('ADD', ('LOAD_SLOT',), 'SUB', 0) 824710
+pattern ('U64_AND', (), 'MUL', 1) 824710
+pattern ('MUL', (), 'U64_TO_INT', 0) 824710
+pattern ('ADD', ('LOAD_SLOT', 'CONST', 'U64_AND'), 'ADD', 0) 719136
+pattern ('U64_OR', (), 'U64_OR', 1) 223121
+pattern ('U64_TRUNCATE', (), 'U64_OR', 1) 172434
+function m6c69622e6669656c64__subPSelect 19457753
+function m6c69622e6669656c64__carryOut 8020008
+function m6c69622e6669656c64__feNegateCt 4453434
+function m6c69622e6669656c64__feSelect 4302960
+function m6c69622e6669656c64__feAdd 1972010
+function m6c69622e7363616c6172__reduce512 857152
+function m6c69622e7363616c6172__scMul 813568
+function m6c69622e6669656c64__canonicalizeLimbs 670957
+function m6c69622e7363616c6172__subNSelect 293360
+function m6c69622e6669656c64__feZeroBit 229544
+function m6c69622e7363616c6172__scSelect 1280
+function m6c69622e7363616c6172__beWord 1040
+function m6c69622e7363616c6172__secretBelowNBit 648
+function m6c69622e7363616c6172__scHighBit 529
+function m6c69622e7363616c6172__zeroLimbsBit 483
+function m6c69622e7363616c6172__scNegateCt 150

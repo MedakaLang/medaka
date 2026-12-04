@@ -1,0 +1,13 @@
+from pathlib import Path
+import subprocess as sp,sys,os
+raw,src,work,gc=map(Path,sys.argv[1:])
+rt=src/'runtime'
+cc=['aarch64-linux-gnu-gcc','-O2','-fdata-sections','-ffunction-sections','-pthread','-I'+str(gc/'usr/include'),'-I'+str(rt),'-I'+str(raw)]
+for source,cwd,name in [('graphs.S',work,'graphs.arm.o'),('library-offsets.S',raw,'raw.arm.o')]:
+ sp.run([*cc,'-c',source,'-o',work/name],cwd=cwd,check=True)
+sp.run([*cc,'-static','-Wl,--gc-sections',work/'audit.c',work/'audit-reader.c',work/'graphs.arm.o',work/'raw.arm.o',rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c',gc/'usr/lib/aarch64-linux-gnu/libgc.a','-lm','-ldl','-o',work/'audit-arm64'],check=True)
+for interior in (0,1):
+ env={k:v for k,v in os.environ.items() if not k.startswith('GC_')}
+ env.update(GC_MARKERS='1',EXPECT_INTERIOR=str(interior))
+ if interior:env['GC_ALL_INTERIOR_POINTERS']='1'
+ sp.run(['qemu-aarch64',work/'audit-arm64'],env=env,check=True,timeout=120)

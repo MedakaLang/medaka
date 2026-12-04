@@ -1,0 +1,64 @@
+#include "medaka_abi.h"
+#include "vm/closure.h"
+#include "vm/opcodes.h"
+#include "vm/value.h"
+#include "vm/vm.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <gc.h>
+
+extern long long mdk_str_lit(const char *, long long);
+
+typedef struct { unsigned char bytes[256]; size_t size; } object;
+static void word(object *o, uint32_t value) {
+  for (unsigned i = 0; i < 4; ++i) o->bytes[o->size++] = (unsigned char)(value >> (8 * i));
+}
+static object fixture(void) {
+  object o = {{'M','D','K','B'}, 4};
+  word(&o, MDK_BCO_FORMAT_VERSION); word(&o, MDK_BC_ISA_VERSION); word(&o, MDK_ABI_VERSION);
+  word(&o, 1); o.bytes[o.size++] = 'm'; o.bytes[o.size++] = 0; word(&o, 0);
+  word(&o, 0); /* constants */
+  word(&o, 0); /* references */
+  word(&o, 1); /* functions */
+  word(&o, 1); o.bytes[o.size++] = 'a';
+  word(&o, 4); word(&o, 4); word(&o, 0);
+  const unsigned char code[] = {
+    MDK_BC_LOAD_SLOT,2,0,0,0, MDK_BC_LOAD_SLOT,3,0,0,0, MDK_BC_LOAD_SLOT,0,0,0,0,
+    MDK_BC_BRANCH_FALSE,38,0,0,0, MDK_BC_LOAD_SLOT,1,0,0,0,
+    MDK_BC_U64_TRUNCATE, MDK_BC_ADD,MDK_BC_KIND_U64,0,0,0,
+    MDK_BC_SUB,MDK_BC_KIND_U64,0,0,0, MDK_BC_U64_TO_INT, MDK_BC_RETURN,
+    MDK_BC_LOAD_SLOT,2,0,0,0, MDK_BC_JUMP,26,0,0,0,
+  };
+  word(&o, (uint32_t)sizeof(code));
+  memcpy(o.bytes + o.size, code, sizeof(code)); o.size += sizeof(code);
+  word(&o, 1); o.bytes[o.size++] = 0; /* no source site */
+  o.bytes[o.size++] = 0; /* no initializer */
+  return o;
+}
+
+#include "vm/number.h"
+const long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;
+int mdk_program_main(int argc,char **argv) {
+  (void)argc; (void)argv;
+  object o=fixture();
+  mdk_vm_fault fault;
+  mdk_vm_program *p=mdk_vm_load(o.bytes,o.size,&fault);
+  if (!p) return 1;
+  long long closure=mdk_vm_closure_new(p,0,NULL);
+  for(unsigned condition=0;condition<2;condition++)
+    for(unsigned words=4;words<=12;words++)
+      for(unsigned steps=1;steps<=18;steps++) {
+        mdk_vm_result result={0};
+        long long args[]={2*condition+1,7,mdk_vm_number(MDK_BC_KIND_U64,20),mdk_vm_number(MDK_BC_KIND_U64,4)};
+        int ok=mdk_vm_apply(closure,args,4,(mdk_vm_limits){words,4,steps},&result,&fault);
+        if(ok && result.value!=(condition?27:-7))return 3;
+        if(words==12 && steps==18 && !ok)return 4;
+        printf("%u %u %u ",condition,words,steps);
+        if(ok)printf("ok %lld %llu %zu %zu\n",result.value,(unsigned long long)result.steps,result.peak_words,result.peak_frames);
+        else printf("%s %u %zu\n",fault.reason,fault.function,fault.offset);
+        mdk_vm_result_destroy(&result);
+      }
+  mdk_vm_program_destroy(p);
+  return 0;
+}

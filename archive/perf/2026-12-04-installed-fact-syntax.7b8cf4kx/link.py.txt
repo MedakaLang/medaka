@@ -1,0 +1,31 @@
+from pathlib import Path
+import os,subprocess,sys
+checkout,objects,study,out=map(Path,sys.argv[1:]);out.mkdir()
+build=(checkout/"test/build_native_medaka.sh").read_text()
+build=build.split("# ---- STAGE A (WARM)")[0]
+root='ROOT="$(cd "$(dirname "$0")/.." && pwd)"'
+assert build.count(root)==1
+build=build.replace(root,'ROOT="$VM_CHECKOUT"')
+build+='''
+set -e
+[ -n "$PCG_BIN" ] && [ -x "$EMITTER" ]
+"$CC" -O2 $GC_SECTION_CFLAGS -c "$VM_OBJECTS/stamp.c" -o "$WORK/stamp.o"
+"$CC" -O2 $GC_SECTION_CFLAGS -c "$VM_STUDY/syntax.c" -I"$ROOT/runtime" -o "$WORK/syntax.o"
+mkdir "$WORK/pkg"
+pkg_build "$WORK/pkg" -O2
+for arm in common prepared; do
+  mkdir "$VM_LINKED/$arm"
+  if [ "$arm" = common ]; then
+    source="$VM_OBJECTS/cli.ll"
+    set --
+  else
+    source="$VM_STUDY/observed.ll"
+    set -- "$WORK/syntax.o"
+  fi
+  log="$VM_LINKED/$arm/link.log"
+  pcg_link "$source" "$VM_LINKED/$arm/medaka" -O2 "$log" "$WORK/stamp.o" "$WORK/pkg/package.o" "$PKG_LDFLAG" "$@" || { tail -30 "$log"; exit 1; }
+  echo "$arm $PCG_MODE_USED $PCG_PARTS_USED"
+done
+'''
+script=out/"link.sh";script.write_text(build)
+subprocess.run(["sh",script],cwd=checkout,check=True,env={**os.environ,"VM_CHECKOUT":str(checkout),"VM_OBJECTS":str(objects),"VM_STUDY":str(study),"VM_LINKED":str(out),"MEDAKA_BUILD_CACHE_DIR":"","MEDAKA_CODEGEN_JOBS":"3"})
