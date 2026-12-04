@@ -32,7 +32,7 @@ import tools.vm_run.{
   LinkVerdict(..), compileSessionObject
 }
 import backend.bc_object.{
-  BytecodeObject, FunctionCode, Reference(..), SiteFile(..)
+  BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject
 }
 import ir.core_ir.{noLinkedRows}
 import backend.bc_native_exports.{HeldInBytecode(..), foreignNameSet}
@@ -1319,10 +1319,15 @@ withArity owner name arity package = { package |
   },
 }
 
+decodePrepared : PreparedVm -> Result String BytecodeObject
+decodePrepared program = mapErr display (decodeObject program.bytes)
+
 test "a program is linked by reference to the package it was prepared against" =
   expectOkThen
     ((program, counts) => expectAll [
-      expectEqual ["core", "a", "b"] program.object.needs,
+      expectOkThen
+        (object => expectEqual ["core", "a", "b"] object.needs)
+        (decodePrepared program),
       expectEqual 0 counts.libraryFrames,
       expectEqual 1 counts.instances,
       expectEqual 0 counts.held.kept,
@@ -1389,17 +1394,18 @@ test "a session input keeps an uncalled function and links imported package decl
 
 test "the object names the digest of the interface and only the modules the program loads" =
   expectOkThen
-    ((digest, program) => expectAll [
-      expectEqual (Some digest) program.object.package,
-      expectEqual ["core", "a"] program.object.needs,
+    ((digest, object) => expectAll [
+      expectEqual (Some digest) object.package,
+      expectEqual ["core", "a"] object.needs,
     ])
     (digestAndLinked ())
 
-digestAndLinked : Unit -> <IO, FileRead> Result String (String, PreparedVm)
+digestAndLinked : Unit -> <IO, FileRead> Result String (String, BytecodeObject)
 digestAndLinked () = do
   (program, _) <- linkedAgainst untouched ["a"] programOnlyA libraryPaths
   (_, artifact) <- libraryBuilt ()
-  Ok (interfaceDigest artifact.packageInterface, program)
+  object <- decodePrepared program
+  Ok (interfaceDigest artifact.packageInterface, object)
 
 test "a library row the package lacks that the program calls is refused before emission" = expectAll
   [
@@ -1509,7 +1515,7 @@ userObjects () = do
           units
       let lowered = UserLowered unit pins program (foreignNameSet program)
       (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
-      Ok prepared.object
+      decodePrepared prepared
   let (coreW, modulesW, originsW) =
     mangleUnitsEvFor facts.pfSibling checked.core modules
   let declarationsOnly =
@@ -1548,9 +1554,12 @@ test "a library global the program reads is imported from the package row" =
   expectOkThen
     ((program, counts) => expectAll [
       expectEqual LoweredUser counts.lowering,
-      expectEqual
-        [GlobalImport "g" (mangledName "g" "boxed")]
-        (filter isGlobalImport program.object.references),
+      expectOkThen
+        ((object : BytecodeObject) =>
+          expectEqual
+            [GlobalImport "g" (mangledName "g" "boxed")]
+            (filter isGlobalImport object.references))
+        (decodePrepared program),
     ])
     (do
       (artifact, checked, _) <- checkedAgainst

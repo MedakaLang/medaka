@@ -226,6 +226,14 @@ runRunCmd = runInvocation UserRun
 
 runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
 runInvocation invocation sourcesMatch argv =
+  let run = prepareInvocation invocation sourcesMatch argv
+  run ()
+
+prepareInvocation : RunInvocation ->
+  Bool ->
+  List String ->
+  <IO> (Unit -> <IO> Unit)
+prepareInvocation invocation sourcesMatch argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
   let perfT0 = now ()
@@ -236,18 +244,20 @@ runInvocation invocation sourcesMatch argv =
       runAbort reason
       EvalEngine
   perfSinkOn := jsonMode && perfOn
+  let rejected message _ = runAbort message
+  let rejectedJson triples _ = runAbortJson triples
   match runArgvFilter argv
     [] =>
-      runAbort
+      rejected
         "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] <file.mdk | -> [args...]"
     target :: _ if target /= "-"
       && stringLength target > 0
       && stringSlice 0 1 target == "-" =>
-      runAbort (unknownFlagMessage runArgSpec target)
+      rejected (unknownFlagMessage runArgSpec target)
     target :: _ if (isSome (stringIndexOf "/" target) || endsWith ".mdk" target)
-      && not (fileExists target) => runAbort ("error: no such file: " ++ target)
+      && not (fileExists target) => rejected ("error: no such file: " ++ target)
     target :: _ if target == stdinEntry =>
-      runAbort
+      rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
       let isStdin = rawTarget == "-"
@@ -371,7 +381,7 @@ runInvocation invocation sourcesMatch argv =
         let opCheck = opSnap ()
         emitPhase perfOn "check" (perfTCheck - perfTLoad) target
         match programFrom front
-          Err msg => runAbort msg
+          Err msg => rejected msg
           Ok executed =>
             finishRun
               options
@@ -396,24 +406,24 @@ runInvocation invocation sourcesMatch argv =
               match isNone report.trChecked
                 True => match jsonMode
                   True =>
-                    runAbortJson (residualJsonTriples target pathMap residual)
-                  False => runAbort (residualOrGeneric pathMap target residual)
+                    rejectedJson (residualJsonTriples target pathMap residual)
+                  False => rejected (residualOrGeneric pathMap target residual)
                 False =>
                   runTargetGate jsonMode (t => t) target pathMap mods analysis
                   execute (allWarnTriples tsrc target diags)
             (errs, _) => match jsonMode
-              True => runAbortJson [(target, tsrc, diags)]
+              True => rejectedJson [(target, tsrc, diags)]
               False =>
-                runAbort
+                rejected
                   (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
         _ => match front.foDriven
           None => match jsonMode
             True =>
-              runAbortJson
+              rejectedJson
                 (map
                   (relDiagTriple root)
                   (resolveErrorJsonTriples front.foDiags))
-            False => runAbort (ppDiagBuckets front.foDiags)
+            False => rejected (ppDiagBuckets front.foDiags)
           Some analysis =>
             let residual = analysis.eaElab.erResidual
             match locatedProjectDiags front.foDiags
@@ -423,16 +433,16 @@ runInvocation invocation sourcesMatch argv =
                     map
                       (relDiagTriple root)
                       (nonEmptyTriples (map readDiagSrc front.foDiags))
-                  runAbortJson jsonTriples
-                False => runAbort errText
+                  rejectedJson jsonTriples
+                False => rejected errText
               (None, projWarns, _) => match isNone report.trChecked
                 True => match jsonMode
                   True =>
-                    runAbortJson
+                    rejectedJson
                       (map
                         (relDiagTriple root)
                         (residualJsonTriples target pathMap residual))
-                  False => runAbort (residualOrGeneric pathMap target residual)
+                  False => rejected (residualOrGeneric pathMap target residual)
                 False =>
                   runTargetGate
                     jsonMode

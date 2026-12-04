@@ -1,12 +1,14 @@
 import tools.run_args.{RunEngine(..)}
 import tools.vm_run.{
-  RunProgram(..), PreparedVm, runVmProgram, prepareRunVm, LinkVerdict,
+  RunProgram(..), PreparedVm, runPreparedReporting, prepareRunVm, LinkVerdict,
   ServedStdlib
 }
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{
   evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
 }
+import driver.loader.{clearLoadedSourceRecords}
+import types.module_interface.{retainModuleInterfaces}
 import driver.main_autoprint.{executedFromReport}
 import types.capability_manifest.{EntryKey}
 import types.program_facts.{factsOfChecked, withSibling}
@@ -70,7 +72,7 @@ finishRun : RunOptions ->
   (String -> <IO> Unit) ->
   (List (String, String, List Diag) -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
-  <IO> Unit
+  <IO> (Unit -> <IO> Unit)
 finishRun options program entry cohWarns abort abortJson postPerf =
   let target = options.target
   let jsonMode = options.jsonMode
@@ -90,51 +92,53 @@ finishRun options program entry cohWarns abort abortJson postPerf =
       lines => ePutStrLn (join "\n" lines)
   currentEvalFile := target
   runJsonMode := jsonMode
-  match options.engine
+  let execute = match options.engine
     EvalEngine =>
-      putStr
-        (evalModulesOutputRunFacts program.facts program.core program.modules)
+      _ =>
+        putStr
+          (evalModulesOutputRunFacts program.facts program.core program.modules)
     VmEngine =>
-      let result = match options.saveProbe
-        Some save => do
-          prepared <- prepareRunVm
-            options.stdlibRoot
-            options.link
-            options.served
-            program
-            False
-          save prepared
-        None =>
-          runVmProgram
-            options.stdlibRoot
-            options.link
-            options.served
-            program
-            (if jsonMode then
-              Some
-                (VmReportSpec
-                  target
-                  !pendingRunDiags
-                  (peekRunEnvelopeFields ()))
+      let reporting =
+        if jsonMode && isNone options.saveProbe then
+          Some (VmReportSpec target !pendingRunDiags (peekRunEnvelopeFields ()))
+        else
+          None
+      let dispatch = match options.saveProbe
+        Some save => save
+        None => runPreparedReporting reporting options.arguments
+      let prepared =
+        prepareRunVm
+          options.stdlibRoot
+          options.link
+          options.served
+          program
+          (isSome reporting)
+      _ =>
+        let result = andThen
+          prepared
+          (vm =>
+            -- This one-shot invocation has finished checking and linking its modules.
+            retainModuleInterfaces []
+            clearLoadedSourceRecords ()
+            dispatch vm)
+        match result
+          Ok () => ()
+          Err reason =>
+            if jsonMode then
+              abortJson
+                (!pendingRunDiags
+                  ++ [
+                    (
+                      target,
+                      tsrc,
+                      [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
+                    ),
+                  ])
             else
-              None)
-            options.arguments
-      match result
-        Ok () => ()
-        Err reason =>
-          if jsonMode then
-            abortJson
-              (!pendingRunDiags
-                ++ [
-                  (
-                    target,
-                    tsrc,
-                    [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
-                  ),
-                ])
-          else
-            abort ("VM: " ++ reason)
-  -- Timings must enter the sink before the final envelope drains it.
-  let _ = postPerf ()
-  -- Runtime aborts do not return; only clean execution reaches this flush.
-  if jsonMode then flushRunEnvelope !pendingRunDiags
+              abort ("VM: " ++ reason)
+  _ =>
+    let _ = execute ()
+    -- Timings must enter the sink before the final envelope drains it.
+    let _ = postPerf ()
+    -- Runtime aborts do not return; only clean execution reaches this flush.
+    if jsonMode then flushRunEnvelope !pendingRunDiags
