@@ -34,19 +34,23 @@
    prints on its own account is absorbed there and never reaches a reader. A
    red run therefore names every disagreeing cell and its columns at once.
 
+   Every row also grades the vm engine: `medaka run --engine vm` must print
+   the exit code and stdout `run` printed, shown as the `vm=` column. A vm
+   spawn that cannot run fails its row; no row is known-red.
+
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, boundedVerbsSeconds, checkRunBuild,
-  checkRunBuildAll, expectVerbExitStartsWithAndContains, summarizeSweep,
-  sweepAgreements, verdictOf
+  checkRunBuildAll, expectVerbExitStartsWithAndContains, runVmAll,
+  summarizeSweep, sweepAgreements, verdictOf
 }
 import fs.{fixtureDirs, mkdirAll}
-import list.{sort}
+import list.{lookup, sort, zip}
 import path.{basename}
 import string.{
-  contains, countOccurrences, endsWith, padRight, replaceAll, stripSuffix
+  contains, countOccurrences, endsWith, lines, padRight, replaceAll, stripSuffix
 }
 import test.{
   Expectation,
@@ -1696,6 +1700,7 @@ data Graded = Graded {
   runV : String,
   buildV : String,
   grade : String,
+  vmV : String,
   ok : Bool,
   note : String,
 }
@@ -1731,6 +1736,7 @@ structuralRow entry note = Graded {
   runV = "-",
   buildV = "-",
   grade = "-",
+  vmV = "-",
   ok = False,
   note = " \{note}",
 }
@@ -1754,12 +1760,13 @@ planOne scratch r =
     Err e => Err (structuralRow r.entry "missing fixture file: \{e}")
     Ok _ => Ok (entrypath, "\{scratch}/\{binName r.entry}.bin")
 
-gradeOne : Row ->
+gradeOne : List (String, Result String (Int, String, String)) ->
+  Row ->
   (String, String) ->
   Result String Agreement ->
   <FileRead, IO> Graded
-gradeOne r _ (Err e) = structuralRow r.entry e
-gradeOne r (_, binPath) (Ok a) =
+gradeOne _ r _ (Err e) = structuralRow r.entry e
+gradeOne vms r (_, binPath) (Ok a) =
   let checkV = verdictOf a.checkCode
   let runV = verdictOf a.runCode
   -- A `build` ACCEPT must have produced a binary: exit 0 alone would
@@ -1773,22 +1780,58 @@ gradeOne r (_, binPath) (Ok a) =
   let diagOk = match diagNote
     None => True
     Some _ => False
+  let diagText = match diagNote
+    None => ""
+    Some msg => "\n\{msg}"
+  let (vmV, vmText) = vmGrade r.entry vms a
   Graded {
     entry = r.entry,
     checkV = checkV,
     runV = runV,
     buildV = buildV,
     grade = grade,
+    vmV = vmV,
     ok =
       checkV == r.expCheck
         && runV == r.expRun
         && buildV == r.expBuild
         && gradePasses grade
-        && diagOk,
-    note = match diagNote
-      None => ""
-      Some msg => "\n\{msg}",
+        && diagOk
+        && vmV == "ok",
+    note = diagText ++ vmText,
   }
+
+{- | The vm leg of one cell, against `run`'s exit code and stdout: `ok` when
+   both agree, `DIFF` when either differs (the note then names both exit
+   codes and the first stdout line that differs), and `ERR` when the vm spawn
+   could not run or was never planned for this entry. -}
+vmGrade : String ->
+  List (String, Result String (Int, String, String)) ->
+  Agreement ->
+  (String, String)
+vmGrade entry vms a = match lookup entry vms
+  None => ("ERR", "\n    vm: no vm spawn was planned for this entry")
+  Some (Err e) => ("ERR", "\n    \{entry}: vm could not run: \{e}")
+  Some (Ok (vmCode, vmOut, _)) =>
+    if vmCode == a.runCode && vmOut == a.runOut then
+      ("ok", "")
+    else
+      (
+        "DIFF",
+        "\n    vm exit \{intToString vmCode}, run exit \{intToString a.runCode}; "
+          ++ "stdout: \{firstDiffLine vmOut a.runOut}",
+      )
+
+-- The first line where the vm's stdout and `run`'s stdout part ways.
+firstDiffLine : String -> String -> String
+firstDiffLine vmOut runOut = firstDiffPair (lines vmOut) (lines runOut)
+
+firstDiffPair : List String -> List String -> String
+firstDiffPair (v :: vs) (r :: rs) =
+  if v == r then firstDiffPair vs rs else "vm \{debug v}, run \{debug r}"
+firstDiffPair [] (r :: _) = "vm ended early, run \{debug r}"
+firstDiffPair (v :: _) [] = "run ended early, vm \{debug v}"
+firstDiffPair [] [] = "the two differ only in line endings"
 
 cellRowFailure : Graded -> Option String
 cellRowFailure g =
@@ -1796,10 +1839,13 @@ cellRowFailure g =
     None
   else
     Some
-      "  \{padRight 60 ' ' g.entry} check=\{padRight 7 ' ' g.checkV} run=\{padRight 7 ' ' g.runV} build=\{padRight 7 ' ' g.buildV} value=\{g.grade}\{g.note}"
+      "  \{padRight 60 ' ' g.entry} check=\{padRight 7 ' ' g.checkV} run=\{padRight 7 ' ' g.runV} build=\{padRight 7 ' ' g.buildV} value=\{g.grade} vm=\{g.vmV}\{g.note}"
 
 sweep : Unit -> <Exec, FileRead, IO> Expectation
-sweep () = sweepAgreements table planOne gradeOne cellRowFailure summarizeSweep
+sweep () =
+  let entries = map rowEntry table
+  let vms = zip entries (runVmAll (map (e => "\{corpus ()}/\{e}") entries))
+  sweepAgreements table planOne (gradeOne vms) cellRowFailure summarizeSweep
 
 -- A row may name a secondary entry point inside a fixture directory
 -- (`<dir>/order-swapped.mdk`), which grades that directory a second way;
