@@ -258,7 +258,7 @@ addCommit stdlibDir dir url commit = match fetchEntry url commit
       Some key => match unusable key
         Some why => refuse (cannotAdd "the package's name `\{key}` \{why}")
         None => write stdlibDir dir key "git+\{url}#\{commit}"
-      None => refuse (unnamed entry url commit)
+      None => refuse (unnamed entry url)
 
 -- Why a name the graph accepts is one `add` will not write, if it is: a
 -- reserved word, which no `import <name>.x` can spell.  A name the graph
@@ -278,10 +278,11 @@ cannotAdd : String -> String
 cannotAdd why =
   "\{why}. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name."
 
--- What `add` says of a package it cannot name: a manifest's `name` line the
--- reader refuses is named, since the package does have a name line.
-unnamed : String -> String -> String -> <IO> String
-unnamed entry url commit =
+-- What `add` says of a package it cannot name, with no line to write: a
+-- manifest's `name` line the reader refuses is named, since the package does
+-- have a name line.
+unnamed : String -> String -> <IO> String
+unnamed entry url =
   let why =
     if manifestThere entry then
       let refused = match refusedName (optionOr [] (readManifestAt entry))
@@ -291,7 +292,7 @@ unnamed entry url commit =
       "its medaka.toml has no `[package] name` line the reader reads\{refused}; a `name` line must be `name = \"<name>\"`, in double quotes"
     else
       "it has no medaka.toml"
-  "the package at \{url} cannot be named: \{why}. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = \"git+\{url}#\{commit}\""
+  "the package at \{url} cannot be named: \{why}. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose medaka.toml states a `[package] name`."
 
 -- The number and text of the first `name` line of `[package]` that the reader
 -- refuses, if there is one.
