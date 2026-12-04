@@ -1,0 +1,84 @@
+"""Measure fresh VM preparation for a project, its tree vectors, SQL, and a short script."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import time
+
+parser=argparse.ArgumentParser(description=__doc__)
+for name in ("source","control","candidate","output"):
+    parser.add_argument(name,type=Path)
+parser.add_argument("--cpu",type=int,required=True)
+parser.add_argument("--rounds",type=int,default=5)
+args=parser.parse_args()
+source,control,candidate,output=(getattr(args,n).resolve() for n in ("source","control","candidate","output"))
+output.mkdir(parents=True,exist_ok=False)
+os.sched_setaffinity(0,{args.cpu})
+pds=source/"pds/test"
+vectors=[pds/"mst_vectors_main.mdk",pds/"vectors/mst_reference_corpus.txt",pds/"vectors/mst_covering_proof_corpus.txt"]
+cases={
+    "project-empty":[pds/"performance_resource_main.mdk","mst-insert","0"],
+    "project-insert":[pds/"performance_resource_main.mdk","mst-insert","1000"],
+    "vectors":vectors,
+    "sql":[source/"sqlite/sql_probe.mdk"],
+    "startup":[source/"test/stage_count_fixtures/startup4.mdk"],
+}
+roots={"control":control,"candidate":candidate}
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_STRICT="1",MEDAKA_VM_LINK="require",GC_MARKERS="1")
+native=output/"reference"
+subprocess.run([control/"medaka","build",vectors[0],"-o",native],env=dict(env,MEDAKA_ROOT=str(control)),cwd=output,capture_output=True,check=True)
+ref=subprocess.run([native,*vectors[1:]],cwd=output,env=env,capture_output=True,check=True)
+assert ref.stdout.endswith(b"controls: 3/3 valid lexical neighbors\nTOTAL: PASS\n") and not ref.stderr
+sql=b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\nrejection  (unsupported SQL is a clean Err):   38/38 PASS\nshape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n"
+expected={"vectors":ref.stdout,"sql":sql,"startup":b"hi\n"}
+rng=random.Random(58211)
+def sample(case,arm,metric):
+    root=roots[arm];runenv=dict(env,MEDAKA_ROOT=str(root))
+    cmd=[root/"medaka","run","--engine=vm",*cases[case]]
+    stat=output/"perf"
+    if metric=="proof":
+        route=output/(case+"-"+arm+".route")
+        runenv["MEDAKA_VM_LINK_REPORT"]=str(route)
+    if metric=="phase":
+        runenv["MEDAKA_PERF"]="1"
+    if metric=="hardware":
+        cmd=["perf","stat","-x","\t","-e","instructions:u,cycles:u","-o",stat,"--",*cmd]
+    start=time.monotonic_ns()
+    proc=subprocess.run(cmd,cwd=output,env=runenv,capture_output=True,check=True,timeout=240)
+    ms=round((time.monotonic_ns()-start)/1e6,3)
+    if case.startswith("project-"):
+        wanted=0 if case=="project-empty" else 1000
+        m=re.fullmatch(rb"MSTINSERT (\d+) (\d+) allocBytes=(\d+)\n",proc.stdout)
+        assert m and int(m[1])==int(m[2])==wanted,(case,arm,proc.stdout)
+    else:
+        assert proc.stdout==expected[case],(case,arm,proc.stdout[-500:])
+    if metric!="phase":assert not proc.stderr,(case,arm,proc.stderr[-500:])
+    if metric=="proof":
+        line=route.read_text()
+        assert line.startswith("path=linked ") and "libraryFrames=0" in line and "lowered=user" in line
+    if metric=="phase":
+        parts=[line.split("\t") for line in proc.stderr.decode().splitlines()]
+        results={row[0]:row for row in parts}
+        row=results["[perf] eval"]
+        assert row[2].endswith("MB"),row
+        return [["eval_alloc_MiB",float(row[2][:-2])],["eval_s",float(row[1][:-1])],["check_s",float(results["[perf] check"][1][:-1])]]
+    if metric=="hardware":
+        fields=[line.split("\t") for line in stat.read_text().splitlines() if "\t" in line]
+        return [[row[2],int(row[0])] for row in fields]
+    return [[metric,ms]]
+with (output/"samples.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["cpu","round","case","arm","metric","value"])
+    for metric,reps in [("proof",1),("phase",3),("hardware",3),("wall_ms",args.rounds)]:
+        for i in range(reps):
+            order=list(cases);rng.shuffle(order)
+            for case in order:
+                pair=list(roots);rng.shuffle(pair)
+                for arm in pair:
+                    for recorded,value in sample(case,arm,metric):
+                        writer.writerow([args.cpu,i,case,arm,recorded,value])
+        print(metric,"complete",flush=True)
