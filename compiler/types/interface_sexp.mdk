@@ -562,6 +562,11 @@ misfit path heads node = match find (h => fst h == headOf node) heads
 untrackedPath : String
 untrackedPath = ""
 
+-- Whether [path] is [untrackedPath]; a length test is one load per node, where
+-- `==` is a call into the runtime.
+isUntracked : String -> Bool
+isUntracked path = stringByteLength path == 0
+
 -- Reads [attempt] under [untrackedPath], and under [path] only if that refuses, so
 -- a read that succeeds builds no path text and a refusal is the one a read
 -- under [path] gives.
@@ -573,11 +578,11 @@ withoutPaths attempt path = match attempt untrackedPath
 
 -- The path of the [i]th child of [path].
 sub : String -> Int -> String
-sub path i = if path == untrackedPath then path else "\{path}/\{i}"
+sub path i = if isUntracked path then path else "\{path}/\{i}"
 
 export
 at : String -> String -> Int -> String
-at path head i = if path == untrackedPath then path else "\{path}/\{head}.\{i}"
+at path head i = if isUntracked path then path else "\{path}/\{head}.\{i}"
 
 stateless : (String -> SExp -> Result SexpError a) ->
   ZState ->
@@ -874,7 +879,7 @@ rooted dec path node = map snd (dec emptyZonk path node)
 -- The path of a node read from its own root [root] as a child of [path]; while
 -- paths go unbuilt it is [path] itself.
 rootUnder : String -> String -> String
-rootUnder path root = if path == untrackedPath then path else "\{path}/\{root}"
+rootUnder path root = if isUntracked path then path else "\{path}/\{root}"
 
 export
 atomOfSExp : SExp -> Result SexpError Atom

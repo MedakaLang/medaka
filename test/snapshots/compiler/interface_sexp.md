@@ -1,5 +1,5 @@
 # META
-source_lines=1785
+source_lines=1790
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -566,6 +566,11 @@ misfit path heads node = match find (h => fst h == headOf node) heads
 untrackedPath : String
 untrackedPath = ""
 
+-- Whether [path] is [untrackedPath]; a length test is one load per node, where
+-- `==` is a call into the runtime.
+isUntracked : String -> Bool
+isUntracked path = stringByteLength path == 0
+
 -- Reads [attempt] under [untrackedPath], and under [path] only if that refuses, so
 -- a read that succeeds builds no path text and a refusal is the one a read
 -- under [path] gives.
@@ -577,11 +582,11 @@ withoutPaths attempt path = match attempt untrackedPath
 
 -- The path of the [i]th child of [path].
 sub : String -> Int -> String
-sub path i = if path == untrackedPath then path else "\{path}/\{i}"
+sub path i = if isUntracked path then path else "\{path}/\{i}"
 
 export
 at : String -> String -> Int -> String
-at path head i = if path == untrackedPath then path else "\{path}/\{head}.\{i}"
+at path head i = if isUntracked path then path else "\{path}/\{head}.\{i}"
 
 stateless : (String -> SExp -> Result SexpError a) ->
   ZState ->
@@ -878,7 +883,7 @@ rooted dec path node = map snd (dec emptyZonk path node)
 -- The path of a node read from its own root [root] as a child of [path]; while
 -- paths go unbuilt it is [path] itself.
 rootUnder : String -> String -> String
-rootUnder path root = if path == untrackedPath then path else "\{path}/\{root}"
+rootUnder path root = if isUntracked path then path else "\{path}/\{root}"
 
 export
 atomOfSExp : SExp -> Result SexpError Atom
@@ -2002,12 +2007,14 @@ decodeParsed _ _ top =
 (DFunDef false "misfit" ((PVar "path") (PVar "heads") (PVar "node")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "fst") (EVar "h")) (EApp (EVar "headOf") (EVar "node"))))) (EVar "heads")) (arm (PCon "Some" (PTuple PWild (PVar "n"))) () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " field(s)"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown head; expected one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "stringJoin") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "heads"))))) (ELit (LString "")))))))
 (DTypeSig false "untrackedPath" (TyCon "String"))
 (DFunDef false "untrackedPath" () (ELit (LString "")))
+(DTypeSig false "isUntracked" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUntracked" ((PVar "path")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "path")) (ELit (LInt 0))))
 (DTypeSig true "withoutPaths" (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "withoutPaths" ((PVar "attempt") (PVar "path")) (EMatch (EApp (EVar "attempt") (EVar "untrackedPath")) (arm (PCon "Ok" (PVar "v")) () (EApp (EVar "Ok") (EVar "v"))) (arm (PCon "Err" PWild) () (EApp (EVar "attempt") (EVar "path")))))
 (DTypeSig false "sub" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "sub" ((PVar "path") (PVar "i")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
+(DFunDef false "sub" ((PVar "path") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig true "at" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
+(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig false "stateless" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a")))))))
 (DFunDef false "stateless" ((PVar "f") (PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EVar "z") (EVar "v")))) (EApp (EApp (EVar "f") (EVar "path")) (EVar "node"))))
 (DTypeSig false "decEach" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a"))))))))
@@ -2105,7 +2112,7 @@ decodeParsed _ _ top =
 (DTypeSig false "rooted" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
 (DFunDef false "rooted" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "rootUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
+(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
 (DTypeSig true "atomOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Atom"))))
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig false "atomUnder" (TyApp (TyCon "Reader") (TyCon "Atom")))
@@ -2610,12 +2617,14 @@ decodeParsed _ _ top =
 (DFunDef false "misfit" ((PVar "path") (PVar "heads") (PVar "node")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "h")) (EBinOp "==" (EApp (EVar "fst") (EVar "h")) (EApp (EVar "headOf") (EVar "node"))))) (EVar "heads")) (arm (PCon "Some" (PTuple PWild (PVar "n"))) () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "expected ")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " field(s)"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (EBinOp "++" (EBinOp "++" (ELit (LString "unknown head; expected one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "stringJoin") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "heads"))))) (ELit (LString "")))))))
 (DTypeSig false "untrackedPath" (TyCon "String"))
 (DFunDef false "untrackedPath" () (ELit (LString "")))
+(DTypeSig false "isUntracked" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUntracked" ((PVar "path")) (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "path")) (ELit (LInt 0))))
 (DTypeSig true "withoutPaths" (TyFun (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "withoutPaths" ((PVar "attempt") (PVar "path")) (EMatch (EApp (EVar "attempt") (EVar "untrackedPath")) (arm (PCon "Ok" (PVar "v")) () (EApp (EVar "Ok") (EVar "v"))) (arm (PCon "Err" PWild) () (EApp (EVar "attempt") (EVar "path")))))
 (DTypeSig false "sub#shadow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "sub#shadow" ((PVar "path") (PVar "i")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
+(DFunDef false "sub#shadow" ((PVar "path") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig true "at" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
+(DFunDef false "at" ((PVar "path") (PVar "head") (PVar "i")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "")))))
 (DTypeSig false "stateless" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a")))))))
 (DFunDef false "stateless" ((PVar "f") (PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EVar "z") (EVar "v")))) (EApp (EApp (EVar "f") (EVar "path")) (EVar "node"))))
 (DTypeSig false "decEach" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a"))))))))
@@ -2713,7 +2722,7 @@ decodeParsed _ _ top =
 (DTypeSig false "rooted" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a"))))))
 (DFunDef false "rooted" ((PVar "dec") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EVar "dec") (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "rootUnder" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EBinOp "==" (EVar "path") (EVar "untrackedPath")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
+(DFunDef false "rootUnder" ((PVar "path") (PVar "root")) (EIf (EApp (EVar "isUntracked") (EVar "path")) (EVar "path") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "")))))
 (DTypeSig true "atomOfSExp" (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Atom"))))
 (DFunDef false "atomOfSExp" () (EApp (EApp (EVar "rooted") (EVar "decAtom")) (ELit (LString "atom"))))
 (DTypeSig false "atomUnder" (TyApp (TyCon "Reader") (TyCon "Atom")))
