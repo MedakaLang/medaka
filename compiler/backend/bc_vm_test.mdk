@@ -1665,6 +1665,7 @@ nativeClosureSource =
 nativeDigits : Int -> Int -> Int -> Int
 nativeDigits a b c = a * 100 + b * 10 + c
 nativeCurry : Int -> Int -> Int -> Int
+@noinline
 nativeCurry a = if a < 0 then nativeCurry (a + 1) else nativeDigits a
 nativeFinish : (Int -> Int -> Int) -> Int -> Int -> Int
 nativeFinish f x y = f x y
