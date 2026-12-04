@@ -1,5 +1,5 @@
 # META
-source_lines=2684
+source_lines=2709
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -29,6 +29,7 @@ stages=DESUGAR,MARK
 -- the emitter's own diagnostic surfaced.
 
 import support.path.{hostText}
+import fs.{mkdirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
@@ -421,11 +422,12 @@ scratchCandidatesFrom tmpdir scratch =
 -- onto the root literally, so a relatively named target would otherwise yield
 -- a relatively named dep that the scratch dir re-resolves wrongly, silently.
 --
--- It also carries one private path to the installed stdlib runtime catalog.
--- The generated dependency name is nonce-qualified by its caller, so it cannot
--- redirect an ordinary target import.  A target that already claims that exact
--- name is an error: replacing it would make a valid project silently compile
--- against another package.
+-- It also carries one private dependency, a package of the generated name
+-- `spRuntimeDep` written beside the manifest (`writeProbeShim`): two modules
+-- that re-export the installed stdlib's `runtime` and `io`.  The name is
+-- nonce-qualified by its caller, so it cannot redirect an ordinary target
+-- import.  A target that already claims that exact name is an error: replacing
+-- it would make a valid project silently compile against another package.
 --
 -- The probe's load has the scratch directory as its root package, so the
 -- target's own packages and libraries are judged here first, from the target
@@ -454,12 +456,37 @@ scratchProbeManifest probe =
     Err fault => Err (TargetPackages fault)
     Ok g => match scratchLibs probe home g
       Err why => Err (TargetPackages why)
-      Ok libs =>
-        Ok
-          (scratchManifestText
-            probe.spName
-            (deps ++ [(probe.spRuntimeDep, stdlib)])
-            libs)
+      Ok libs => match writeProbeShim probe
+        Err why => Err (ScratchFailure why)
+        Ok shimDir =>
+          Ok
+            (scratchManifestText
+              probe.spName
+              (deps ++ [(probe.spRuntimeDep, shimDir)])
+              libs)
+
+-- The package a probe reaches the stdlib's `runtime` and `io` through, written
+-- as the directory `spRuntimeDep` of the scratch directory and returned as that
+-- directory's absolute path.  Its modules are named `rt` and `sys`
+-- (`runtimeShimModule`, `ioShimModule`) and never `runtime` or `io`: the
+-- package's own root is searched before the stdlib, so a module of either name
+-- would re-export itself.  The package re-exports rather than copies, so a type
+-- of `runtime` has the one identity it has everywhere.
+writeProbeShim : ScratchProbe -> <IO> Result String String
+writeProbeShim probe =
+  let dir = joinPath probe.spTmpDir probe.spRuntimeDep
+  match mkdirAll dir
+    Err e => Err "native probe scratch manifest: could not create \{dir}: \{e}"
+    Ok _ => match firstWriteError [
+      (
+        joinPath dir "medaka.toml",
+        "[package]\nname = \"\{probe.spRuntimeDep}\"\n",
+      ),
+      (joinPath dir "rt.mdk", "export import runtime.*\n"),
+      (joinPath dir "sys.mdk", "export import io.*\n"),
+    ]
+      Some e => Err e
+      None => Ok (canonicalOrSelf dir)
 
 -- The libraries a probe's scratch manifest carries as root lines.  A probe that
 -- is linked ([spLinks]) reads the target's plan and prints its notes; any other
@@ -501,11 +528,9 @@ buildCc () = envOr "CC" "clang"
 installedRoot : Unit -> <IO> String
 installedRoot () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 
--- The canonical stdlib directory of the medaka install.  Canonical because the
--- scratch manifest of a probe records it as a dependency path, which
--- `lintStdlibDir` and the language server's stdlib directory do not need to:
--- both spell it as given, and the lint and LSP import graphs may not reach
--- `build_cmd` for this.
+-- The canonical stdlib directory of the medaka install.  `lintStdlibDir` and
+-- the language server's stdlib directory spell it as given, and the lint and
+-- LSP import graphs may not reach `build_cmd` for this.
 installedStdlib : Unit -> <IO> String
 installedStdlib () = joinPath (canonicalOrSelf (installedRoot ())) "stdlib"
 
@@ -2689,6 +2714,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false))))
@@ -2766,7 +2792,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "scratchCandidatesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
-(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "stdlib"))))) (EVar "libs")))))))))))
+(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
+(DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3029,6 +3057,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false))))
+(DUse false (UseGroup ("fs") ((mem "mkdirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false))))
@@ -3106,7 +3135,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "scratchCandidatesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
-(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "stdlib"))))) (EVar "libs")))))))))))
+(DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
+(DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))

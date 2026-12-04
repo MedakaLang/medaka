@@ -779,3 +779,37 @@ smokeSideEffectRow dir =
 
 test "merged native probe: a smoke example's side effect runs once" =
   withScratchDir smokeSideEffectRow
+
+-- A project root that holds its own `runtime.mdk` and `io.mdk`.  The probe's
+-- imports of the stdlib's two modules go through the generated package, so the
+-- target's modules neither shadow them nor are imported by mistake.
+shadowRootSrc : String
+shadowRootSrc =
+  "import test.{expectEqual}\n\n-- > double 2\n-- 4\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\ntest \"double doubles\" =\n  expectEqual 6 (double 3)\n\nprop \"double is even\" (n : Int) =\n  double n % 2 == 0\n"
+
+shadowRootRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+shadowRootRow dir = match writeShadowRoot dir
+  Err e => fail "could not write the shadowing project: \{e}"
+  Ok _ =>
+    expectVerbExitStartsWithAndContains
+      "test"
+      ["--engines", "native", "\{dir}/shadow_target.mdk"]
+      0
+      ""
+      [
+        "shadow_target.mdk:3: double 2",
+        "[native] ... OK (100 tests passed)",
+        "total 3/3 passed",
+      ]
+
+writeShadowRoot : String -> <IO, FileWrite> Result String Unit
+writeShadowRoot dir = do
+  _ <- writeFile "\{dir}/medaka.toml" "[package]\nname = \"shadow_root\"\n"
+  _ <- writeFile
+    "\{dir}/runtime.mdk"
+    "export\nputStrLn : String -> Int\nputStrLn _ = 0\n"
+  _ <- writeFile "\{dir}/io.mdk" "export\ngetEnvOr : Int\ngetEnvOr = 0\n"
+  writeFile "\{dir}/shadow_target.mdk" shadowRootSrc
+
+test "native probe: a project root holding its own runtime.mdk and io.mdk still reaches the stdlib's" =
+  withScratchDir shadowRootRow
