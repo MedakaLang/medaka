@@ -78,6 +78,26 @@ int mdk_vm_number_bits(unsigned kind, mdk_vm_word value, uint64_t *bits) {
   return 1;
 }
 
+static size_t u64_slot(mdk_vm_word word) {
+  return ((uintptr_t)word >> 5) % MDK_VM_U64_CACHE_SLOTS;
+}
+
+mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *recent, uint64_t bits) {
+  mdk_vm_word box = mdk_vm_number(MDK_BC_KIND_U64, bits);
+  if (recent && box) recent->boxes[u64_slot(box)] = box;
+  return box;
+}
+
+int mdk_vm_u64_bits(const mdk_vm_u64_cache *recent, mdk_vm_word value, uint64_t *bits) {
+  if (recent && value && recent->boxes[u64_slot(value)] == value) {
+    const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)value;
+    if (cell[0] != MDK_U64_TAG) return 0;
+    memcpy(bits, cell + MDK_BOX_PAYLOAD_SLOT, sizeof(*bits));
+    return 1;
+  }
+  return mdk_vm_number_bits(MDK_BC_KIND_U64, value, bits);
+}
+
 static int compare(unsigned op, int less, int equal, int greater, mdk_vm_word *result) {
   int value;
   switch (op) {
@@ -110,9 +130,11 @@ static int floating(unsigned op, uint64_t a, uint64_t b, mdk_vm_word *result) {
 
 int mdk_vm_number_binary_source(unsigned op, unsigned kind, mdk_vm_word left,
                           mdk_vm_word right, mdk_vm_word *result,
-                          const struct mdk_source_location *source) {
+                          const struct mdk_source_location *source, mdk_vm_u64_cache *recent) {
   uint64_t a, b, bits;
-  if (!mdk_vm_number_bits(kind, left, &a) || !mdk_vm_number_bits(kind, right, &b)) return 0;
+  if (kind == MDK_BC_KIND_U64) {
+    if (!mdk_vm_u64_bits(recent, left, &a) || !mdk_vm_u64_bits(recent, right, &b)) return 0;
+  } else if (!mdk_vm_number_bits(kind, left, &a) || !mdk_vm_number_bits(kind, right, &b)) return 0;
   if (kind == MDK_BC_KIND_FLOAT) return floating(op, a, b, result);
   if (kind == MDK_BC_KIND_INT) return 0;
   int is_signed = kind == MDK_BC_KIND_I32 || kind == MDK_BC_KIND_I64;
@@ -137,13 +159,14 @@ int mdk_vm_number_binary_source(unsigned op, unsigned kind, mdk_vm_word left,
     }
     default: return 0;
   }
-  *result = mdk_vm_number(kind, bits & mask(kind));
+  *result = kind == MDK_BC_KIND_U64 ? mdk_vm_box_u64(recent, bits)
+                                    : mdk_vm_number(kind, bits & mask(kind));
   return *result != 0;
 }
 
 int mdk_vm_number_binary(unsigned op, unsigned kind, mdk_vm_word left,
                          mdk_vm_word right, mdk_vm_word *result) {
-  return mdk_vm_number_binary_source(op, kind, left, right, result, NULL);
+  return mdk_vm_number_binary_source(op, kind, left, right, result, NULL, NULL);
 }
 
 int mdk_vm_number_negate(unsigned kind, mdk_vm_word value, mdk_vm_word *result) {

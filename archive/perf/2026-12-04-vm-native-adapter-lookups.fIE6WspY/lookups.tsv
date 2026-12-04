@@ -1,0 +1,8 @@
+case	exact	lifted	miss	no_image	maps	max_exact_rows
+generic-fib	0	0	1092533	0	1	72
+gzip	525481	26	190085	0	1	72
+sql	10339	0	6868	0	1	72
+representative	533	0	14187	0	1	72
+full	807	0	27038	0	1	72
+typed-fib	0	0	3	0	1	72
+four	0	0	2	0	1	72

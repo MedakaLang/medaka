@@ -96,6 +96,8 @@ unfoldingRow row = match row.luTarget
 shapeNode : Unfolding -> SExp
 shapeNode (Literal l) = SList [SAtom "lit", litNode l]
 shapeNode Identity = SAtom "id"
+shapeNode (ForwardAtLeast slot lower n head loc) =
+  SList [SAtom "at-least", int slot, int lower, shapeNode (Forward n head loc)]
 shapeNode (Forward n head (Loc "" _ _ _ _)) =
   SList [SAtom "fwd", int n, headNode head]
 shapeNode (Forward n head (Loc file sl sc el ec)) = SList [
@@ -210,25 +212,37 @@ readUnfolding _ = shapeErr "invalid unfolding row"
 readShape : SExp -> Result String Unfolding
 readShape (SList [SAtom "lit", l]) = map Literal (readLit l)
 readShape (SAtom "id") = Ok Identity
-readShape (SList [SAtom "fwd", n, head]) = readForward n head noDeclLoc
-readShape (SList [SAtom "fwd", n, head, SList [SAtom file, a, b, c, d]]) = do
-  sl <- sexpErr (atomInt "start line" a)
-  sc <- sexpErr (atomInt "start column" b)
-  el <- sexpErr (atomInt "end line" c)
-  ec <- sexpErr (atomInt "end column" d)
-  if file == ""
-    || sl <= 0
-    || sc < 0
-    || ec < 0
-    || el < sl
-    || el == sl && ec < sc
-    || el > 4294967295
-    || sc > 4294967295
-    || ec > 4294967295 then
-    shapeErr "invalid unfolding source range"
-  else
-    readForward n head (Loc file sl sc el ec)
-readShape _ = shapeErr "invalid unfolding row"
+readShape (SList [SAtom "at-least", index, bound, fwd]) = do
+  slot <- sexpErr (atomInt "guard parameter" index)
+  lower <- sexpErr (atomInt "guard lower bound" bound)
+  target <- readForwardShape fwd
+  match target
+    Forward n head loc if slot >= 0 && slot < n =>
+      Ok (ForwardAtLeast slot lower n head loc)
+    _ => shapeErr "invalid unfolding guard parameter"
+readShape shape = readForwardShape shape
+
+readForwardShape : SExp -> Result String Unfolding
+readForwardShape (SList [SAtom "fwd", n, head]) = readForward n head noDeclLoc
+readForwardShape (SList [SAtom "fwd", n, head, SList [SAtom file, a, b, c, d]]) =
+  do
+    sl <- sexpErr (atomInt "start line" a)
+    sc <- sexpErr (atomInt "start column" b)
+    el <- sexpErr (atomInt "end line" c)
+    ec <- sexpErr (atomInt "end column" d)
+    if file == ""
+      || sl <= 0
+      || sc < 0
+      || ec < 0
+      || el < sl
+      || el == sl && ec < sc
+      || el > 4294967295
+      || sc > 4294967295
+      || ec > 4294967295 then
+      shapeErr "invalid unfolding source range"
+    else
+      readForward n head (Loc file sl sc el ec)
+readForwardShape _ = shapeErr "invalid unfolding row"
 
 readForward : SExp -> SExp -> Loc -> Result String Unfolding
 readForward n head loc = do
@@ -398,14 +412,18 @@ linkedRowsOfPackage stdlibRoot p =
     (map (relocateUnfolding stdlibRoot) p.unfoldings)
 
 relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
-relocateUnfolding stdlibRoot row = match row.luUnfolding
-  Forward n head (Loc file sl sc el ec) =>
+relocateUnfolding stdlibRoot row =
+  let moved rebuild (Loc file sl sc el ec) =
     match stripPrefix packageFileMark file
       Some path => { row |
-        luUnfolding = Forward n head (Loc "\{stdlibRoot}/\{path}" sl sc el ec),
+        luUnfolding = rebuild (Loc "\{stdlibRoot}/\{path}" sl sc el ec),
       }
       None => row
-  _ => row
+  match row.luUnfolding
+    Forward n head loc => moved (Forward n head) loc
+    ForwardAtLeast slot lower n head loc =>
+      moved (ForwardAtLeast slot lower n head) loc
+    _ => row
 
 -- One message per wanted row (owner, name, physical arity, 0 for a value)
 -- the interface does not export as asked.
