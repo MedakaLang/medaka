@@ -1,0 +1,5 @@
+case	arm	checked_box_reads	known_box_hits	u64_result_allocations
+representative	base	NA	NA	48783272
+representative	candidate	79647391	28956491	36853499
+full	base	NA	NA	124255136
+full	candidate	202872815	73798343	93862426
