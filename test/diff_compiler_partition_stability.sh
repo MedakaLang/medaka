@@ -296,6 +296,27 @@ else
 fi
 
 
+# A single initializer can mention many globals. Their first-use order is
+# part of the partition cache key, including when a name occurs twice.
+mkdir "$WORK/reference-order"
+cat > "$WORK/reference-order.ll" <<'IR'
+; mdk-module library
+@alpha = private constant i64 1
+@beta.2 = private constant i64 2
+@gamma-3 = private constant i64 3
+; mdk-module program
+@items = private constant [4 x ptr] [ptr @gamma-3, ptr @alpha, ptr @gamma-3, ptr @beta.2]
+IR
+printf '%s\n' '@gamma-3' '@alpha' '@beta.2' > "$WORK/reference-order.want"
+if pcg_partition "$WORK/reference-order.ll" "$WORK/reference-order" "" >/dev/null &&
+   awk '$2 == "=" && $3 == "external" {print $1}' "$WORK/reference-order/p1" > "$WORK/reference-order.got" &&
+   cmp -s "$WORK/reference-order.want" "$WORK/reference-order.got"; then
+  printf 'ok   %-16s references on one line retain first-use order\n' reference_order
+else
+  printf 'FAIL %-16s external declaration order changed\n' reference_order
+  fail=$((fail + 1))
+fi
+
 # The bitcode cache is tested with a fake clang so a cache hit is observable
 # without making this trust-anchor gate depend on LLVM being installed.
 cache_ok=1
