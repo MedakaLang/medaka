@@ -40,7 +40,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..), manifestDriverFor}
 import types.invocation_basis.{requestedWrapperViewModules}
-import types.serve_policy.{fileServable, ServedLibraries(..)}
+import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads}
 import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}
 import types.publish.{TcDiag}
@@ -770,20 +770,6 @@ driveJoin _ =
     gctx.effectDomains.value
     (driveInputsFor !selectedProfile False [])).tcIoJoin
 
--- The stdlib module files of a drive that serves them, once [loaded] are: seed
--- the module cache from each fresh one and report the stale ones in one line,
--- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
--- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
--- this. The MCP file check delivers its notice on the individual request.
-export
-seedStdlibFiles : (String -> <IO> Unit) ->
-  PreludeInputs ->
-  List String ->
-  List LoadedDecls ->
-  <IO> Unit
-seedStdlibFiles stop inputs owned loaded =
-  reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
-
 -- A fully decoded facts section was written after the module and its imports
 -- passed resolution. Missing sections and stale dependencies need source checks.
 export
@@ -811,13 +797,13 @@ seedCheckedNotice inputs owned loaded =
     moduleStaleLine (reverse done.sdVerdicts),
   )
 
--- [loaded] (the loader's triples, entry last) with each module the drive will
--- serve from its file handed on as its heads (`frontend.decl_heads`): one
--- [served] seeded that the drive of [inputs] may serve from a file
--- (`types.serve_policy.fileServable`, over the capture set that drive computes).
--- The entry is never served: the drive checks the last module without consulting
--- its serve policy.  The driver pins stay whole.  A module given as heads that the
--- drive checks instead is refused there, so the two answers cannot part silently.
+-- [loaded] (the loader's triples, entry last) with each module of it that
+-- [served] seeded and the drive of [inputs] serves from the file handed on as its
+-- heads (`frontend.decl_heads`).  `types.serve_policy.headedModules` decides which:
+-- the seeded modules `fileServable` admits (over the capture set that drive
+-- computes) whose loaded imports are served too.  The entry is never served.  The
+-- driver pins stay whole.  A module given as heads that the drive checks instead is
+-- refused there, so the two answers cannot part silently.
 export
 servedHeads : DriveInputs ->
   ServedLibraries ->
@@ -829,9 +815,11 @@ servedHeads inputs served loaded =
     requestedWrapperViewModules
       inputs.diManifestRequests
       (manifestDriverFor inputs None)
-  headsBefore
-    (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
-    loaded
+  let headed =
+    headedModules
+      (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
+      (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
+  headsBefore (mid => omHasKey mid headed) loaded
 
 -- `servedHeads` for a door that reads no served body: none when a profile is
 -- selected, whose target gate walks every module's bodies.
@@ -854,16 +842,6 @@ headsBefore heads ((mid, path, decls) :: rest) =
 
 isDriverPin : String -> Bool
 isDriverPin name = name == autoPrintPinName || name == asyncMainPinName
-
--- A server returns this notice to the request whose source graph it seeded.
-export
-seedStdlibNotice : PreludeInputs ->
-  List String ->
-  List LoadedDecls ->
-  <IO> Option String
-seedStdlibNotice inputs owned loaded =
-  let done = seedModuleFiles inputs owned loaded
-  moduleStaleLine (reverse done.sdVerdicts)
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),

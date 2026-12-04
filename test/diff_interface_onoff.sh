@@ -764,12 +764,17 @@ wrow() {
 }
 
 # (k) a stdlib module whose body gives a guard warning and a non-exhaustive
-# clause warning: `interface write` records them in the file, the on arm serves
-# the module (one module typechecked, against the disabled arm's three) and still
-# says both, as the count line on `check` and as rows on `check --json`.
+# clause warning, and declares an interface method spelled like a prelude
+# function: `interface write` records them in the file, the on arm serves the
+# module (one module typechecked, against the disabled arm's three) and still
+# says all three, the guard and clause warnings as the count line on `check` and
+# as rows on `check --json`, the shadow with its location on both.
 mkmroot warn
 cat > "$FB/root.mwarn/stdlib/zzwarn.mdk" <<'EOS'
 -- A probe module.
+
+export interface Neqable a where
+  neq : a -> a -> Bool
 
 export
 classify : Int -> String
@@ -791,10 +796,15 @@ want "$(cat "$FB/w.warn/a.code")" 0 "disabled arm exit code (warnings do not fai
 want "$(cat "$FB/w.warn/a.cnt")" 3 "disabled arm typecheck.module (the prelude, zzwarn and the program)"
 want "$(cat "$FB/w.warn/b.cnt")" 1 "enabled arm typecheck.module (zzwarn is served)"
 grep -F -q "2 further diagnostics in imported modules" "$FB/w.warn/b.err" || fail "carried row warn: check lacks the further-diagnostics line: $(head -c 400 "$FB/w.warn/b.err")"
-for c in W-GUARD-INEXHAUSTIVE W-NONEXHAUSTIVE-CLAUSES; do
-  grep -F -q "$c" "$FB/w.warn/b.jout" || fail "carried row warn: check --json lacks $c"
+for c in W-GUARD-INEXHAUSTIVE W-NONEXHAUSTIVE-CLAUSES W-PRELUDE-METHOD-SHADOW; do
+  for arm in a b; do
+    grep -F -q "$c" "$FB/w.warn/$arm.jout" || fail "carried row warn: arm $arm check --json lacks $c"
+  done
 done
-echo "carried row warn: check and check --json equal the disabled arm, typecheck.module on=1 off=3, both warnings said"
+for arm in a b; do
+  grep -F -q "zzwarn.mdk:4:2: interface method \`neq\` shadows the prelude function" "$FB/w.warn/$arm.err" || fail "carried row warn: arm $arm check lacks the prelude-method-shadow warning with its location: $(head -c 400 "$FB/w.warn/$arm.err")"
+done
+echo "carried row warn: check and check --json equal the disabled arm, typecheck.module on=1 off=3, the three warnings said"
 
 # (l) a stdlib module with an unbound name in a body is never written, so it is
 # never served: `interface write` fails and leaves no file, and `check` of an
@@ -818,6 +828,43 @@ ROWNAME=err
 want "$(cat "$FB/w.err/a.code")" 1 "disabled arm exit code"
 grep -F -q "R-UNBOUND" "$FB/w.err/b.jout" || fail "carried row err: check --json lacks R-UNBOUND: $(head -c 400 "$FB/w.err/b.jout")"
 echo "carried row err: no file written, check and check --json equal the disabled arm, exit 1 with R-UNBOUND"
+
+# (m) a stdlib test sibling whose subject another loaded stdlib module imports:
+# the drive checks the subject, so zzdep misses its key and is checked with it,
+# and neither is served nor handed on as declaration heads. Both modules have
+# fresh files. `check` and `check --json` of the sibling by absolute path equal
+# the disabled arm and exit 0.
+mkmroot sib
+cat > "$FB/root.msib/stdlib/zzsub.mdk" <<'EOS'
+-- A probe subject.
+
+export
+base : Int -> Int
+base n = n + 1
+EOS
+cat > "$FB/root.msib/stdlib/zzdep.mdk" <<'EOS'
+-- A probe module importing the subject.
+import zzsub.{base}
+
+export
+twice : Int -> Int
+twice n = base (base n)
+EOS
+cat > "$FB/root.msib/stdlib/zzsub_test.mdk" <<'EOS'
+import zzdep.{twice}
+import zzsub.{base}
+
+main = println (twice (base 1))
+EOS
+env MEDAKA_ROOT="$FB/root.msib" timeout 300 "$M" interface write "$FB/root.msib/stdlib/zzsub.mdk" "$FB/root.msib/stdlib/zzdep.mdk" > "$FB/sib.write" 2>&1 || fail "sibling row: interface write failed: $(head -c 400 "$FB/sib.write")"
+[ -f "$FB/root.msib/stdlib/zzsub.mdki" ] && [ -f "$FB/root.msib/stdlib/zzdep.mdki" ] || fail "sibling row: interface write left no zzsub.mdki and zzdep.mdki"
+WP="$FB/root.msib/stdlib/zzsub_test.mdk"
+wrow sib
+ROWNAME=sib
+want "$(cat "$FB/w.sib/a.code")" 0 "sibling row: disabled arm exit code"
+want "$(cat "$FB/w.sib/b.code")" 0 "sibling row: enabled arm exit code"
+want "$(cat "$FB/w.sib/b.jcode")" 0 "sibling row: enabled arm check --json exit code"
+echo "sibling row: check and check --json of a stdlib test sibling whose subject a loaded module imports equal the disabled arm, exit 0"
 
 # Exercise the run drive with the same roots used by the check rows. The
 # stale file's single notice is the only permitted difference from the

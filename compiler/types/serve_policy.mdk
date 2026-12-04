@@ -6,9 +6,12 @@
 import list.{drop, take}
 import string.{lines}
 import frontend.visibility.{isSubjectIn, useModuleIds}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omInsert, omLookup, omHasKey
+}
 import support.util.{
-  anyList, dedup, filterList, isNonEmptyL, joinNl, listLen, zipL
+  allList, anyList, dedup, initList, filterList, isNonEmptyL, joinNl, listLen,
+  zipL
 }
 import types.chain_key.{chainGraphKey, interfaceRows}
 import types.invocation_basis.{readInvocationView}
@@ -317,15 +320,38 @@ fileEligible st prev mid =
   fileServable prev.mcGraph.config.value.tcSibling st.ssCapture mid
 
 -- Whether a read-only drive over a graph whose test sibling pairs are [sibling]
--- and whose capture set is [capture] serves [mid] from the interface file seeded
--- for it.  A sibling's subject and a module in the capture set are checked: a
--- file holds neither private bindings nor an invocation view.  The door that
--- hands a seeded module on as its heads reads the same answer
--- (`driver/interface_files.servedHeads`).
+-- and whose capture set is [capture] may serve [mid] from the interface file
+-- seeded for it: a necessary condition.  A sibling's subject and a module in the
+-- capture set are checked, a file holding neither private bindings nor an
+-- invocation view; `headedModules` adds the condition on the module's imports.
 export
 fileServable : List SiblingPair -> OrdMap Unit -> String -> Bool
 fileServable sibling capture mid =
   not (isSubjectIn sibling mid || omHasKey mid capture)
+
+-- The modules of [order] (each module with the modules it imports, imports
+-- before importers, the entry last) the drive serves from their files, given
+-- [eligible], the modules `fileServable` admits that a file was seeded for.  A
+-- module the drive checks gets a fresh identity, which every module importing it
+-- carries in its key, so an eligible module is served only when each module of
+-- [order] it imports is served.  The entry is checked without consulting this
+-- policy and is never in the result.  The door that hands a seeded module on as
+-- its declaration heads reads this answer (`driver/interface_files.servedHeads`).
+export
+headedModules : (String -> Bool) -> List (String, List String) -> OrdMap Unit
+headedModules eligible order =
+  let loaded = omFromNames (map fst order) omEmpty
+  fold
+    (done (mid, imports) =>
+      if eligible mid
+        && allList
+          (m => not (omHasKey m loaded) || omHasKey m done)
+          imports then
+        omInsert mid () done
+      else
+        done)
+    omEmpty
+    (initList order)
 
 -- [step], the check of [mid], unless [prog] holds a declaration head
 -- (`frontend.decl_heads`): a module handed on without its bodies is one the

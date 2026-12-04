@@ -6,6 +6,7 @@ fileServable : List SiblingPair -> Map String Unit -> String -> Bool
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
 graphPart : ServeState -> ModuleCtx -> String
+headedModules : (String -> Bool) -> List (String, List String) -> Map String Unit
 importIdentities : ServeState -> List String -> List (String, String)
 isSubject : ModuleCtx -> String -> Bool
 lookupStep : ServeState -> ModuleCtx -> String -> String -> List String -> (ModuleKey, Option ModuleInterface)
