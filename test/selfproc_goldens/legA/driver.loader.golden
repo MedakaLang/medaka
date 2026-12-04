@@ -10,9 +10,11 @@ canonRootGo : List String -> String -> Option String -> <IO> Option String
 canonRoundTrips : PackageCtx -> String -> String -> <IO> Bool
 canonicalPathId : List (String, String) -> List String -> String -> <IO> String
 citedManifests : PackageError -> List String
-clashNote : DepLine -> DepLine -> <IO> List (String, LineNote)
+clashNote : Option String -> String -> DepLine -> DepLine -> <IO> List (String, LineNote)
+clashNotesIn : Option String -> String -> PackageError -> <IO> List (String, LineNote)
 clearLoadedSourceRecords : Unit -> Unit
 contextRootOf : PackageGraph -> List String -> String -> String -> String -> <IO> String
+copyClause : PackageNotes -> DepLine -> String -> String
 copyNote : Option String -> DepLine -> <IO> List (String, LineNote)
 copyStep : PackageNotes -> DepLine -> String -> String -> String
 cycleChain : String -> List String -> List String
@@ -66,6 +68,7 @@ internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 isGitLine : DepLine -> Bool
 isImportSegment : String -> Bool
 isKeyFaultAt : DepLine -> PackageError -> Bool
+isRefused : OwnKey -> Bool
 isTestFile : String -> <IO> Bool
 joinArrow : List String -> String
 joinSlash : List String -> String
@@ -73,8 +76,10 @@ judgeGraphFrom : String -> (String -> <IO> Option String) -> List String -> Stri
 judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
 judgedModsGo : List (String, String) -> List String -> String -> List String -> List String -> <IO> List ModuleJudgement
 keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
+keyFaultDeclaring : DepLine -> String -> PackageError -> Bool
 keyHolder : List PackageError -> DepLine -> DepLine -> <IO> KeyHolder
-keyOfNeither : List LineNote -> Option (String, String)
+keyOfNeither : List LineNote -> Option (OwnName, OwnName)
+keyRing : List PackageError -> DepLine -> Option (List (DepLine, String))
 lastOr : a -> List a -> a
 lineNotes : PackageNotes -> DepLine -> List LineNote
 lineNotesIn : Option String -> PackageError -> <IO> List (String, LineNote)
@@ -141,7 +146,8 @@ outerOf : String -> Option String -> String -> Option String
 overriddenLine : PackageGraph -> String -> String -> <IO> Option (String, String, String)
 overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
 overrideNotesOf : PackageGraph -> <IO> List OverrideNote
-ownNameStep : PackageNotes -> DepLine -> String -> String
+ownKey : Option String -> String -> DepLine -> String -> <IO> OwnKey
+ownNameStep : PackageNotes -> DepLine -> OwnName -> String
 ownText : ImportNotes -> String
 packageDirOf : String -> <IO> String
 packageErrorBody : PackageNotes -> PackageError -> String
@@ -174,6 +180,7 @@ readsOther : List (String, String) -> List String -> String -> <IO> String
 relUnderRoots : List String -> String -> String
 renameEither : DepLine -> DepLine -> String
 renameOwn : DepLine -> String
+renameOwnStep : DepLine -> String
 renameStep : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> Option String
 renamed : DepLine -> String
 retainParsed : Ref (Map String (List Decl)) -> List String -> Unit
@@ -182,9 +189,11 @@ rewriteDecls : List ImportEdge -> List Decl -> List Decl
 rewriteImports : List ImportEdge -> List Decl -> List Decl
 rewriteUsePath : String -> UsePath -> UsePath
 rewrittenPath : ImportEdge -> UsePath -> UsePath
+ringItem : (DepLine, String) -> String
 rootHome : String -> (ModuleHome, String)
 rootPackageOf : PackageNotes -> String -> String
 rootSpelling : String -> String -> <IO> List (List String)
+sameNameStep : PackageNotes -> DepLine -> OwnName -> OwnName -> String
 searchRootsAt : String -> String -> List String
 segmentsBelow : List String -> String -> List String
 segmentsUnder : String -> String -> List String
