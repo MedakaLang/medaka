@@ -1,5 +1,5 @@
 # META
-source_lines=3398
+source_lines=3399
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -203,7 +203,7 @@ import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.tc_foreign.{
   directExternSigs, externDecls, ffiCheckExternsCatalogRow,
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
-  ffiStampMode
+  ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
@@ -1429,7 +1429,8 @@ liveVarIdsOf mctx m =
 -- whatever else it names, or the declaration is a located type error.  The scheme
 -- built here is the declaration verbatim.
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
-userExternSchemes mctx decls = externSchemesGo mctx (externDecls decls)
+userExternSchemes mctx decls =
+  externSchemesGo mctx (nonGeneratedExternDecls (externDecls decls))
 
 -- The pre-#1280 body, unchanged, over the ORIGIN-STAMPED list.  It is split out
 -- rather than folded into `externSchemes` so that the recursion cannot re-enter
@@ -3439,7 +3440,7 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false) (mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
@@ -3527,7 +3528,7 @@ reportRefFaults mctx faults =
 (DTypeSig false "liveVarIdsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
 (DTypeSig false "userExternSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
-(DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "decls"))))
+(DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "nonGeneratedExternDecls") (EApp (EVar "externDecls") (EVar "decls")))))
 (DTypeSig true "externSchemesGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
 (DFunDef false "externSchemesGo" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "ty"))) (ETuple (EVar "n") (EApp (EApp (EVar "sigToScheme") (EVar "mctx")) (EVar "ty"))))) (EApp (EVar "directExternSigs") (EVar "decls"))))
 (DTypeSig false "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))
@@ -3750,7 +3751,7 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false) (mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
@@ -3838,7 +3839,7 @@ reportRefFaults mctx faults =
 (DTypeSig false "liveVarIdsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
 (DTypeSig false "userExternSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
-(DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "decls"))))
+(DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "nonGeneratedExternDecls") (EApp (EVar "externDecls") (EVar "decls")))))
 (DTypeSig true "externSchemesGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
 (DFunDef false "externSchemesGo" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "ty"))) (ETuple (EVar "n") (EApp (EApp (EVar "sigToScheme") (EVar "mctx")) (EVar "ty"))))) (EApp (EVar "directExternSigs") (EVar "decls"))))
 (DTypeSig false "sigsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))

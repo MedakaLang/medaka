@@ -39,6 +39,7 @@ binderTypeMsg : String -> String -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
 calleeLabel : Option String -> String
+calleeSpelling : String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String

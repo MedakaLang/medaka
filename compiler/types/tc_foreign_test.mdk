@@ -33,6 +33,7 @@ import types.tc_foreign.{
   ffiCheckExternsCrossable,
   ffiCheckExternsLabelled,
   ffiCheckExternsShadow,
+  ffiSigAlphaEqual,
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -223,6 +224,45 @@ test "a redeclared catalog name may widen the catalog's effect row but not narro
         (catalogCtx catalog)
         True
         (externProgram "String -> <FFI \"c\", Stdout> Unit")),
+  ]
+
+-- "same" when the signatures of two one-extern programs are the same type up to
+-- renaming, "different" otherwise.
+sameUpToRenaming : String -> String -> String
+sameUpToRenaming a b =
+  let m = fresh ()
+  match (
+    directExternSigs (parse (externProgram a)),
+    directExternSigs (parse (externProgram b)),
+  )
+    ([(_, x)], [(_, y)]) =>
+      if ffiSigAlphaEqual m x y then "same" else "different"
+    _ => "unparsed"
+
+test "a generated name's declaration is admitted at the catalog's own type up to renaming only" =
+  let catalog = "Ref a -> a -> Unit"
+  expectEach [
+    ("itself", expectEqual "same" (sameUpToRenaming catalog catalog)),
+    (
+      "renamed",
+      expectEqual "same" (sameUpToRenaming catalog "Ref b -> b -> Unit"),
+    ),
+    (
+      "an instance",
+      expectEqual
+        "different"
+        (sameUpToRenaming catalog "Ref Int -> Int -> Unit"),
+    ),
+    (
+      "a different variable",
+      expectEqual "different" (sameUpToRenaming catalog "Ref a -> b -> Unit"),
+    ),
+    (
+      "a wider row",
+      expectEqual
+        "different"
+        (sameUpToRenaming catalog "Ref a -> a -> <FFI \"c\"> Unit"),
+    ),
   ]
 
 -- ── an alias-headed extern ────────────────────────────────────────────────

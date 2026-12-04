@@ -1,5 +1,5 @@
 # META
-source_lines=327
+source_lines=334
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
@@ -289,6 +289,13 @@ ffiShadowMsg : String -> String -> String -> String
 ffiShadowMsg n want got =
   "foreign declaration `\{n}` redeclares a built-in at a type it does not have: the built-in is `\{want}`, this declaration claims `\{got}`; rename the extern, or declare it at the built-in's signature"
 
+-- `written` is the runtime.mdk spelling (`generatedExternSpelling`), never the
+-- generated name, which no program can write.
+export
+ffiGeneratedNameMsg : String -> String
+ffiGeneratedNameMsg written =
+  "foreign declaration `\{written}` names a runtime-generated extern: the runtime declares it itself, and no program may declare it at any type but the runtime's own; rename the extern"
+
 export
 ffiCatalogTailMsg : String -> String -> List String -> String
 ffiCatalogTailMsg n arrow missing =
@@ -412,6 +419,8 @@ paramIsTopDomain _ = False
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
 (DTypeSig true "ffiShadowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiShadowMsg" ((PVar "n") (PVar "want") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` redeclares a built-in at a type it does not have: the built-in is `"))) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString "`, this declaration claims `"))) (EApp (EVar "$core.display") (EVar "got"))) (ELit (LString "`; rename the extern, or declare it at the built-in's signature"))))
+(DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ffiGeneratedNameMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` names a runtime-generated extern: the runtime declares it itself, and no program may declare it at any type but the runtime's own; rename the extern"))))
 (DTypeSig true "ffiCatalogTailMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ffiCatalogTailMsg" ((PVar "n") (PVar "arrow") (PVar "missing")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` redeclares a built-in with a narrower effect row"))) (EApp (EVar "$core.display") (EVar "arrow"))) (ELit (LString ": the built-in also performs the row variable "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString "; write that variable in the row, or rename the extern"))))
 (DTypeSig true "ffiCatalogNarrowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))
@@ -509,6 +518,8 @@ paramIsTopDomain _ = False
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
 (DTypeSig true "ffiShadowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ffiShadowMsg" ((PVar "n") (PVar "want") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` redeclares a built-in at a type it does not have: the built-in is `"))) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString "`, this declaration claims `"))) (EApp (EVar "$core.display") (EVar "got"))) (ELit (LString "`; rename the extern, or declare it at the built-in's signature"))))
+(DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ffiGeneratedNameMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` names a runtime-generated extern: the runtime declares it itself, and no program may declare it at any type but the runtime's own; rename the extern"))))
 (DTypeSig true "ffiCatalogTailMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ffiCatalogTailMsg" ((PVar "n") (PVar "arrow") (PVar "missing")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` redeclares a built-in with a narrower effect row"))) (EApp (EVar "$core.display") (EVar "arrow"))) (ELit (LString ": the built-in also performs the row variable "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString "; write that variable in the row, or rename the extern"))))
 (DTypeSig true "ffiCatalogNarrowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))

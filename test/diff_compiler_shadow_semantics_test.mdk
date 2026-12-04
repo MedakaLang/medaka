@@ -1617,6 +1617,35 @@ table = [
     "L6: a written `setRef r 7` still names the runtime's `setRef`, so `!r` is 7"
     "7\n",
   rejectsOne
+    "x_pr15_extern_narrow.mdk"
+    "L6: a user `extern __setRef__` at a strict instance of the write's type is one located error, not a narrowing of `:=`"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr16_extern_export/main.mdk"
+    "L6: an exported `extern __setRef__` is refused where it is declared, so no importer's `:=` is captured"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr17_extern_effect.mdk"
+    "L6: a user `extern __setRef__` carrying an `<FFI \"c\">` row is refused, so `:=` performs no FFI"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  rejectsOne
+    "x_pr18_extern_fallthrough.mdk"
+    "a user `extern __fallthrough__` is refused as `__setRef__` is: both are the runtime's generated names"
+    "names a runtime-generated extern"
+    "T-FFI-BUILTIN-SHADOW",
+  accepts
+    "x_pr20_extern_catalog_type.mdk"
+    "L6: a user `extern __setRef__` at the catalog's own type types `:=` as the catalog does, so `!r` is 5"
+    "5\n",
+  rejectsOne
+    "x_pr19_assign_applied_to_three.mdk"
+    "L6: the arity error for `(r := 5) 3` names `setRef`, never the generated `$setRef`"
+    "`setRef` takes 2 arguments but is applied to 3"
+    "T-NOT-A-FUNCTION",
+  rejectsOne
     "n01_lambda_negative_literal_param.mdk"
     "a negative literal is no pattern, so `((-1) => e)` is one parse error on every verb, never a wildcard parameter"
     "expected a pattern"

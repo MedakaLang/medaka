@@ -595,6 +595,19 @@ sentinelExternName n =
   else
     n
 
+-- The runtime.mdk spelling of a generated extern name, `None` for any other
+-- name: the reverse of `sentinelExternName`, so a message about a user
+-- declaration of the generated name can quote what the user wrote.
+export
+generatedExternSpelling : String -> Option String
+generatedExternSpelling n =
+  if n == fallthroughName then
+    Some fallthroughExternDecl
+  else if n == setRefName then
+    Some setRefExternDecl
+  else
+    None
+
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must
 -- agree on the literal.

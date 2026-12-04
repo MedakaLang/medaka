@@ -1,5 +1,5 @@
 # META
-source_lines=654
+source_lines=667
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -599,6 +599,19 @@ sentinelExternName n =
   else
     n
 
+-- The runtime.mdk spelling of a generated extern name, `None` for any other
+-- name: the reverse of `sentinelExternName`, so a message about a user
+-- declaration of the generated name can quote what the user wrote.
+export
+generatedExternSpelling : String -> Option String
+generatedExternSpelling n =
+  if n == fallthroughName then
+    Some fallthroughExternDecl
+  else if n == setRefName then
+    Some setRefExternDecl
+  else
+    None
+
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must
 -- agree on the literal.
@@ -823,6 +836,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))
+(DTypeSig true "generatedExternSpelling" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "generatedExternSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughName")) (EApp (EVar "Some") (EVar "fallthroughExternDecl")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EVar "Some") (EVar "setRefExternDecl")) (EVar "None"))))
 (DTypeSig true "noneHeadTag" (TyCon "String"))
 (DFunDef false "noneHeadTag" () (ELit (LString "__none__")))
 (DTypeSig true "rootsOrDefault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -1008,6 +1023,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))
+(DTypeSig true "generatedExternSpelling" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "generatedExternSpelling" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughName")) (EApp (EVar "Some") (EVar "fallthroughExternDecl")) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EVar "Some") (EVar "setRefExternDecl")) (EVar "None"))))
 (DTypeSig true "noneHeadTag" (TyCon "String"))
 (DFunDef false "noneHeadTag" () (ELit (LString "__none__")))
 (DTypeSig true "rootsOrDefault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
