@@ -7455,7 +7455,7 @@ test "key rule: a name two directories are required under that is no package's n
     let alpha = "\{app}/../alpha/medaka.toml"
     let beta = "\{app}/../beta/medaka.toml"
     let said =
-      "dependency `g` names two directories: `\{app}/../alpha/../g1` (required by `alpha` at \{alpha}:5) and `\{app}/../beta/../g2` (required by `beta` at \{beta}:5). One name means one directory per build, and the root manifest cannot choose: `g` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: rewrite \{alpha}:5 as `gamma = \"../g1\"`, and rewrite \{beta}:5 as `gamma = \"../g2\"`."
+      "dependency `g` names two directories: `\{app}/../alpha/../g1` (required by `alpha` at \{alpha}:5) and `\{app}/../beta/../g2` (required by `beta` at \{beta}:5). One name means one directory per build, and the root manifest cannot choose: `g` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: rewrite \{alpha}:5 as `gamma = \"../g1\"`, and rewrite \{beta}:5 as `gamma = \"../g2\"`. Both packages are named `gamma`, so the two rewritten lines clash again under it: declare `gamma` in the root manifest \{app}/medaka.toml to choose."
     expectAll [
       checkSaying [] app [said],
       labelFail
@@ -7654,6 +7654,273 @@ test "key rule: a key the manifest declares already is freed by the step that fi
             checkAccepts [] app)),
         ])),
     ])
+
+-- `alpha` and `beta` declare the packages `g1`, named [a], and `g2`, named [b],
+-- under the key `j`, and `alpha`'s manifest holds [alphaExtra] after its line;
+-- `app` declares `alpha` and `beta`.
+keyTwoNames : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Result String String
+keyTwoNames dir a b alphaExtra = do
+  _ <- keyPackage dir "g1" a
+  _ <- keyPackage dir "g2" b
+  _ <- keyPackage dir "other" "other"
+  _ <- putFiles "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\nj = \"../g1\"\n\{alphaExtra}",
+    ),
+    ("core.mdk", "export\ng : Int\ng = 1\n"),
+  ]
+  _ <- keyDeclarer dir "beta" "j" "g2"
+  keyApp dir "alpha" "alpha = \"../alpha\"\nbeta = \"../beta\"\n"
+
+-- Both lines of `keyTwoNames` rewritten as the names [a] and [b] of the
+-- packages: the tree the remedy asks for.
+keyTwoRewritten : String -> String -> String -> <Exec, IO> Result String Unit
+keyTwoRewritten dir a b = do
+  _ <- keyDeclarer dir "alpha" a "g1"
+  keyDeclarer dir "beta" b "g2"
+
+test "key rule: a two-roots line is offered only a key the graph accepts, and the offered steps are accepted" = withScratchDir
+  (dir =>
+    let alpha = "alpha/medaka.toml:5"
+    let beta = "beta/medaka.toml:5"
+    expectAll [
+      labelFail
+        "a package named like a stdlib module: renamed first, no line for it"
+        (needs (keyTwoNames dir "list" "delta" "") (app => expectAll [
+          checkSaying [] app [
+            "The two lines are the fault: \{app}/../\{alpha} has no line to write, as `list`, the name of the package at \{app}/../alpha/../g1, cannot be a key (`list` is also the name of a module of the stdlib, so `import list.x` could mean either); rename the package in \{app}/../alpha/../g1/medaka.toml, then declare it under its new name, and rewrite \{app}/../\{beta} as `delta = \"../g2\"`.",
+          ],
+          checkLacks [] app ["`list = \"../g1\"`", "declare `"],
+          labelFail
+            "renamed, and both lines rewritten"
+            (needs (keyPackage dir "g1" "gamma") (_ => needs (keyTwoRewritten
+              dir
+              "gamma"
+              "delta") (_ =>
+              checkAccepts [] app))),
+        ])),
+      labelFail
+        "an empty name is called one"
+        (needs (keyTwoNames dir "gamma" "" "") (app => expectAll [
+          checkSaying [] app [
+            "rewrite \{app}/../\{alpha} as `gamma = \"../g1\"`, and \{app}/../\{beta} has no line to write, as an empty name, the name of the package at \{app}/../beta/../g2, cannot be a key (a dependency name is one import segment); rename the package in \{app}/../beta/../g2/medaka.toml, then declare it under its new name.",
+          ],
+          checkLacks [] app ["` = \""],
+          labelFail
+            "renamed, and both lines rewritten"
+            (needs (keyPackage dir "g2" "delta") (_ => needs (keyTwoRewritten
+              dir
+              "gamma"
+              "delta") (_ =>
+              checkAccepts [] app))),
+        ])),
+      labelFail
+        "a name the manifest declares on another line: that line is mended first"
+        (needs (keyTwoNames
+          dir
+          "gamma"
+          "delta"
+          "gamma = \"../other\"\n") (app => expectAll [
+          checkSaying [] app [
+            "The two lines are the fault: mend line 6 of that manifest, which declares `gamma` already (for \{app}/../alpha/../other), then rewrite \{app}/../\{alpha} as `gamma = \"../g1\"`, and rewrite \{app}/../\{beta} as `delta = \"../g2\"`.",
+          ],
+          labelFail
+            "that line mended, then both lines rewritten"
+            (needs (putFiles "\{dir}/alpha" [
+              (
+                "medaka.toml",
+                "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../g1\"\nother = \"../other\"\n",
+              ),
+            ]) (_ => needs (keyDeclarer dir "beta" "delta" "g2") (_ =>
+              checkAccepts [] app))),
+        ])),
+    ])
+
+test "key rule: two packages of one name that are rewritten clash again, and the root manifest declares the name" = withScratchDir
+  (dir => needs (keyClash dir "g") (app => expectAll [
+    checkSaying [] app [
+      "Both packages are named `gamma`, so the two rewritten lines clash again under it: declare `gamma` in the root manifest \{app}/medaka.toml to choose.",
+    ],
+    labelFail
+      "the rewrites, then the root's line"
+      (needs (keyTwoRewritten dir "gamma" "gamma") (_ => needs (keyApp
+        dir
+        "alpha"
+        "alpha = \"../alpha\"\nbeta = \"../beta\"\ngamma = \"../g1\"\n") (_ =>
+        checkAccepts [] app))),
+  ]))
+
+test "key rule: two packages of one name that are rewritten need no root line when the root manifest declares the name" = withScratchDir
+  (dir => needs (keyClash dir "g") (app => needs (keyApp
+    dir
+    "alpha"
+    "alpha = \"../alpha\"\nbeta = \"../beta\"\ngamma = \"../g1\"\n") (_ => expectAll
+    [
+      checkSaying [] app [
+        "The two lines are the fault: rewrite \{app}/../alpha/medaka.toml:5 as `gamma = \"../g1\"`, and rewrite \{app}/../beta/medaka.toml:5 as `gamma = \"../g2\"`.",
+      ],
+      checkLacks [] app ["clash again"],
+      labelFail
+        "the rewrites"
+        (needs (keyTwoRewritten dir "gamma" "gamma") (_ => checkAccepts [] app)),
+    ])))
+
+test "key rule: a holder that names no package is not renamed, and the steps offered are accepted" = withScratchDir
+  (dir =>
+    let said =
+      app =>
+        "\{app}/medaka.toml:5: dependency `g` is the package `gamma` (\{app}/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be: `gamma` is a key this manifest declares already (line 6, for \{app}/../other). Line 6 names no package, so there is none to rename there: remove or mend that line (its own fault is printed with it), or rename the package in \{app}/../gamma/medaka.toml, then declare it under its new name."
+    expectAll [
+      labelFail
+        "a directory with no manifest"
+        (needs (keyPackage
+          dir
+          "gamma"
+          "gamma") (_ => needs (putFiles "\{dir}/other" [
+          ("core.mdk", "export\ng : Int\ng = 7\n"),
+        ]) (_ => needs (keyApp
+          dir
+          "g"
+          "g = \"../gamma\"\ngamma = \"../other\"\n") (app => expectAll [
+          checkSaying [] app [said app],
+          checkLacks [] app ["or the one in", "other/medaka.toml, then"],
+          labelFail
+            "this package renamed: the holder's own fault is what remains"
+            (needs (keyPackage dir "gamma" "gamma2") (_ => needs (keyApp
+              dir
+              "gamma2"
+              "gamma2 = \"../gamma\"\ngamma = \"../other\"\n") (_ => checkSaying
+              []
+              app
+              [
+                "\{app}/medaka.toml:6: dependency `gamma` (\{app}/../other) has no medaka.toml",
+              ]))),
+          labelFail
+            "the line removed: the key's own fault remains, and is accepted"
+            (needs (keyPackage dir "gamma" "gamma") (_ => needs (keyApp
+              dir
+              "g"
+              "g = \"../gamma\"\n") (_ => expectAll [
+              checkSaying [] app [
+                keyWrite app 5 "g" "gamma" "\{app}/../gamma" "../gamma",
+              ],
+              needs (keyApp dir "gamma" "gamma = \"../gamma\"\n") (_ =>
+                checkAccepts [] app),
+            ]))),
+          labelFail
+            "the line mended: a package of another name, declared under it"
+            (needs (keyPackage dir "other" "other") (_ => needs (keyApp
+              dir
+              "g"
+              "g = \"../gamma\"\nother = \"../other\"\n") (_ => checkSaying
+              []
+              app
+              [keyWrite app 5 "g" "gamma" "\{app}/../gamma" "../gamma"]))),
+        ])))),
+      labelFail
+        "a directory that does not exist"
+        (needs (keyPackage dir "gamma" "gamma") (_ => needs (keyApp
+          dir
+          "g"
+          "g = \"../gamma\"\ngamma = \"../nonexist\"\n") (app => expectAll [
+          checkSaying [] app [
+            "(line 6, for \{app}/../nonexist). Line 6 names no package, so there is none to rename there",
+          ],
+          checkLacks [] app ["nonexist/medaka.toml, then"],
+        ]))),
+    ])
+
+test "key rule: key faults that hold each other's keys are rewritten at once" = withScratchDir
+  (dir =>
+    let rewrite =
+      "Rewrite the lines at once, each as its package's name: line 5 as `gamma = \"../gamma\"`; line 6 as `g = \"../g\"`."
+    expectAll [
+      labelFail
+        "a swap"
+        (needs (keyPackage dir "gamma" "gamma") (_ => needs (keyPackage
+          dir
+          "g"
+          "g") (_ => needs (keyApp
+          dir
+          "g"
+          "g = \"../gamma\"\ngamma = \"../g\"\n") (app => expectAll [
+          checkSaying [] app [
+            "\{app}/medaka.toml:5: dependency `g` is the package `gamma` (\{app}/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be yet: `gamma` is a key this manifest declares already (line 6), and that line is itself refused: the refused lines hold each other's keys, so none is mended first. \{rewrite}",
+            "\{app}/medaka.toml:6: dependency `gamma` is the package `g` (\{app}/../g), and a dependency is declared under its package's own name, which `g` cannot be yet: `g` is a key this manifest declares already (line 5), and that line is itself refused: the refused lines hold each other's keys, so none is mended first. \{rewrite}",
+          ],
+          labelFail
+            "both lines rewritten"
+            (needs (keyApp dir "g" "gamma = \"../gamma\"\ng = \"../g\"\n") (_ =>
+              checkAccepts [] app)),
+        ])))),
+      labelFail
+        "a ring of three lines"
+        (needs (keyPackage dir "a" "a") (_ => needs (keyPackage
+          dir
+          "b"
+          "b") (_ => needs (keyPackage dir "c" "c") (_ => needs (keyApp
+          dir
+          "b"
+          "b = \"../a\"\na = \"../c\"\nc = \"../b\"\n") (app => expectAll [
+          checkSaying [] app [
+            "Rewrite the lines at once, each as its package's name: line 5 as `a = \"../a\"`; line 6 as `c = \"../c\"`; line 7 as `b = \"../b\"`.",
+          ],
+          labelFail
+            "all three lines rewritten"
+            (needs (keyApp
+              dir
+              "b"
+              "a = \"../a\"\nc = \"../c\"\nb = \"../b\"\n") (_ =>
+              checkAccepts [] app)),
+        ]))))),
+    ])
+
+test "key rule: a name that shadows something, in a line of a fetched copy, asks for another commit of the copy" = withScratchDir
+  (dir =>
+    let env = fetchEnv "\{dir}/cache"
+    let entry = "\{dir}/cache/pkg/json5/\{commit}"
+    needs (keyCopy
+      dir
+      commit
+      "list = \"./util\""
+      (Some "[package]\nname = \"list\"\n")) (app => expectAll [
+      checkSaying env app [
+        "\{entry}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. \{keyCopyAsks}in which the package at \{entry}/./util has another name, declared under that name.",
+      ],
+      checkLacks env app ["rename the package in", "util/medaka.toml and"],
+      labelFail
+        "another commit of the copy that does not declare it"
+        (needs (keyCopy
+          dir
+          keyCopyNext
+          "util = \"./util\""
+          (Some "[package]\nname = \"util\"\n")) (next =>
+          checkAccepts env next)),
+    ]))
+
+test "key rule: a name that shadows the stdlib, for a path that is a file, names no package to change" = withScratchDir
+  (dir => needs (putFiles dir [("afile", "x\n")]) (_ => needs (keyApp
+    dir
+    "list"
+    "list = \"../afile\"\n") (app => expectAll [
+    checkSaying [] app [
+      "\{app}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.\n",
+      "\{app}/medaka.toml:5: dependency `list` names a file, not a directory: `../afile` (as written), `\{app}/../afile` (resolved).",
+    ],
+    checkLacks [] app ["afile/medaka.toml", "To declare it"],
+    labelFail
+      "declared under a package's own name"
+      (needs (keyPackage dir "x" "x") (_ => needs (keyApp
+        dir
+        "x"
+        "x = \"../x\"\n") (_ =>
+        checkAccepts [] app))),
+  ])))
 
 test "key rule: a package with an empty name is called that, and a name that makes it a dependency is accepted" = withScratchDir
   (dir => needs (keyGamma dir "") (_ => needs (keyApp
