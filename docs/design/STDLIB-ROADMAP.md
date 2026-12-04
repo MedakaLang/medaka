@@ -112,7 +112,7 @@ add when a caller appears.
   name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
 - `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpperAscii` and `isLowerAscii` test ASCII letters only.
 - `string.isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`. The first four behave as before; `isPunctAscii` is now true for all 32 ASCII punctuation characters, where `isPunct` was false for ``$ + < = > ^ ` | ~``. The old names are gone, so a program that uses one no longer compiles; the error does not name the new one. `isDigit` and `isSpace` are unchanged.
-- `time` exports `Weekday`, its constructors `Monday` to `Sunday`, `weekday` and `dayOfYear`. A program's own definition of one of those names still wins over `import time.*`, but beside another wildcard import that brings a `Monday` the bare constructor is ambiguous and the program no longer compiles.
+- `time` exports `Weekday`, its constructors `Monday` to `Sunday`, `weekday` and `dayOfYear`. A program's own definition of one of those names still wins over `import time.*`, but beside another wildcard import that brings one of those names (a `Monday` constructor, a `weekday` or `dayOfYear` function, a `Weekday` type) the bare name is ambiguous and the program no longer compiles.
 
 ## 1. Summary
 
