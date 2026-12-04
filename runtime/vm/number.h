@@ -7,7 +7,10 @@
 /* An execution keeps strong references to boxes it allocated. A hit therefore
    proves the cell's address and capacity even across a collection. */
 enum { MDK_VM_U64_CACHE_SLOTS = 32 };
-typedef struct { mdk_vm_word boxes[MDK_VM_U64_CACHE_SLOTS]; } mdk_vm_u64_cache;
+typedef struct {
+  mdk_vm_word boxes[MDK_VM_U64_CACHE_SLOTS];
+  mdk_vm_word zero_one[2];
+} mdk_vm_u64_cache;
 
 mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *, uint64_t);
 int mdk_vm_u64_bits(const mdk_vm_u64_cache *, mdk_vm_word, uint64_t *);
