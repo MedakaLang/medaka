@@ -612,8 +612,8 @@ readIndex high count prefix = do
     SList ((SAtom "index") :: n :: h :: c :: entries) => do
       declared <- atomInt "index/index.1" n
       indexHigh <- atomInt "index/index.2" h
-      carried <- decCarried "index/index.3" c
-      rows <- listOfSExp decEntry "index" (SList entries)
+      carried <- withoutPaths (p => decCarried p c) "index/index.3"
+      rows <- withoutPaths (p => listOfSExp decEntry p (SList entries)) "index"
       if declared /= count || length rows /= count then
         Err SexpError {
           seOffset = 0,

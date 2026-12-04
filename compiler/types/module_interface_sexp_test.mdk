@@ -596,6 +596,33 @@ test "a reader refuses every file that is not whole and true" =
       ),
     ]
 
+-- [good], a file of one section, with its index entry's length replaced by [len]
+-- and the header's digest recomputed over the index.
+withEntryLength : String -> String -> String
+withEntryLength good len = match parseSExp (indexText good)
+  Ok (SList [i, n, h, c, SList [e, js, _, d]]) =>
+    withIndexText
+      good
+      "\{renderSExp (SList [i, n, h, c, SList [e, js, SAtom len, d]])}\n"
+  _ => good
+
+test "an index entry that is wrong is refused at its path" = match recorded ()
+  None => fail "no interface recorded"
+  Some (mi, good) => expectEach [
+    (
+      "a negative length",
+      expectEqual
+        "malformed index/0/entry.2: -1: a negative length"
+        (verdict (readFor mi (withEntryLength good "-1"))),
+    ),
+    (
+      "a length that is not a number",
+      expectEqual
+        "malformed index/0/entry.2: expected an integer"
+        (verdict (readFor mi (withEntryLength good "x"))),
+    ),
+  ]
+
 -- The header's high-water edited to [other], the rest of the file as written.
 withHeaderHigh : Int -> String -> String
 withHeaderHigh other good =
