@@ -716,6 +716,8 @@ static unsigned u64_producer(const unsigned char *code) {
     case MDK_BC_U64_OR: return MDK_VM_U64_CHAIN_OR;
     case MDK_BC_U64_XOR: return MDK_VM_U64_CHAIN_XOR;
     case MDK_BC_U64_TRUNCATE: return MDK_VM_U64_CHAIN_TRUNCATE;
+    case MDK_BC_U64_SHL: return MDK_VM_U64_CHAIN_SHL;
+    case MDK_BC_U64_SHR: return MDK_VM_U64_CHAIN_SHR;
     default: return 0;
   }
 }
@@ -730,7 +732,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
     unsigned producer = u64_producer(code + at);
-    if (previous && ((producer && producer != MDK_VM_U64_CHAIN_TRUNCATE) ||
+    /* A shift or truncate takes an Int on top, so it can only begin a chain. */
+    if (previous && ((producer >= MDK_VM_U64_CHAIN_ADD && producer <= MDK_VM_U64_CHAIN_XOR) ||
                      code[at] == MDK_BC_U64_TO_INT))
       code[previous_at] = (unsigned char)previous;
     previous = producer;

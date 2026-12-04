@@ -1,0 +1,17 @@
+"""Link the repository bytecode runner with a chosen runtime and native package."""
+from pathlib import Path
+import subprocess
+import sys
+
+source, package, output = (Path(arg).resolve() for arg in sys.argv[1:])
+runtime = source / "runtime"
+driver = output.with_suffix(".c")
+template = (source / "test/vm/split_run.c").read_text()
+ordinary = "mdk_vm_limits limits = {16000000, 2000000, 100000000};"
+assert template.count(ordinary) == 1
+driver.write_text(template.replace(ordinary, ordinary.replace("100000000}", "2000000000}")))
+subprocess.run([
+    "clang-21", "-O2", "-g", "-pthread", "-I" + str(runtime), "-DMDK_SPLIT_PACKAGE",
+    driver, package, *sorted(runtime.glob("*.c")), *sorted((runtime / "vm").glob("*.c")),
+    "-lgc", "-lm", "-ldl", "-o", output,
+], check=True)
