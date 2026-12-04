@@ -34,6 +34,7 @@ import driver.package_graph.{
   decide,
   declaredContext,
   entryDirOf,
+  faultSites,
   findManifestDir,
   gitCacheEntry,
   guessesName,
@@ -959,6 +960,7 @@ factsFetched fetched reqs = Facts {
   fDirs = omEmpty,
   fHeld = omEmpty,
   fRootOnly = [],
+  fNames = omEmpty,
 }
 
 -- The lines of each of the packages [ps], from [reqs].
@@ -1016,6 +1018,7 @@ faultKey (BadForm l why) = "form \{l.dlManifest} \{l.dlName} \{debug why}"
 faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
 faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"
 faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
+faultKey (KeyNotName l name) = "key \{l.dlManifest} \{l.dlName} \{name}"
 
 -- The faults of [facts] other than not-fetched ones, as `verdict` keys them.
 faultsBesidesFetch : Facts -> List String
@@ -1897,6 +1900,10 @@ test "a fault depends on the root when another root reading its manifest can say
       "an unreadable manifest: read alike by every reader"
       (ManifestUnread "/d/medaka.toml" None "is a directory")
       False,
+    row
+      "a key that is not its package's name: the root may name the line, replacing it"
+      (KeyNotName named "gamma")
+      True,
   ]
 
 test "one dependency's manifest is judged otherwise under a root that names its line" =
@@ -1909,5 +1916,98 @@ test "one dependency's manifest is judged otherwise under a root that names its 
     (
       "a root that names it: the line is replaced and not judged",
       expectEqual ["ok"] (verdict (factsOf (reqs ++ [req "/r" "g" "/p3"]))),
+    ),
+  ]
+
+-- The tree of [reqs], each package of [stated] naming itself as its second says.
+namedTree : List Requirement -> List (String, String) -> Facts
+namedTree reqs stated =
+  let facts = factsOf reqs
+  { facts |
+    fNames = fold (acc kv => omInsert (fst kv) (snd kv) acc) omEmpty stated,
+  }
+
+-- The faults of [facts], none when it is accepted.
+errorsOf : Facts -> List PackageError
+errorsOf facts = match verdictOf facts
+  Ok _ => []
+  Err errs => errs
+
+test "a key that is not the name of the package it names is one fault at its line" =
+  let reqs = [req "/r" "g" "/p1"]
+  expectEach [
+    (
+      "another name",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict (namedTree reqs [("/p1", "gamma")])),
+    ),
+    (
+      "the same name",
+      expectEqual ["ok"] (verdict (namedTree reqs [("/p1", "g")])),
+    ),
+    (
+      "a case apart",
+      expectEqual
+        ["key /r/medaka.toml g G"]
+        (verdict (namedTree reqs [("/p1", "G")])),
+    ),
+    ("no name stated", expectEqual ["ok"] (verdict (namedTree reqs []))),
+    (
+      "its site is the line",
+      expectEqual
+        [("/r/medaka.toml", 1)]
+        (flatMap faultSites (errorsOf (namedTree reqs [("/p1", "gamma")]))),
+    ),
+  ]
+
+test "a line the key rule would fault is judged only when it is followed, placed and alone" =
+  let reqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+  let named = [("/p1", "a"), ("/p2", "other")]
+  let shadowed = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
+    lfShadows = Some (shadowedAs StdlibPackage),
+  }
+  let withShadow = namedTree [req "/r" "g" "/p1"] [("/p1", "gamma")]
+  expectEach [
+    (
+      "followed in the package that declares it",
+      expectEqual
+        ["key /p1/medaka.toml g other"]
+        (verdict (namedTree reqs named)),
+    ),
+    (
+      "replaced by the root's line: not judged",
+      expectEqual
+        ["ok"]
+        (verdict
+          (namedTree (reqs ++ [req "/r" "g" "/p3"]) (named ++ [("/p3", "g")]))),
+    ),
+    (
+      "a directory that is absent: only that fault",
+      expectEqual
+        ["missing /p1/medaka.toml g"]
+        (verdict (namedTree [req "/r" "a" "/p1", req "/p1" "g" "/p4"] named)),
+    ),
+    (
+      "a name two directories are required under: only the two-roots fault",
+      expectEqual
+        ["two g /p1 /p3"]
+        (verdict
+          (namedTree
+            [
+              req "/r" "a" "/p1",
+              req "/r" "b" "/p2",
+              req "/p1" "g" "/p3",
+              req "/p2" "g" "/p1",
+            ]
+            [("/p1", "a"), ("/p2", "b"), ("/p3", "c")])),
+    ),
+    (
+      "the shadowing fault of the wrong key is not said beside it",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict { withShadow |
+          fPackages = omInsert "/r" [shadowed] withShadow.fPackages,
+        }),
     ),
   ]

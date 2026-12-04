@@ -57,7 +57,7 @@ import compiler_cli_test_support.{
   resultTo, runMedaka, uriOf
 }
 import json.{Json(..), get, parse}
-import list.{break, drop, dropWhile, head, lookup, takeWhile}
+import list.{break, drop, dropWhile, head, last, lookup, takeWhile}
 import path.{basename, dirname}
 import string.{
   contains, countOccurrences, lines, replaceAll, split, startsWith, stripPrefix, stripSuffix,
@@ -1078,6 +1078,20 @@ appliedRuns dir files entryRel expected = needs (forEach
       else
         expectTextContainsAll [expected] out)
 
+-- Writes [files] below [dir], as `appliedRuns` does; then `medaka check` and
+-- `medaka run` of [entryRel] below [dir] exit 1 and print each of [needles]: a
+-- step a message names is a line the graph refuses.
+appliedRefused : String ->
+  List (String, String) ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+appliedRefused dir files entryRel needles = needs (forEach
+  ((name, text) => writeFile "\{dir}/\{name}" text)
+  files) (_ =>
+  let entry = "\{dir}/\{entryRel}"
+  expectAll (map (rejectsOn [] needles entry) ["check", "run"]))
+
 -- `medaka check`, `run` and `build` of [entry], and `check --json` in
 -- [importer], reject it with [text], under the variables [env].
 rejectedWith : List String ->
@@ -1133,7 +1147,7 @@ test "extent: a package whose name is no dependency key is declared under a key 
                 entry
                 entry
                 "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to package `\{name}` (\{dir}/app/inner), not to `app`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
-              appliedRuns
+              appliedRefused
                 dir
                 [
                   (
@@ -1150,7 +1164,10 @@ test "extent: a package whose name is no dependency key is declared under a key 
                   ),
                 ]
                 "app/bykey.mdk"
-                "inner-x",
+                [
+                  "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `\{name}` (\{dir}/app/./inner), and a dependency is declared under its package's own name, which `\{name}` cannot be: ",
+                  "Rename the package in \{dir}/app/./inner/medaka.toml, then declare it under its new name.",
+                ],
             ]))))
       ["my-app", "let", "2d", "list", "map", "core"])
 
@@ -1164,7 +1181,7 @@ test "extent: a nested package with the importer's own name is a different packa
         entry
         entry
         "import `inner.x` in \{entry}: \{dir}/app/inner/x.mdk belongs to a different package that is also named `app` (\{dir}/app/inner), not to the one that imports it. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.x`.",
-      appliedRuns
+      appliedRefused
         dir
         [
           (
@@ -1181,7 +1198,9 @@ test "extent: a nested package with the importer's own name is a different packa
           ),
         ]
         "app/bykey.mdk"
-        "inner-x",
+        [
+          "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `app` (\{dir}/app/./inner), and a dependency is declared under its package's own name. Write `app = \"./inner\"`, then import it as `app.<module>`.",
+        ],
     ]))
 
 -- `app` declares `d = "../d"` and has a directory `foo`, which an import of
@@ -1240,7 +1259,7 @@ test "extent: a package nested in a dependency, named like a directory of the ro
             importer
             entry
             "import `foo.y` in \{importer}: \{dir}/app/../d/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
-          appliedRuns
+          appliedRefused
             dir
             [
               (
@@ -1259,7 +1278,9 @@ test "extent: a package nested in a dependency, named like a directory of the ro
               ),
             ]
             "app/main.mdk"
-            "FOO-y",
+            [
+              "\{dir}/app/../d/medaka.toml:5: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/./foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is also the name of the directory `\{dir}/app/foo`, so `import foo.x` could mean either. Rename the package in \{dir}/app/../d/./foo/medaka.toml, then declare it under its new name.",
+            ],
         ]))
 
 -- The importer's manifest declares `foo` for another directory, `other`; the
@@ -1300,7 +1321,7 @@ test "extent: a nested package named like a key the root's manifest declares is 
             entry
             entry
             "import `sub.foo.y` in \{entry}: \{dir}/app/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/sub/foo), not to `app`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/medaka.toml, then write `import <key>.y`.",
-          appliedRuns
+          appliedRefused
             dir
             [
               (
@@ -1317,7 +1338,9 @@ test "extent: a nested package named like a key the root's manifest declares is 
               ),
             ]
             "app/main.mdk"
-            "FOO-y",
+            [
+              "\{dir}/app/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/./sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already. Rename the package in \{dir}/app/./sub/foo/medaka.toml, then declare it under its new name.",
+            ],
         ]))
 
 -- The same, with the importer `d/api.mdk` in a dependency `d` that declares
@@ -1373,7 +1396,7 @@ test "extent: a nested package named like a key a dependency's manifest declares
             importer
             entry
             "import `sub.foo.y` in \{importer}: \{dir}/app/../d/sub/foo/y.mdk belongs to package `foo` (\{dir}/app/../d/sub/foo), not to `d`. Declare it under a key of your choice: `<key> = \"./sub/foo\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
-          appliedRuns
+          appliedRefused
             dir
             [
               (
@@ -1392,7 +1415,9 @@ test "extent: a nested package named like a key a dependency's manifest declares
               ),
             ]
             "app/main.mdk"
-            "FOO-y",
+            [
+              "\{dir}/app/../d/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/./sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already. Rename the package in \{dir}/app/../d/./sub/foo/medaka.toml, then declare it under its new name.",
+            ],
         ]))
 
 -- `app` declares its parent `outer`, which holds `app`; `outer.app.helper` is
@@ -1718,7 +1743,7 @@ test "extent: a root override of the importer's line is said, and a key of the i
             importer
             entry
             "import `inner.y` in \{importer}: \{dir}/app/../d/inner/y.mdk belongs to package `g` (\{dir}/app/../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. Declare it under a key of your choice: `<key> = \"./inner\"` under `[dependencies]` in \{dir}/app/../d/medaka.toml, then write `import <key>.y`.",
-          appliedRuns
+          appliedRefused
             dir
             [
               (
@@ -1737,7 +1762,9 @@ test "extent: a root override of the importer's line is said, and a key of the i
               ),
             ]
             "app/main.mdk"
-            "d/inner/y",
+            [
+              "\{dir}/app/../d/medaka.toml:6: dependency `mine` is the package `g` (\{dir}/app/../d/./inner), and a dependency is declared under its package's own name, which `g` cannot be: `g` is a key this manifest declares already. Rename the package in \{dir}/app/../d/./inner/medaka.toml, then declare it under its new name.",
+            ],
         ]))
 
 -- # an entry inside a dependency directory that has no manifest
@@ -6950,3 +6977,394 @@ test "manifest: the repl stops at start on a manifest it cannot judge, as check 
       "./medaka.toml:3:", "`site-root` is not a string"
     ],
   ]))))
+
+-- # key rule: a dependency is declared under its package's own name
+--
+-- A line whose key is not the `[package] name` of the package it names is one
+-- fault at its line, `R-PACKAGE-MANIFEST`: every verb that loads the graph
+-- prints it, `check --json` files it under the manifest without a range, and
+-- both servers publish it.  Each row writes its trees into scratch.
+
+-- The package `gamma`, named [name], at [dir]/gamma; it exports `g`.
+keyGamma : String -> String -> <Exec, IO> Result String Unit
+keyGamma dir name = putFiles "\{dir}/gamma" [
+  ("medaka.toml", "[package]\nname = \"\{name}\"\n"),
+  ("core.mdk", "export\ng : Int\ng = 7\n"),
+]
+
+-- The entry of a project that imports `core` of the dependency [key].
+keyMainOf : String -> String
+keyMainOf key = "import \{key}.core as C\n\nmain = println (intToString C.g)\n"
+
+-- The project `app` at [dir]/app whose `[dependencies]` hold the lines [deps],
+-- the first at line 5, and whose entry imports `core` of the dependency [key];
+-- its directory.
+keyApp : String -> String -> String -> <Exec, IO> Result String String
+keyApp dir key deps = do
+  _ <- putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\n\{deps}",
+    ),
+    ("main.mdk", keyMainOf key),
+    (
+      "t_test.mdk",
+      "import test.{expectEqual}\nimport \{key}.core as C\n\ntest \"uses the dependency\" =\n  expectEqual C.g C.g\n",
+    ),
+  ]
+  Ok "\{dir}/app"
+
+-- The fault of the line [key] at [line] of the manifest in [mdir], whose
+-- package [name] lies at [at], when [name] is a key the manifest accepts.
+keyWrite : String -> Int -> String -> String -> String -> String -> String
+keyWrite mdir line key name at value =
+  "\{mdir}/medaka.toml:\{intToString line}: dependency `\{key}` is the package `\{name}` (\{at}), and a dependency is declared under its package's own name. Write `\{name} = \"\{value}\"`, then import it as `\{name}.<module>`."
+
+-- The fault of the line [key] at [line] of the manifest in [mdir], whose
+-- package [name] lies at [at], when [name] is no key: [why].
+keyRename : String -> Int -> String -> String -> String -> String -> String
+keyRename mdir line key name at why =
+  "\{mdir}/medaka.toml:\{intToString line}: dependency `\{key}` is the package `\{name}` (\{at}), and a dependency is declared under its package's own name, which `\{name}` cannot be: \{why}. Rename the package in \{at}/medaka.toml, then declare it under its new name."
+
+-- Every verb that loads the graph of [app] refuses it saying [said]: `check`,
+-- `run`, `build`, `lint`, `test`, and `check --json`, which files it under the
+-- manifest [file].
+keyRefused : String -> String -> String -> <Exec, IO> Expectation
+keyRefused app file said =
+  let entry = "\{app}/main.mdk"
+  expectAll [
+    rejectsOn [] [said] entry "check",
+    rejectsOn [] [said] entry "run",
+    rejectsOn [] [said] entry "build",
+    rejectsOn [] [said] entry "lint",
+    rejectsOn [] [said] "\{app}/t_test.mdk" "test",
+    labelFail "check --json" (svKeyJson app file said),
+  ]
+
+test "key rule: a dependency declared under another name than its package's is refused by every verb" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (keyApp
+    dir
+    "g"
+    "g = \"../gamma\"\n") (app =>
+    keyRefused
+      app
+      "\{app}/medaka.toml"
+      (keyWrite app 5 "g" "gamma" "\{app}/../gamma" "../gamma"))))
+
+test "key rule: the project's own directory spells the fault relative to it" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (keyApp
+    dir
+    "g"
+    "g = \"../gamma\"\n") (app => rejectsSaying app "check" "main.mdk" [
+    "./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = \"../gamma\"`, then import it as `gamma.<module>`.",
+  ])))
+
+test "key rule: a key that differs from its package's name only by case is refused" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (keyApp
+    dir
+    "Gamma"
+    "Gamma = \"../gamma\"\n") (app =>
+    rejectsOn
+      []
+      [keyWrite app 5 "Gamma" "gamma" "\{app}/../gamma" "../gamma"]
+      "\{app}/main.mdk"
+      "check")))
+
+-- `app` declares the package `shared` as `sh`, and `mid`, which declares it as
+-- `core2`: one directory under two keys, so each line is a fault.
+test "key rule: one package declared under two keys is refused at each line" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/shared" [
+          ("medaka.toml", "[package]\nname = \"shared\"\n"),
+          ("core.mdk", "export\ng : Int\ng = 7\n"),
+        ]
+        _ <- putFiles "\{dir}/mid" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"mid\"\n\n[dependencies]\ncore2 = \"../shared\"\n",
+          ),
+          (
+            "helper.mdk",
+            "import core2.core as C\n\nexport\nh : Int\nh = C.g\n",
+          ),
+        ]
+        keyApp dir "sh" "sh = \"../shared\"\nmid = \"../mid\"\n")
+      (app =>
+        keyRefused
+          app
+          "\{app}/medaka.toml"
+          (unlines [
+            keyWrite app 5 "sh" "shared" "\{app}/../shared" "../shared",
+            keyWrite
+              "\{app}/../mid"
+              5
+              "core2"
+              "shared"
+              "\{app}/../mid/../shared"
+              "../shared",
+          ])))
+
+-- A name that is no key is not offered as one: it says why, and that the
+-- package is renamed in its own manifest.
+test "key rule: a package whose name is no key says why and offers no line" =
+  expectAll
+    (map
+      (row =>
+        let name = fst row
+        labelFail
+          name
+          (withScratchDir (dir => needs (keyGamma dir name) (_ => needs (keyApp
+            dir
+            "alias"
+            "alias = \"../gamma\"\n") (app =>
+            exitsOne
+              []
+              "check"
+              ["check", "\{app}/main.mdk"]
+              (out => expectAll [
+                expectTextContainsAll
+                  [keyRename app 5 "alias" name "\{app}/../gamma" (snd row)]
+                  out,
+                labelFail
+                  "no line offered"
+                  (expectFalse (contains "Write `" out)),
+              ]))))))
+      [
+        ("my-app", "a dependency name is one import segment"),
+        (
+          "let",
+          "`let` is a reserved word of the language, so `import let.x` cannot be written",
+        ),
+        (
+          "map",
+          "`map` is also the name of a module of the stdlib, so `import map.x` could mean either",
+        ),
+      ])
+
+-- The key `g` is the name of the package `gamma` that is not `g`, and the
+-- `site-root` of the manifest and a directory that is missing are faults too.
+test "key rule: a wrong key beside other faults of its manifest is said in line order" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (putFiles "\{dir}/app" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"app\"\nsite-root = 5\n\n[dependencies]\ng = \"../gamma\"\nbeta = \"../nowhere\"\n",
+    ),
+    ("main.mdk", keyMainOf "g"),
+  ]) (_ =>
+    let app = "\{dir}/app"
+    exitsOne
+      []
+      "check"
+      ["check", "\{app}/main.mdk"]
+      (out => expectAll [
+        labelFail
+          "the faults' lines"
+          (expectEqual ["3", "6", "7"] (faultLineNumbers app out)),
+        expectTextContainsAll
+          [keyWrite app 6 "g" "gamma" "\{app}/../gamma" "../gamma"]
+          out,
+      ]))))
+
+-- The line numbers of the faults [out] prints at the manifest of [app].
+faultLineNumbers : String -> String -> List String
+faultLineNumbers app out =
+  flatMap
+    (l => match stripPrefix "\{app}/medaka.toml:" l
+      Some rest => [optionOr "" (head (split ":" rest))]
+      None => [])
+    (lines out)
+
+-- `app` declares `alpha`, whose own manifest declares the package `gamma` as `g`.
+test "key rule: a wrong key in a dependency's manifest is refused at that manifest" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (putFiles "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ng = \"../gamma\"\n",
+    ),
+    ("a.mdk", "import g.core as C\n\nexport\nx : Int\nx = C.g\n"),
+  ]) (_ => needs (svApp
+    dir
+    "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
+    "import alpha.a as A\n\nmain = println (intToString A.x)\n") (app =>
+    keyRefused
+      app
+      "\{app}/../alpha/medaka.toml"
+      (keyWrite
+        "\{app}/../alpha"
+        5
+        "g"
+        "gamma"
+        "\{app}/../alpha/../gamma"
+        "../gamma")))))
+
+-- The line `g` of `alpha`, which names the package `gamma`, is replaced by
+-- `app`'s own `g`: it is not judged, and the note says so.
+test "key rule: a line the root's manifest replaces is not judged" = withScratchDir
+  (dir => needs (keyReplaced dir) (app =>
+    let said = "is replaced by the root manifest's `g = \"../g2\"`"
+    match runMedakaWith [] ["check", "\{app}/main.mdk"]
+      Err e => fail "could not run `medaka check`: \{e}"
+      Ok (code, out) =>
+        if code /= 0 then
+          exitFailure 0 "check" code out
+        else
+          expectTextContainsAll [said] out))
+
+-- The tree of `app`, which depends on `alpha` and declares `g` for the package
+-- `g` at `g2`; `alpha` declares `g` for the package `gamma`.  Its project's
+-- directory.
+keyReplaced : String -> <Exec, IO> Result String String
+keyReplaced dir = do
+  _ <- keyGamma dir "gamma"
+  _ <- putFiles "\{dir}/g2" [
+    ("medaka.toml", "[package]\nname = \"g\"\n"),
+    ("core.mdk", "export\ng : Int\ng = 8\n"),
+  ]
+  _ <- putFiles "\{dir}/alpha" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"alpha\"\n\n[dependencies]\ng = \"../gamma\"\n",
+    ),
+    ("a.mdk", "import g.core as C\n\nexport\nx : Int\nx = C.g\n"),
+  ]
+  svApp
+    dir
+    "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\ng = \"../g2\"\n"
+    "import alpha.a as A\n\nmain = println (intToString A.x)\n"
+
+-- A git line under another key than its package's name: the entry is fetched,
+-- and the fault is printed once it is read.
+test "key rule: a git line under another name than its package's is refused, and a fetch says so" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "v") (c => needs (writeApp dir [
+      gitLine "j" "\{dir}/json5" c,
+    ]) (entry =>
+      let said =
+        "\{dir}/app/medaka.toml:5: dependency `j` is the package `json5` (\{cache}/pkg/json5/\{c}), and a dependency is declared under its package's own name. Write `json5 = \"git+file://\{dir}/json5#\{c}\"`, then import it as `json5.<module>`."
+      thenAll (fetchGrades env ["\{dir}/app"] 1 [said]) (_ => expectAll [
+        labelFail
+          "the entry stays"
+          (expectEqual True (fileExists "\{cache}/pkg/json5/\{c}/core.mdk")),
+        labelFail "check" (rejectsOn env [said] entry "check"),
+        labelFail "run" (rejectsOn env [said] entry "run"),
+      ]))))
+
+-- # key rule: the servers
+
+-- The language server states the fault on the manifest at its line and at 0:0
+-- on the buffer, and MCP `medaka_check` and `medaka_lint` answer it as an
+-- error result.
+test "key rule: the language server and MCP state the fault" = withScratchDir
+  (dir => needs (keyGamma dir "gamma") (_ => needs (keyApp
+    dir
+    "g"
+    "g = \"../gamma\"\n") (app =>
+    let said = "\{app}/medaka.toml:5: dependency `g` is the package `gamma`"
+    expectAll [
+      labelFail
+        "the language server"
+        (svServe app (svOpenStream
+          app
+          "\{app}/main.mdk"
+          (keyMainOf "g")) (objs =>
+          svPackageFaultRows
+            app
+            objs
+            "4:0"
+            "medaka.toml:5: dependency `g` is the package `gamma`")),
+      labelFail
+        "medaka_check"
+        (svMcpFaultRows
+          "medaka_check"
+          "{\"file\":\"\{app}/main.mdk\"}"
+          "\{app}/medaka.toml"
+          said),
+      labelFail "medaka_lint" (svMcpLintRows app said),
+    ])))
+
+-- The frames of an editor over [project] whose notifications [events] follow
+-- `initialized`, then the shutdown.
+svSession : String -> List String -> String
+svSession project events =
+  stringConcat
+    (map
+      lspFrame
+      ([
+          "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"file://\{project}\",\"capabilities\":{}}}",
+          "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+        ]
+        ++ events
+        ++ [
+          "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}",
+          "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}",
+        ]))
+
+svOpenEvent : String -> String -> String
+svOpenEvent file text =
+  "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file://\{file}\",\"languageId\":\"medaka\",\"version\":1,\"text\":\"\{svJsonText text}\"}}}"
+
+svCloseEvent : String -> String
+svCloseEvent file =
+  "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"file://\{file}\"}}}"
+
+svChangeEvent : String -> String -> String
+svChangeEvent file text =
+  "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"file://\{file}\",\"version\":2},\"contentChanges\":[{\"text\":\"\{svJsonText text}\"}]}}"
+
+-- The (position, code) of each diagnostic of the last publication on [uri].
+svLastShown : String -> List Json -> List (String, String)
+svLastShown uri objs =
+  match last (filter (o => uriOf o == uri) (publishes objs))
+    Some pub => map (d => svDropMessage (svTriple d)) (diagsOf pub)
+    None => []
+
+-- `alpha`'s line is replaced under `app`'s project and judged under its own:
+-- a project's reading of the manifest does not clear the other's statement of
+-- the fault, whichever opens first, and whatever is edited after.
+test "key rule: a fault of a manifest another root replaces stays stated by the project that judges it" =
+  expectAll
+    (map
+      (order =>
+        labelFail
+          (unwords order)
+          (withScratchDir (dir => needs (keyReplaced dir) (app =>
+            let main = "\{app}/main.mdk"
+            let a = "\{dir}/alpha/a.mdk"
+            let source =
+              who =>
+                if who == "app" then
+                  (
+                    "\{app}/main.mdk",
+                    "import alpha.a as A\n\nmain = println (intToString A.x)\n",
+                  )
+                else
+                  (a, "import g.core as C\n\nexport\nx : Int\nx = C.g\n")
+            let opens =
+              map
+                (who => svOpenEvent (fst (source who)) (snd (source who)))
+                order
+            let stream =
+              svSession
+                app
+                (opens
+                  ++ [
+                    svCloseEvent a,
+                    svChangeEvent
+                      main
+                      "import alpha.a as A\n\nmain = println (intToString A.x)\n\n",
+                  ])
+            svServe app stream (objs =>
+              labelFail
+                "alpha's manifest still holds the fault"
+                (expectEqual
+                  [("4:0", "R-PACKAGE-MANIFEST")]
+                  (filter
+                    (pc => snd pc == "R-PACKAGE-MANIFEST")
+                    (svLastShown
+                      (svRealUri "\{dir}/alpha/medaka.toml")
+                      objs))))))))
+      [["app", "alpha"], ["alpha", "app"]])

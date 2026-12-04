@@ -343,7 +343,7 @@ dependencyFixtureFiles t = [
   -- `P` declares `a`; `a` declares `foo`, which is also a directory of `P`.
   ("\{t}/transdep/P/medaka.toml", manifest "p" [("a", "../A")]),
   ("\{t}/transdep/A/medaka.toml", manifest "a" [("foo", "../F")]),
-  ("\{t}/transdep/F/medaka.toml", manifest "f" []),
+  ("\{t}/transdep/F/medaka.toml", manifest "foo" []),
   ("\{t}/transdep/F/x.mdk", unlines ["export v : Int", "v = 1"]),
   ("\{t}/transdep/P/foo/x.mdk", unlines ["export v : Int", "v = 2"]),
   (

@@ -14,6 +14,7 @@ import test.{
   expectTextContainsAll,
   expectTrue,
   fail,
+  pass,
 }
 import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
 import fs.{mkdirAll}
@@ -1004,7 +1005,7 @@ test "a nested package named like a key the importer declares is offered a key o
     ("app/main.mdk", ""),
     ("app/sub/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
     ("app/sub/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
-    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+    ("other/medaka.toml", "[package]\nname = \"foo\"\n"),
   ]) (_ =>
     let app = "\{dir}/app"
     expectEach [
@@ -1018,11 +1019,50 @@ test "a nested package named like a key the importer declares is offered a key o
       ),
     ]))
 
+-- The (manifest, line, name) of a dependency line whose key is not its
+-- package's name.
+keyFaultOf : PackageError -> List (String, Int, String)
+keyFaultOf (KeyNotName l name) = [(l.dlManifest, l.dlLine, name)]
+keyFaultOf _ = []
+
+-- The key of a dependency is the name its package states: `foo` for the
+-- package `other` is refused at its line, and the same line for the package
+-- `foo` is not.
+test "a dependency declared under another name than its package's is a fault at its line" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("app/medaka.toml", "[dependencies]\nfoo = \"../other\"\n"),
+    ("app/main.mdk", ""),
+    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+    ("same/medaka.toml", "[dependencies]\nfoo = \"../named\"\n"),
+    ("same/main.mdk", ""),
+    ("named/medaka.toml", "[package]\nname = \"foo\"\n"),
+  ]) (_ => expectEach [
+    (
+      "another name",
+      match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+        Ok _ => fail "the tree was accepted"
+        Err errs =>
+          expectEqual
+            [("\{dir}/app/medaka.toml", 2, "other")]
+            (flatMap keyFaultOf errs),
+    ),
+    (
+      "its own name",
+      match packageGraphOf "\{dir}/same/main.mdk" ["\{dir}/same", "stdlib"]
+        Ok _ => pass
+        Err errs => expectEqual [] errs,
+    ),
+  ]))
+
 -- The text of a refused line of /m/medaka.toml at line 4.
 unreadText : String -> String -> String
 unreadText text why =
   packageErrorText
-    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    PackageNotes {
+      pnRootManifest = "/m/medaka.toml",
+      pnNames = [],
+      pnNotKeys = [],
+    }
     (UnreadLine Unread {
       urManifest = "/m/medaka.toml",
       urLine = 4,
@@ -1053,7 +1093,11 @@ test "a refused line prints a control byte of its text and reason escaped, and a
 faultText : PackageError -> String
 faultText err =
   packageErrorText
-    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    PackageNotes {
+      pnRootManifest = "/m/medaka.toml",
+      pnNames = [],
+      pnNotKeys = [],
+    }
     err
 
 -- The line of dependency [name] at /m/medaka.toml:4 that [form] refuses.

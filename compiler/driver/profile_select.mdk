@@ -58,7 +58,7 @@ targetFault : String -> Option Int -> String -> LoadError
 targetFault path line why =
   LoadPackages
     [ManifestUnread path line why]
-    PackageNotes { pnRootManifest = path, pnNames = [] }
+    PackageNotes { pnRootManifest = path, pnNames = [], pnNotKeys = [] }
 
 -- The profile for `entry`: `flagValue` (`--target`) over the manifest, which
 -- is not read when the flag is given.  `Err` is the usage line for a
