@@ -1,0 +1,32 @@
+"""Use the raw image as an independent oracle for every word and alias."""
+from pathlib import Path
+import subprocess as sp,sys
+raw,src,work=map(Path,sys.argv[1:])
+reader=(work/'read.c').read_text() + '\nword decode_number(unsigned i) { return decode(&lib_entries[i]); }\n'
+for fn in ['prepared_syntax','capture_tree','study_facts_slot','study_core_value']:reader=reader.replace(fn,'compact_'+fn)
+(work/'audit-reader.c').write_text(reader)
+audit=(raw/'audit.c').read_text()
+audit=audit.replace('static void check(const Entry *e, int broken)', 'extern word decode_number(unsigned);\nstatic void check(const Entry *e, int broken)')
+audit=audit.replace('fresh_entry(e)','decode_number((unsigned)(e-compact_entries))')
+audit=audit.replace('if(e->roots[0]==e->roots[1] || !strcmp(name,"@prelude-facts"))check(e,argc>1);','check(e,argc>1);')
+# Distinct source references must keep their identity inside each decoded graph.
+spot='  GC_reachable_here(left);GC_reachable_here(right);'
+assert audit.count(spot)==1
+audit=audit.replace(spot, """  word *saved=calloc(tail,sizeof(*saved));
+  assert(saved);
+  for(size_t i=0;i<tail;i++) {
+    Cell c=seen[queue[i]];
+    if(c.a[0]==MDK_REF_TAG) { saved[i]=c.b[1]; c.a[1]=(word)(2*i+1); }
+  }
+  for(size_t i=0;i<tail;i++) {
+    Cell c=seen[queue[i]];
+    if(c.a[0]==MDK_REF_TAG) {
+      assert(c.a[1]==(word)(2*i+1) && c.b[1]==saved[i]);
+      c.a[1]=saved[i];
+    }
+  }
+  free(saved);
+"""+spot)
+(work/'audit.c').write_text(audit)
+cc=['clang-21','-O2','-g','-pthread','-I'+str(raw),'-I'+str(src/'runtime')]
+sp.run([*cc,work/'audit.c',work/'audit-reader.c',work/'graphs.o',raw/'library-offsets.o',*sorted(raw.glob('rt-*.o')),'-lgc','-lm','-ldl','-o',work/'audit'],check=True)

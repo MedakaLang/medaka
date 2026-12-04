@@ -921,7 +921,7 @@ summary  = "Count: \{n}, total: \{total}"
 **Strings are not generic collections.** `String` (and `ByteString`) deliberately do *not* implement `Mappable`, `Foldable`, or the rest of the shared collection interfaces. To use those operations on a string, convert explicitly:
 
 ```
-name |> toList |> filter isAlpha |> fromList
+name |> toList |> filter isAlphaAscii |> fromList
 ```
 
 Two reasons:

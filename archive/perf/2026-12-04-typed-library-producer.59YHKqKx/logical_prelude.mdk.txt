@@ -1,0 +1,27 @@
+import support.sexp_value.{parseSExp}
+import types.interface_frame.{noGate}
+import types.interface_sexp.{readInterface}
+import types.prelude_decls.{readDeclsFramedGated, acceptedDeclsBody}
+import types.prelude_elab.{readElabFile}
+
+readText path = match readFile path
+  Ok bytes => bytes
+  Err msg => panic msg
+
+checked result = match result
+  Ok value => value
+  Err _ => panic "invalid prelude data"
+
+prepare () = match args ()
+  [prefix] =>
+    let facts = readText (prefix ++ "i")
+    let (_, covered) = checked (readDeclsFramedGated noGate (readText (prefix ++ "d")))
+    let elaboration = readText (prefix ++ "e")
+    (
+      (("@prelude-facts", facts, facts, facts), Some (checked (readInterface facts))),
+      (("@prelude-decls", covered, covered, covered), Some (checked (acceptedDeclsBody covered))),
+      (("@prelude-elab", elaboration, elaboration, elaboration), Some (checked (readElabFile elaboration))),
+    )
+  _ => panic "expected the core.mdk path"
+
+main = ()

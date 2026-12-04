@@ -23,13 +23,23 @@ import tools.repl.{
 
 prompt : String ->
   <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
-prompt source = boundedVerb "sh" [
-  "-c",
-  "printf '%s' \"$1\" | \"$2\" repl",
-  "medaka-repl-test",
-  source,
-  medakaBin (),
-]
+prompt = promptWith []
+
+promptWith : List String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+promptWith env source =
+  boundedVerb
+    "env"
+    (env
+      ++ [
+        "sh",
+        "-c",
+        "printf '%s' \"$1\" | \"$2\" repl",
+        "medaka-repl-test",
+        source,
+        medakaBin (),
+      ])
 
 test "the prompt prints source booleans, shadowing bindings and published constraints" =
   let source =
@@ -99,6 +109,20 @@ test "a binding whose initialiser aborts is reported with its location" = expect
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
     expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
   ]
+
+test "initializer checks use the session's tree evaluator and preserve earlier bindings" = withScratchDir
+  (dir =>
+    let report = "\{dir}/vm-link"
+    let settings = ["MEDAKA_VM_LINK=require", "MEDAKA_VM_LINK_REPORT=\{report}"]
+    match promptWith settings "a = 41\nboom = panic \"late\"\na + 1\n:q\n"
+      Ok (0, out, err) => expectAll [
+        expectTextContainsAll ["val a : Int", "42 : Int"] out,
+        expectTextContainsAll
+          ["session.mdk:2:7: runtime error [E-PANIC]: late"]
+          err,
+        expectFalse (fileExists report),
+      ]
+      other => fail (debug other))
 
 -- The resolve errors the session module gets for one internal-extern line,
 -- under the walk a session of trust [trust] resolves with.

@@ -1,0 +1,74 @@
+"""Measure checked source factories through real VM dispatch and compare edited installations."""
+from pathlib import Path
+import csv,hashlib,os,random,shutil,statistics,subprocess as sp,sys,time
+study,source,install,cli=map(Path,sys.argv[1:])
+out=study/"factory-results";out.mkdir()
+root=out/"install";root.mkdir();lib=root/"stdlib";shutil.copytree(install/"stdlib",lib)
+four=out/"four.mdk";four.write_text((source/"test/stage_count_fixtures/startup4.mdk").read_text()+'\nfreshEntry = 7891\n')
+zero=out/"zero.mdk";zero.write_text('main = println "hi"\n')
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_FACTORY","VM_IMAGE"))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_VM_LINK="require")
+all_modules=sorted("array bytes file_mode fs json list map path regex seq string u8".split())
+base={}
+with (out/"controls.tsv").open("w") as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n");writer.writerow(("case","profile","arm","code","hits"))
+    def proof(label,path,target,want,*,strict=False,code=0,contains=b""):
+        for arm in ("off","trace"):
+            receipt=out/("-".join((label,target,arm))+".route")
+            child=dict(env,VM_FACTORY_MODE=arm,MEDAKA_VM_LINK_REPORT=str(receipt))
+            if strict:child["MEDAKA_STRICT"]="1"
+            flags=["--target",target] if target!="default" else []
+            p=sp.run([cli,"run","--engine","vm",*flags,path],env=child,cwd=out,capture_output=True,timeout=60)
+            lines=p.stderr.splitlines(keepends=True)
+            hits=sorted(l.decode().strip().split(" ")[-1] for l in lines if l.startswith(b"prepared facts "))
+            diag=b"".join(l for l in lines if not l.startswith(b"prepared facts "))
+            route=receipt.read_text() if receipt.exists() else ""
+            obs=(p.returncode,p.stdout,diag,route)
+            assert base.setdefault((label,target),obs)==obs,(label,target,arm,obs)
+            assert p.returncode==code and contains in diag,(label,obs)
+            if label=="damaged" and arm=="trace":
+                assert "path" not in hits and "file_mode" in hits,(label,hits)
+            else:
+                assert hits==(want if arm=="trace" else []),(label,arm,hits,want)
+            if code==0:
+                assert p.stdout==b"hi\n" and all(x in route for x in ("path=linked ","lowered=user","libraryFrames=0")),(label,obs)
+            writer.writerow((label,target,arm,code,",".join(hits)))
+    # Receipt filenames use one path component for the slash in the target name.
+    (out/"fresh-wasmgc").mkdir()
+    proof("fresh",four,"default",all_modules,strict=True)
+    proof("fresh",four,"wasmgc/browser-worker",all_modules,strict=True)
+    proof("unrelated",zero,"default",[],strict=True)
+    original=(lib/"path.mdki").read_bytes()
+    import runpy
+    parse = runpy.run_path(str(Path(__file__).with_name("records.py.txt")))["parse"]
+    def emit(node):
+        return b"(" + b" ".join(map(emit, node)) + b")" if isinstance(node, list) else node
+    head,index,*parts=original.splitlines(keepends=True)
+    h,ix=parse(head),parse(index)
+    adjusted=[p.replace(b"(section ",b"(section  ",1) for p in parts]
+    for e,p,q in zip(ix[3:],parts,adjusted,strict=True):
+        assert p!=q
+        e[2:]=[str(len(q)).encode(),hashlib.sha256(q).hexdigest().encode()]
+    index=emit(ix)+b"\n";h[-1][1]=hashlib.sha256(index).hexdigest().encode()
+    (lib/"path.mdki").write_bytes(emit(h)+b"\n"+index+b"".join(adjusted))
+    proof("different-valid-bytes",four,"default",[m for m in all_modules if m != "path"],strict=True)
+    (lib/"path.mdki").write_bytes(b"torn\n")
+    proof("damaged",four,"default",[m for m in all_modules if m != "path"])
+    (lib/"path.mdki").write_bytes(original)
+    proof("restored",four,"default",all_modules,strict=True)
+randomizer=random.Random(45891)
+with (out/"wall.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n");writer.writerow(("round","case","arm","ms"))
+    cells={}
+    for i in range(10):
+        jobs=[(case,arm) for case in ("four","zero") for arm in ("off","on")]
+        randomizer.shuffle(jobs)
+        for case,arm in jobs:
+            child=dict(env,VM_FACTORY_MODE=arm,MEDAKA_STRICT="1")
+            start=time.monotonic_ns()
+            p=sp.run([cli,"run","--engine","vm",four if case=="four" else zero],env=child,cwd=out,capture_output=True)
+            elapsed=(time.monotonic_ns()-start)/1e6
+            assert (p.returncode,p.stdout,p.stderr)==(0,b"hi\n",b"")
+            if i:
+                writer.writerow((i,case,arm,round(elapsed,3)));cells.setdefault((case,arm),[]).append(elapsed)
+for key,times in sorted(cells.items()):print(*key,round(statistics.median(times),2))

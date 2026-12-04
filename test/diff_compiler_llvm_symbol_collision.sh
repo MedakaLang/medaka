@@ -366,12 +366,12 @@ wasm_accepts default_negative_wasm
 # A primed top-level name and its unprimed control both compute 3 + 10.
 printf "%s\n" 13 > "$WORK/primed.expected"
 for fixture in main control; do
-  for engine in eval native wasm; do
+  for engine in eval vm native wasm; do
     rm -f "$WORK/primed.bin" "$WORK/primed.wasm" "$WORK/primed.log"
     checked=$((checked + 1))
     case "$engine" in
-      eval)
-        MEDAKA_STRICT=1 "$MEDAKA" run "$FIX/primed/$fixture.mdk" > "$WORK/primed.out" 2> "$WORK/primed.err"
+      eval|vm)
+        MEDAKA_STRICT=1 "$MEDAKA" run --engine "$engine" "$FIX/primed/$fixture.mdk" > "$WORK/primed.out" 2> "$WORK/primed.err"
         result=$?
         ;;
       native)
@@ -399,7 +399,7 @@ printf 'export x : Int -> Int\nexport x y = y + 1000\n' > "$WORK/physical/g_m.md
 printf 'import m as A\nimport g_m as B\nmain =\n  println A.x\n  println (B.x 1)\n' > "$WORK/physical/main.mdk"
 printf '105\n1001\n' > "$WORK/physical/expected"
 checked=$((checked + 1))
-if "$MEDAKA" run "$WORK/physical/main.mdk" > "$WORK/physical/eval.out" 2> "$WORK/physical/eval.err" && diff -u "$WORK/physical/expected" "$WORK/physical/eval.out"; then
+if "$MEDAKA" run --engine=eval "$WORK/physical/main.mdk" > "$WORK/physical/eval.out" 2> "$WORK/physical/eval.err" && diff -u "$WORK/physical/expected" "$WORK/physical/eval.out"; then
   ok "physical collision witness evaluates correctly"
 else
   fail "physical collision witness failed eval"

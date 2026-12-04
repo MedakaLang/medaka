@@ -1,4 +1,5 @@
 frontend.ast
+frontend.decl_heads
 frontend.exhaust
 frontend.visibility
 support.diag_codes

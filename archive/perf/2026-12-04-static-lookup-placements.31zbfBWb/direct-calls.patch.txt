@@ -1,0 +1,194 @@
+diff --git a/compiler/backend/bc_emit.mdk b/compiler/backend/bc_emit.mdk
+index 1112216fc..0e60ee5dc 100644
+--- a/compiler/backend/bc_emit.mdk
++++ b/compiler/backend/bc_emit.mdk
+@@ -225,7 +225,7 @@ emitCall state output node (CallSite mode requestedTail loc) = do
+         name
+         evidence
+         slots
+-        (emitDynamicCall state output loc tail)
++        (emitTargetCall output (sourceSite state loc) tail None)
+     CDict _ routes => do
+       slots <- saveCallArguments state output args
+       emitConstrained
+@@ -235,17 +235,20 @@ emitCall state output node (CallSite mode requestedTail loc) = do
+         head
+         routes
+         slots
+-        (emitDynamicCall state output loc tail)
++        (emitTargetCall output (sourceSite state loc) tail)
+     _ => emitOrdinaryCall state output head args mode tail loc
+
+ -- Unsited calls in compiler-generated wrappers inherit their enclosing call.
+-emitDynamicCall : EmitState -> FunctionEmit -> Loc -> Bool -> Int -> Unit
+-emitDynamicCall state output loc tail count =
+-  let site = sourceSite state loc
++emitTargetCall : FunctionEmit -> Int -> Bool -> Option Int -> Int -> Unit
++emitTargetCall output site tail target count =
++  let (opcode, located, args) = match target
++    Some index =>
++      (if tail then 33 else 29, if tail then 112 else 111, [index, count])
++    None => (if tail then 34 else 32, if tail then 110 else 109, [count])
+   if site == 0 then
+-    instruction output (if tail then 34 else 32) [count]
++    instruction output opcode args
+   else
+-    instruction output (if tail then 110 else 109) [count, site]
++    instruction output located (args ++ [site])
+
+ saveCallArguments : EmitState ->
+   FunctionEmit ->
+@@ -288,29 +291,30 @@ emitOrdinaryCall state output head args mode tail loc =
+   let resolvedMode = match (direct, mode)
+     (Some (_, (_, arity)), CallDynamic) if length args == arity => CallExact
+     _ => mode
+-  let directCall =
+-    opcode located index =>
+-      let site = sourceSite state loc
+-      let operands = [index, length args]
+-      if site == 0 then
+-        instruction output opcode operands
+-      else
+-        instruction output located (operands ++ [site])
+   match (direct, resolvedMode)
+     (Some (_, (index, _)), CallExact) => do
+       emitArgs output args
+       Ok
+-        (directCall (if tail then 33 else 29) (if tail then 112 else 111) index)
++        (emitTargetCall
++          output
++          (sourceSite state loc)
++          tail
++          (Some index)
++          (length args))
+     (Some (_, (index, _)), CallPartial _) => do
+       emitArgs output args
+       Ok (instruction output 30 [index, length args])
+     (Some (_, (index, _)), CallOver _) if not tail => do
+       emitArgs output args
+-      Ok (directCall 31 113 index)
++      let site = sourceSite state loc
++      if site == 0 then
++        Ok (instruction output 31 [index, length args])
++      else
++        Ok (instruction output 113 [index, length args, site])
+     _ => do
+       emitExpr state output head
+       emitArgs { output | stackBase = output.stackBase + 1 } args
+-      Ok (emitDynamicCall state output loc tail (length args))
++      Ok (emitTargetCall output (sourceSite state loc) tail None (length args))
+
+ emitPackedArgument : EmitState ->
+   (Loc -> Int) ->
+@@ -607,9 +611,15 @@ emitFramed state output node = match node.source
+     output) state output node name evidence [] (count => instruction output 32 [
+     count,
+   ])
+-  CDict _ routes => emitConstrained (emitRead
+-    state
+-    output) state output node routes [] (count => instruction output 32 [count])
++  CDict _ routes =>
++    emitConstrained
++      (emitRead state output)
++      state
++      output
++      node
++      routes
++      []
++      (emitTargetCall output 0 False)
+   CStatic _ => failure output "static marker survived framing"
+
+ parameters : EmitState ->
+diff --git a/compiler/backend/bc_emit_dicts.mdk b/compiler/backend/bc_emit_dicts.mdk
+index e1a85220c..937014f2d 100644
+--- a/compiler/backend/bc_emit_dicts.mdk
++++ b/compiler/backend/bc_emit_dicts.mdk
+@@ -1,5 +1,5 @@
+ import backend.bc_emit_state.*
+-import backend.bc_frames.{FrameRead, FramedNode}
++import backend.bc_frames.{FrameAccess(..), FrameRead, FramedNode}
+ import frontend.ast.{Route(..)}
+ import ir.core_ir.{MethodEvidence, receiverEvidence}
+ import map as M
+@@ -85,6 +85,15 @@ emitRoutes state output inputs = go
+       emitRoute state output inputs route
+       go rest
+
++constrainedTarget : EmitState -> FrameRead -> Int -> Option Int
++constrainedTarget state callee count = match callee.access
++  GlobalName name if not (M.has name !state.globalValues)
++    && not (M.has name !state.runtimeConstants)
++    && not (M.has name !state.nativeSites) => match M.get name !state.globals
++    Some (index, arity) if arity == count => Some index
++    _ => None
++  _ => None
++
+ export
+ emitConstrained : (FrameRead -> Result EmitFault Unit) ->
+   EmitState ->
+@@ -92,15 +101,19 @@ emitConstrained : (FrameRead -> Result EmitFault Unit) ->
+   FramedNode ->
+   List Route ->
+   List Int ->
+-  (Int -> Unit) ->
++  (Option Int -> Int -> Unit) ->
+   Result EmitFault Unit
+ emitConstrained read state output node routes arguments apply = match node.reads
+   [] => failure output "constrained function has no framed callee"
+   callee :: rest => do
+-    read callee
++    let count = length routes + length arguments
++    let target = constrainedTarget state callee count
++    match target
++      None => read callee
++      Some _ => Ok ()
+     emitRoutes state output (witnesses read rest) routes
+     let _ = map (slot => instruction output 1 [slot]) arguments
+-    Ok (apply (length routes + length arguments))
++    Ok (apply target count)
+
+ export
+ emitMethod : (FrameRead -> Result EmitFault Unit) ->
+diff --git a/compiler/backend/bc_emit_test.mdk b/compiler/backend/bc_emit_test.mdk
+index 99e4ce7a3..8849e475e 100644
+--- a/compiler/backend/bc_emit_test.mdk
++++ b/compiler/backend/bc_emit_test.mdk
+@@ -1358,12 +1358,37 @@ test "bytecode dictionaries coalesce supplied method clauses and keep defaults c
+     expectEqual 5 (length object.functions),
+   ])
+
++test "a saturated constrained call passes its dictionary and both values directly" = withTypedObject
++  "interface Pick a where\n  pick : a -> a -> a\nimpl Pick Bool where\n  pick x y = if x then x else y\ncall : Pick a => a -> a -> a\n@noinline\ncall x y = pick x y\nmain = call False True\n"
++  (object => expectAll [
++    expectEqual (Ok ()) (validateObject object),
++    expectTrue
++      (any
++        (instruction => match instruction
++          Instruction 29 [target, 3] =>
++            match getAt target (object : BytecodeObject).references
++              BytecodeFunction index =>
++                (getAt index object.functions).name == "call"
++              _ => False
++          _ => False)
++        (namedInstructions object "main")),
++  ])
++
+ test "bytecode dictionaries apply constrained functions and capture forwarded givens" = withTypedObject
+   "interface Flip a where\n  flip : a -> a\nimpl Flip Bool where\n  flip x = if x then False else True\napply : Flip a => a -> a\napply x = flip x\nmake : Flip a => a -> (a -> a)\nmake ignored = x => apply x\nmain = make False True\n"
+   (object => expectAll [
+     expectEqual (Ok ()) (validateObject object),
+     expectTrue
+-      (any (entry => (entry : FunctionCode).captureCount > 0) object.functions),
++      (any
++        (entry =>
++          (entry : FunctionCode).captureCount > 0
++            && any
++              (instruction => match instruction
++                Instruction 33 [_, 2] => True
++                _ => False)
++              (namedInstructions object entry.name))
++        object.functions),
++    expectTrue (elem (Instruction 32 [3]) (namedInstructions object "main")),
+     expectTrue
+       (any
+         (index =>

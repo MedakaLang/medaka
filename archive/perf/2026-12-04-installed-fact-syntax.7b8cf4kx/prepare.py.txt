@@ -1,0 +1,100 @@
+"""Build compiled syntax for canonical module facts without observing a runtime heap."""
+from pathlib import Path
+import hashlib, json, os, re, subprocess, sys
+repo, install, objects, out = map(Path, sys.argv[1:5])
+source = (objects / "cli.ll").read_text()
+def symbol(name):
+    value = ("m" + "support.sexp_value".encode().hex() + "__" + name).encode().hex()
+    return "@mdk.user." + value
+render = symbol("renderSExp")
+parse_sym = symbol("parseSExp")
+body = source.split("define internal tailcc i64 " + render + "(",1)[1].split("\n}",1)[0]
+atom, seq = re.findall(r"icmp eq i64 %t[0-9]+, ([1-9][0-9]{8,})",body)
+before = "  %t0 = notail call tailcc i64 "+parse_sym+"(i64 %arg2)"
+target = re.compile(r"(define internal tailcc i64 @mdk\.gen\.lambda\.70726f6772616d\.\.\d+\(i64 %clos, i64 %arg0, i64 %arg1, i64 %arg2\) \{\nentry:\n)"+re.escape(before))
+source, n = target.subn(r"\g<1>  %t0 = notail call tailcc i64 @syntax_or_parse(i64 %arg2)", source)
+assert n == 1, n
+source += """
+declare i64 @lookup_section_syntax(i64)
+declare i32 @check_section_syntax()
+declare void @compare_section_text(i64,i64)
+define internal tailcc i64 @syntax_or_parse(i64 %text) {
+entry:
+  %tree = call i64 @lookup_section_syntax(i64 %text)
+  %miss = icmp eq i64 %tree, 0
+  br i1 %miss, label %slow, label %found
+slow:
+  %parsed = musttail call tailcc i64 PARSER(i64 %text)
+  ret i64 %parsed
+found:
+  %verify = call i32 @check_section_syntax()
+  %yes = icmp ne i32 %verify, 0
+  br i1 %yes, label %verify_tree, label %done
+verify_tree:
+  %again = call tailcc i64 RENDER(i64 %tree)
+  call void @compare_section_text(i64 %text, i64 %again)
+  br label %done
+done:
+  %ok = call ptr @mdk_alloc(i64 16)
+  store i64 281483566645248, ptr %ok
+  %field = getelementptr i64, ptr %ok, i64 1
+  store i64 %tree, ptr %field
+  %result = ptrtoint ptr %ok to i64
+  ret i64 %result
+}
+""".replace("PARSER",parse_sym).replace("RENDER",render)
+(out/"observed.ll").write_text(source)
+del source
+grammar={}
+p=repo/"archive/perf/2026-12-01-shared-interface-types.mv3CDe/pack.py.txt"
+exec(p.read_text().split("args = argparse.ArgumentParser")[0],grammar)
+parse, emit = grammar["parse"], grammar["emit"]
+sources=[]
+def literal(data):
+    return '"' + "".join(chr(b) if 32<=b<127 and b not in (34,63,92) else "\\%03o"%b for b in data) + '"'
+records=[]
+for path in sorted((install/"stdlib").rglob("*.mdki")):
+    raw=path.read_bytes()
+    if not raw.startswith(b"(medaka-module "):continue
+    head,ix,*parts=raw.splitlines(keepends=True)
+    index=parse(ix)
+    assert parse(head)[-1]==[b"digest",hashlib.sha256(ix).hexdigest().encode()]
+    for row,text in zip(index[3:],parts,strict=True):
+        assert row[2:]==[str(len(text)).encode(),hashlib.sha256(text).hexdigest().encode()]
+        tree=parse(text)
+        assert tree[0]==b"section" and emit(tree)+b"\n"==text
+        nodes=[]; ids={}; pool=bytearray()
+        def node(key):
+            if key not in ids:
+                ids[key]=len(nodes)+1
+                kind=key[0]
+                if kind==0:
+                    val=key[1]
+                    a=len(pool);pool.extend(val)
+                    nodes.append((0,a,len(val)))
+                elif kind==1:nodes.append((1,key[1],0))
+                else:nodes.append((2,key[1],key[2]))
+            return ids[key]
+        def visit(t):
+            if isinstance(t,bytes):
+                val=json.loads(t.decode()).encode() if t.startswith(b'"') else t
+                return node((0,val))
+            tail=0
+            for child in reversed(t):tail=node((2,visit(child),tail))
+            return node((1,tail))
+        root=visit(tree)
+        i=len(records)
+        sources.append('static const char text%d[]=%s;\nstatic const char pool%d[]=%s;\n'%(i,literal(text),i,literal(pool)))
+        sources.append('static const Node nodes%d[]={\n'%i+',\n'.join('{%d,%d,%d}'%r for r in nodes)+'};\n')
+        records.append((len(text),i,len(nodes),root,path.stem))
+header='#define SEXPR_ATOM '+atom+'LL\n#define SEXPR_LIST '+seq+'LL\n'
+header+='typedef struct { unsigned kind,a,b; } Node;\ntypedef struct { size_t bytes; const char *text, *pool; const Node *nodes; unsigned count,root; const char *module; long long ready; } Record;\n'
+header+=''.join(sources)+'static Record records[]={\n'
+header+=',\n'.join('{%d,text%d,pool%d,nodes%d,%d,%d,"%s",0}'%(n,i,i,i,count,root,mid) for n,i,count,root,mid in sorted(records))+'};\n'
+(out/"generated.h").write_text(header)
+print(len(records),"sections",sum(r[0] for r in records),"text bytes",sum(r[2] for r in records),"syntax nodes",flush=True)
+subprocess.run(["clang-21","-O2","-c",out/"observed.ll","-o",out/"observed.o"],check=True)
+subprocess.run(["clang-21","-O2","-pthread","-I"+str(repo/"runtime"),"-I"+str(out),
+                out/"observed.o",objects/"package.o",objects/"stamp.c",out/"syntax.c",*sorted(objects.glob("rt-*.o")),
+                "-Wl,-u,mdk_pkg","-lgc","-lm","-ldl","-o",out/"medaka"],check=True)
+print("linked", (out/"medaka").stat().st_size,flush=True)

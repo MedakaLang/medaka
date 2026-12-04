@@ -1,0 +1,38 @@
+"""Build two reader implementations in one process image for a placement-matched comparison."""
+from pathlib import Path
+import sys
+
+source, out = map(Path, sys.argv[1:])
+t = source.read_text()
+t = t.replace("struct code_image {", """typedef struct { uint64_t bits[4]; } adapter_filter;
+
+static unsigned filter_position(mdk_vm_word key) {
+  uint64_t address = (uint64_t)key;
+  return (unsigned)((address >> 4) ^ (address >> 12) ^ (address >> 20)) & 255;
+}
+
+static void filter_add(adapter_filter *filter, mdk_vm_word key) {
+  unsigned n = filter_position(key);
+  filter->bits[n >> 6] |= UINT64_C(1) << (n & 63);
+}
+
+static int filter_maybe(const adapter_filter *filter, mdk_vm_word key) {
+  unsigned n = filter_position(key);
+  return !!(filter->bits[n >> 6] & (UINT64_C(1) << (n & 63)));
+}
+
+struct code_image {
+  adapter_filter filter;""")
+t = t.replace("struct mdk_vm_adapters {", "struct mdk_vm_adapters {\n  int use_filter;\n  adapter_filter filter;")
+t = t.replace("  image->exports = exports;", "  image->filter = (adapter_filter){0};\n  image->exports = exports;")
+t = t.replace("    if (!row->code", "    filter_add(&image->filter, row->code);\n    if (!row->code")
+t = t.replace("    map->count = adapters;", "    map->filter = (adapter_filter){0};\n    map->use_filter = getenv(\"VM_USE_ADAPTER_FILTER\") != NULL;\n    map->count = adapters;")
+t = t.replace("    qsort(map->rows", "    for (size_t i = 0; i < adapters; ++i) filter_add(&map->filter, map->rows[i].closure);\n    qsort(map->rows")
+a,b=t.index("mdk_vm_native_fn mdk_vm_export_adapter("),t.index("static const char *prepare(")
+original=t[a:b]
+t=t[:a]+original.replace("mdk_vm_native_fn mdk_vm_export_adapter(", "static __attribute__((noinline)) mdk_vm_native_fn sorted_adapter(")+original.replace("mdk_vm_native_fn mdk_vm_export_adapter(", "static __attribute__((noinline)) mdk_vm_native_fn filtered_adapter(").replace("  const native_adapter *exact = bsearch", "  const native_adapter *exact = !filter_maybe(&adapters->filter, closure) ? NULL : bsearch").replace("  const mdk_vm_lifted_adapter *row = bsearch", "  if (!filter_maybe(&code->filter, cell[MDK_CLOSURE_CODE_SLOT])) return NULL;\n  const mdk_vm_lifted_adapter *row = bsearch")+"""mdk_vm_native_fn mdk_vm_export_adapter(const struct mdk_vm_adapters *adapters, mdk_vm_word closure) {
+  return adapters->use_filter ? filtered_adapter(adapters, closure) : sorted_adapter(adapters, closure);
+}
+
+"""+t[b:]
+out.write_text(t)

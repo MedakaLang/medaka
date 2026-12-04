@@ -1,0 +1,205 @@
+"""Map checked evaluator values to the consuming compiler's constructor layout (ABI v4)."""
+from collections import defaultdict
+import hashlib
+import json
+import re
+import struct
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def parse(data):
+    token = re.compile(rb'\s+|"(?:\\.|[^"\\])*"|[()]|[^\s()"]+')
+    root = []
+    stack = [root]
+    offset = 0
+    for match in token.finditer(data):
+        require(match.start() == offset, f"invalid atom at {offset}")
+        offset = match.end()
+        word = match[0]
+        if word.isspace():
+            continue
+        if word == b"(":
+            row = []
+            stack[-1].append(row)
+            stack.append(row)
+        elif word == b")":
+            require(len(stack) > 1, "unexpected closing parenthesis")
+            stack.pop()
+        else:
+            stack[-1].append(word)
+    require(offset == len(data) and len(stack) == len(root) == 1, "incomplete expression")
+    return root[0]
+
+
+def spelling(atom):
+    text = atom.decode()
+    return json.loads(text, strict=False) if text.startswith('"') else text
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest().encode()
+
+
+def schema(path):
+    rows = {}
+    for row in path.read_text().splitlines():
+        name, owner, tid, ordinal, arity = row.split("\t")
+        require(name not in rows, f"duplicate constructor {name}")
+        rows[name] = (owner, int(ordinal), int(arity), int(tid))
+    return rows
+
+
+def shapes(source, target):
+    result = {}
+    aliases = defaultdict(list)
+    for name, old in source.items():
+        new = target.get(name)
+        if new and old[:3] == new[:3]:
+            _, ordinal, arity, tid = new
+            result[name] = ((tid << 32) + ordinal, arity)
+        qualified = re.fullmatch(r"m[0-9a-f]+__(.*)", name)
+        if qualified:
+            aliases[qualified[1]].append(name)
+    for name, choices in aliases.items():
+        if name not in source and len(choices) == 1 and choices[0] in result:
+            result[name] = result[choices[0]]
+    for slot, (owner, names) in enumerate((
+        ("Option", (("Some", 1), ("None", 0))),
+        ("Result", (("Ok", 1), ("Err", 1))),
+        ("Ordering", (("Lt", 0), ("Eq", 0), ("Gt", 0))),
+    ), start=1):
+        for ordinal, (name, arity) in enumerate(names):
+            for plan in (source, target):
+                if name in plan:
+                    require(plan[name][:3] == (owner, ordinal, arity), f"unexpected builtin {name}")
+            result[name] = (((65536 + slot) << 32) + ordinal, arity)
+    return result
+
+
+def immediate(value):
+    return False, 2 * value + 1
+
+
+class Graph:
+    def __init__(self, constructors):
+        self.shapes = constructors
+        self.nodes = [None]
+        self.refs = {}
+
+    def add(self, node):
+        self.nodes.append(node)
+        return True, len(self.nodes) - 1
+
+    def string(self, text):
+        blob = text.encode()
+        return self.add(struct.pack("<3q", 1, len(blob), len(text)) + blob + b"\0")
+
+    def ctor(self, name, fields):
+        tag, arity = self.shapes[name]
+        require(arity == len(fields), f"wrong arity for {name}")
+        return self.add((tag, fields)) if arity else immediate(tag)
+
+    def value(self, form):
+        kind, *args = form
+        if kind == b"int":
+            return immediate(int(args[0]))
+        if kind == b"bool":
+            return immediate({b"true": 1, b"false": 0}[args[0]])
+        if kind == b"unit":
+            return immediate(0)
+        if kind == b"string":
+            return self.string(spelling(args[0]))
+        if kind == b"char":
+            return immediate(ord(spelling(args[0])))
+        if kind == b"float":
+            return self.add(struct.pack("<qd", 2, float(args[0])))
+        if kind in (b"u64", b"i64"):
+            tag = (65536 + (5 if kind == b"u64" else 6)) << 32
+            hi, lo = map(int, args)
+            return self.add(struct.pack("<qQ", tag, (hi << 32) | lo))
+        if kind == b"ctor":
+            return self.ctor(spelling(args[0]), [self.value(v) for v in args[1:]])
+        if kind == b"tuple":
+            return self.add((6950939912435, [self.value(v) for v in args]))
+        if kind == b"list":
+            fields = [self.value(v) for v in args]
+            result = immediate((65536 << 32) + 1)
+            for field in reversed(fields):
+                result = self.add((65536 << 32, [field, result]))
+            return result
+        if kind == b"ref":
+            index = int(args[0])
+            require(index not in self.refs, f"duplicate mutable cell {index}")
+            fields = []
+            result = self.refs[index] = self.add((6382862214, fields))
+            fields.append(self.value(args[1]))
+            return result
+        if kind == b"use":
+            return self.refs[int(args[0])]
+        raise ValueError(f"value outside the installed library schema: {kind!r}")
+
+    def write(self, path, roots):
+        require(len(roots) == 5 and all(ref for ref, _ in roots), "expected five boxed roots")
+        with path.open("xb") as stream:
+            stream.write(struct.pack("<5Q", *(index for _, index in roots)))
+            for node in self.nodes[1:]:
+                if isinstance(node, bytes):
+                    stream.write(b"b" + struct.pack("<Q", len(node)) + node)
+                else:
+                    tag, fields = node
+                    stream.write(b"v" + struct.pack("<Qq", 8 * (1 + len(fields)), tag))
+                    for ref, value in fields:
+                        stream.write((b"r" if ref else b"i") + struct.pack("<q", value))
+
+
+def module_sections(lib, mid, compiler):
+    path = lib / (mid.replace(".", "/") + ".mdki")
+    header, index, *parts = path.read_bytes().splitlines(keepends=True)
+    magic, version, *fields = parse(header)
+    keys = dict(fields)
+    require((magic, version) == (b"medaka-module", b"11"), path)
+    require(keys[b"module"].decode() == mid and keys[b"compiler"] == compiler, path)
+    require(keys[b"source"] == digest(path.with_suffix(".mdk").read_bytes()), path)
+    require(keys[b"digest"] == digest(index), path)
+    table, count, _, *entries = parse(index)
+    require(table == b"index" and int(count) == int(keys[b"sections"]) == len(parts), path)
+    for entry, part in zip(entries, parts, strict=True):
+        marker, _, size, sha = entry
+        require(marker == b"entry" and len(part) == int(size) and digest(part) == sha, path)
+    return parts
+
+
+def generate(kind, name, value, constructors, out, *, parts=None, package=None):
+    if kind == "facts":
+        outer, (inner, *sections) = value
+        require(outer == inner == b"list", name)
+        for i, (part, section) in enumerate(zip(parts, sections, strict=True)):
+            graph = Graph(constructors)
+            mid = graph.string(name)
+            text = graph.string(part.decode())
+            result = graph.ctor("Some", [graph.value(section)])
+            graph.write(out / f"{name}-{i}.tree", [mid, mid, text, text, result])
+        return len(parts)
+    if kind == "package":
+        graph = Graph(constructors)
+        keys = [graph.string(key) for key in ["@linked-package", package, package, package]]
+        result = graph.ctor("Ok", [graph.value(value)])
+        graph.write(out / "package-@linked-package.tree", [*keys, result])
+        return 1
+    outer, *rows = value
+    require(outer == (b"tuple" if kind == "prelude" else b"list"), name)
+    require(len(rows) == (3 if kind == "prelude" else 1), name)
+    for pair, (key_tag, *keys), section in rows:
+        require(pair == key_tag == b"tuple" and len(keys) == 4, name)
+        require(all(tag == b"string" for tag, _ in keys), name)
+        label = spelling(keys[0][1])
+        valid = ("@prelude-facts", "@prelude-decls", "@prelude-elab") if kind == "prelude" else (name,)
+        require(label in valid, label)
+        graph = Graph(constructors)
+        roots = [graph.value(key) for key in keys]
+        graph.write(out / f"{kind}-{label}.tree", [*roots, graph.value(section)])
+    return len(rows)

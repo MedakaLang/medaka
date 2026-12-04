@@ -13,6 +13,7 @@ int vm_closure_tests(void);
 int vm_apply_tests(void);
 int vm_number_tests(void);
 int vm_dictionary_tests(void);
+int vm_dictionary_ownership_test(void);
 int vm_dictionary_null(void);
 int vm_array_tests(void);
 int vm_global_tests(void);
@@ -46,6 +47,7 @@ int mdk_program_main(int argc, char **argv) {
     return 0;
   }
   if (argc == 2 && !strcmp(argv[1], "--null-dictionary")) return vm_dictionary_null();
+  if (argc == 2 && !strcmp(argv[1], "--dictionary-ownership")) return vm_dictionary_ownership_test();
   if (argc == 2 && !strcmp(argv[1], "--global-ownership")) return vm_global_ownership_test();
   if (argc == 2 && !strcmp(argv[1], "--result-ownership")) return vm_result_tests();
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {

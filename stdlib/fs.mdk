@@ -30,8 +30,8 @@ import file_mode.{writeFilePrivate}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, isDigit, isUpper, lastIndexOf, startsWith,
-  stripPrefix, stripSuffix, take, toChars
+  contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf,
+  startsWith, stripPrefix, stripSuffix, take, toChars
 }
 
 -- # Metadata
@@ -218,7 +218,7 @@ isCodeToken token = match stripPrefix "E" token
   None => False
 
 isCodeChar : Char -> Bool
-isCodeChar c = isUpper c || isDigit c || c == '_'
+isCodeChar c = isUpperAscii c || isDigit c || c == '_'
 
 -- `e` led by `path: `, unless it already is. A token stays first.
 namePath : String -> String -> String

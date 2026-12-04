@@ -496,7 +496,7 @@ against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
   `runtime/medaka_rt.c:934-937`)
 - ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`,
   `runtime/medaka_rt.c:938-941`)
-- ✅ `charIsPunct : Char -> Bool` — a fixed ASCII punctuation set
+- ✅ `charIsPunct : Char -> Bool` — the 23 ASCII characters in a Unicode punctuation category, not `$ + < = > ^ | ~` or the backtick
   (`mdk_char_is_punct`, `runtime/medaka_rt.c:945-954`); `False` on non-ASCII
 - ✅ `charToUpper : Char -> Char` — identity outside `'a'..'z'`; a non-ASCII
   codepoint is unchanged, not case-mapped (`mdk_char_to_upper`,
@@ -521,12 +521,12 @@ Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 
 
 - ✅ `isDigit : Char -> Bool` — `'0'..'9'` (ASCII, via `charCode`)
-- ✅ `isAlpha : Char -> Bool` — wraps `charIsAlpha`
-- ✅ `isAlphaNum : Char -> Bool` — `isAlpha c || isDigit c`
+- ✅ `isAlphaAscii : Char -> Bool` — wraps `charIsAlpha`
+- ✅ `isAlphaNumAscii : Char -> Bool` — `isAlphaAscii c || isDigit c`
 - ✅ `isSpace : Char -> Bool` — ASCII whitespace plus the non-ASCII spaces, as Python counts whitespace
-- ✅ `isUpper : Char -> Bool` — wraps `charIsUpper`
-- ✅ `isLower : Char -> Bool` — wraps `charIsLower`
-- ✅ `isPunct : Char -> Bool` — wraps `charIsPunct`
+- ✅ `isUpperAscii : Char -> Bool` — wraps `charIsUpper`
+- ✅ `isLowerAscii : Char -> Bool` — wraps `charIsLower`
+- ✅ `isPunctAscii : Char -> Bool` — the 32 ASCII punctuation characters (`charCode` ranges, not `charIsPunct`)
 - ⛔ `toUpper`/`toLower` for a single `Char` — **intentionally not provided**: the `String`-level `toUpper`/`toLower` own those unqualified names. For Char, call the kernel externs `charToUpper`/`charToLower` directly (both ASCII-only — identity on any non-ASCII `Char`, e.g. `'ß'`)
 - ✅ `digitToInt : Char -> Option Int` — `'0'..'9' → Some 0..9`, `'a'..'f' → Some 10..15`, else `None` (ASCII, via `charCode`)
 - ✅ `intToDigit : Int -> Option Char` — inverse of `digitToInt` for `0..15` (via `charFromCode`)

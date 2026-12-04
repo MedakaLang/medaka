@@ -1,0 +1,58 @@
+diff --git a/runtime/medaka_rt.c b/runtime/medaka_rt.c
+index e12d9074e..e58e4af67 100644
+--- a/runtime/medaka_rt.c
++++ b/runtime/medaka_rt.c
+@@ -199,18 +199,29 @@ static long long mdk_find_static_cell(const struct mdk_static_segment *segment,
+ /* A new segment can register a previous miss. Its published head identifies
+    the complete set searched. Hide the address so misses never root heap cells. */
+ long long mdk_static_cell_bytes(const void *address) {
+-  static _Thread_local struct static_cell_lookup {
+-    const struct mdk_static_segment *head;
++  struct static_cell_lookup {
+     GC_hidden_pointer key;
+     long long bytes;
++  };
++  static _Thread_local struct static_cell_set {
++    const struct mdk_static_segment *head;
++    struct static_cell_lookup newest, older;
+   } recent[16];
+   uintptr_t key = (uintptr_t)address;
+-  struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 7)) & 15];
++  GC_hidden_pointer hidden = GC_HIDE_POINTER(address);
++  struct static_cell_set *set = &recent[((key >> 3) ^ (key >> 7)) & 15];
+   const struct mdk_static_segment *head =
+       atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+-  if (row->head == head && row->key == GC_HIDE_POINTER(address)) return row->bytes;
++  if (set->head == head) {
++    if (set->newest.key == hidden) return set->newest.bytes;
++    if (set->older.key == hidden) return set->older.bytes;
++    set->older = set->newest;
++  } else {
++    set->head = head;
++    set->older = (struct static_cell_lookup){0};
++  }
+   long long bytes = mdk_find_static_cell(head, key);
+-  *row = (struct static_cell_lookup){head, GC_HIDE_POINTER(address), bytes};
++  set->newest = (struct static_cell_lookup){hidden, bytes};
+   return bytes;
+ }
+
+diff --git a/test/vm/static_cell_registry_test.c b/test/vm/static_cell_registry_test.c
+index f8c9e2032..0a844a1ae 100644
+--- a/test/vm/static_cell_registry_test.c
++++ b/test/vm/static_cell_registry_test.c
+@@ -57,11 +57,14 @@ int mdk_program_main(int argc, char **argv) {
+     many[i] = (struct mdk_static_cell){many_cells[index], (long long)(1 + index % 3)};
+   }
+   many[521] = many[0];
++  /* The two addresses differ by 6144 bytes and share a lookup set. */
++  CHECK(mdk_static_cell_bytes(many_cells[256]) == 0, "second future descriptor");
+   CHECK(mdk_static_cell_bytes(many_cells[0]) == 0, "future descriptor");
+   pthread_t registrar;
+   CHECK(pthread_create(&registrar, NULL, register_many, many) == 0, "start registration");
+   CHECK(pthread_join(registrar, NULL) == 0, "finish registration");
+   CHECK(mdk_static_cell_bytes(many_cells[0]) == 8, "descriptor published after a miss");
++  CHECK(mdk_static_cell_bytes(many_cells[256]) == 16, "both cached misses see the new segment");
+   for (size_t i = 0; i < 521; ++i) {
+     CHECK(mdk_static_cell_bytes(many_cells[i]) == (long long)(8 * (1 + i % 3)),
+           "large shuffled segment size");

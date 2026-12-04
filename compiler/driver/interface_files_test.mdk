@@ -11,14 +11,15 @@ import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
 import string as S
 import support.util.{lookupAssoc}
-import support.ordmap.{omEmpty, omLookup}
+import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
-  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
+  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
   seedSessionFacts, seedCheckedLibraries
 }
 import types.module_interface.{
@@ -534,7 +535,7 @@ test "a warm server drops both an unreadable interface and its importer, then se
         valid <- readFile "\{lib}/a.mdki"
         let seeded =
           () =>
-            let notice = seedStdlibNotice inputs ["a", "b"] mods
+            let (_, notice) = seedCheckedNotice inputs ["a", "b"] mods
             let names =
               map (mi => mi.miKey.mkModule) (currentModuleInterfaces ())
             (notice, filter (mid => elem mid names) ["a", "b"])
@@ -562,8 +563,10 @@ test "a warm server drops both an unreadable interface and its importer, then se
               (None, ["a", "b"]),
             ]
             rows,
-          expectEqual ["a", "b"] present,
-          expectEqual [] missing,
+          expectEqual ["a", "b"] present.slIds,
+          expectEqual ["a", "b"] (omKeys present.slDiags),
+          expectEqual [] missing.slIds,
+          expectEqual [] (omKeys missing.slDiags),
         ])
 
 test "a session keeps valid interface identities and forgets files with unreadable dependencies" = withScratchDir

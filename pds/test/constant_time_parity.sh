@@ -1,5 +1,5 @@
 #!/bin/sh
-# Live eval/native/Wasm value differential for #1724's PDS reducers.
+# Value agreement across the tree evaluator, VM, native and Wasm for PDS reducers.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -8,7 +8,8 @@ SOURCE="$ROOT/pds/test/constant_time_parity_main.mdk"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/medaka-ct-parity.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
-MEDAKA_STRICT=1 "$MEDAKA" run "$SOURCE" > "$WORK/eval.out" 2> "$WORK/eval.err"
+MEDAKA_STRICT=1 "$MEDAKA" run --engine=eval "$SOURCE" > "$WORK/eval.out" 2> "$WORK/eval.err"
+MEDAKA_STRICT=1 "$MEDAKA" run --engine=vm "$SOURCE" > "$WORK/vm.out"
 MEDAKA_STRICT=1 "$MEDAKA" build "$SOURCE" -o "$WORK/native" > "$WORK/native-build.log" 2>&1
 "$WORK/native" > "$WORK/native.out" 2> "$WORK/native.err"
 
@@ -18,6 +19,10 @@ MEDAKA_STRICT=1 "$MEDAKA" build "$SOURCE" -o "$WORK/native" > "$WORK/native-buil
 }
 cmp "$WORK/eval.out" "$WORK/native.out" || {
   echo 'FAIL: PDS reduction values differ between eval and native' >&2
+  exit 1
+}
+cmp "$WORK/vm.out" "$WORK/native.out" || {
+  echo 'FAIL: PDS reduction values differ between VM and native' >&2
   exit 1
 }
 
@@ -37,10 +42,10 @@ if [ -x "$WASM_EMITTER" ] && command -v node >/dev/null 2>&1 && command -v wasm-
     echo 'FAIL: PDS reduction values differ between native and Wasm' >&2
     exit 1
   }
-  echo 'PASS: PDS constant-time reduction/key value parity — eval == native == Wasm (5 public rows)'
+  echo 'PASS: PDS constant-time reduction/key value parity — eval == VM == native == Wasm (5 public rows)'
 elif [ "${MEDAKA_REQUIRE_WASM:-0}" = 1 ]; then
   echo 'FAIL: Wasm parity is required but emitter/node/wasm-tools is unavailable' >&2
   exit 1
 else
-  echo 'PASS: PDS constant-time reduction/key value parity — eval == native (5 rows); Wasm unavailable'
+  echo 'PASS: PDS constant-time reduction/key value parity — eval == VM == native (5 rows); Wasm unavailable'
 fi

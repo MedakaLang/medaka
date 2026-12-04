@@ -32,7 +32,7 @@ import list.{reverse}
 import map.{Map(..), get, insertWith}
 import string.{
   lines, toInt, startsWith, endsWith, take, drop, indexOf, contains, trimAscii,
-  fromDigit, toDigit, padLeft, isAlphaNum
+  fromDigit, toDigit, padLeft, isAlphaNumAscii
 }
 import core.{Display}
 
@@ -348,7 +348,7 @@ quotedKeyLabel = "(quoted key)"
 
 -- A character of a TOML bare key: `A-Za-z0-9_-`.
 isBareKeyChar : Char -> Bool
-isBareKeyChar c = isAlphaNum c || c == '_' || c == '-'
+isBareKeyChar c = isAlphaNumAscii c || c == '_' || c == '-'
 
 -- The key at `i`, as TOML reads it, and the index after it: a bare key, a
 -- basic-quoted key with its escapes decoded, or a literal-quoted key.  `None`
