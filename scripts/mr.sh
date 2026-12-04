@@ -25,7 +25,7 @@
 #   5 CLOSED  6 STUCK  7 TIMEOUT  8 NOT_ON_MAIN  9 ERROR
 #
 # Test seams: $MR_CURL (default curl), $MR_API (full API base URL), $MR_GIT_URL (clone URL used to
-# fetch main and merge-result commits), $MR_RAW_BASE (where `log` fetches job traces).
+# fetch main), $MR_RAW_BASE (where `log` fetches job traces).
 
 set -u
 
@@ -126,8 +126,16 @@ snapshot() {
   eval "$snap"
 }
 
+# The second parent of a commit read from the API; fails (so the caller cannot tell) with fewer than two.
+PY_SECOND_PARENT="$(cat <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["parent_ids"][1])
+PY
+)"
+
 # Is the newest pipeline the one for THIS head? A branch pipeline carries the head sha. A merged-results
-# or train pipeline runs on a merge commit whose second parent is the head: fetch and check. Returns
+# or train pipeline runs on a merge commit whose second parent is the head: read the commit through the
+# API. A git fetch of it would make the caller's complete clone shallow at the commit's parents. Returns
 # 0 yes, 1 no, 2 cannot tell (callers then require the same pipeline on two consecutive reads).
 pipeline_is_for_head() {
   [ -n "$PL_ID" ] || return 1
@@ -135,8 +143,8 @@ pipeline_is_for_head() {
   case "$PL_REF" in */merge | */train) ;; *) return 1 ;; esac
   if [ "${CHK_ID:-}" = "$PL_ID" ]; then return "$CHK_RC"; fi
   CHK_ID="$PL_ID"
-  if git fetch --no-tags --depth=2 -q "$GIT_URL" "$PL_SHA" 2>/dev/null; then
-    parent="$(git rev-parse 'FETCH_HEAD^2' 2>/dev/null || true)"
+  if api GET "/repository/commits/$PL_SHA" > "$wdir/commit.json" 2>>"$wdir/api.err" &&
+     parent="$(python3 -I -c "$PY_SECOND_PARENT" "$wdir/commit.json" 2>>"$wdir/api.err")"; then
     if [ "$parent" = "$MR_SHA" ]; then CHK_RC=0; else CHK_RC=1; fi
   else
     CHK_RC=2

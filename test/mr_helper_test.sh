@@ -9,7 +9,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MR="$ROOT/scripts/mr.sh"
+: "${MR:=$ROOT/scripts/mr.sh}"                # MR=<copy> runs the suite against another script (mutant rows)
 MOCK="$ROOT/test/fixtures/mr_mock_curl.sh"
 [ -f "$MR" ] || { echo "FAIL: $MR missing" >&2; exit 1; }
 [ -f "$MOCK" ] || { echo "FAIL: $MOCK missing" >&2; exit 1; }
@@ -47,8 +47,11 @@ HEAD_SHA="$(git -C "$SERVER" rev-parse "main^2")"
 STRAY_SHA="$(git -C "$SERVER" rev-parse stray)"
 MR_GIT_URL="$SERVER"; export MR_GIT_URL
 
+MERGE_P1="$(git -C "$SERVER" rev-parse "main^1")"
+
 CLONE="$WORK/clone"                       # the cwd mr.sh runs in (a repo, for git fetch)
 git_quiet init -q "$CLONE"
+FULL="$WORK/full"                         # a complete clone of $SERVER: mr.sh must leave it complete
 
 A=1111111111111111111111111111111111111111
 B=2222222222222222222222222222222222222222
@@ -66,11 +69,22 @@ put_mr() {
 # put_pl SEQ ID STATUS SHA REF
 put_pl() { printf '[{"id":%s,"status":"%s","sha":"%s","ref":"%s"}]' "$2" "$3" "$4" "$5" > "$MD/_merge_requests_7_pipelines.$1"; }
 put_pl_none() { printf '[]' > "$MD/_merge_requests_7_pipelines.$1"; }
+# put_commit SHA PARENT1 PARENT2: the API's answer for the merge commit of a merged-results or train pipeline
+put_commit() { printf '{"id":"%s","parent_ids":["%s","%s"]}' "$1" "$2" "$3" > "$MD/_repository_commits_$1.1"; }
+
+# fresh_full: a new complete clone in $FULL; full_stays_complete NAME: mr.sh left it complete
+fresh_full() { rm -rf "$FULL"; git_quiet clone -q "$SERVER" "$FULL" 2>/dev/null; }
+full_stays_complete() {
+  if [ "$(git -C "$FULL" rev-parse --is-shallow-repository)" = false ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL: $1 — mr.sh made the caller's complete clone shallow" >&2; fi
+}
 
 # check NAME EXPECT_EXIT NEEDLE ARGS...   (NEEDLE '' = none; fixed-string match on stdout+stderr)
+# runs in $RUNDIR (default $CLONE)
+RUNDIR="$CLONE"
 check() {
   name="$1"; want="$2"; needle="$3"; shift 3
-  out="$(cd "$CLONE" && sh "$MR" "$@" 2>"$WORK/err")"; rc=$?
+  out="$(cd "$RUNDIR" && sh "$MR" "$@" 2>"$WORK/err")"; rc=$?
   all="$out
 $(cat "$WORK/err")"
   if [ "$rc" -ne "$want" ]; then
@@ -155,10 +169,32 @@ reset_mock; put_mr 1 opened "$B"; put_pl 1 500 success "$A" refs/merge-requests/
 check "stale branch pipeline is skipped until the fresh one exists" 0 "pipeline 501" watch --iid 7 $W --no-pipeline-grace 999
 
 # ============================================================ merged-results pipelines
-reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
+reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
 check "merged-results pipeline verified by the merge commit's 2nd parent" 0 "verdict: GREEN" watch --iid 7 $W
-reset_mock; put_mr 1 opened "$STRAY_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
+reset_mock; put_mr 1 opened "$STRAY_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
 check "merged-results pipeline for another head is not green" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+
+# The merge commit is read through the API, never fetched: a depth fetch into the caller's complete
+# clone makes it shallow at the commit's parents. Each row runs in a fresh complete clone of $SERVER.
+RUNDIR="$FULL"
+fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
+check "full clone: merged-results pipeline whose 2nd parent is the head is GREEN" 0 "verdict: GREEN" watch --iid 7 $W
+full_stays_complete "merged-results GREEN"
+fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$STRAY_SHA"
+check "full clone: merged-results pipeline whose 2nd parent differs is not green" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+full_stays_complete "merged-results other head"
+fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
+check "full clone: an unreadable merge commit is not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+check "full clone: an unreadable merge commit is green on the same pipeline twice" 0 "verdict: GREEN" watch --iid 7 $W
+full_stays_complete "merged-results cannot tell"
+fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
+printf '{"id":"%s","parent_ids":["%s"]}' "$MERGE_SHA" "$HEAD_SHA" > "$MD/_repository_commits_$MERGE_SHA.1"
+check "full clone: a commit with one parent cannot be told, not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA" mergeable false false true; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
+put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
+check "full clone: land through a train pipeline reaches MERGED" 0 "is an ancestor of main" land --iid 7 $W
+full_stays_complete "land train"
+RUNDIR="$CLONE"
 
 # ============================================================ land
 reset_mock; put_mr 1 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
