@@ -1697,6 +1697,34 @@ test "extent: an importer inside a fetched copy is an immutable copy whose manif
       entry
       "import `inner.y` in \{cached}/api.mdk: \{cached}/inner/y.mdk belongs to package `inner` (\{cached}/inner), not to `j5`. `j5` is a fetched, immutable copy, so its manifest is not edited here: use a commit of it whose `[dependencies]` hold `inner = \"./inner\"`."))
 
+-- A commit of `j5` that holds the line the message offers is a package the
+-- graph accepts: the tree runs.
+test "extent: the line an importer inside a fetched copy is offered is one a commit of it holds" = withScratchDir
+  (dir => needs (fetchedTree dir) (env => needs (writeFile
+    "\{dir}/cache/pkg/j5/\{commit}/medaka.toml"
+    "[package]\nname = \"j5\"\n\n[dependencies]\ninner = \"./inner\"\n") (_ =>
+    exitsWith
+      0
+      (runMedakaWith env)
+      "run"
+      ["run", "\{dir}/app/main.mdk"]
+      (out => expectTextContainsAll ["INNER-y"] out))))
+
+-- A package whose name is no key cannot be offered one by a fetched importer:
+-- the message says why, and that the package is renamed and a commit of the
+-- importer declares it so.
+test "extent: an importer inside a fetched copy is not offered a key its package's name cannot be" = withScratchDir
+  (dir => needs (fetchedTree dir) (env => needs (writeFile
+    "\{dir}/cache/pkg/j5/\{commit}/inner/medaka.toml"
+    "[package]\nname = \"my-app\"\n") (_ =>
+    let entry = "\{dir}/app/main.mdk"
+    let cached = "\{dir}/cache/pkg/j5/\{commit}"
+    rejectedWith
+      env
+      "\{cached}/api.mdk"
+      entry
+      "import `inner.y` in \{cached}/api.mdk: \{cached}/inner/y.mdk belongs to package `my-app` (\{cached}/inner), not to `j5`. `j5` is a fetched, immutable copy, so its manifest is not edited here, and `my-app` cannot be the key of that line: a dependency name is one import segment. The package is renamed in its own manifest, and a commit of `j5` declares it under its new name.")))
+
 -- `d` declares `g = "./inner"`; the root `app` declares `g = "../g2"`, which
 -- replaces the line for every package.
 test "extent: a root override of the importer's line is said, and the package is renamed" = withScratchDir
@@ -2725,6 +2753,13 @@ test "reader: an integer foreign-library value is refused at its line by every v
 -- copied to a scratch directory, exits with `<code>` and prints the block; a
 -- build that succeeds leaves a program that prints `42`.  `libtwice.a` is made
 -- from `libraries/twice.c` where `docLibraryArchives` says.
+--
+-- Under "The key is the package's name" the comment line is
+-- `<!-- fixture: keys/<name> -->`: the tree `<name>` of `docKeys` is written to a
+-- scratch directory, and `medaka check main.mdk` run in its `app` exits 1 and
+-- prints the block.  The page writes `<cache>` for the scratch cache directory
+-- and `<stdlib>` for the stdlib's directory; every other path is as `check`
+-- spells it from `app`.
 
 -- The text of the manifest of a `forms/` tree: [section] below a `[package]`.
 docForm : String -> String
@@ -2910,6 +2945,104 @@ docLibraryRow tree code text = withFixtureExit
     docLibraryRuns wanted "\{dir}/app/app.bin",
   ])))
 
+-- The project `app` declares the package `gamma` of [dir] as the key [key]; the
+-- package is named [name].
+docKeyTree : String -> String -> String -> <Exec, IO> Result String Unit
+docKeyTree dir name key = do
+  _ <- keyGamma dir name
+  _ <- keyApp dir key "\{key} = \"../gamma\"\n"
+  Ok ()
+
+-- The project `app` declares `gamma`, a directory with [manifest] as its
+-- manifest text, or with none.
+docKeyBare : String -> Option String -> <Exec, IO> Result String Unit
+docKeyBare dir manifest = do
+  _ <- bareGamma dir manifest
+  _ <- keyApp dir "gamma" "gamma = \"../gamma\"\n"
+  Ok ()
+
+-- `app` declares the package `shared` as `sh`, and `mid`, which declares it
+-- as `core2`.
+docKeyTwoNames : String -> <Exec, IO> Result String Unit
+docKeyTwoNames dir = do
+  _ <- putFiles "\{dir}/shared" [
+    ("medaka.toml", "[package]\nname = \"shared\"\n"),
+    ("core.mdk", "export\ng : Int\ng = 7\n"),
+  ]
+  _ <- putFiles "\{dir}/mid" [
+    (
+      "medaka.toml",
+      "[package]\nname = \"mid\"\n\n[dependencies]\ncore2 = \"../shared\"\n",
+    ),
+    ("helper.mdk", "import core2.core as C\n\nexport\nh : Int\nh = C.g\n"),
+  ]
+  _ <- keyApp dir "sh" "sh = \"../shared\"\nmid = \"../mid\"\n"
+  Ok ()
+
+-- `app` declares the repository [name] of the package cache as [key]; the cache
+-- holds the entry, so nothing is fetched.  The entry holds the manifest text
+-- [manifest], or none.
+docKeyGit : String ->
+  String ->
+  String ->
+  Option String ->
+  <Exec, IO> Result String Unit
+docKeyGit key name dir manifest = do
+  let entry = "\{dir}/cache/pkg/\{name}/\{commit}"
+  let manifestFile = match manifest
+    Some text => [("medaka.toml", text)]
+    None => []
+  _ <- putFiles entry (("core.mdk", "export\ng : Int\ng = 7\n") :: manifestFile)
+  _ <- keyApp
+    dir
+    key
+    "\{key} = \"git+https://example.invalid/someone/\{name}#\{commit}\"\n"
+  Ok ()
+
+-- The manifest of the package [name].
+docNamed : String -> Option String
+docNamed name = Some "[package]\nname = \"\{name}\"\n"
+
+-- The trees the page's `keys/<name>` comments name, by name.
+docKeys : List (String, String -> <Exec, IO> Result String Unit)
+docKeys = [
+  ("alias", dir => docKeyTree dir "gamma" "g"),
+  ("not-a-key", dir => docKeyTree dir "my-app" "my_app"),
+  ("reserved-word", dir => docKeyTree dir "let" "lett"),
+  ("no-manifest", dir => docKeyBare dir None),
+  (
+    "no-name",
+    dir => docKeyBare dir (Some "[package]\nversion = \"0.1.0\"\n"),
+  ),
+  (
+    "stdlib",
+    dir => do
+      _ <- keyApp dir "s" "s = \"\{medakaRoot ()}/stdlib\"\n"
+      Ok (),
+  ),
+  ("git", dir => docKeyGit "j" "json5" dir (docNamed "json5")),
+  ("git-not-a-key", dir => docKeyGit "j" "my-lib" dir (docNamed "my-lib")),
+  ("git-no-manifest", dir => docKeyGit "json5" "json5" dir None),
+  ("twonames", docKeyTwoNames),
+]
+
+-- `medaka check main.mdk` in the `app` of the tree [name] of `docKeys` exits 1
+-- and prints the block [text].
+docKeyRow : String -> String -> <Exec, IO> Expectation
+docKeyRow name text = match lookup name docKeys
+  None => fail "no tree named `\{name}` in docKeys"
+  Some tree => withScratchDir (dir => needs (tree dir) (_ =>
+    let expected =
+      text
+        |> replaceAll "<cache>" "\{dir}/cache"
+        |> replaceAll "<stdlib>" "\{medakaRoot ()}/stdlib"
+    exitsWith
+      1
+      (runFrom "\{dir}/app" (fetchEnv "\{dir}/cache"))
+      "check main.mdk"
+      ["check", "main.mdk"]
+      (out => expectTextContainsAll [expected] out)))
+
 -- The block [text] checked against the tree [fixture] names.
 docBlockRow : String -> String -> <Exec, IO> Expectation
 docBlockRow fixture text = match stripPrefix "reader/" fixture
@@ -2935,9 +3068,11 @@ docBlockRow fixture text = match stripPrefix "reader/" fixture
           _ =>
             fail
               "the fixture comment `\{fixture}` is not `libraries/<tree> <code>`"
-        None =>
-          fail
-            "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>`, `doors/<file> <verb> <code>` or `libraries/<tree> <code>`"
+        None => match stripPrefix "keys/" fixture
+          Some name => docKeyRow name text
+          None =>
+            fail
+              "the fixture comment `\{fixture}` is not `reader/<name>`, `forms/<name>`, `doors/<file> <verb> <code>`, `libraries/<tree> <code>` or `keys/<name>`"
 
 -- Every bare block of [section] has a fixture and is printed by it, and the
 -- section holds at least one.
@@ -2976,6 +3111,9 @@ test "docs: the messages MANIFEST.md quotes are what their fixtures print" =
         labelFail
           "[foreign-libraries]: a value that is not a string"
           (docSectionRows (docSection "### A value that is not a string" ls)),
+        labelFail
+          "The key is the package's name"
+          (docSectionRows (docSection "### The key is the package's name" ls)),
       ]
 
 -- Neither commit is in the cache: the two-roots fault is found without them,
