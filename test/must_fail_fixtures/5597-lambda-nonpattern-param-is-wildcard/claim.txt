@@ -1,0 +1,8 @@
+issue: 5597
+what: `((-1) => "neg") 5` has a lambda parameter the parser cannot read as a pattern;
+what: the parameter is accepted as a silent wildcard and the body runs, printing `neg` with exit 0.
+cmd: run main.mdk
+exit: 0
+stdout-line: neg
+control: run control.mdk
+why-control: control.mdk is `(x => x + 1) 5` with a plain variable parameter; it prints 6 with exit 0.

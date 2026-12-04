@@ -1,0 +1,4 @@
+main =
+  let r = Ref 1
+  r := 5
+  println !r
