@@ -97,7 +97,7 @@ timings into `test/gate_cost_baseline.json`. In full runs the GitLab shards took
   when a token file is set; with no token it reports STUCK (it also reports STUCK, and says "no token", when the token is set and the car keeps being removed for a conflict: MedakaLang/medaka#5506), and the UI's "Add to merge train" is the way out (not
   tried). Not established: whether enforcement for all users is what stopped the push-option merge, or whether
   arming never reaches the train whatever the setting. Never infer the train from the setting: an MR merged with
-  no `/train` pipeline bypassed it. A failed train pipeline cannot be retried and drops the MR (re-add it), and a
+  no `/train` pipeline bypassed it. A failed train pipeline cannot be retried and drops the MR; re-adding needs a newer green pipeline first, and a
   plain API merge gets a 405 unless it passes `auto_merge=true`.
 - **A new branch's first pipeline counts every file as changed.** The image rule compares the Dockerfile to
   `main` for that reason.
