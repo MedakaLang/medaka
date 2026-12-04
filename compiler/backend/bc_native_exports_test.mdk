@@ -489,7 +489,7 @@ test "foreign names exclude owned bindings and include evidence used only by an 
       []
       (CTuple [local "later", local "owned", local "earlier", local "later"])
   let witness = CDict "onlyInImpl" [RKey "owned" [] []]
-  let implEntry =
+  let methodImpl =
     CImplEntry
       "method"
       0
@@ -497,4 +497,4 @@ test "foreign names exclude owned bindings and include evidence used only by an 
       (CImplTagged "Int" "iface|Int" "iface" noImplSym [] [p "a"] witness)
   expectEqual
     ["earlier", "later", "onlyInImpl"]
-    (foreignNames (CProgram [owned] [] [] [implEntry] [] noDeclFacts))
+    (foreignNames (CProgram [owned] [] [] [methodImpl] [] noDeclFacts))
