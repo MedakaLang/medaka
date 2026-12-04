@@ -9,7 +9,14 @@
 import list.{drop, head, init, last, reverse}
 import math.{floorMod}
 import seq as S
-import test.{expectAll, expectEqual, expectFalse, expectNone, expectTrue}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+}
 import deque.{
   Deque,
   fromList,
@@ -267,11 +274,11 @@ prop "draining a deque from either end reads the list in either direction" (xs :
 
 -- # One hundred thousand elements
 
--- These rows run every operation on 100,000 elements, the size the module
--- promises under `medaka run`, whose call chains stop at 25,000 frames. The
--- inputs come from the list literal `[1..=big]` and from `seq` folds, and
--- the results are read with `fold`, `size`, `==` and `debug`, which are
--- chunked, rather than with list walks over the whole result.
+-- These rows run every operation on 100,000 elements, four times the 25,000
+-- frames at which a call chain stops under `medaka run`. The inputs come
+-- from the list literal `[1..=big]` and from `seq` folds, and the results
+-- are read with `fold`, `size`, `==` and `debug`, which are chunked, rather
+-- than with list walks over the whole result.
 
 big : Int
 big = 100000
@@ -295,10 +302,12 @@ byPushFront =
 builds : List (Deque Int)
 builds = [byPushBack, byFromList, byPushFront]
 
--- One step of a fold that checks the order: the previous element, and
--- whether every element so far was one more than the one before it.
-orderStep : (Int, Bool) -> Int -> (Int, Bool)
-orderStep (prev, ok) x = (x, ok && x == prev + 1)
+-- One step of a fold that checks the order: the previous element, and the
+-- first element that was not one more than the one before it.
+orderStep : (Int, Option Int) -> Int -> (Int, Option Int)
+orderStep (prev, bad) x = match bad
+  Some _ => (x, bad)
+  None => (x, if x == prev + 1 then None else Some x)
 
 -- `expectTrue (a == b)` is rejected by `rule-test-equal-in-true`, and
 -- `expectEqual a b` would render two 100000-element deques on a failure, so
@@ -307,27 +316,38 @@ sameness : Deque Int -> Deque Int -> String
 sameness a b = if a == b then "equal" else "different"
 
 -- Pops `n` elements with `pop` and checks each against `next`, which gives
--- the expected element from the previous one; returns whether all matched
--- and the size left.
+-- the expected element from the previous one. A failure names the first
+-- (expected, popped) pair that differ, the number popped and the size left.
 drainChecked : (Deque Int -> Option (Int, Deque Int)) ->
   (Int -> Int) ->
   Int ->
   Int ->
   Deque Int ->
-  (Bool, Int)
+  Expectation
 drainChecked pop next first n d0 =
-  match S.fold (st _ => drainStep pop next st) (d0, True, first) (S.range 0 n)
-    (d, ok, _) => (ok, size d)
+  match (S.fold
+    (st _ => drainStep pop next st)
+    (d0, None, first, 0)
+    (S.range 0 n))
+    (d, bad, _, popped) => expectAll [
+      expectEqual None bad,
+      expectEqual n popped,
+      expectEqual 0 (size d),
+    ]
 
--- One pop of `drainChecked`: the deque left, whether every pop so far gave
--- the expected element, and the element expected next.
+-- One pop of `drainChecked`: the deque left, the first (expected, popped)
+-- pair that differ, the element expected next and the number popped.
 drainStep : (Deque Int -> Option (Int, Deque Int)) ->
   (Int -> Int) ->
-  (Deque Int, Bool, Int) ->
-  (Deque Int, Bool, Int)
-drainStep pop next (d, ok, want) = match pop d
-  Some (x, rest) => (rest, ok && x == want, next want)
-  None => (d, False, want)
+  (Deque Int, Option (Int, Int), Int, Int) ->
+  (Deque Int, Option (Int, Int), Int, Int)
+drainStep pop next (d, bad, want, popped) = match pop d
+  Some (x, rest) =>
+    let miss = match bad
+      Some _ => bad
+      None => if x == want then None else Some (want, x)
+    (rest, miss, next want, popped + 1)
+  None => (d, bad, want, popped)
 
 test "fold, foldRight, sum and length over 100000 elements" =
   expectAll
@@ -339,7 +359,7 @@ test "fold, foldRight, sum and length over 100000 elements" =
         expectEqual bigSum (sum d),
         expectEqual big (length d),
         expectFalse (isEmpty d),
-        expectEqual (big, True) (fold orderStep (0, True) d),
+        expectEqual None (snd (fold orderStep (0, None) d)),
       ])
       builds)
 
@@ -396,7 +416,7 @@ test "draining 100000 elements from either end" =
   expectAll
     (flatMap
       (d => [
-        expectEqual (True, 0) (drainChecked popFront (+ 1) 1 big d),
-        expectEqual (True, 0) (drainChecked popBack (x => x - 1) big big d),
+        drainChecked popFront (+ 1) 1 big d,
+        drainChecked popBack (x => x - 1) big big d,
       ])
       builds)

@@ -29,7 +29,7 @@ import time.{
   weekday,
 }
 import math.{floorMod}
-import test.{expectAll, expectAtMost, expectEqual, expectTrue}
+import test.{expectAll, expectAtMost, expectEqual, expectLessThan}
 
 -- # Helpers
 
@@ -212,7 +212,8 @@ test "weekday and dayOfYear on dates the calendar fixes" = expectAll [
 ]
 
 test "Weekday runs Monday to Sunday in Ord" = expectAll [
-  expectTrue (Monday < Tuesday && Saturday < Sunday),
+  expectLessThan Tuesday Monday,
+  expectLessThan Sunday Saturday,
   expectEqual "Wednesday" (debug Wednesday),
 ]
 
