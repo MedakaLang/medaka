@@ -34,8 +34,8 @@ import file_mode.{writeFilePrivate}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, isDigit, isUpper, lastIndexOf, startsWith,
-  stripPrefix, stripSuffix, take, toChars
+  contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf,
+  startsWith, stripPrefix, stripSuffix, take, toChars
 }
 
 -- # Metadata
@@ -222,7 +222,7 @@ isCodeToken token = match stripPrefix "E" token
   None => False
 
 isCodeChar : Char -> Bool
-isCodeChar c = isUpper c || isDigit c || c == '_'
+isCodeChar c = isUpperAscii c || isDigit c || c == '_'
 
 -- `e` led by `path: `, unless it already is. A token stays first.
 namePath : String -> String -> String
@@ -761,7 +761,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("file_mode") ((mem "writeFilePrivate" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false) (mem "segments" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "isDigit" false) (mem "isUpper" false) (mem "lastIndexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "isDigit" false) (mem "isUpperAscii" false) (mem "lastIndexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toChars" false))))
 (DData Public "FileStat" () ((variant "FileStat" (ConNamed (field "size" (TyCon "Int")) (field "isDir" (TyCon "Bool")) (field "isFile" (TyCon "Bool")) (field "mtime" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "FileStat")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) (PRec "FileStat" ((rf "size" (PVar "$der$b0")) (rf "isDir" (PVar "$der$b1")) (rf "isFile" (PVar "$der$b2")) (rf "mtime" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FileStat")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FileStat {")) (ELit (LString " size = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", isDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", isFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mtime = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
@@ -794,7 +794,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "isCodeToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCodeToken" ((PVar "token")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "E"))) (EVar "token")) (arm (PCon "Some" (PVar "rest")) () (EBinOp "&&" (EBinOp "/=" (EVar "rest") (ELit (LString ""))) (EApp (EApp (EVar "all") (EVar "isCodeChar")) (EApp (EVar "toChars") (EVar "rest"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isCodeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isCodeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpper") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
+(DFunDef false "isCodeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpperAscii") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
 (DTypeSig false "namePath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "namePath" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PLit (LString "")) PWild) () (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e"))) (arm (PTuple (PVar "code") (PVar "rest")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "rest")))) (ELit (LString ""))))))
 (DTypeSig false "namePath0" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -880,7 +880,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DUse false (UseGroup ("file_mode") ((mem "writeFilePrivate" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sort" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("path") ((mem "basename" false) (mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false) (mem "segments" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "isDigit" false) (mem "isUpper" false) (mem "lastIndexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toChars" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "isDigit" false) (mem "isUpperAscii" false) (mem "lastIndexOf" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toChars" false))))
 (DData Public "FileStat" () ((variant "FileStat" (ConNamed (field "size" (TyCon "Int")) (field "isDir" (TyCon "Bool")) (field "isFile" (TyCon "Bool")) (field "mtime" (TyCon "Float"))))) ())
 (DImpl true "Eq" ((TyCon "FileStat")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) (PRec "FileStat" ((rf "size" (PVar "$der$b0")) (rf "isDir" (PVar "$der$b1")) (rf "isFile" (PVar "$der$b2")) (rf "mtime" (PVar "$der$b3"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))))))))
 (DImpl true "Debug" ((TyCon "FileStat")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "FileStat" ((rf "size" (PVar "$der$a0")) (rf "isDir" (PVar "$der$a1")) (rf "isFile" (PVar "$der$a2")) (rf "mtime" (PVar "$der$a3"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FileStat {")) (ELit (LString " size = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", isDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", isFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mtime = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString " }"))))))))
@@ -913,7 +913,7 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "isCodeToken" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCodeToken" ((PVar "token")) (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "E"))) (EVar "token")) (arm (PCon "Some" (PVar "rest")) () (EBinOp "&&" (EBinOp "/=" (EVar "rest") (ELit (LString ""))) (EApp (EApp (EDictApp "all") (EVar "isCodeChar")) (EApp (EVar "toChars") (EVar "rest"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isCodeChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isCodeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpper") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
+(DFunDef false "isCodeChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpperAscii") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))
 (DTypeSig false "namePath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "namePath" ((PVar "path") (PVar "e")) (EMatch (EApp (EVar "splitCode") (EVar "e")) (arm (PTuple (PLit (LString "")) PWild) () (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "e"))) (arm (PTuple (PVar "code") (PVar "rest")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "namePath0") (EVar "path")) (EVar "rest")))) (ELit (LString ""))))))
 (DTypeSig false "namePath0" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

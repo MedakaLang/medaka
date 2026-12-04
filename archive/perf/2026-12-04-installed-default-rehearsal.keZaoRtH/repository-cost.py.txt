@@ -1,0 +1,39 @@
+from pathlib import Path
+import csv,os,time,random,subprocess,sys
+source,root,refs,out=(Path(arg).resolve() for arg in sys.argv[1:5])
+os.sched_setaffinity(0,{int(sys.argv[5])})
+out.mkdir(parents=True,exist_ok=False)
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_"))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT="1",MEDAKA_VM_LINK="require")
+pds=source/"pds/test";entry=pds/"repo_vectors_main.mdk"; corpus=pds/"vectors/repo_reference_corpus.txt"
+rng=random.Random(27731)
+with (out/"runs.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["case","arm","mode","round","wall_s","instructions","cycles"])
+    for mode,reps in [("phase",1),("hardware",3),("wall",5)]:
+        for i in range(reps):
+            pairs=[(case,arm) for case in ("representative","full") for arm in ("vm","native")]
+            rng.shuffle(pairs)
+            for case,arm in pairs:
+                if mode=="phase" and arm=="native":continue
+                args=(["--representative"] if case=="representative" else [])+[corpus]
+                cmd=([root/"medaka","run",entry] if arm=="vm" else [refs/"reference"])+args
+                e=dict(env)
+                if mode=="phase":e.update(MEDAKA_PERF="1",MEDAKA_VM_LINK_REPORT=str(out/(case+".route")))
+                if mode=="hardware":
+                    e["GC_MARKERS"]="1"
+                    cmd=["perf","stat","-x","\t","-e","instructions:u,cycles:u","-o",out/"perf","--",*cmd]
+                start=time.monotonic();p=subprocess.run(cmd,cwd=out,env=e,capture_output=True,timeout=420)
+                elapsed=round(time.monotonic()-start,3)
+                assert p.returncode==0 and p.stdout==(refs/(case+"-native.out")).read_bytes(),(case,arm,p.returncode,p.stderr[-800:])
+                counts=["",""]
+                if mode=="phase":
+                    (out/(case+".phase")).write_bytes(p.stderr)
+                    assert "libraryFrames=0" in (out/(case+".route")).read_text()
+                else: assert not p.stderr,(case,arm,p.stderr)
+                if mode=="hardware":
+                    rows=[line.split("\t") for line in (out/"perf").read_text().splitlines() if "\t" in line]
+                    assert [row[2] for row in rows]==["instructions:u","cycles:u"]
+                    counts=[int(row[0]) for row in rows]
+                writer.writerow([case,arm,mode,i,elapsed,*counts])
+            print(mode,i,flush=True)

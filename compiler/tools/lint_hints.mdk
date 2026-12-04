@@ -29,7 +29,7 @@ import frontend.ast.{Expr(..), Decl(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..), parseResult}
 import driver.diagnostics.{Severity(..)}
-import string.{split, isLower, isDigit}
+import string.{split, isLowerAscii, isDigit}
 import support.util.{lookupAssoc}
 import tools.printer.{exprToString}
 import ir.sexp.{exprSexp}
@@ -88,13 +88,13 @@ public export data Hint = Hint {
 -- A metavariable: one lowercase letter, then digits.
 isMeta : String -> Bool
 isMeta n = match toList (stringToChars n)
-  c :: rest => isLower c && all isDigit rest
+  c :: rest => isLowerAscii c && all isDigit rest
   [] => False
 
 -- A head: a lowercase literal name, the kind a file can rebind.
 isHeadName : String -> Bool
 isHeadName n = match toList (stringToChars n)
-  c :: _ => isLower c || c == '_'
+  c :: _ => isLowerAscii c || c == '_'
   [] => False
 
 exprOfText : String -> Result String Expr

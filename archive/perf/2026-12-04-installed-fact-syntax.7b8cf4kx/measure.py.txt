@@ -1,0 +1,64 @@
+from pathlib import Path
+import argparse, csv, os, random, statistics, subprocess, time
+p=argparse.ArgumentParser()
+for name in ("source","install","objects","worker","fixtures","out"):
+    p.add_argument(name,type=Path)
+p.add_argument("--cpu",type=int,required=True)
+p.add_argument("--check",action="store_true")
+a=p.parse_args()
+os.sched_setaffinity(0,{a.cpu})
+d=a.out;d.mkdir()
+r=a.source;s=a.install/"stdlib"
+cases={"four":(r/"test/stage_count_fixtures/startup4.mdk",[],b"hi\n",d),
+       "fib0":(a.fixtures/"fib.mdk",["0"],b"0\n",d),
+       "async":(r/"test/engine_fixtures/async_main_dispatch.mdk",[],b"start\n[1, 2, 3]\n46\n",d)}
+for key in ("port_02","port_04"):
+    path=r/"test/vm_split_fixtures"/key
+    cases[key]=(path/"entry.mdk",(path/"args").read_text().splitlines(),(path/"expected.out").read_bytes(),path)
+if a.check:
+    mods=sorted(".".join(f.relative_to(s).with_suffix("").parts) for f in s.rglob("*.mdk") if f.stem not in ("core","runtime") and not f.stem.endswith("_test"))
+    entry=d/"all.mdk";entry.write_text("".join(f"import {m} as Mod{i}\n" for i,m in enumerate(mods))+'main = println "ok"\n')
+    cases["all"]=(entry,[],b"ok\n",d)
+arms={"release":a.install/"medaka","common":a.objects/("control" if (a.objects/"control").exists() else "medaka"),"plain":a.worker/"medaka","prepared":a.worker/"medaka"}
+base={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_"))}
+base.update(MEDAKA_ROOT=str(a.install),MEDAKA_STRICT="1",MEDAKA_VM_LINK="require")
+def run(case,arm,metric):
+    src,args,want,cwd=cases[case]
+    env=dict(base)
+    if arm=="plain":env["VM_PLAIN_FACT_SYNTAX"]="1"
+    if case=="fib0":env["VM_FIB_N"]="0"
+    cmd=[arms[arm],"run",src,*args]
+    if metric=="proof":
+        route=d/(case+"-"+arm+".report");env["MEDAKA_VM_LINK_REPORT"]=str(route)
+        if arm=="prepared":env.update(VM_TRACE_FACT_SYNTAX="1",VM_VERIFY_FACT_SYNTAX="1")
+    elif metric=="hardware":
+        env["GC_MARKERS"]="1"
+        cmd=["perf","stat","-x","\t","-e","instructions:u,cycles:u","-o",d/"perf","--",*cmd]
+    elif metric=="rss":
+        cmd=["/usr/bin/time","-f","%M","-o",d/"rss",*cmd]
+    start=time.monotonic_ns();pr=subprocess.run(cmd,cwd=cwd,env=env,capture_output=True,timeout=120);ms=(time.monotonic_ns()-start)/1e6
+    msg=pr.stderr.splitlines()
+    hits=[m for m in msg if m.startswith(b"compiled fact syntax ")]
+    assert (pr.returncode,pr.stdout)==(0,want) and msg==hits,(case,arm,pr.returncode,pr.stdout[-300:],msg[-10:])
+    if metric=="proof":
+        trace=route.read_text();assert "path=linked " in trace and "lowered=user" in trace and "libraryFrames=0" in trace
+        if arm=="prepared":
+            if case in ("all","fib0","four"):assert len(hits)=={"all":59,"fib0":0,"four":12}[case],(case,hits)
+            else:assert hits
+    else: assert not msg
+    ins=cyc=rss=0
+    if metric=="hardware":
+        lines=[l.split("\t") for l in (d/"perf").read_text().splitlines() if "\t" in l]
+        assert [x[2] for x in lines]==["instructions:u","cycles:u"]
+        ins,cyc=[int(x[0]) for x in lines]
+    if metric=="rss":rss=int((d/"rss").read_text().strip())
+    return round(ms,3),ins,cyc,rss,len(hits)
+rng=random.Random(74115+a.cpu)
+with (d/"samples.tsv").open("w",buffering=1) as f:
+    w=csv.writer(f,delimiter="\t",lineterminator="\n")
+    w.writerow(["round","case","arm","mode","ms","instructions","cycles","rss_kb","hits"])
+    for mode,reps in ([("proof",1)] if a.check else [("proof",1),("wall",7),("hardware",5),("rss",2)]):
+        for i in range(reps):
+            order=[(k,m) for k in cases for m in arms];rng.shuffle(order)
+            for k,m in order:w.writerow([i,k,m,mode,*run(k,m,mode)])
+            print(mode,i,flush=True)
