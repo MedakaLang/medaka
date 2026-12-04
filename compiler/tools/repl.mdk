@@ -323,7 +323,7 @@ initFailure medaka src =
         match (writeFile
           file
           (joinWith "" (map fst !accumulatedRef) ++ src ++ mainDef))
-          Ok _ => match runCommand medaka ["run", file]
+          Ok _ => match runCommand medaka ["run", "--engine=eval", file]
             Ok (rc, _, err) =>
               if rc /= 0 && hasSubstring "runtime error" err then
                 Some (trimAscii (replaceAll "\{dir}/" "" err))

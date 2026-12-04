@@ -129,7 +129,11 @@ test "typed stdio channel externs build natively and explicitly refuse eval and 
       expectSpawnOk binary [],
       expectSpawnFails
         compiler
-        ["run", source]
+        ["run", "--engine=eval", source]
+        "the stdio byte channel is unavailable in eval",
+      expectSpawnFails
+        compiler
+        ["run", "--engine=vm", source]
         "the stdio byte channel is unavailable in eval",
       expectSpawnFails
         compiler
@@ -185,7 +189,11 @@ test "typed submission preserves Exec grants and explicitly refuses eval and was
         "Exec",
       expectSpawnFails
         compiler
-        ["run", source]
+        ["run", "--engine=eval", source]
+        "process ownership is unavailable in eval",
+      expectSpawnFails
+        compiler
+        ["run", "--engine=vm", source]
         "process ownership is unavailable in eval",
       expectSpawnFails
         compiler

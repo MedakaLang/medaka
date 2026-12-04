@@ -217,6 +217,12 @@ in doubt, serial.
    loop the fix touched: which input reaches the guarantee's exception (a fault
    only a later step sees), and which input makes the loop run again with no
    progress.
+
+   ⚠️ **A fix packet that changes code on a path the sprint measured carries
+   that cost row in its own acceptance**, run on the pre-fix head and the fixed
+   head; it never names the contract's absolute budget as its comparator. A
+   row left out of §6 is a row nobody runs (`packages-readers-on-change` F1:
+   the fixer skipped the close-cost rows, the re-read agent ran them).
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. A local red read at box load above twice `nproc` is unattributed until the
@@ -230,8 +236,7 @@ in doubt, serial.
    before touching code, then re-run `land`. An armed MR that never becomes a car, or whose car keeps
    leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
    for "conflicting files" means resync and re-arm (`mr.sh` does not read the
-   notes or say it was refused: MedakaLang/medaka#5506; a snapshot-only resync
-   is scriptable: MedakaLang/medaka#5507).
+   notes or say it was refused: MedakaLang/medaka#5506).
    On GitLab, wait about 45 seconds after a `git push` before
    `sh scripts/mr.sh land --iid N`: a call within a second of the push arms the
    old head, and GitLab drops the request after a green train pipeline ("Branch

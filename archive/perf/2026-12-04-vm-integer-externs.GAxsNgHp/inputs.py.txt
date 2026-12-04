@@ -1,0 +1,28 @@
+"""Generate the inputs and native answers used by measure.py.txt."""
+import hashlib
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import zlib
+
+source, install, out = (Path(arg).resolve() for arg in sys.argv[1:])
+out.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(source / "archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/fib.mdk.txt", out / "fib.mdk")
+rng = random.Random(84061)
+plain = bytes(rng.choice(b"abcdeefghijkllmnoooopqrst uuuuvv123333") for _ in range(65536))
+compressor = zlib.compressobj(6, zlib.DEFLATED, 31)
+(out / "65536-L6.gz").write_bytes(compressor.compress(plain) + compressor.flush())
+pds = source / "pds/test"
+entry = pds / "repo_vectors_main.mdk"
+corpus = pds / "vectors/repo_reference_corpus.txt"
+exe = out / "repo-native"
+subprocess.run([install / "medaka", "build", entry, "-o", exe], cwd=out, check=True)
+for name, args, digest in [
+    ("representative", ["--representative", corpus], "8cc6c4e3a800c5eccd4c210a96498901b1b10ed48d7d8509da454f58a46f8566"),
+    ("full", [corpus], "08e494d2547fb0f6ce822e921481f6b263b267f179d3fc60325771389c758d72"),
+]:
+    result = subprocess.run([exe, *args], cwd=out, check=True, capture_output=True)
+    assert not result.stderr and hashlib.sha256(result.stdout).hexdigest() == digest
+    (out / (name + "-native.out")).write_bytes(result.stdout)

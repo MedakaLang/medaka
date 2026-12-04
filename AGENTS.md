@@ -253,7 +253,7 @@ make docs-index         # regenerate docs/README.md (generated — never hand-ed
 
 *Dossier: `.claude/dossier/tooling.md`.* It runs over staged `.mdk`, excluding `test/`.
 Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre-commit"`.
-`--no-verify` bypasses it. With `medaka` unbuilt, it warns and allows.
+`--no-verify` bypasses it. With `medaka` unbuilt, it refuses (exit 1, #437); `MEDAKA=<path>` points it at a binary.
 - **[H-FMT]** `medaka fmt --write <abs path>` then re-`git add` (bare `fmt` is read-only). The
   tree is not fully fmt-clean; to see the current set: `make fmt-clean-census`.
 - **[H-LINT]** All rules gated. Run `medaka lint` on what you touch; read the output, because
