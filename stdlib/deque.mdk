@@ -3,8 +3,9 @@
    `Deque a` holds its elements in order from front to back. Pushing and
    popping at either end take amortized `O(1)` time, `peekFront` and
    `peekBack` take `O(1)`, and `size` is `O(1)`. The `Foldable` instance
-   folds front to back, so `toList`, `sum` and `elem` work on a deque, and
-   `isEmpty` and `empty` come from `Foldable` and `Monoid`.
+   folds front to back, except `foldRight`, which combines from the back, so
+   `toList`, `sum` and `elem` work on a deque, and `isEmpty` and `empty` come
+   from `Foldable` and `Monoid`.
 
    A deque is a value: every operation returns a new deque and leaves its
    argument alone. The amortized bound holds when each version is used once,

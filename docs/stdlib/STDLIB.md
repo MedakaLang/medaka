@@ -763,7 +763,8 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   below), `singleton`, `fromList` (last write wins on duplicate keys)
 - **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`;
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
-  `Foldable (Map k)` (folds over values, ascending key order)
+  `Foldable (Map k)` (folds over values in ascending key order; `foldRight`
+  combines from the largest key down)
 - **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
@@ -773,8 +774,9 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   map holding a key wins), `unionWith`, `difference`, `intersectionWith`
 - **Invariant checker:** `wellFormed` (exported; backs the property tests)
 - **Instances:** ✅ `Mappable (Map k)` (over values), `Foldable (Map k)` (over
-  values, ascending key order), `Eq`/`Debug` (via the canonical ascending assoc
-  list), `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
+  values in ascending key order; `foldRight` from the largest key down),
+  `Eq`/`Debug` (via the canonical ascending assoc list),
+  `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
 - **⛔ `Monoid (Map k v)` — intentionally not provided.** `Monoid.empty` is
   nullary, so it dispatches on its *result* type; a return-position dispatch
   can't supply the `Ord k` the instance requires (the Phase 83/84 flat-dict
@@ -797,7 +799,8 @@ ascending inserts).
 - **Construction:** `empty` (= `Monoid.empty`/`Tip`), `singleton`, `fromList`
   (drops duplicates)
 - **Query:** `size` (O(1)), `has`; `isEmpty`/`length`/`elem`/`toList`/`sum`/
-  `maximum`/`any`/`all` via `Foldable Set` (folds over elements, ascending)
+  `maximum`/`any`/`all` via `Foldable Set` (folds over elements in ascending
+  order; `foldRight` combines from the largest down)
 - **Insertion / deletion:** `insert`, `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Set algebra:** `union`, `intersection`, `difference`, `isSubsetOf`

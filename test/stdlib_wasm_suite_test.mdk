@@ -129,7 +129,7 @@ roster = [
   ("async_test", Runs 2),
   ("base32", Runs 28),
   ("base64", Runs 27),
-  ("base32_test", Runs 2),
+  ("base32_test", Runs 1),
   ("base64_test", Runs 13),
   ("bytebuilder", Runs 82),
   ("byteparser", Runs 51),

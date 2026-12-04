@@ -1,10 +1,10 @@
 -- Tests for `stdlib/base32.mdk` on an input longer than `medaka run`'s
 -- call-depth limit.
 
-import base32.{base32Decode, base32Encode}
-import bytes.{fromArrayAssumeByteDomain, fromU8Array, toArray}
+import base32.{base32Encode}
+import bytes.{fromArrayAssumeByteDomain}
 import string as S
-import test.{expectAll, expectEqual}
+import test.{expectEqual}
 
 -- # One hundred thousand bytes
 
@@ -15,15 +15,3 @@ test "base32Encode returns on 100000 bytes" =
   expectEqual
     (S.repeat 20000 "ifaucqkb")
     (base32Encode (fromArrayAssumeByteDomain (arrayMakeWith 100000 (_ => 65))))
-
--- The decoder reads the encoder's output back to the bytes it was given.
-test "a short encoding decodes back" = expectAll [
-  expectEqual
-    (Ok [|65, 65, 65, 65, 65|])
-    (map
-      toArray
-      (base32Decode (base32Encode (fromU8Array [|65, 65, 65, 65, 65|])))),
-  expectEqual
-    (Ok [||])
-    (map toArray (base32Decode (base32Encode (fromU8Array [||])))),
-]

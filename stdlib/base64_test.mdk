@@ -133,13 +133,14 @@ big = 100000
 manyA : Bytes
 manyA = fromArrayAssumeByteDomain (arrayMakeWith big (_ => 65))
 
+manyAPadded : String
+manyAPadded = S.repeat 33333 "QUFB" ++ "QQ=="
+
 test "each encoder returns on 100000 bytes" = expectAll [
-  expectEqual (S.repeat 33333 "QUFB" ++ "QQ==") (encode manyA),
-  expectEqual (S.repeat 33333 "QUFB" ++ "QQ==") (encodeUrlSafe manyA),
+  expectEqual manyAPadded (encode manyA),
+  expectEqual manyAPadded (encodeUrlSafe manyA),
   expectEqual (S.repeat 33333 "QUFB" ++ "QQ") (encodeUrlSafeUnpadded manyA),
-  expectEqual
-    (S.repeat 33333 "QUFB" ++ "QQ==")
-    (encodeString (S.repeat big "A")),
+  expectEqual manyAPadded (encodeString (S.repeat big "A")),
 ]
 
 -- # Properties

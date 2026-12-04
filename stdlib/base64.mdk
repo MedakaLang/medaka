@@ -168,7 +168,7 @@ export
 encodeUrlSafeUnpadded : Bytes -> String
 encodeUrlSafeUnpadded bs =
   let n = B.length bs
-  encodePrefix bs True (4 * ((n + 2) / 3) - (3 - n % 3) % 3)
+  encodePrefix bs True (paddedLength bs - (3 - n % 3) % 3)
 
 {- | The UTF-8 bytes of a string as standard base64.
 
