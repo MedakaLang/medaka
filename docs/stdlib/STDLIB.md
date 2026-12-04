@@ -496,7 +496,7 @@ against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
   `runtime/medaka_rt.c:934-937`)
 - ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`,
   `runtime/medaka_rt.c:938-941`)
-- ✅ `charIsPunct : Char -> Bool` — a fixed ASCII punctuation set
+- ✅ `charIsPunct : Char -> Bool` — the 23 ASCII characters in a Unicode punctuation category, not `$ + < = > ^ | ~` or the backtick
   (`mdk_char_is_punct`, `runtime/medaka_rt.c:945-954`); `False` on non-ASCII
 - ✅ `charToUpper : Char -> Char` — identity outside `'a'..'z'`; a non-ASCII
   codepoint is unchanged, not case-mapped (`mdk_char_to_upper`,
