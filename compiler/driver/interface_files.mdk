@@ -23,6 +23,7 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
+  factsFileCodecReading, factsSectionReader, fullSectionReader,
   decodeModuleSectionCarriedWith, decodeModuleFileGatedWith,
   readModuleFileKeyWith
 }
@@ -1068,14 +1069,14 @@ readSeedSection source path key join receiver text =
         receiver
         text
   match source
-    FactFiles None => decode factsFileCodec
+    FactFiles None => decode (factsFileCodecReading factsSectionReader)
     FactFiles (Some (FactMemo old kept)) =>
       let decoded = match omLookup key.fkModule old
         Some (FactReceipt bytes valid high mi carried) if bytes == text
           && isNone (keyDifference key valid)
           && mi.miKeyText == moduleKeyText receiver =>
           Ok (high, Some (mi, carried))
-        _ => decode factsFileCodec
+        _ => decode (factsFileCodecReading fullSectionReader)
       match decoded
         Ok (high, Some (mi, carried)) =>
           kept :=
