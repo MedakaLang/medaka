@@ -275,8 +275,7 @@ in doubt, serial.
 The incidents behind this skill's rules are in `.claude/dossier/sprint.md`.
 
 
-- **Merge by the reported SHA**, never by branch name; verify a "landed on
-  main" claim with `git merge-base --is-ancestor <sha> origin/main`.
+- **Merge by the reported SHA**, never by branch name.
 - **A line or sentence saying a runnable thing was not probed, run or measured** ("Not
   probed", "Not covered", "I did not probe it"; a probe, a caller class, a gate by name), in a
   slice report or an end review, **is run, or struck with a
