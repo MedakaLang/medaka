@@ -455,7 +455,8 @@ test "an absent row only a copy nothing retained reaches names is dead" = expect
   ]
 
 test "clause references keep pattern, node and child order with duplicates" =
-  let pat = PCon "Outer" OriginUnresolved [PCon "Inner" OriginUnresolved []]
+  let origin = OriginModule "fixture"
+  let pat = PCon "Outer" origin [PCon "Inner" origin []]
   let method =
     CDict "dictionary" [RKey "prerequisite" [] [], RKey "super" [] []]
   expectEqual
