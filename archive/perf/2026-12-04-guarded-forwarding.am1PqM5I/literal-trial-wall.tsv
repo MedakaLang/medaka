@@ -1,0 +1,13 @@
+round	case	arm	elapsed_ms	instructions	cycles
+0	full	literal	11810.836	NA	NA
+0	full	control	13826.994	NA	NA
+0	representative	literal	5754.173	NA	NA
+0	representative	control	6102.333	NA	NA
+1	representative	control	6498.214	NA	NA
+1	representative	literal	6309.232	NA	NA
+1	full	literal	11888.056	NA	NA
+1	full	control	12202.979	NA	NA
+2	full	control	11811.799	NA	NA
+2	full	literal	10367.705	NA	NA
+2	representative	literal	5248.191	NA	NA
+2	representative	control	6531.168	NA	NA

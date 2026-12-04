@@ -2,6 +2,7 @@
 #include "vm/integer.h"
 #include "vm/opcodes.h"
 #include "vm/value.h"
+#include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,7 +41,23 @@ static int rejects(unsigned op, mdk_vm_word left, mdk_vm_word right) {
   return !mdk_vm_integer(op, in, &out);
 }
 
+static int cached_boxes(void) {
+  mdk_vm_u64_cache recent = {0};
+  uint64_t bits;
+  mdk_vm_word first = mdk_vm_box_u64(&recent, UINT64_MAX);
+  if (!first || !mdk_vm_u64_bits(&recent, first, &bits) || bits != UINT64_MAX) return 0;
+  /* Evict entries while a live value can also reach the ordinary cell reader. */
+  for (uint64_t n = 0; n < 128; ++n) {
+    mdk_vm_word value = mdk_vm_box_u64(&recent, n);
+    if (!value || !mdk_vm_u64_bits(&recent, value, &bits) || bits != n) return 0;
+  }
+  GC_gcollect();
+  return mdk_vm_u64_bits(&recent, first, &bits) && bits == UINT64_MAX &&
+         !mdk_vm_u64_bits(&recent, box(MDK_I64_TAG, UINT64_MAX), &bits);
+}
+
 int vm_integer_test(void) {
+  if (!cached_boxes()) goto fail;
   const struct { unsigned op; int64_t input, expected; } cases[] = {
     {MDK_BC_U8_TRUNCATE, -1, 255}, {MDK_BC_U8_TRUNCATE, 256, 0},
     {MDK_BC_U16_TRUNCATE, -1, 65535}, {MDK_BC_U16_TRUNCATE, 65536, 0},

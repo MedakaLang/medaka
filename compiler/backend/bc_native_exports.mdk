@@ -80,7 +80,11 @@ partitionNativeBindings moduleName facts binds names = start ()
 export
 linkedNativeSelections : LinkedRows -> CProgram -> List NativeSelection
 linkedNativeSelections rows program =
-  let named = Elems.fromList (foreignNames program)
+  selectNamedNatives rows (foreignNameSet program)
+
+export
+selectNamedNatives : LinkedRows -> Elems.Set String -> List NativeSelection
+selectNamedNatives rows named =
   flatMap
     ((row : LinkedBinding) =>
       if Elems.has row.lbName named then
@@ -94,7 +98,11 @@ linkedNativeSelections rows program =
 -- keys it takes from outside, and its locals.
 export
 foreignNames : CProgram -> List String
-foreignNames (CProgram binds _ _ impls _ _) =
+foreignNames program = toList (foreignNameSet program)
+
+export
+foreignNameSet : CProgram -> Elems.Set String
+foreignNameSet (CProgram binds _ _ impls _ _) =
   let own = Elems.fromList (map ((CBind name _ _ _) => name) binds)
   let named =
     Elems.fromList
@@ -104,7 +112,7 @@ foreignNames (CProgram binds _ _ impls _ _) =
             let (pats, body) = entryParts entry
             clausesRefs [CClause pats body])
           impls)
-  filter (name => not (Elems.has name own)) (toList named)
+  Elems.difference named own
 
 -- What the object keeps of [program] once the library bodies that never run in
 -- bytecode are dropped: each binding of [linked] (called through the package's

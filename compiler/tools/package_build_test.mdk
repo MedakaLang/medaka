@@ -322,6 +322,24 @@ unfoldingLibrary = [
   export
   bump : Int -> Int
   bump x = x + 1
+
+  always = True
+  never = False
+
+  @noinline
+  consume : Int -> Int -> Int
+  consume a b = a + b
+
+  export
+  checked : Int -> Int -> Int
+  checked a b
+    | b < 2 = 7
+    | always = consume a b
+    | True = 11
+
+  export
+  untaken : Int -> Int -> Int
+  untaken a b = if b < 2 then 7 else if never then consume a b else 9
   """,
   ),
 ]
@@ -349,6 +367,7 @@ test "a package carries the unfolding of each trivial definition its lowering ho
           "(g \{core "seven"} (lit (int 7)))",
           "(g \{core "same"} id)",
           "(g \{core "forward"} id)",
+          "(g \{core "checked"} (at-least 1 2 (fwd 2 (var \{core "consume"} global))))",
           "(e conv u::Conv|Int| id)",
         ]
         (renderedUnfoldings p))

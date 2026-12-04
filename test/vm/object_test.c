@@ -84,6 +84,49 @@ static int scalar_sum(object b) {
   return ok;
 }
 
+static int u64_sequence_case(const unsigned char *code, size_t length, const unsigned offsets[9]) {
+  object b = make_object(code, (unsigned)length, 0);
+  mdk_vm_fault fault;
+  mdk_vm_result result;
+  mdk_vm_program *p = mdk_vm_load(b.bytes, b.size, &fault);
+  if (!p) return 1;
+  int ok = mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, 9}, &result, &fault);
+  if (ok) {
+    ok = result.value == -83 && result.steps == 9 && result.peak_words == 4;
+    mdk_vm_result_destroy(&result);
+  }
+  for (unsigned steps = 1; ok && steps < 9; ++steps)
+    ok = !mdk_vm_run(p, 0, (mdk_vm_limits){4, 1, steps}, &result, &fault) &&
+         fault.function == 0 && fault.offset == offsets[steps] && fault.reason &&
+         !strcmp(fault.reason, "VM instruction limit reached");
+  ok = ok && !mdk_vm_run(p, 0, (mdk_vm_limits){3, 1, 9}, &result, &fault) &&
+       fault.stack_limit && fault.offset == 7;
+  mdk_vm_program_destroy(p);
+  if (!ok) fprintf(stderr, "U64 sequence changed value, stack height, or instruction offset\n");
+  return !ok;
+}
+
+static int u64_sequences(void) {
+  /* 42 - (42 + 42), first with a scalar truncate, then entering the add
+     directly with three boxed operands. */
+  const unsigned char straight[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_U64_TRUNCATE, MDK_BC_DUP,
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_U64_TRUNCATE,
+    MDK_BC_ADD, MDK_BC_KIND_U64, 0, 0, 0, MDK_BC_SUB, MDK_BC_KIND_U64, 0, 0, 0,
+    MDK_BC_U64_TO_INT, MDK_BC_RETURN
+  };
+  const unsigned char jump[] = {
+    MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_U64_TRUNCATE, MDK_BC_DUP, MDK_BC_DUP,
+    MDK_BC_JUMP, 14, 0, 0, 0, MDK_BC_U64_TRUNCATE,
+    MDK_BC_ADD, MDK_BC_KIND_U64, 0, 0, 0, MDK_BC_SUB, MDK_BC_KIND_U64, 0, 0, 0,
+    MDK_BC_U64_TO_INT, MDK_BC_RETURN
+  };
+  const unsigned straight_offsets[] = {0, 5, 6, 7, 12, 13, 18, 23, 24};
+  const unsigned jump_offsets[] = {0, 5, 6, 7, 8, 14, 19, 24, 25};
+  return u64_sequence_case(straight, sizeof(straight), straight_offsets) ||
+         u64_sequence_case(jump, sizeof(jump), jump_offsets);
+}
+
 static int scalar_sequence(void) {
   const unsigned char code[] = {
     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_STORE_SLOT, 0, 0, 0, 0,
@@ -246,7 +289,7 @@ int vm_object_tests(void) {
     changed.bytes[changed.code] = (unsigned char)opcode;
     if (rejected(changed, "unsupported opcode")) return 1;
   }
-  if (scalar_sequence()) return 1;
+  if (scalar_sequence() || u64_sequences()) return 1;
   if (integer_branch(MDK_BC_EQ, 0, 0) || integer_branch(MDK_BC_NE, 0, 1) ||
       integer_branch(MDK_BC_LT, 1, 0) || integer_branch(MDK_BC_LE, 0, 0) ||
       integer_branch(MDK_BC_GT, 1, 1) || integer_branch(MDK_BC_GE, 0, 0)) return 1;

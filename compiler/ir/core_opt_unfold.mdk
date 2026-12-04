@@ -1,4 +1,5 @@
-import frontend.ast.{Lit(..), Pat(..), Route(..), Loc(..)}
+import list.{elemIndex, get}
+import frontend.ast.{Addr(..), Lit(..), Pat(..), Route(..), Loc(..)}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
 }
@@ -43,6 +44,10 @@ import ir.core_walk.{
 --   is left out.  Values initialise at startup, so unfolding would no longer force
 --   one early and the exclusion is conservative.
 --
+-- A primitive Int lower-bound check can guard the same forwarding body. A
+-- saturated call can use that body when its literal argument passes the check.
+-- A trailing guard can select it when the guard reads a constant true global.
+--
 -- `propagateLiteralGlobals` then replaces each read of such a value by the
 -- literal.
 --
@@ -80,6 +85,7 @@ renameCapturingLocals prog =
 
 tableHeadNames : Option Unfolding -> List String
 tableHeadNames (Some (Forward _ head _)) = [headName head]
+tableHeadNames (Some (ForwardAtLeast _ _ _ head _)) = [headName head]
 tableHeadNames _ = []
 
 -- Replace every call of a trivial definition by its unfolding.  [noInline] names
@@ -134,10 +140,23 @@ siteTarget _ _ = None
 -- [u] at a call with [args], when the call is saturated.
 unfoldAt : Unfolding -> List CExpr -> CallSite -> Option CExpr
 unfoldAt Identity [arg] _ = Some arg
-unfoldAt (Forward n head loc) args (CallSite mode tail caller)
-  | n == length args =
-    Some (CApp (headExpr head) args (CallSite mode tail (bodyLoc loc caller)))
+unfoldAt (Forward n head loc) args site = applyForward n head loc args site
+unfoldAt (ForwardAtLeast slot lower n head loc) args site = match get slot args
+  Some (CLit (LInt k)) if k >= lower => applyForward n head loc args site
+  _ => None
 unfoldAt _ _ _ = None
+
+applyForward : Int ->
+  UnfoldHead ->
+  Loc ->
+  List CExpr ->
+  CallSite ->
+  Option CExpr
+applyForward n head loc args (CallSite mode tail caller) =
+  if n == length args then
+    Some (CApp (headExpr head) args (CallSite mode tail (bodyLoc loc caller)))
+  else
+    None
 
 -- An unlocated forwarding body inherits the application that entered it.
 bodyLoc : Loc -> Loc -> Loc
@@ -148,6 +167,7 @@ unfoldingArity : Unfolding -> Int
 unfoldingArity (Literal _) = 0
 unfoldingArity Identity = 1
 unfoldingArity (Forward n _ _) = n
+unfoldingArity (ForwardAtLeast _ _ n _ _) = n
 
 -- ── the table ──────────────────────────────────────────────────────────────
 
@@ -160,14 +180,14 @@ unfoldingTable noInline (CProgram binds _ _ impls _ facts) =
   let linked = facts.factLinked
   let excluded = omFromNames noInline omEmpty
   let seeded = linkedSeed excluded binds impls linked.linkedUnfoldings
-  let own = fold (acc b => bindRow excluded b acc) seeded binds
-  let raw = entryRows impls own
+  let values = valueBinds excluded binds
+  let own = fold (acc b => bindRow excluded values b acc) seeded binds
+  let raw = entryRows values impls own
   let resolved =
     fold
       (memo key => snd (resolveKey raw omEmpty key memo))
       omEmpty
       (omKeys raw)
-  let values = valueBinds binds
   let arities = linked.linkedTables.ltArities
   let isValue name = omHasKey name values || omLookup name arities == Some 0
   fold
@@ -216,39 +236,57 @@ excludedTarget : OrdMap Unit -> UnfoldTarget -> Bool
 excludedTarget excluded (TopLevel name) = omHasKey name excluded
 excludedTarget _ (ImplEntry _ _) = False
 
--- The zero-parameter top-level bindings: their bodies run once, on first read.
-valueBinds : List CBind -> OrdMap Unit
-valueBinds binds =
+-- Every zero-parameter binding is a value. A true entry can also discharge
+-- a trailing guard because its first read evaluates a constant.
+valueBinds : OrdMap Unit -> List CBind -> OrdMap Bool
+valueBinds excluded binds =
   fold
     (acc b => match b
-      CBind name [CClause [] _] _ _ => omInsert name () acc
+      CBind name [CClause [] body] _ _ =>
+        omInsert name (constantTrue body && not (omHasKey name excluded)) acc
       _ => acc)
     omEmpty
     binds
 
-bindRow : OrdMap Unit -> CBind -> OrdMap Unfolding -> OrdMap Unfolding
-bindRow excluded (CBind name [CClause pats body] _ _) acc
-  | not (omHasKey name excluded) = match bindUnfolding pats body
+constantTrue : CExpr -> Bool
+constantTrue (CVar "True" AGlobal) = True
+constantTrue (CLit (LBool b)) = b
+constantTrue _ = False
+
+bindRow : OrdMap Unit ->
+  OrdMap Bool ->
+  CBind ->
+  OrdMap Unfolding ->
+  OrdMap Unfolding
+bindRow excluded values (CBind name [CClause pats body] _ _) acc
+  | not (omHasKey name excluded) = match bindUnfolding values pats body
     Some u => omInsert (targetKey (TopLevel name)) u acc
     None => acc
-bindRow _ _ acc = acc
+bindRow _ _ _ acc = acc
 
-bindUnfolding : List Pat -> CExpr -> Option Unfolding
-bindUnfolding [] (CLit l) = Some (Literal l)
-bindUnfolding pats body = functionUnfolding pats body
+bindUnfolding : OrdMap Bool -> List Pat -> CExpr -> Option Unfolding
+bindUnfolding _ [] (CLit l) = Some (Literal l)
+bindUnfolding values pats body = functionUnfolding values pats body
 
 -- An impl method of more than one clause has one entry per clause, so a key
 -- seen twice is left out.
-entryRows : List CImplEntry -> OrdMap Unfolding -> OrdMap Unfolding
-entryRows impls acc =
+entryRows : OrdMap Bool ->
+  List CImplEntry ->
+  OrdMap Unfolding ->
+  OrdMap Unfolding
+entryRows values impls acc =
   let counts = fold (m ent => countKey (entryKey ent) m) omEmpty impls
-  fold (m ent => entryRow counts ent m) acc impls
+  fold (m ent => entryRow values counts ent m) acc impls
 
-entryRow : OrdMap Int -> CImplEntry -> OrdMap Unfolding -> OrdMap Unfolding
-entryRow counts ent acc =
+entryRow : OrdMap Bool ->
+  OrdMap Int ->
+  CImplEntry ->
+  OrdMap Unfolding ->
+  OrdMap Unfolding
+entryRow values counts ent acc =
   let key = entryKey ent
   if omLookup key counts == Some 1 then match entryParts ent
-    (pats, body) => match functionUnfolding pats body
+    (pats, body) => match functionUnfolding values pats body
       Some u => omInsert key u acc
       None => acc
   else
@@ -269,21 +307,39 @@ entryTarget (CImplEntry m _ _ (CImplDefault _ _ word _ _ _ _)) =
 -- trivial.  A leading dictionary parameter (an instance's `requires`, a method's
 -- own context, an inherited default's receiver) is not an argument at a call
 -- site, so a definition taking one is not.
-functionUnfolding : List Pat -> CExpr -> Option Unfolding
-functionUnfolding pats body =
+functionUnfolding : OrdMap Bool -> List Pat -> CExpr -> Option Unfolding
+functionUnfolding values pats body =
   if leadingDictParams pats > 0 then
     None
   else match varNames pats
     Some [p] if isVarNamed p body => Some Identity
-    Some (params@(_ :: _)) => forwarding params body
+    Some (params@(_ :: _)) => forwarding values params body
     _ => None
 
-forwarding : List String -> CExpr -> Option Unfolding
-forwarding params (CApp head args (CallSite _ _ loc)) = match plainHead head
+forwarding : OrdMap Bool -> List String -> CExpr -> Option Unfolding
+forwarding values params (CIf (CBinPrim "<" (CVar x _) (CLit (LInt lower)) "Int" _) _ good) =
+  do
+    slot <- elemIndex x params
+    target <- forwardArm values params good
+    match target
+      Forward n head loc => Some (ForwardAtLeast slot lower n head loc)
+      _ => None
+forwarding _ params app = directArm params app
+
+forwardArm : OrdMap Bool -> List String -> CExpr -> Option Unfolding
+forwardArm values params (CIf (CVar name AGlobal) yes _) =
+  if not (elem name params) && omLookup name values == Some True then
+    directArm params yes
+  else
+    None
+forwardArm _ params body = directArm params body
+
+directArm : List String -> CExpr -> Option Unfolding
+directArm params (CApp head args (CallSite _ _ loc)) = match plainHead head
   Some h if not (elem (headName h) params) && sameVars params args =>
     Some (Forward (length params) h loc)
   _ => None
-forwarding _ _ = None
+directArm _ _ = None
 
 export
 varNames : List Pat -> Option (List String)
@@ -368,6 +424,8 @@ followLink raw path (u@(Forward n head loc)) memo = match headTarget head
     match found
       Some (Forward m h inner) if m == n =>
         (Forward m h (bodyLoc inner loc), memo2)
+      Some (ForwardAtLeast slot lower m h inner) if m == n =>
+        (ForwardAtLeast slot lower m h (bodyLoc inner loc), memo2)
       Some v if unfoldingArity v == n => (v, memo2)
       _ => (u, memo2)
   None => (u, memo)
@@ -382,7 +440,21 @@ keepResolved : (String -> Bool) ->
   OrdMap Unfolding ->
   OrdMap Unfolding
 keepResolved isValue key resolved acc = match omLookup key resolved
-  Some (Forward _ (HeadVar name _) _) if isValue name => acc
-  Some (Forward _ head _) if map targetKey (headTarget head) == Some key => acc
+  Some (u@(Forward _ head _)) => keepHead isValue key head u acc
+  Some (u@(ForwardAtLeast _ _ _ head _)) => keepHead isValue key head u acc
   Some u => omInsert key u acc
   None => acc
+
+keepHead : (String -> Bool) ->
+  String ->
+  UnfoldHead ->
+  Unfolding ->
+  OrdMap Unfolding ->
+  OrdMap Unfolding
+keepHead isValue _ (HeadVar name _) _ acc
+  | isValue name = acc
+keepHead _ key head u acc =
+  if map targetKey (headTarget head) == Some key then
+    acc
+  else
+    omInsert key u acc
