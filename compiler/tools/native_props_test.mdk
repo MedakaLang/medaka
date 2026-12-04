@@ -530,7 +530,11 @@ test "native source does not mistake a spelled-out fresh name for a renamed doll
 
 test "native source prints a reference write as `:=`, which no program binds" = expectProbeRelexes
   "a reference write"
-  "prop \"shape\" (n : Int) =\n  let r = Ref 0\n  let _ = (r := n)\n  !r == n\n"
+  """prop "shape" (n : Int) =
+  let r = Ref 0
+  let _ = (r := n)
+  !r == n
+"""
   (probe => expectAll [
     expectEqual 0 (countOccurrences "$" probe),
     expectTrue (contains "r := n" probe),

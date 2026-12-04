@@ -95,7 +95,7 @@ catalog. `stdlib/runtime.mdk` itself is authoritative for the complete list.
 - (`print`/`println : Display a => a -> <IO> Unit` are Medaka prelude functions
   over `putStr`/`putStrLn`, not externs — they render via `Display`, Phase 111)
 - `Ref : a -> Ref a` — wrap a value in a mutable cell (read it back via `r.value`)
-- `setRef : Ref a -> a -> Unit` — overwrite the contents of a `Ref` (mutation is untracked, no effect row). **Write it as `r := v`** — the `:=` operator is surface sugar for exactly this call (`docs/spec/SYNTAX.md` § Refs) and is the idiomatic spelling; calling `setRef` directly stays legal
+- `setRef : Ref a -> a -> Unit` — overwrite the contents of a `Ref` (mutation is untracked, no effect row). **Write it as `r := v`** — the `:=` operator is the runtime's ref write, the same write `setRef` performs when called by name (`docs/spec/SYNTAX.md` § Refs); `:=` is the idiomatic spelling and calling `setRef` directly stays legal
 - `hashInt`, `hashFloat`, `hashString`, `hashChar`, `hashBool : _ -> Int` — type-specific
   hash externs; the `Hashable` interface in `core.mdk` calls these (replaced the old
   generic `hash : a -> Int` extern)
@@ -1406,7 +1406,7 @@ structures needs no manifest entries at all.
 | Group | Externs |
 |-------|---------|
 | Constants | `pi`, `e`, `intMinBound`, `intMaxBound`, `charMinBound`, `charMaxBound` |
-| Allocation (pure) | `Ref` (wraps a value; write it with `r := v`, sugar for `setRef`), `arrayMake`, `arrayMakeWith`, `arrayCopy`, `arrayFromList` |
+| Allocation (pure) | `Ref` (wraps a value; write it with `r := v`, the ref write `setRef` also performs), `arrayMake`, `arrayMakeWith`, `arrayCopy`, `arrayFromList` |
 | Array read | `arrayLength`, `arrayGetUnsafe` |
 | Array pure wrappers | `arraySortBy` — allocates + locally mutates + returns a fresh array; the mutation never escapes |
 | Numeric / char conversions | `charToStr`, `intToFloat`, `floatToInt`, `intToString`, `floatToString`, `charCode`, `charFromCode` |

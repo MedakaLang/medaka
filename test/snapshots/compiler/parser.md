@@ -190,8 +190,8 @@ parseExpr = ParserE (ctx pos =>
 
 -- `:=` reference assignment (mutation). Looser than lambda so the RHS may be a
 -- full lambda (`r := x => x`), right-associative (`a := b := c` ⇒ `a := (b := c)`)
--- like OCaml. Desugars to `setRef lhs rhs` in `desugar.mdk` (an `EBinOp ":="` node
--- survives resolve/typecheck only up to that lowering).
+-- like OCaml. `desugar.mdk` lowers it to a call of the runtime's ref write, so an
+-- `EBinOp ":="` node survives resolve/typecheck only up to that lowering.
 parseAssign : Parser Expr
 parseAssign = ParserE (ctx pos =>
   runPWith
@@ -374,7 +374,7 @@ fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
 
 recPatFieldOf : String -> Expr -> Option RecPatField
 recPatFieldOf n (EVar m)
-  | n == m = Some (RecPatField n (Loc "" 0 0 0 0) noBinderId None)
+  | n == m = Some (punField n)
 recPatFieldOf n e =
   map (p => RecPatField n (Loc "" 0 0 0 0) noBinderId (Some p)) (exprToPat e)
 
@@ -5457,7 +5457,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "fieldAssignToPat" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "Option") (TyCon "RecPatField"))))
 (DFunDef false "fieldAssignToPat" ((PCon "FieldAssign" (PVar "n") (PVar "e"))) (EApp (EApp (EVar "recPatFieldOf") (EVar "n")) (EApp (EVar "stripLoc") (EVar "e"))))
 (DTypeSig false "recPatFieldOf" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "RecPatField")))))
-(DFunDef false "recPatFieldOf" ((PVar "n") (PCon "EVar" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "recPatFieldOf" ((PVar "n") (PCon "EVar" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EVar "punField") (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "recPatFieldOf" ((PVar "n") (PVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "Some") (EVar "p"))))) (EApp (EVar "exprToPat") (EVar "e"))))
 (DTypeSig false "orPatOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Pat")))
 (DFunDef false "orPatOf" ((PList (PVar "p"))) (EVar "p"))
@@ -6984,7 +6984,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "fieldAssignToPat" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "Option") (TyCon "RecPatField"))))
 (DFunDef false "fieldAssignToPat" ((PCon "FieldAssign" (PVar "n") (PVar "e"))) (EApp (EApp (EVar "recPatFieldOf") (EVar "n")) (EApp (EVar "stripLoc") (EVar "e"))))
 (DTypeSig false "recPatFieldOf" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "RecPatField")))))
-(DFunDef false "recPatFieldOf" ((PVar "n") (PCon "EVar" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "recPatFieldOf" ((PVar "n") (PCon "EVar" (PVar "m"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EApp (EVar "punField") (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "recPatFieldOf" ((PVar "n") (PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "Some") (EVar "p"))))) (EApp (EVar "exprToPat") (EVar "e"))))
 (DTypeSig false "orPatOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Pat")))
 (DFunDef false "orPatOf" ((PList (PVar "p"))) (EVar "p"))

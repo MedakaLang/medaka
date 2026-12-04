@@ -186,8 +186,8 @@ parseExpr = ParserE (ctx pos =>
 
 -- `:=` reference assignment (mutation). Looser than lambda so the RHS may be a
 -- full lambda (`r := x => x`), right-associative (`a := b := c` ⇒ `a := (b := c)`)
--- like OCaml. Desugars to `setRef lhs rhs` in `desugar.mdk` (an `EBinOp ":="` node
--- survives resolve/typecheck only up to that lowering).
+-- like OCaml. `desugar.mdk` lowers it to a call of the runtime's ref write, so an
+-- `EBinOp ":="` node survives resolve/typecheck only up to that lowering.
 parseAssign : Parser Expr
 parseAssign = ParserE (ctx pos =>
   runPWith
@@ -370,7 +370,7 @@ fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
 
 recPatFieldOf : String -> Expr -> Option RecPatField
 recPatFieldOf n (EVar m)
-  | n == m = Some (RecPatField n (Loc "" 0 0 0 0) noBinderId None)
+  | n == m = Some (punField n)
 recPatFieldOf n e =
   map (p => RecPatField n (Loc "" 0 0 0 0) noBinderId (Some p)) (exprToPat e)
 

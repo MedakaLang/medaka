@@ -1,5 +1,5 @@
 # META
-source_lines=11122
+source_lines=11121
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -11108,9 +11108,8 @@ runtimeNameW prog symbol =
 -- `setRef` and the name `r := v` desugars to are one ref-cell write.
 isRefSetW : Prog -> String -> Bool
 isRefSetW prog symbol =
-  hasFamilyW prog symbol "ref"
-    && (runtimeNameW prog symbol == "setRef"
-      || runtimeNameW prog symbol == setRefName)
+  let name = runtimeNameW prog symbol
+  hasFamilyW prog symbol "ref" && (name == "setRef" || name == setRefName)
 
 externDisplayW : WasmEmit -> String -> String
 externDisplayW emit symbol = match omLookup symbol emit.externFacts
@@ -12874,7 +12873,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "runtimeNameW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "runtimeNameW" ((PVar "prog") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EApp (EVar "progEmit") (EVar "prog")) "externFacts")) (EVar "symbol"))))
 (DTypeSig false "isRefSetW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isRefSetW" ((PVar "prog") (PVar "symbol")) (EBinOp "&&" (EApp (EApp (EApp (EVar "hasFamilyW") (EVar "prog")) (EVar "symbol")) (ELit (LString "ref"))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol")) (ELit (LString "setRef"))) (EBinOp "==" (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol")) (EVar "setRefName")))))
+(DFunDef false "isRefSetW" ((PVar "prog") (PVar "symbol")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol"))) (DoExpr (EBinOp "&&" (EApp (EApp (EApp (EVar "hasFamilyW") (EVar "prog")) (EVar "symbol")) (ELit (LString "ref"))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "setRef"))) (EBinOp "==" (EVar "name") (EVar "setRefName")))))))
 (DTypeSig false "externDisplayW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "externDisplayW" ((PVar "emit") (PVar "symbol")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "symbol")) (EFieldAccess (EVar "emit") "externFacts")) (arm (PCon "Some" (PVar "fact")) () (EFieldAccess (EVar "fact") "declaredName")) (arm (PCon "None") () (EVar "symbol"))))
 (DTypeSig false "hasFamilyW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -14629,7 +14628,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "runtimeNameW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "runtimeNameW" ((PVar "prog") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EApp (EVar "progEmit") (EVar "prog")) "externFacts")) (EVar "symbol"))))
 (DTypeSig false "isRefSetW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isRefSetW" ((PVar "prog") (PVar "symbol")) (EBinOp "&&" (EApp (EApp (EApp (EVar "hasFamilyW") (EVar "prog")) (EVar "symbol")) (ELit (LString "ref"))) (EBinOp "||" (EBinOp "==" (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol")) (ELit (LString "setRef"))) (EBinOp "==" (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol")) (EVar "setRefName")))))
+(DFunDef false "isRefSetW" ((PVar "prog") (PVar "symbol")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol"))) (DoExpr (EBinOp "&&" (EApp (EApp (EApp (EVar "hasFamilyW") (EVar "prog")) (EVar "symbol")) (ELit (LString "ref"))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "setRef"))) (EBinOp "==" (EVar "name") (EVar "setRefName")))))))
 (DTypeSig false "externDisplayW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "externDisplayW" ((PVar "emit") (PVar "symbol")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "symbol")) (EFieldAccess (EVar "emit") "externFacts")) (arm (PCon "Some" (PVar "fact")) () (EFieldAccess (EVar "fact") "declaredName")) (arm (PCon "None") () (EVar "symbol"))))
 (DTypeSig false "hasFamilyW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))

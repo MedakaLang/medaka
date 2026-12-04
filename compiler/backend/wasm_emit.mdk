@@ -11104,9 +11104,8 @@ runtimeNameW prog symbol =
 -- `setRef` and the name `r := v` desugars to are one ref-cell write.
 isRefSetW : Prog -> String -> Bool
 isRefSetW prog symbol =
-  hasFamilyW prog symbol "ref"
-    && (runtimeNameW prog symbol == "setRef"
-      || runtimeNameW prog symbol == setRefName)
+  let name = runtimeNameW prog symbol
+  hasFamilyW prog symbol "ref" && (name == "setRef" || name == setRefName)
 
 externDisplayW : WasmEmit -> String -> String
 externDisplayW emit symbol = match omLookup symbol emit.externFacts

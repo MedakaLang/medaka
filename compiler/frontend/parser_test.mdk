@@ -1056,13 +1056,30 @@ nonPatternRows : List (String, String, (Int, Int))
 nonPatternRows = [
   ("lambda", "f = (1 + 2) => 5\n", (1, 4)),
   ("multi-parameter lambda", "f = a (1 + 2) => a\n", (1, 4)),
-  ("do bind", "f = do\n  (1 + 2) <- Some 7\n  pure 1\n", (2, 2)),
   (
-    "annotated do bind",
-    "f = do\n  (1 + 2) : Int <- Some 7\n  pure 1\n",
+    "do bind",
+    """f = do
+  (1 + 2) <- Some 7
+  pure 1
+""",
     (2, 2),
   ),
-  ("guard bind", "f x\n  | (n + 1) <- x = 1\n  | otherwise = 2\n", (2, 4)),
+  (
+    "annotated do bind",
+    """f = do
+  (1 + 2) : Int <- Some 7
+  pure 1
+""",
+    (2, 2),
+  ),
+  (
+    "guard bind",
+    """f x
+  | (n + 1) <- x = 1
+  | otherwise = 2
+""",
+    (2, 4),
+  ),
   ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
   ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
 ]
@@ -1095,15 +1112,31 @@ test "a real pattern in a lambda, do bind or guard bind still parses" =
         name,
         expectEqual
           (Ok 1)
-          (map
-            (ds => length ds)
-            (mapErr parseErrorMessage (P.parseLocatedResult src))),
+          (map length (mapErr parseErrorMessage (P.parseLocatedResult src))),
       ))
       [
         ("lambda", "f = (Some x, _) => x\n"),
         ("multi-parameter lambda", "f = a (Some b) => a\n"),
-        ("do bind", "f = do\n  Some x <- Some 7\n  pure x\n"),
-        ("annotated do bind", "f = do\n  (x : Int) <- Some 7\n  pure x\n"),
-        ("guard bind", "f x\n  | Some n <- x = n\n  | otherwise = 2\n"),
+        (
+          "do bind",
+          """f = do
+  Some x <- Some 7
+  pure x
+""",
+        ),
+        (
+          "annotated do bind",
+          """f = do
+  (x : Int) <- Some 7
+  pure x
+""",
+        ),
+        (
+          "guard bind",
+          """f x
+  | Some n <- x = n
+  | otherwise = 2
+""",
+        ),
         ("nested set-literal pun", "f = (B { k }) => k\n"),
       ])

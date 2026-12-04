@@ -92,7 +92,7 @@ row ordinal name operands consumes produces flow inlineExtern = OpcodeRow {
 
 -- Extern names that share another extern's inline opcode.  The key is a
 -- generated name: `support.util.setRefName` is spelled out because this table
--- imports nothing; bc_emit_extern_test fails if the two differ.
+-- imports no compiler module; bc_emit_extern_test fails if the two differ.
 export
 inlineAliases : List (String, String)
 inlineAliases = [("$setRef", "setRef")]
