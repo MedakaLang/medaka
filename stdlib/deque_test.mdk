@@ -333,6 +333,7 @@ drainChecked pop next first n d0 =
       expectEqual None bad,
       expectEqual n popped,
       expectEqual 0 (size d),
+      expectNone (map fst (pop d)),
     ]
 
 -- One pop of `drainChecked`: the deque left, the first (expected, popped)
@@ -359,7 +360,7 @@ test "fold, foldRight, sum and length over 100000 elements" =
         expectEqual bigSum (sum d),
         expectEqual big (length d),
         expectFalse (isEmpty d),
-        expectEqual None (snd (fold orderStep (0, None) d)),
+        expectEqual (big, None) (fold orderStep (0, None) d),
       ])
       builds)
 
