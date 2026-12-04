@@ -459,6 +459,25 @@ test "a linked forwarding site resolves below the installed stdlib" =
         (renderedRows (linkedRowsOfPackage "/installed" back).linkedUnfoldings))
     (decodeInterface encoded)
 
+test "a guarded package head carries its bound and relocates its call site" =
+  let row slot file =
+    LinkedUnfolding
+      (TopLevel "wrap")
+      (ForwardAtLeast slot (-3) 2 (HeadVar "apply" AGlobal) (Loc file 4 5 4 10))
+  let text slot =
+    encodeInterface (withUnfoldings [row slot "<stdlib>/list.mdk"])
+  expectAll [
+    expectOkThen
+      (back =>
+        expectEqual
+          (renderedRows [row 1 "/installed/list.mdk"])
+          (renderedRows
+            (linkedRowsOfPackage "/installed" back).linkedUnfoldings))
+      (decodeInterface (text 1)),
+    decodedWith "invalid unfolding guard parameter" (text 2),
+    decodedWith "invalid unfolding guard parameter" (text (-1)),
+  ]
+
 test "extending the linked package keeps method tables and gives the latest binding its counts" =
   let base = linkedRowsOfPackage "/installed" fixture
   let added = [
