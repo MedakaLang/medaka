@@ -1,0 +1,5 @@
+case	arm	dispatch	u64_wrapper_dispatch	u64_allocations	u64_checked_reads
+representative	base	339091049	91877847	48783296	91577164
+representative	candidate	247209837	0	48783296	91577164
+full	base	862782412	233833795	124255160	233265525
+full	candidate	628951265	0	124255160	233265525

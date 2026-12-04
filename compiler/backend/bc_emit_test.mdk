@@ -856,6 +856,29 @@ test "constructor wrappers precede the initializer without reference-index confu
     expectEqual (Ok ()) (validateObject object),
   ])
 
+test "saturated fixed-width integer externs emit their opcode at the call site" = withObject
+  "mask a b = u64BitAnd a b\nmain = u64TruncateToInt (mask (u64Truncate 63) (u64Truncate 42))\n"
+  (object => expectAll [
+    expectEqual
+      [
+        Instruction 1 [0],
+        Instruction 1 [1],
+        Instruction 87 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0),
+    expectTrue (elem (Instruction 86 []) (instructions object 1)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a locally bound integer primitive name calls the supplied closure" = withObject
+  "choose u64BitAnd a b = u64BitAnd a b\nmain = choose (x y => x) 42 17\n"
+  (object => expectAll [
+    expectTrue (elem (Instruction 34 [2]) (instructions object 0)),
+    expectFalse (elem (Instruction 87 []) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
 test "runtime scalar externs have closed bytecode wrappers" = withObject
   "main = intToFloat 42\n"
   (object => expectAll [

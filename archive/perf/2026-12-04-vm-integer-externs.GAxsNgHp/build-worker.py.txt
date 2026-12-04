@@ -1,0 +1,14 @@
+from pathlib import Path
+import os,sys,subprocess
+r,d=map(Path,sys.argv[1:]);stdlib=r/'stdlib';compiler=r/'compiler'
+emitter=[r/'medaka_emitter',stdlib/'runtime.mdk',stdlib/'core.mdk']
+for name,args,env in [('package',[stdlib],{'MEDAKA_EMIT_HALF':'package'}),('cli',[compiler/'driver/medaka_cli.mdk',compiler,stdlib],{})]:
+    ll=d/(name+'.ll')
+    with ll.open('wb') as stream:
+        subprocess.run(emitter+args,cwd=r,stdout=stream,env={**os.environ,**env},check=True)
+    subprocess.run(['clang-21','-O2','-c',ll,'-o',d/(name+'.o')],check=True)
+    print(name,ll.stat().st_size,flush=True)
+rt=r/'runtime'
+for src in [rt/'medaka_rt.c',rt/'medaka_process.c',rt/'medaka_stdio.c',*sorted((rt/'vm').glob('*.c'))]:
+    subprocess.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),'-c',src,'-o',d/('rt-'+src.stem+'.o')],check=True)
+print('runtime complete',flush=True)
