@@ -41,13 +41,13 @@ INT 57
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isAlpha"
+IDENT "isAlphaAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isAlpha"
+IDENT "isAlphaAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsAlpha"
@@ -55,13 +55,13 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isAlphaNum"
+IDENT "isAlphaNumAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsAlpha"
@@ -159,13 +159,13 @@ DEDENT
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isUpper"
+IDENT "isUpperAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isUpper"
+IDENT "isUpperAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsUpper"
@@ -173,13 +173,13 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isLower"
+IDENT "isLowerAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isLower"
+IDENT "isLowerAscii"
 IDENT "c"
 EQUAL
 IDENT "charIsLower"
@@ -187,17 +187,30 @@ IDENT "c"
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "isPunct"
+IDENT "isPunctAscii"
 COLON
 UPPER "Char"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isPunct"
+IDENT "isPunctAscii"
 IDENT "c"
 EQUAL
-IDENT "charIsPunct"
+IDENT "charCode"
 IDENT "c"
+GT
+INT 32
+AND
+IDENT "charCode"
+IDENT "c"
+LT
+INT 127
+AND
+IDENT "not"
+LPAREN
+IDENT "isAlphaNumAscii"
+IDENT "c"
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE

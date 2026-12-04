@@ -6,11 +6,11 @@ stages=DESUGAR,MARK
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not
-   grapheme clusters. Character classification is ASCII only: a non-ASCII
-   character is never a letter, digit, or space to these functions. Case
-   mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
-   depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
-   only.
+   grapheme clusters. Letter and digit classification is ASCII only: a
+   non-ASCII character is never a letter or digit, while `isSpace` also
+   accepts the Unicode spaces. Case mapping (`toUpper`, `toLower`,
+   `capitalize`) follows Unicode and does not depend on locale;
+   `toUpperAscii` and `toLowerAscii` change ASCII letters only.
 
    `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
    Use `s == ""` to test whether a string is empty.
@@ -55,13 +55,13 @@ isDigit c = charCode c >= 48 && charCode c <= 57
 
 -- | Whether `c` is an ASCII letter.
 export
-isAlpha : Char -> Bool
-isAlpha c = charIsAlpha c
+isAlphaAscii : Char -> Bool
+isAlphaAscii c = charIsAlpha c
 
 -- | Whether `c` is an ASCII letter or digit.
 export
-isAlphaNum : Char -> Bool
-isAlphaNum c = charIsAlpha c || isDigit c
+isAlphaNumAscii : Char -> Bool
+isAlphaNumAscii c = charIsAlpha c || isDigit c
 
 {- | Whether `c` is whitespace, as Python counts it.
 
@@ -93,20 +93,20 @@ isSpace c =
 
    Non-ASCII letters such as `É` are not, though `toLower` maps them. -}
 export
-isUpper : Char -> Bool
-isUpper c = charIsUpper c
+isUpperAscii : Char -> Bool
+isUpperAscii c = charIsUpper c
 
 {- | Whether `c` is an ASCII lowercase letter.
 
    Non-ASCII letters such as `é` are not, though `toUpper` maps them. -}
 export
-isLower : Char -> Bool
-isLower c = charIsLower c
+isLowerAscii : Char -> Bool
+isLowerAscii c = charIsLower c
 
--- | Whether `c` is ASCII punctuation.
+-- | Whether `c` is ASCII punctuation: printable, not a letter, digit or space.
 export
-isPunct : Char -> Bool
-isPunct c = charIsPunct c
+isPunctAscii : Char -> Bool
+isPunctAscii c = charCode c > 32 && charCode c < 127 && not (isAlphaNumAscii c)
 
 {- | The value of a hexadecimal digit: `'0'` to `'9'` give `0` to `9`, and
    `'a'` to `'f'` or `'A'` to `'F'` give `10` to `15`. `None` for any other
@@ -1737,18 +1737,18 @@ propRows =
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48))) (EBinOp "<=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 57)))))
-(DTypeSig true "isAlpha" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isAlpha" ((PVar "c")) (EApp (EVar "charIsAlpha") (EVar "c")))
-(DTypeSig true "isAlphaNum" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isAlphaNum" ((PVar "c")) (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig true "isAlphaAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isAlphaAscii" ((PVar "c")) (EApp (EVar "charIsAlpha") (EVar "c")))
+(DTypeSig true "isAlphaNumAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isAlphaNumAscii" ((PVar "c")) (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
 (DTypeSig true "isSpace" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpace" ((PVar "c")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 128))) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 9))) (EBinOp "<=" (EVar "k") (ELit (LInt 13)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 28))) (EBinOp "<=" (EVar "k") (ELit (LInt 32))))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 133))) (EBinOp "==" (EVar "k") (ELit (LInt 160)))) (EBinOp "==" (EVar "k") (ELit (LInt 5760)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 8192))) (EBinOp "<=" (EVar "k") (ELit (LInt 8202))))) (EBinOp "==" (EVar "k") (ELit (LInt 8232)))) (EBinOp "==" (EVar "k") (ELit (LInt 8233)))) (EBinOp "==" (EVar "k") (ELit (LInt 8239)))) (EBinOp "==" (EVar "k") (ELit (LInt 8287)))) (EBinOp "==" (EVar "k") (ELit (LInt 12288))))))))
-(DTypeSig true "isUpper" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isUpper" ((PVar "c")) (EApp (EVar "charIsUpper") (EVar "c")))
-(DTypeSig true "isLower" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isLower" ((PVar "c")) (EApp (EVar "charIsLower") (EVar "c")))
-(DTypeSig true "isPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isPunct" ((PVar "c")) (EApp (EVar "charIsPunct") (EVar "c")))
+(DTypeSig true "isUpperAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isUpperAscii" ((PVar "c")) (EApp (EVar "charIsUpper") (EVar "c")))
+(DTypeSig true "isLowerAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isLowerAscii" ((PVar "c")) (EApp (EVar "charIsLower") (EVar "c")))
+(DTypeSig true "isPunctAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isPunctAscii" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "not") (EApp (EVar "isAlphaNumAscii") (EVar "c")))))
 (DTypeSig true "fromDigit" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fromDigit" ((PVar "c")) (EApp (EApp (EVar "digitValueIn") (ELit (LInt 16))) (EApp (EVar "charCode") (EVar "c"))))
 (DTypeSig true "toDigit" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Char"))))
@@ -2054,18 +2054,18 @@ propRows =
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DTypeSig true "isDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isDigit" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 48))) (EBinOp "<=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 57)))))
-(DTypeSig true "isAlpha" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isAlpha" ((PVar "c")) (EApp (EVar "charIsAlpha") (EVar "c")))
-(DTypeSig true "isAlphaNum" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isAlphaNum" ((PVar "c")) (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
+(DTypeSig true "isAlphaAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isAlphaAscii" ((PVar "c")) (EApp (EVar "charIsAlpha") (EVar "c")))
+(DTypeSig true "isAlphaNumAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isAlphaNumAscii" ((PVar "c")) (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))))
 (DTypeSig true "isSpace" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isSpace" ((PVar "c")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "<" (EVar "k") (ELit (LInt 128))) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 9))) (EBinOp "<=" (EVar "k") (ELit (LInt 13)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 28))) (EBinOp "<=" (EVar "k") (ELit (LInt 32))))) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 133))) (EBinOp "==" (EVar "k") (ELit (LInt 160)))) (EBinOp "==" (EVar "k") (ELit (LInt 5760)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 8192))) (EBinOp "<=" (EVar "k") (ELit (LInt 8202))))) (EBinOp "==" (EVar "k") (ELit (LInt 8232)))) (EBinOp "==" (EVar "k") (ELit (LInt 8233)))) (EBinOp "==" (EVar "k") (ELit (LInt 8239)))) (EBinOp "==" (EVar "k") (ELit (LInt 8287)))) (EBinOp "==" (EVar "k") (ELit (LInt 12288))))))))
-(DTypeSig true "isUpper" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isUpper" ((PVar "c")) (EApp (EVar "charIsUpper") (EVar "c")))
-(DTypeSig true "isLower" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isLower" ((PVar "c")) (EApp (EVar "charIsLower") (EVar "c")))
-(DTypeSig true "isPunct" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isPunct" ((PVar "c")) (EApp (EVar "charIsPunct") (EVar "c")))
+(DTypeSig true "isUpperAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isUpperAscii" ((PVar "c")) (EApp (EVar "charIsUpper") (EVar "c")))
+(DTypeSig true "isLowerAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isLowerAscii" ((PVar "c")) (EApp (EVar "charIsLower") (EVar "c")))
+(DTypeSig true "isPunctAscii" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isPunctAscii" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EVar "not") (EApp (EVar "isAlphaNumAscii") (EVar "c")))))
 (DTypeSig true "fromDigit" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fromDigit" ((PVar "c")) (EApp (EApp (EVar "digitValueIn") (ELit (LInt 16))) (EApp (EVar "charCode") (EVar "c"))))
 (DTypeSig true "toDigit" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Char"))))

@@ -16,7 +16,7 @@
 
 import array
 import list.{reverse}
-import string.{toChars, isDigit, isAlpha, isSpace}
+import string.{toChars, isDigit, isAlphaAscii, isSpace}
 
 -- | Parse result: success carries the value and the position just past what was
 --   consumed; failure carries a message and the position at which it occurred.
@@ -206,7 +206,7 @@ digit = satisfy isDigit
 
 export
 letter : Parser Char
-letter = satisfy isAlpha
+letter = satisfy isAlphaAscii
 
 export
 space : Parser Char

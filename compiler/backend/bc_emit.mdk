@@ -269,6 +269,7 @@ emitOrdinaryCall : EmitState ->
   Loc ->
   Result EmitFault Unit
 emitOrdinaryCall state output head args mode tail loc =
+  let count = length args
   let direct = match (head.source, head.reads)
     (CVar _ _, [read]) => match read.access
       GlobalName name => match M.get name !state.globals
@@ -286,31 +287,37 @@ emitOrdinaryCall state output head args mode tail loc =
   -- Runtime wrappers are reserved after Core call classification. Their closed
   -- frame supplies exact arity even when Core left the call dynamic.
   let resolvedMode = match (direct, mode)
-    (Some (_, (_, arity)), CallDynamic) if length args == arity => CallExact
+    (Some (_, (_, arity)), CallDynamic) if count == arity => CallExact
     _ => mode
   let directCall =
     opcode located index =>
       let site = sourceSite state loc
-      let operands = [index, length args]
+      let operands = [index, count]
       if site == 0 then
         instruction output opcode operands
       else
         instruction output located (operands ++ [site])
   match (direct, resolvedMode)
-    (Some (_, (index, _)), CallExact) => do
+    (Some (_, (index, arity)), CallExact) => do
       emitArgs output args
-      Ok
-        (directCall (if tail then 33 else 29) (if tail then 112 else 111) index)
+      match M.get index !state.integerOpcodes
+        Some opcode if arity == count => Ok (instruction output opcode [])
+        _ =>
+          Ok
+            (directCall
+              (if tail then 33 else 29)
+              (if tail then 112 else 111)
+              index)
     (Some (_, (index, _)), CallPartial _) => do
       emitArgs output args
-      Ok (instruction output 30 [index, length args])
+      Ok (instruction output 30 [index, count])
     (Some (_, (index, _)), CallOver _) if not tail => do
       emitArgs output args
       Ok (directCall 31 113 index)
     _ => do
       emitExpr state output head
       emitArgs { output | stackBase = output.stackBase + 1 } args
-      Ok (emitDynamicCall state output loc tail (length args))
+      Ok (emitDynamicCall state output loc tail count)
 
 emitPackedArgument : EmitState ->
   (Loc -> Int) ->

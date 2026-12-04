@@ -1,0 +1,11 @@
+case	arm	entry	object_bytes	vm_instructions
+generic	control	1	12108	2204519628
+generic	candidate	1	12368	2151076236
+typed	control	1	11530	95067816
+typed	candidate	1	11820	95067816
+gzip6	control	181	137108	553089309
+gzip6	candidate	181	137123	552133523
+sql	control	622	357544	2243707093
+sql	candidate	622	356249	2240701297
+startup	control	0	13421	11503
+startup	candidate	0	13711	11503

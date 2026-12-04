@@ -287,6 +287,13 @@ program and method closures. Projections validate logical field partitions.
 Null witnesses dispatch through the existing missing-implementation trap, and
 cannot be returned as public values.
 
+During linking, the VM can prepare one immutable dictionary per template with
+zero witnesses or one known witness. At execution, a unary construction reuses
+that value only when its incoming witness is the same word. A branch can supply
+a different dictionary or null at the same instruction. Each program keeps
+a small read-only index of prepared values for slot and field access. A miss
+takes the ordinary layout checks, including recognition of foreign dictionaries.
+
 A dictionary built by compiled code has no prefix. The VM accepts one at
 `MAKE_DICT` (as a witness), `DICT_SLOT` and `FIELD_GET` when the word is nonzero,
 untagged, a GC allocation base or a registered static cell, its first word equals

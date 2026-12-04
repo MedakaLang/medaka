@@ -4,11 +4,11 @@ Operations on `String` and `Char`.
 
 A string is an immutable sequence of Unicode codepoints, and a `Char` is
 one codepoint. Positions and lengths count codepoints, not bytes and not
-grapheme clusters. Character classification is ASCII only: a non-ASCII
-character is never a letter, digit, or space to these functions. Case
-mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
-depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
-only.
+grapheme clusters. Letter and digit classification is ASCII only: a
+non-ASCII character is never a letter or digit, while `isSpace` also
+accepts the Unicode spaces. Case mapping (`toUpper`, `toLower`,
+`capitalize`) follows Unicode and does not depend on locale;
+`toUpperAscii` and `toLowerAscii` change ASCII letters only.
 
 `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
 Use `s == ""` to test whether a string is empty.
@@ -32,20 +32,20 @@ True
 False
 ```
 
-### `isAlpha`
+### `isAlphaAscii`
 
 ```
-isAlpha : Char -> Bool
-isAlpha c
+isAlphaAscii : Char -> Bool
+isAlphaAscii c
 ```
 
 Whether `c` is an ASCII letter.
 
-### `isAlphaNum`
+### `isAlphaNumAscii`
 
 ```
-isAlphaNum : Char -> Bool
-isAlphaNum c
+isAlphaNumAscii : Char -> Bool
+isAlphaNumAscii c
 ```
 
 Whether `c` is an ASCII letter or digit.
@@ -69,36 +69,36 @@ line and paragraph separators.
 True
 ```
 
-### `isUpper`
+### `isUpperAscii`
 
 ```
-isUpper : Char -> Bool
-isUpper c
+isUpperAscii : Char -> Bool
+isUpperAscii c
 ```
 
 Whether `c` is an ASCII uppercase letter.
 
 Non-ASCII letters such as `É` are not, though `toLower` maps them.
 
-### `isLower`
+### `isLowerAscii`
 
 ```
-isLower : Char -> Bool
-isLower c
+isLowerAscii : Char -> Bool
+isLowerAscii c
 ```
 
 Whether `c` is an ASCII lowercase letter.
 
 Non-ASCII letters such as `é` are not, though `toUpper` maps them.
 
-### `isPunct`
+### `isPunctAscii`
 
 ```
-isPunct : Char -> Bool
-isPunct c
+isPunctAscii : Char -> Bool
+isPunctAscii c
 ```
 
-Whether `c` is ASCII punctuation.
+Whether `c` is ASCII punctuation: printable, not a letter, digit or space.
 
 ### `fromDigit`
 

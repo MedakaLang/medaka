@@ -1,0 +1,35 @@
+from pathlib import Path
+import csv, hashlib, os, subprocess, sys, time
+source, root, output = (Path(arg).resolve() for arg in sys.argv[1:])
+output.mkdir(parents=True,exist_ok=False)
+pds=source/"pds/test"
+entry=pds/"repo_vectors_main.mdk"
+corpus=pds/"vectors/repo_reference_corpus.txt"
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_"))}
+env.update(MEDAKA_ROOT=str(root),MEDAKA_STRICT="1",MEDAKA_CODEGEN_JOBS="1")
+native=output/"reference"
+subprocess.run([root/"medaka","build",entry,"-o",native],cwd=output,env=env,capture_output=True,check=True,timeout=420)
+cases={"representative":(["--representative",corpus],["representative-external: 6/6","focused-rejected: 27/27","focused-controls: 8/8","focused-export-boundary: 1/1","OP CREATE PASS","CREATE CAR PASS order="],"REPRESENTATIVE: PASS"),
+       "full":([corpus],["external: 15/15 official-atproto transcript checks","hostile: 19/19 rejected on named routes","REPO-IDENTITY PASS mixed lookup/create rejected state=unchanged","repository-identity: 1/1 normalized key control"],"TOTAL: PASS")}
+with (output/"commands.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n")
+    writer.writerow(["case","engine","elapsed_s","bytes","sha256","route"])
+    for case,(args,needs,last) in cases.items():
+        expected=None
+        for arm,cmd in [("native",[native]),("default",[root/"medaka","run",entry])]:
+            route=output/(case+".route")
+            e=dict(env,MEDAKA_VM_LINK_REPORT=str(route)) if arm=="default" else env
+            start=time.monotonic()
+            p=subprocess.run(cmd+args,cwd=output,env=e,capture_output=True,timeout=900)
+            elapsed=round(time.monotonic()-start,3)
+            (output/(case+"-"+arm+".out")).write_bytes(p.stdout)
+            (output/(case+"-"+arm+".err")).write_bytes(p.stderr)
+            assert p.returncode==0 and not p.stderr and p.stdout.endswith((last+"\n").encode()) and all(x.encode() in p.stdout for x in needs),(case,arm,p.returncode,p.stdout[-800:],p.stderr[-800:])
+            if arm=="native":
+                expected=p.stdout;line=""
+            else:
+                assert p.stdout==expected,case
+                line=route.read_text().strip()
+                assert line.startswith("path=linked ") and "libraryFrames=0" in line and "lowered=user" in line,line
+            row=[case,arm,elapsed,len(p.stdout),hashlib.sha256(p.stdout).hexdigest(),line]
+            writer.writerow(row);print(*row,flush=True)
