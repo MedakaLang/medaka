@@ -121,11 +121,11 @@ static void *verify(void *arg) {
   lifetime *t = arg; int registered = register_worker();
   if (registered != GC_SUCCESS && registered != GC_DUPLICATE) { t->ok = 0; return NULL; }
   mdk_vm_word *tuple = (void *)(uintptr_t)t->result->value;
-  mdk_vm_word dict = tuple[1], method = 0, super = 0, required = 0;
+  t->ok = tuple && t->weak[0] && t->weak[1] && t->weak[2] && t->weak[3];
+  mdk_vm_word dict = t->ok ? tuple[1] : 0, method = 0, super = 0, required = 0;
   size_t array_length;
   mdk_vm_result result = {0}; mdk_vm_fault fault;
-  t->ok = t->weak[0] && t->weak[1] && t->weak[2] && t->weak[3] &&
-      tuple[0] == MDK_TUPLE_TAG && mdk_vm_dictionary(NULL, dict) &&
+  t->ok = t->ok && tuple[0] == MDK_TUPLE_TAG && mdk_vm_dictionary(NULL, dict) &&
       !mdk_vm_dictionary(NULL, t->result->value) && !mdk_vm_array(dict, &array_length) &&
       ((mdk_vm_word *)(uintptr_t)dict)[0] == 177806 && /* djb2 of U+00E9 */
       mdk_vm_dictionary_field(NULL, dict, 0, 0, &super) &&
@@ -159,7 +159,7 @@ static int worker(void *(*fn)(void *), lifetime *t) {
   if (error) fprintf(stderr, "dictionary worker: %s\n", strerror(error));
   return !error;
 }
-static int gc_test(void) {
+int vm_dictionary_ownership_test(void) {
   const char *phase = "allocate result and weak links";
   lifetime t = {0}; t.result = calloc(1, sizeof(*t.result));
   t.weak = GC_malloc_atomic_uncollectable(4 * sizeof(*t.weak));
@@ -183,7 +183,7 @@ static int gc_test(void) {
     goto fail;
   }
   for (int i = 0; i < 4; ++i) GC_unregister_disappearing_link(&t.weak[i]);
-  GC_free(t.weak); free(t.result); return 1;
+  GC_free(t.weak); free(t.result); return 0;
 fail:
   fprintf(stderr, "dictionary GC check: %s\n", phase);
   if (t.weak) {
@@ -191,7 +191,7 @@ fail:
     GC_free(t.weak);
   }
   if (t.result) { mdk_vm_result_destroy(t.result); free(t.result); }
-  return 0;
+  return 1;
 }
 
 static int witness_at_join(void) {
@@ -255,7 +255,7 @@ int vm_dictionary_tests(void) {
   if (!refused(&o, "dictionary witness count disagrees with template")) goto fail;
   o = fixture(); o.data[o.make_ref] = 0;
   if (!refused(&o, "reference is not a dictionary template")) goto fail;
-  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !witness_at_join() || !gc_test()) goto fail;
+  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !witness_at_join()) goto fail;
   return 0;
 fail:
   fprintf(stderr, "VM dictionary regression failed\n");
