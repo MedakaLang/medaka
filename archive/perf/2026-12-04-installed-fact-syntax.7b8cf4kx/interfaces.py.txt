@@ -1,0 +1,15 @@
+from pathlib import Path
+import hashlib,os,subprocess,sys
+install,worker=map(Path,sys.argv[1:]);s=install/"stdlib"
+normal={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_"))}
+normal.update(MEDAKA_ROOT=str(install),MEDAKA_STRICT="1",GC_MARKERS="1")
+files=[p for p in sorted(s.rglob("*.mdki")) if p.read_bytes().startswith(b"(medaka-module ")]
+used=0;digest=hashlib.sha256()
+for path in files:
+    args=["interface","show",path]
+    native=subprocess.run([install/"medaka",*args],env=normal,capture_output=True,check=True)
+    observed=subprocess.run([worker,*args],env=dict(normal,VM_VERIFY_FACT_SYNTAX="1",VM_TRACE_FACT_SYNTAX="1"),capture_output=True,check=True)
+    traces=observed.stderr.splitlines()
+    assert native.stdout==observed.stdout and not native.stderr and traces==[("compiled fact syntax "+path.stem).encode()]*2,path
+    used+=len(traces);digest.update(observed.stdout)
+print(len(files),"files",used,"verified sections, summary SHA-256",digest.hexdigest())
