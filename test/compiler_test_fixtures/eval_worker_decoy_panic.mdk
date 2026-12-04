@@ -1,0 +1,7 @@
+import test.{expectEqual}
+
+test "decoy then panic" =
+  ePutStrLn "runtime error [E-DECOY]: i am a body line, not the panic"
+  expectEqual 1 (panic "the-real-panic")
+
+test "after" = expectEqual 2 2

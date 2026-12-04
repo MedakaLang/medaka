@@ -17,9 +17,10 @@ reads the state that matters and exits on the first event. It adds what GitLab n
   read green. A branch pipeline carries the head sha. A merged-results or merge-train pipeline runs on a
   merge commit, so the helper reads that commit through the API and checks that its second parent is
   the head. It never fetches it: a depth fetch would make your complete clone shallow.
-- **Merged is proved, not read.** `land` fetches `main` and requires the head to be an ancestor of it,
-  as `pr.sh complete` does. In a shallow clone that fetch deepens `main` (`--depth` 2, 8, 64, 512) only
-  until the head is reachable; a complete clone is never given a depth.
+- **Merged is proved, not read.** `land` requires the head to be an ancestor of `main`. A complete clone
+  that holds the head fetches `main` (no depth) and asks git. Any other clone (shallow, or without the
+  head) is never fetched into: the API's merge base of the head and `main` is the head exactly when it
+  landed. A failed lookup is `ERROR`, never `NOT_ON_MAIN`.
 
 ## Usage
 

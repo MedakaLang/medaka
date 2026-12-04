@@ -21,7 +21,7 @@ MD="$WORK/mock"
 MR_CURL="$MOCK"; MR_API="http://mock/api"; MR_MOCK_DIR="$MD"; MR_MOCK_LOG="$WORK/curl.log"
 MR_RAW_BASE="http://mock/raw"; GL_PROJECT="acme/widget"; PUSH_OPT_LOG="$WORK/push-options.txt"
 export MR_CURL MR_API MR_MOCK_DIR MR_MOCK_LOG MR_RAW_BASE GL_PROJECT PUSH_OPT_LOG
-unset GITLAB_TOKEN_FILE MR_REMOTE GL_HOST MR_GIT_URL
+unset GITLAB_TOKEN_FILE MR_REMOTE GL_HOST MR_GIT_URL MR_MOCK_GIT
 
 pass=0
 fail=0
@@ -46,6 +46,7 @@ MERGE_SHA="$(git -C "$SERVER" rev-parse main)"
 HEAD_SHA="$(git -C "$SERVER" rev-parse "main^2")"
 STRAY_SHA="$(git -C "$SERVER" rev-parse stray)"
 MR_GIT_URL="$SERVER"; export MR_GIT_URL
+MR_MOCK_GIT="$SERVER"; export MR_MOCK_GIT   # the mock answers the API's merge_base from this repo
 
 MERGE_P1="$(git -C "$SERVER" rev-parse "main^1")"
 
@@ -85,10 +86,11 @@ shallow_unchanged() {
   if [ "$(cat "$SHAL/.git/shallow" 2>/dev/null)" = "$shallow_before" ]; then pass=$((pass + 1))
   else fail=$((fail + 1)); echo "FAIL: $1 — mr.sh changed the depth-1 clone's .git/shallow" >&2; fi
 }
-# land fetches main deeper than the clone's tip, and only that far: still shallow, boundary moved
-shallow_deepened() {
-  if [ "$(git -C "$SHAL" rev-parse --is-shallow-repository)" = true ] && [ "$(cat "$SHAL/.git/shallow")" != "$shallow_before" ]; then pass=$((pass + 1))
-  else fail=$((fail + 1)); echo "FAIL: $1 — expected a depth-1 clone deepened only to the head" >&2; fi
+# api_read NAME yes|no: whether the last mr.sh run read the merge base through the API (yes) or decided with git (no)
+api_read() {
+  if grep -qF '/repository/merge_base' "$MR_MOCK_LOG"; then got=yes; else got=no; fi
+  if [ "$got" = "$2" ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL: $1 — merge_base API read: got $got, want $2" >&2; fi
 }
 
 # check NAME EXPECT_EXIT NEEDLE ARGS...   (NEEDLE '' = none; fixed-string match on stdout+stderr)
@@ -228,11 +230,102 @@ for kind in full shallow; do
   clone_intact "$kind" "$kind API outage"
   train_row "$kind"; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
   check "$kind clone: land through a train pipeline reaches MERGED" 0 "is an ancestor of main" land --iid 7 $W
-  if [ "$kind" = full ]; then full_stays_complete "land train"; else shallow_deepened "land train"; fi
+  if [ "$kind" = full ]; then full_stays_complete "land train"; else shallow_unchanged "land train"; fi
+  # a complete clone that holds the head decides with git; a depth-1 clone that never had it uses the API
+  if [ "$kind" = full ]; then api_read "full clone holding the head: git decides" no; else api_read "depth-1 clone: the API decides" yes; fi
 done
 # a head that never reached main is still NOT_ON_MAIN from a depth-1 clone
 clone_row shallow; put_mr 1 merged "$STRAY_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
 check "shallow clone: land NOT_ON_MAIN when the head did not land" 8 "verdict: NOT_ON_MAIN" land --iid 7 $W
+shallow_unchanged "shallow NOT_ON_MAIN"
+api_read "shallow NOT_ON_MAIN: the API decides" yes
+# a complete clone holding a head that is not on main: git says no, with no API read
+clone_row full; put_mr 1 merged "$STRAY_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
+check "full clone holding the head: land NOT_ON_MAIN when the head did not land" 8 "verdict: NOT_ON_MAIN" land --iid 7 $W
+full_stays_complete "full NOT_ON_MAIN"
+api_read "full clone holding a stray head: git decides" no
+# a complete clone that lacks the head (a single-branch clone of main never saw the stray branch): the API decides
+fresh_full_main_only() { rm -rf "$FULL"; git_quiet clone -q --single-branch --branch main "file://$SERVER" "$FULL" 2>/dev/null; }
+fresh_full_main_only; RUNDIR="$FULL"; reset_mock
+put_mr 1 merged "$STRAY_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
+check "full clone lacking the head: land NOT_ON_MAIN through the API" 8 "verdict: NOT_ON_MAIN" land --iid 7 $W
+full_stays_complete "full lacking head NOT_ON_MAIN"
+api_read "full clone lacking the head: the API decides" yes
+rm -rf "$FULL"; git_quiet init -q "$FULL"; RUNDIR="$FULL"; reset_mock
+put_mr 1 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
+check "complete clone lacking the head: land MERGED through the API" 0 "is an ancestor of main" land --iid 7 $W
+full_stays_complete "full lacking head MERGED"
+api_read "complete clone lacking the head, MERGED: the API decides" yes
+RUNDIR="$CLONE"
+
+# ============================================================ land: a head far below main's tip, and a failed lookup
+# LONG: main has 700 commits above the merge of LONG_HEAD (so the head is ~700 below the tip), plus a stray
+# branch that is not on main. A caller's shallow clone must come out exactly as it went in.
+LONG="$WORK/long"
+git_quiet init -q "$LONG"
+awk 'function commit(ref, mark, msg, from, merge) {
+       print "commit " ref; print "mark :" mark
+       print "committer t <t@t> " (1700000000 + mark) " +0000"
+       print "data " (length(msg) + 1); print msg
+       if (from != "") print "from :" from
+       if (merge != "") print "merge :" merge
+       print ""
+     }
+     BEGIN {
+       for (i = 1; i <= 10; i++) commit("refs/heads/main", i, "c" i, (i > 1) ? i - 1 : "")
+       commit("refs/heads/topic", 11, "head", 10)
+       commit("refs/heads/main", 12, "merge", 10, 11)
+       commit("refs/heads/stray", 13, "stray", 10)
+       for (i = 1; i <= 700; i++) commit("refs/heads/main", 13 + i, "a" i, (i == 1) ? 12 : 12 + i)
+     }' > "$WORK/long.stream"
+git -C "$LONG" fast-import --quiet < "$WORK/long.stream" || { echo "FAIL: could not build the long history" >&2; exit 1; }
+LONG_MERGE="$(git -C "$LONG" rev-parse main~700)"
+LONG_HEAD="$(git -C "$LONG" rev-parse topic)"
+LONG_STRAY="$(git -C "$LONG" rev-parse stray)"
+[ "$(git -C "$LONG" rev-parse "$LONG_MERGE^2")" = "$LONG_HEAD" ] && [ "$(git -C "$LONG" rev-list --count main)" -eq 712 ] \
+  || { echo "FAIL: the long history is not the expected shape" >&2; exit 1; }
+LCL="$WORK/lclone"
+# long_clone DEPTH: a depth-DEPTH clone of LONG with a local branch `work` one commit above its tip
+long_clone() {
+  rm -rf "$LCL"; git_quiet clone -q --depth="$1" "file://$LONG" "$LCL" 2>/dev/null
+  (cd "$LCL" && git_quiet checkout -q -b work && echo w > w && git add w && git_quiet commit -qm wip)
+  lshallow="$(cat "$LCL/.git/shallow")"
+}
+# long_clone_same NAME VISIBLE: .git/shallow is byte-identical and `work` still sees VISIBLE commits
+long_clone_same() {
+  if [ "$(cat "$LCL/.git/shallow" 2>/dev/null)" = "$lshallow" ] && [ "$(git -C "$LCL" rev-list --count work)" -eq "$2" ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL: $1 — the caller's shallow clone changed (visible $(git -C "$LCL" rev-list --count work), want $2)" >&2; fi
+}
+# long_land HEAD: a merged MR with that head, run in $LCL, the mock answering merge_base from $LONG
+long_land() {
+  RUNDIR="$LCL"; reset_mock; MR_MOCK_GIT="$LONG"; MR_GIT_URL="$LONG"; export MR_MOCK_GIT MR_GIT_URL
+  put_mr 1 merged "$1" not_open false false true "$LONG_MERGE"; put_pl 1 701 success "$LONG_MERGE" refs/merge-requests/7/train
+}
+long_clone 40; long_land "$LONG_HEAD"
+check "depth-40 clone, head ~700 below main's tip: land MERGED" 0 "is an ancestor of main" land --iid 7 $W
+long_clone_same "depth-40 clone after MERGED" 41
+api_read "depth-40 clone: the API decides" yes
+long_clone 600; long_land "$LONG_STRAY"
+check "depth-600 clone, head not on main: land NOT_ON_MAIN" 8 "verdict: NOT_ON_MAIN" land --iid 7 $W
+long_clone_same "depth-600 clone after NOT_ON_MAIN" 601
+api_read "depth-600 clone: the API decides" yes
+# the lookup fails: an HTTP error (the mock holds no answer) and a body that is not JSON, never NOT_ON_MAIN
+MBKEY() { printf '_repository_merge_base_refs_5B_5D_%s_refs_5B_5D_main' "$1"; }
+long_clone 40; long_land "$LONG_HEAD"; MR_MOCK_GIT=""
+check "shallow clone, merge-base lookup is an HTTP error: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+long_clone_same "shallow clone after a failed lookup" 41
+long_clone 40; long_land "$LONG_HEAD"; MR_MOCK_GIT=""; printf '<html>not json</html>' > "$MD/$(MBKEY "$LONG_HEAD").1"
+check "shallow clone, merge-base body is not JSON: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+long_clone_same "shallow clone after a non-JSON lookup" 41
+long_clone 40; long_land "$LONG_HEAD"; MR_MOCK_GIT=""; printf '{"message":"no id"}' > "$MD/$(MBKEY "$LONG_HEAD").1"
+check "shallow clone, merge-base answer has no id: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+fresh_full_main_only; long_land "$STRAY_SHA"; RUNDIR="$FULL"; MR_MOCK_GIT=""; MR_GIT_URL="$SERVER"
+check "complete clone lacking the head, lookup is an HTTP error: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+full_stays_complete "full lacking head, failed lookup"
+fresh_full_main_only; long_land "$STRAY_SHA"; RUNDIR="$FULL"; MR_MOCK_GIT=""; MR_GIT_URL="$SERVER"; printf '<html>not json</html>' > "$MD/$(MBKEY "$STRAY_SHA").1"
+check "complete clone lacking the head, merge-base body is not JSON: ERROR" 9 "verdict: ERROR" land --iid 7 $W
+full_stays_complete "full lacking head, non-JSON lookup"
+MR_MOCK_GIT="$SERVER"; MR_GIT_URL="$SERVER"; export MR_MOCK_GIT MR_GIT_URL
 RUNDIR="$CLONE"
 
 # ============================================================ arch_ratchet.sh: have/ensure

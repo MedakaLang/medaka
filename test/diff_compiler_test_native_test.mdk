@@ -875,6 +875,43 @@ directoryPanicRow dir = match readFile (fixture "eval_worker_test_panic.mdk")
 test "eval worker: a directory run closes the panicking file's report" =
   withScratchDir directoryPanicRow
 
+-- A directory run's per-file children are the running binary, so a MEDAKA that
+-- runs nothing (here /bin/true, which exits 0 and prints nothing) gives the same
+-- failing run and both files' reports as an unset one.
+directoryChildRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+directoryChildRow dir =
+  let wrongPath = "\{dir}/wrong_test.mdk"
+  let okPath = "\{dir}/ok_test.mdk"
+  let wrote = (
+    writeFile
+      wrongPath
+      "import test.{expectEqual}\n\ntest \"two plus two is five\" = expectEqual 5 (2 + 2)\n",
+    writeFile
+      okPath
+      "import test.{expectEqual}\n\ntest \"one\" = expectEqual 1 1\n",
+  )
+  let args = ["test", "--engines", "native", dir]
+  match wrote
+    (Ok _, Ok _) => match runVerbEnv 120 ["MEDAKA=/bin/true"] args
+      Err e => fail "directory run, MEDAKA=/bin/true: could not spawn: \{e}"
+      Ok (code, out, err) =>
+        if code == 1 then
+          expectAll [
+            requireText
+              "MEDAKA=/bin/true"
+              (out ++ err)
+              "\{wrongPath}: 0/1 passed",
+            requireText "MEDAKA=/bin/true" (out ++ err) "\{okPath}: 1/1 passed",
+            forbidText "MEDAKA=/bin/true" (out ++ err) "test runner died",
+          ]
+        else
+          fail
+            "directory run, MEDAKA=/bin/true: exited \{intToString code} (expected 1): \{out ++ err}"
+    _ => fail "could not write the directory run's two files"
+
+test "eval worker: MEDAKA does not choose a directory run's per-file child" =
+  withScratchDir directoryChildRow
+
 test "eval worker: an untyped helper's type error names the test that was running" =
   let path = fixture "eval_worker_untyped_helper.mdk"
   evalWorkerRun
@@ -972,6 +1009,24 @@ test "eval worker: a body's stderr reaches stderr and the culprit detail quotes 
             "stdout"
             out
             "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
+        ]
+
+-- A body that prints a line shaped like the runtime's own abort line before it
+-- panics: the detail quotes the last such line, the real panic.
+test "eval worker: the culprit detail quotes the panic, not a body line shaped like one" =
+  let path = fixture "eval_worker_decoy_panic.mdk"
+  match runVerbEnv 120 [] ["test", "--engines", "eval", path]
+    Err e => fail "decoy row: could not spawn: \{e}"
+    Ok (code, out, _) =>
+      if code /= 1 then
+        fail "decoy row: exited \{intToString code}: \{out}"
+      else
+        expectAll [
+          requireText
+            "decoy"
+            out
+            "interpreter test worker aborted (exit 1) — \{path}:5:17: runtime error [E-PANIC]: the-real-panic; the abort happened while this test was running",
+          forbidText "decoy" out "E-DECOY",
         ]
 
 test "eval worker: a passing file's body stderr reaches stderr" =
