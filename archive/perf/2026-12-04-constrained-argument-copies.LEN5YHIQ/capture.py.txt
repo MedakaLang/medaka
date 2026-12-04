@@ -1,0 +1,44 @@
+"""Capture the linked object and main index of a Linux x86-64 Medaka run."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+root, output, source = (Path(arg).resolve() for arg in sys.argv[1:4])
+arguments = sys.argv[4:]
+with tempfile.TemporaryDirectory() as temp:
+    directory = Path(temp)
+    commands = directory / "capture.gdb"
+    commands.write_text(r"""set confirm off
+set pagination off
+set disable-randomization off
+handle SIGPWR nostop noprint pass
+handle SIGXCPU nostop noprint pass
+break *mdk_vm_load_object
+commands
+silent
+set $size = ((long long*)$rdi)[1]
+dump binary memory object.bco $rdi+16 $rdi+16+$size
+continue
+end
+break *mdk_vm_run
+commands
+silent
+printf "vm_main_index=%u\n", $esi
+continue
+end
+run
+""")
+    env = {**os.environ, "MEDAKA_ROOT": str(root), "MEDAKA_VM_LINK": "require", "GC_MARKERS": "1"}
+    result = subprocess.run(
+        ["gdb", "--nx", "-q", "-batch", "-x", commands, "--args", root / "medaka",
+         "run", "--engine=vm", source, *arguments],
+        cwd=directory, env=env, capture_output=True, check=True,
+    )
+    entries = re.findall(rb"^vm_main_index=(\d+)$", result.stdout, re.MULTILINE)
+    if not entries or b"exited normally" not in result.stdout:
+        raise RuntimeError((result.stdout[-1500:], result.stderr[-1500:]))
+    output.write_bytes((directory / "object.bco").read_bytes())
+    print(int(entries[-1]))
