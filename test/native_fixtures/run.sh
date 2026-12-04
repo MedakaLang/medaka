@@ -99,7 +99,7 @@ fi
 # resolve to the USER's definition on the EVAL path (run), matching build + the
 # oracle, even though `List Int` HAS an `Eq` impl (the eval path used to arg-stamp
 # the `Eq (List a)` impl → False; the user's `eq` returns True).
-out="$(perl -e 'alarm 30; exec @ARGV or die qq(exec: $!)' -- "$M" run "$FIX/method_shadow_run.mdk" 2>&1)"
+out="$(perl -e 'alarm 30; exec @ARGV or die qq(exec: $!)' -- "$M" run --engine=eval "$FIX/method_shadow_run.mdk" 2>&1)"
 case "$out" in
   True) ok method_shadow_run ;;
   *) bad method_shadow_run "expected True, got [$out]" ;;
