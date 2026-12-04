@@ -150,8 +150,7 @@ import frontend.visibility.{
   valueDeclsByName,
   useModId,
   coreExports,
-  buildExportsWith,
-  pubIfaceMethodSets,
+  buildExports,
   ExportView(..),
   viewOf,
   fullExportsOf,
@@ -609,11 +608,8 @@ renameKeyCollides collided (key, _) = omHasKey (keyCtorName key) collided
 -- Every unit's `ModuleExports`, built by the same `frontend.visibility` producer
 -- resolve uses, in unit order.  Units arrive dependency-first (the loader's order),
 -- so each `export import` reads a surface already built.  Core's surface is
--- `coreExports` and never enters `known`: `buildExportsWith` resolves an `export
--- import core…` through its own core argument.  The values bound beside the
--- decls' own are every public interface's methods, where resolve passes only the
--- bound ones (`keepBoundMethods`), so a re-export carries those as resolve's
--- surface would once it has them.
+-- `coreExports` and never enters `known`. Re-exported core names come from
+-- the explicit core surface passed to `buildExports`.
 export
 unitSurfaces : List (String, List Decl) -> List (String, ModuleExports)
 unitSurfaces units = surfacesGo (coreExportsOf units) omEmpty units
@@ -632,13 +628,7 @@ surfacesGo _ _ [] = []
 surfacesGo coreExp known ((mid, decls) :: rest)
   | mid == "core" = (mid, coreExp) :: surfacesGo coreExp known rest
   | otherwise =
-    let exp =
-      buildExportsWith
-        coreExp
-        known
-        mid
-        decls
-        (flatMap identity (pubIfaceMethodSets decls))
+    let exp = buildExports coreExp known mid decls
     (mid, exp) :: surfacesGo coreExp (omInsert mid exp known) rest
 
 -- Per unit, the exported FUNCTION symbols, each paired with the module that
