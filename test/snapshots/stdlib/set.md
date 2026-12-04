@@ -1,5 +1,5 @@
 # META
-source_lines=899
+source_lines=901
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable set of distinct elements, ordered by `Ord`.
@@ -9,7 +9,8 @@ stages=DESUGAR,MARK
    new set and leaves the original unchanged; the two share whatever
    structure they have in common.
 
-   `toList` and the `Foldable` methods visit elements in ascending order.
+   `toList` and the `Foldable` methods visit elements in ascending order,
+   except `foldRight`, which combines from the largest down.
    The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
    elements that are `Hashable` but not `Ord`, or when order does not
    matter, see `hash_set`. -}
@@ -603,6 +604,7 @@ foldUntilTree f z0 t0 = go z0 t0
 
 {- | The `Foldable` methods visit elements in ascending order, so `toList`,
    `length`, `elem`, `sum`, `maximum`, `any`, and `all` work on a set.
+   `foldRight` combines from the largest down.
 
    > toList (fromList [3, 1, 2, 1])
    [1, 2, 3]

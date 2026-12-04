@@ -160,7 +160,8 @@ impl Foldable NonEmpty
 ```
 
 The `Foldable` methods visit the elements in order, first element
-first. `toList` gives back the plain list.
+first, except `foldRight`, which combines from the last element back.
+`toList` gives back the plain list.
 
 ```medaka
 > toList (NonEmpty 1 [2, 3])
