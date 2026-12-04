@@ -69,7 +69,14 @@ makeWrapper state key arity lowering = do
         index
         (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
         !state.functions
-  Ok (reference state (BytecodeFunction index))
+  let target = reference state (BytecodeFunction index)
+  -- Fixed-width integer primitives consume only their arguments and need no
+  -- caller site. Their wrappers also serve first-class function values.
+  let _ = match lowering
+    VmOpcode opcode if opcode >= 77 && opcode <= 94 =>
+      state.integerOpcodes := M.set target opcode !state.integerOpcodes
+    _ => ()
+  Ok target
 
 reserveConstant : EmitState ->
   String ->

@@ -585,74 +585,74 @@ integerSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 integerSuite opt dir = match buildProbe dir opt
   Err e => fail e
   Ok () => expectAll [
-    checkSource dir "main : Int\nmain = u8ToInt (u8Truncate (-1))\n" 255 2,
-    checkSource dir "main : Int\nmain = u16ToInt (u16Truncate 65578)\n" 42 2,
+    checkSource dir "main : Int\nmain = u8ToInt (u8Truncate (-1))\n" 255 1,
+    checkSource dir "main : Int\nmain = u16ToInt (u16Truncate 65578)\n" 42 1,
     checkSource
       dir
       "main : Int\nmain = u32ToInt (u32Truncate (-1))\n"
       4294967295
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = i32ToInt (i32Truncate 2147483648)\n"
       (-2147483648)
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64Truncate (-42))\n"
       (-42)
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64BitAnd (u64Truncate (-1)) (u64Truncate 42))\n"
       42
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64BitOr (u64Truncate 32) (u64Truncate 10))\n"
       42
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64BitXor (u64Truncate 63) (u64Truncate 21))\n"
       42
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) 63)\n"
       1
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64ShiftLeft (u64Truncate 1) 63)\n"
       0
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64ShiftLeft (u64Truncate 7) 64)\n"
       0
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) (-1))\n"
       0
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (u64MulHigh (u64Truncate (-1)) (u64Truncate (-1)))\n"
       (-2)
-      2,
+      1,
     checkSource
       dir
       "main : Int\nmain = u64TruncateToInt (i64ToBits (i64FromBits (u64Truncate (-42))))\n"
       (-42)
-      2,
+      1,
     checkSourceWith
       ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
       dir
       "main : Int\nmain = u64TruncateToInt (u64BitOr (u64ShiftLeft (u64Truncate 5) 3) (u64Truncate 2))\n"
       42
-      2,
+      1,
   ]
 
 test "VM integer conversions and bit kernels at O0" =
