@@ -611,9 +611,10 @@ public export data ImportNotes = ImportNotes {
 -- importer's package declares that package under `k`.  `OwnPackage`: the file
 -- is the importer's own package's, reached through a dependency on its parent.
 -- `Overridden k by path`: the importer declares it as `k`, and the root
--- package `by` replaces that line with `path`.  `FetchedImporter key`: the
--- importer is a fetched copy, so its manifest is not the one to edit; `key` is
--- what a manifest of it would write.  `FetchedBoundary key`: the package lies
+-- package `by` replaces that line with `path`.  `FetchedImporter why`: the
+-- importer is a fetched copy, so its manifest is not the one to edit; `why` is
+-- `None` when the package's name is a key a manifest of it can write, else the
+-- reason it is not.  `FetchedBoundary key`: the package lies
 -- inside the fetched copy the importer's package declares as `key`.
 -- `SameName`: the package has the importer's own name.  `RenamePackage`: its
 -- name is no key a manifest accepts (`keyAccepted`), so the package is renamed
@@ -623,7 +624,7 @@ public export data OtherRemedy =
   | DeclaredAs String
   | OwnPackage
   | Overridden String String String
-  | FetchedImporter String
+  | FetchedImporter (Option String)
   | FetchedBoundary (Option String)
   | SameName
   | RenamePackage
@@ -895,8 +896,14 @@ otherRemedyText _ rest notes (DeclaredAs k) =
   "`\{noteText notes.inImporter}` declares it as `\{k}`: write `import \{k}.\{rest}`."
 otherRemedyText _ rest notes (Overridden k by path) =
   "`\{noteText notes.inImporter}` declares it as `\{k}`, but `\{by}` overrides `\{k}` to `\{path}`. \{chooseKeyText rest notes}"
-otherRemedyText _ _ notes (FetchedImporter key) =
-  "`\{noteText notes.inImporter}` is a fetched, immutable copy, so its manifest is not edited here: use a commit of it whose `[dependencies]` hold `\{key} = \"\{noteText notes.inPath}\"`."
+otherRemedyText name _ notes (FetchedImporter why) =
+  let fetched =
+    "`\{noteText notes.inImporter}` is a fetched, immutable copy, so its manifest is not edited here"
+  match why
+    None =>
+      "\{fetched}: use a commit of it whose `[dependencies]` hold `\{name} = \"\{noteText notes.inPath}\"`."
+    Some reason =>
+      "\{fetched}, and `\{name}` cannot be the key of that line: \{reason}. The package is renamed in its own manifest, and a commit of `\{noteText notes.inImporter}` declares it under its new name."
 otherRemedyText name _ _ (FetchedBoundary (Some k)) =
   "`\{name}` is inside the fetched copy of `\{k}` and is reached through `\{k}`; a path into the cache is not a line to commit. Depend on `\{name}` from its own source, or use what `\{k}` offers."
 otherRemedyText name _ _ (FetchedBoundary None) =
@@ -2302,16 +2309,14 @@ otherRemedy stdlib graph root dir boundary name =
   let declared = declaredNamesOf (contextOf graph root)
   let declaredAs = find (kd => canonicalOrSelf (snd kd) == cBoundary) declared
   let cache = map canonicalOrSelf (packageCacheRoot ())
-  let key = match notKeyReason stdlib graph root dir boundary name
-    None => name
-    Some _ => "<key>"
+  let notKey = notKeyReason stdlib graph root dir boundary name
   if cDir == cBoundary then
     OwnPackage
   else match declaredAs
     Some (k, _) => DeclaredAs k
     None =>
       if inFetchedCache cache cDir then
-        FetchedImporter key
+        FetchedImporter notKey
       else if inFetchedCache cache cBoundary then
         FetchedBoundary (fetchedKey cache declared cBoundary)
       else match overriddenLine graph cDir cBoundary
@@ -2319,10 +2324,9 @@ otherRemedy stdlib graph root dir boundary name =
         None =>
           if name == packageNameIn dir then
             SameName
-          else if key == name then
-            AddLine
-          else
-            RenamePackage
+          else match notKey
+            None => AddLine
+            Some _ => RenamePackage
 
 -- Why [name] is no key for the package at [boundary] in the manifest of the
 -- package at [dir], whose imports the load of the root [root] reads: the
