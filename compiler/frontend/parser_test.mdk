@@ -1049,3 +1049,61 @@ h = do
     expectEqual src (formatSource src),
     expectTextContainsAll ["(B2 {}) =>", "B2 {} <-"] (formatSource src),
   ]
+
+-- A binding position the parser reads as an expression first (lambda parameter, `do` bind,
+-- guard bind) must reject text that is not a pattern, at that text, not read it as `_`.
+nonPatternRows : List (String, String, (Int, Int))
+nonPatternRows = [
+  ("lambda", "f = (1 + 2) => 5\n", (1, 4)),
+  ("multi-parameter lambda", "f = a (1 + 2) => a\n", (1, 4)),
+  ("do bind", "f = do\n  (1 + 2) <- Some 7\n  pure 1\n", (2, 2)),
+  (
+    "annotated do bind",
+    "f = do\n  (1 + 2) : Int <- Some 7\n  pure 1\n",
+    (2, 2),
+  ),
+  ("guard bind", "f x\n  | (n + 1) <- x = 1\n  | otherwise = 2\n", (2, 4)),
+  ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
+  ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
+]
+
+nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)
+nonPatternRow (name, src, at) = (
+  name,
+  expectAll [
+    expectEqual (Err ("expected a pattern", at)) (rejection (parseResult src)),
+    expectEqual
+      (Err ("expected a pattern", at))
+      (rejection (P.parseLocatedResult src)),
+  ],
+)
+
+rejection : Result ParseError (List Decl) -> Result (String, (Int, Int)) Int
+rejection r =
+  mapErr
+    (e => (parseErrorMessage e, (parseErrorLine e, parseErrorCol e)))
+    (map length r)
+
+test "text that is not a pattern in a lambda, do bind or guard bind is a located parse error" =
+  expectEach (map nonPatternRow nonPatternRows)
+
+-- The accepted neighbours: real patterns in the same positions keep parsing.
+test "a real pattern in a lambda, do bind or guard bind still parses" =
+  expectEach
+    (map
+      ((name, src) => (
+        name,
+        expectEqual
+          (Ok 1)
+          (map
+            (ds => length ds)
+            (mapErr parseErrorMessage (P.parseLocatedResult src))),
+      ))
+      [
+        ("lambda", "f = (Some x, _) => x\n"),
+        ("multi-parameter lambda", "f = a (Some b) => a\n"),
+        ("do bind", "f = do\n  Some x <- Some 7\n  pure x\n"),
+        ("annotated do bind", "f = do\n  (x : Int) <- Some 7\n  pure x\n"),
+        ("guard bind", "f x\n  | Some n <- x = n\n  | otherwise = 2\n"),
+        ("nested set-literal pun", "f = (B { k }) => k\n"),
+      ])

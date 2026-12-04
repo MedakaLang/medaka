@@ -1611,6 +1611,51 @@ table = [
     "x_pr14_setref_written_call.mdk"
     "L6: a written `setRef r 7` still names the runtime's `setRef`, so `!r` is 7"
     "7\n",
+  rejectsOne
+    "n01_lambda_negative_literal_param.mdk"
+    "a negative literal is no pattern, so `((-1) => e)` is one parse error on every verb, never a wildcard parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n02_lambda_interpolated_string_param.mdk"
+    "an interpolated string is no pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n03_lambda_field_access_param.mdk"
+    "a field access `p.v` is no pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n04_lambda_binop_param.mdk"
+    "an operator expression is no pattern, so `((1 + 2) => e)` is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n05_lambda_set_literal_param.mdk"
+    "the set-literal form `B { 1 }` is no record pattern, so it is one parse error as a lambda parameter"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n06_do_bind_binop.mdk"
+    "an operator expression is no pattern, so `(1 + 2) <- e` in a `do` block is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n07_guard_bind_binop.mdk"
+    "an operator expression is no pattern, so a guard bind `(n + 1) <- e` is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n08_multi_param_lambda_binop.mdk"
+    "one non-pattern parameter of a multi-parameter lambda is one parse error"
+    "expected a pattern"
+    "P-PARSE",
+  rejectsOne
+    "n09_lambda_nested_lowercase_app.mdk"
+    "a lowercase application nested in a constructor parameter is no pattern, so it is one parse error"
+    "expected a pattern"
+    "P-PARSE",
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

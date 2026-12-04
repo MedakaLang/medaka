@@ -14,10 +14,10 @@ anyKV : List KvItem -> Bool
 appArg : Expr -> ParserE <> Expr
 appArgR : Expr -> ParseContext -> Int -> PR Expr
 appArgStops : Token -> Bool
-appToParams : Expr -> List Pat
-appToPat : Expr -> Pat
-appToPatCtor : String -> List Expr -> Pat
-appToPatH : Expr -> List Expr -> Pat
+appToParams : Expr -> Option (List Pat)
+appToPat : Expr -> Option Pat
+appToPatCtor : String -> List Expr -> Option Pat
+appToPatH : Expr -> List Expr -> Option Pat
 applyAll : Expr -> List Expr -> Expr
 armAltEnd : List Pat -> Token -> ParserE <> Pat
 armGuardFor : Token -> ParserE <> (List Guard)
@@ -53,9 +53,9 @@ binOpName : Token -> String
 binRhs : ParseMark -> Int -> ParseContext -> Expr -> Int -> Token -> PR Expr -> PR Expr
 binRhsLevel : Int -> Int
 binTry : Int -> ParseContext -> PR Expr -> Expr -> Int -> Token -> PR Expr
-bindAnnot : Expr -> Ty -> Expr -> List DoStmt
+bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
 bindHostFor : Token -> ParserE <> String
-bindStmts : Expr -> Expr -> List DoStmt
+bindStmts : Expr -> Expr -> Option (List DoStmt)
 binderDomainP : Token -> Token -> ParserE <> (Option EffAtomTy)
 blockOrExpr : List DoStmt -> Expr
 blockWord : Token -> String
@@ -135,8 +135,8 @@ eqGuardShapeP : ParserE <> Bool
 expectMinus : ParserE <> Unit
 expectMinusGo : Token -> ParserE <> Unit
 exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
-exprToParams : Expr -> List Pat
-exprToPat : Expr -> Pat
+exprToParams : Expr -> Option (List Pat)
+exprToPat : Expr -> Option Pat
 externBindLines : ParserE <> (List ExternBind)
 externBindP : ParserE <> ExternBind
 externBindsFor : Token -> Token -> ParserE <> (List ExternBind)
@@ -146,7 +146,7 @@ externNameFor : Token -> ParserE <> String
 extractConstraints : Ty -> List Constraint
 failIfAliasedMember : List UseMember -> ParserE <> Unit
 fieldAssignRemovedMsg : String -> List String -> String
-fieldAssignToPat : FieldAssign -> RecPatField
+fieldAssignToPat : FieldAssign -> Option RecPatField
 fieldPathExtend : Option (String, List String) -> String -> Option (String, List String)
 finishBracketIndex : Expr -> Expr -> ParserE <> Expr
 finishSingletonArray : Expr -> ParserE <> Expr
@@ -157,7 +157,7 @@ guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
 guardArmsWhereFor : List GuardArm -> Token -> ParserE <> Expr
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
-guardFor : Expr -> Token -> ParserE <> Guard
+guardFor : Int -> Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
 identNameFor : Token -> ParserE <> String
 identNameP : ParserE <> String
@@ -227,9 +227,9 @@ kvElems : List KvItem -> List Expr
 kvKVorElemFor : Expr -> Token -> ParserE <> KvItem
 kvPairs : List KvItem -> List (Expr, Expr)
 kvToField : KvItem -> FieldAssign
-lamOpt : Expr -> ParserE <> Expr
-lamTail : Expr -> ParserE <> Expr
-lamTailRaw : Expr -> ParserE <> Expr
+lamOpt : Int -> Expr -> ParserE <> Expr
+lamTail : Int -> Expr -> ParserE <> Expr
+lamTailRaw : Int -> Expr -> ParserE <> Expr
 leadingIndentAllBlank : Array Char -> Int -> Int -> Bool
 leadingIndentAt : String -> Int -> Option Int
 leadingIndentLineStart : Array Char -> Int -> Int
@@ -305,8 +305,8 @@ orAlts : Pat -> List Pat
 orExprOf : Expr -> List Expr -> Expr
 orLevel : Int
 orPatOf : List Pat -> Pat
-paramsForCtor : String -> Expr -> List Pat
-paramsForHead : Expr -> Expr -> List Pat
+paramsForCtor : String -> Expr -> Option (List Pat)
+paramsForHead : Expr -> Expr -> Option (List Pat)
 parenFor : Token -> ParserE <> Expr
 parenResult : List Expr -> Expr
 parenSectionOr : Token -> ParserE <> Expr
@@ -434,6 +434,7 @@ patAlt : ParserE <> Pat
 patAppFor : Token -> ParserE <> Pat
 patConsTail : Pat -> ParserE <> Pat
 patListFor : Token -> ParserE <> Pat
+patOrFail : Int -> Option a -> ParserE <> a
 patParenFor : Token -> ParserE <> Pat
 patternMarkFor : Token -> ParserE <> Bool
 patternMarkP : ParserE <> Bool
@@ -463,7 +464,7 @@ punField : String -> RecPatField
 punLabel : Expr -> Option String
 punLabels : List Expr -> Option (List String)
 rangeAfter : Expr -> Bool -> ParserE <> Expr
-recPatFieldOf : String -> Expr -> RecPatField
+recPatFieldOf : String -> Expr -> Option RecPatField
 recordFieldExpr : ParserE <> (List String, Expr)
 recordFieldExprRest : List String -> Token -> ParserE <> (List String, Expr)
 recordPat : String -> ParserE <> Pat
@@ -483,7 +484,7 @@ sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
 sectionTail : String -> Token -> ParserE <> Expr
-setLitToPat : String -> Option (List String) -> Pat
+setLitToPat : String -> Option (List String) -> Option Pat
 skipNewlines : ParserE <> Unit
 skipNlFor : Token -> ParserE <> Unit
 skipNoise : ParserE <> Unit
