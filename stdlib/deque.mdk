@@ -222,8 +222,8 @@ export
 size : Deque a -> Int
 size (Deque fn _ bn _) = fn + bn
 
-{- | `fold`, `foldRight` and `toList` visit the elements from front to back.
-   `length` is `size`.
+{- | `fold` and `toList` visit the elements from front to back, and
+   `foldRight` combines from the back to the front. `length` is `size`.
 
    > fold (acc x => acc * 10 + x) 0 (fromList [1, 2, 3])
    123

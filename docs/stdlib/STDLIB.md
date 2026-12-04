@@ -378,10 +378,10 @@ into a sequence; `string.toSeq` yields its characters.
 
 ### Zipping and combining
 
-- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk:494`)
-- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk:507`)
-- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk:521`)
-- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk:533`)
+- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk`)
+- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk`)
+- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk`)
+- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk`)
 
 ### Effectful traversal
 
@@ -489,27 +489,27 @@ Char classification & case folding — **ASCII-only** (own issue #417; verified
 against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
 
 - ✅ `charIsAlpha : Char -> Bool` — `'a'..'z'`/`'A'..'Z'` only; `False` on any
-  non-ASCII codepoint (`mdk_char_is_alpha`, `runtime/medaka_rt.c:926-929`)
+  non-ASCII codepoint (`mdk_char_is_alpha` in `runtime/medaka_rt.c`)
 - ✅ `charIsSpace : Char -> Bool` — ASCII space + `\t\n\v\f\r` only
-  (`mdk_char_is_space`, `runtime/medaka_rt.c:930-933`)
-- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`,
-  `runtime/medaka_rt.c:934-937`)
-- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`,
-  `runtime/medaka_rt.c:938-941`)
+  (`mdk_char_is_space` in `runtime/medaka_rt.c`)
+- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`
+  in `runtime/medaka_rt.c`)
+- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`
+  in `runtime/medaka_rt.c`)
 - ✅ `charIsPunct : Char -> Bool` — the 23 ASCII characters in a Unicode punctuation category, not `$ + < = > ^ | ~` or the backtick
-  (`mdk_char_is_punct`, `runtime/medaka_rt.c:945-954`); `False` on non-ASCII
+  (`mdk_char_is_punct` in `runtime/medaka_rt.c`); `False` on non-ASCII
 - ✅ `charToUpper : Char -> Char` — identity outside `'a'..'z'`; a non-ASCII
-  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`,
-  `runtime/medaka_rt.c:955-959`)
+  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`
+  in `runtime/medaka_rt.c`)
 - ✅ `charToLower : Char -> Char` — identity outside `'A'..'Z'`, same caveat
-  (`mdk_char_to_lower`, `runtime/medaka_rt.c:960-964`)
+  (`mdk_char_to_lower` in `runtime/medaka_rt.c`)
 - ✅ `stringToUpper : String -> String` — byte-wise ASCII uppercasing; any byte
   `>= 0x80` (every UTF-8 lead/continuation byte of a non-ASCII codepoint)
   passes through unchanged, so `stringToUpper "Straße"` is `"STRAßE"`, not
-  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper`, `runtime/medaka_rt.c:967-977`)
+  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper` in `runtime/medaka_rt.c`)
 - ✅ `stringToLower : String -> String` — byte-wise ASCII lowercasing, same
-  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`,
-  `runtime/medaka_rt.c:978-988`)
+  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`
+  in `runtime/medaka_rt.c`)
 
 Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 `showCharLit`, `randomChar`.

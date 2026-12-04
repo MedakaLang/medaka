@@ -144,8 +144,8 @@ The number of elements, in `O(1)`.
 impl Foldable Deque
 ```
 
-`fold`, `foldRight` and `toList` visit the elements from front to back.
-`length` is `size`.
+`fold` and `toList` visit the elements from front to back, and
+`foldRight` combines from the back to the front. `length` is `size`.
 
 ```medaka
 > fold (acc x => acc * 10 + x) 0 (fromList [1, 2, 3])

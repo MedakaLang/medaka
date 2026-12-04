@@ -1,5 +1,5 @@
 # META
-source_lines=1581
+source_lines=1583
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -10,7 +10,8 @@ stages=DESUGAR,MARK
    structure they have in common, so keeping old versions is cheap.
 
    Keys are ordered by their `Ord` instance, and `keys`, `values`, `entries`,
-   and the folds visit entries in ascending key order. The `Map { k => v }`
+   and the folds visit entries in ascending key order (`foldRight` combines
+   from the largest key down). The `Map { k => v }`
    literal builds a map; the empty map is `empty`. For keys that are
    `Hashable` but not `Ord`, or when order does not matter, see
    `hash_map`. -}
@@ -942,6 +943,7 @@ foldUntilTree f z0 t0 = go z0 t0
 {- | The `Foldable` methods visit the values in ascending key order, so
    `toList`, `length`, `elem`, `sum`, `maximum`, `any`, and `all` fold over
    the values, not the `(k, v)` pairs. `entries` gives the pairs.
+   `foldRight` combines from the largest key down.
 
    > toList (fromList [(2, 20), (1, 10)])
    [10, 20]

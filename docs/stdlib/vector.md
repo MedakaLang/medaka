@@ -369,8 +369,9 @@ impl Foldable Vector
 ```
 
 The `Foldable` methods visit the elements in order, so `toList`,
-`length`, `sum`, `elem`, and `any` work on a vector. A step that changes
-the vector while `foldUntil` runs sees the change.
+`length`, `sum`, `elem`, and `any` work on a vector. `foldRight` combines
+from the last element back. A step that changes the vector while
+`foldUntil` runs sees the change.
 
 ```medaka
 > sum (fromList [1, 2, 3, 4])
