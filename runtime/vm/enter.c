@@ -73,7 +73,7 @@ static long long fault_result(const char *phase, const mdk_vm_fault *fault) {
 mdk_vm_word mdk_vm_enter_closure(mdk_vm_word closure, const mdk_vm_word *arguments) {
   const mdk_vm_program *program;
   uint32_t target;
-  if (!mdk_vm_closure_target(closure, &program, &target))
+  if (!mdk_vm_closure_target(closure, NULL, &program, &target))
     mdk_panic_source(mdk_runtime_string("invalid VM callback closure"), NULL);
   mdk_vm_result result = {0};
   mdk_vm_fault fault;

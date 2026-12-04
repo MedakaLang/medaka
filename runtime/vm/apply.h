@@ -11,7 +11,7 @@ typedef struct {
   mdk_vm_native_fn native;
 } mdk_vm_callable_info;
 
-int mdk_vm_callable(mdk_vm_word, mdk_vm_callable_info *);
+int mdk_vm_callable(mdk_vm_word, const mdk_vm_program *current, mdk_vm_callable_info *);
 /* The caller has resolved this closure and its owning program. The original
    closure is needed when applying a PAP's saved arguments. */
 int mdk_vm_apply_resolved(const mdk_vm_program *, uint32_t target, mdk_vm_word closure,

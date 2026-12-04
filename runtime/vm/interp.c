@@ -349,7 +349,7 @@ enter_frame:
     mdk_vm_word native_closure = stack.words[end - 1];
     if (!native_entry) {
       mdk_vm_callable_info info;
-      if (!mdk_vm_callable(native_closure, &info) || !info.native ||
+      if (!mdk_vm_callable(native_closure, program, &info) || !info.native ||
           (info.owner && info.owner != program) || (size_t)info.arity + 1 != end - base)
         goto invalid_native_frame;
       native_closure = info.closure;
@@ -997,7 +997,7 @@ dynamic_call:
     size_t source = stack.word_count - apply_count - 1;
     mdk_vm_word callable = stack.words[source];
     mdk_vm_callable_info info;
-    if (!mdk_vm_callable(callable, &info)) {
+    if (!mdk_vm_callable(callable, program, &info)) {
       reason = "dynamic target is not a local VM callable"; goto failed;
     }
     const mdk_vm_program *callee = info.owner ? info.owner : program;
@@ -1212,7 +1212,7 @@ int mdk_vm_apply(long long closure, const long long *arguments, uint32_t count,
   mdk_vm_callable_info info;
   /* An ordinary native closure has no program to execute under; hosts call it
      through its own vector. */
-  if (!mdk_vm_callable(closure, &info) || !info.owner) {
+  if (!mdk_vm_callable(closure, NULL, &info) || !info.owner) {
     if (result) memset(result, 0, sizeof(*result));
     return mdk_vm_error(fault, UINT32_MAX, 0, "target is not a VM callable");
   }
