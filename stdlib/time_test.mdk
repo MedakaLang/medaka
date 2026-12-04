@@ -10,7 +10,10 @@
 
 import time.{
   DateTime(..),
+  Weekday(..),
   addDuration,
+  dayOfYear,
+  days,
   durationBetween,
   formatIso,
   fromEpochSeconds,
@@ -21,10 +24,12 @@ import time.{
   parseIso,
   scaleDuration,
   shiftDateTime,
+  toDays,
   toEpochSeconds,
+  weekday,
 }
 import math.{floorMod}
-import test.{expectAll, expectAtMost, expectEqual}
+import test.{expectAll, expectAtMost, expectEqual, expectTrue}
 
 -- # Helpers
 
@@ -178,3 +183,54 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
   let ms = nowEpochMillis ()
   let diff = ms / 1000 - secs
   expectAll [expectAtMost 1 diff, expectAtMost 1 (0 - diff)]
+
+-- # Weekday and day of the year
+
+wd : DateTime -> (Weekday, Int)
+wd dt = (weekday dt, dayOfYear dt)
+
+-- Expected values are the calendar's: 1970-01-01 and 2026-01-01 are
+-- Thursdays, 2000-01-01 and 1600-01-01 Saturdays, 0001-01-01 a Monday, 1900
+-- and 2100 are common years and 0, 2000 and 2024 leap years.
+test "weekday and dayOfYear on dates the calendar fixes" = expectAll [
+  expectEqual (Thursday, 1) (wd (at 1970 1 1 0 0 0 0)),
+  expectEqual (Wednesday, 365) (wd (at 1969 12 31 23 59 59 0)),
+  expectEqual (Tuesday, 60) (wd (at 2000 2 29 12 0 0 0)),
+  expectEqual (Sunday, 366) (wd (at 2000 12 31 0 0 0 0)),
+  expectEqual (Thursday, 60) (wd (at 1900 3 1 0 0 0 0)),
+  expectEqual (Tuesday, 366) (wd (at 2024 12 31 23 59 59 999)),
+  expectEqual (Thursday, 337) (wd (at 2026 12 3 8 0 0 0)),
+  expectEqual (Monday, 1) (wd (at 1 1 1 0 0 0 0)),
+  expectEqual (Saturday, 1) (wd (at 1600 1 1 0 0 0 0)),
+  expectEqual (Monday, 60) (wd (at 2100 3 1 0 0 0 0)),
+  expectEqual (Sunday, 201) (wd (at 1969 7 20 20 17 0 0)),
+  expectEqual (Tuesday, 254) (wd (at 2001 9 11 0 0 0 0)),
+  expectEqual (Wednesday, 61) (wd (at 0 3 1 0 0 0 0)),
+  expectEqual (Sunday, 365) (wd (at 2023 12 31 0 0 0 0)),
+  expectEqual (Monday, 1) (wd (at 2024 1 1 0 0 0 0)),
+  expectEqual (Friday, 288) (wd (at 1582 10 15 0 0 0 0)),
+]
+
+test "Weekday runs Monday to Sunday in Ord" = expectAll [
+  expectTrue (Monday < Tuesday && Saturday < Sunday),
+  expectEqual "Wednesday" (debug Wednesday),
+]
+
+-- The next day of the week, Sunday wrapping to Monday.
+nextDay : Weekday -> Weekday
+nextDay Monday = Tuesday
+nextDay Tuesday = Wednesday
+nextDay Wednesday = Thursday
+nextDay Thursday = Friday
+nextDay Friday = Saturday
+nextDay Saturday = Sunday
+nextDay Sunday = Monday
+
+prop "one day later is the next weekday" (n : Int) =
+  let dt = fromEpochSeconds (n % 3000000000)
+  weekday (shiftDateTime (days 1) dt) == nextDay (weekday dt)
+
+prop "dayOfYear counts the days since January 1st" (n : Int) =
+  let dt = fromEpochSeconds (n % 3000000000)
+  let midnight = { dt | hour = 0, minute = 0, second = 0 }
+  dayOfYear dt == toDays (durationBetween (at dt.year 1 1 0 0 0 0) midnight) + 1

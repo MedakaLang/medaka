@@ -1,5 +1,5 @@
 # META
-source_lines=180
+source_lines=236
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the millisecond field, the date-time arithmetic and the integer
@@ -14,7 +14,10 @@ stages=DESUGAR,MARK
 
 import time.{
   DateTime(..),
+  Weekday(..),
   addDuration,
+  dayOfYear,
+  days,
   durationBetween,
   formatIso,
   fromEpochSeconds,
@@ -25,10 +28,12 @@ import time.{
   parseIso,
   scaleDuration,
   shiftDateTime,
+  toDays,
   toEpochSeconds,
+  weekday,
 }
 import math.{floorMod}
-import test.{expectAll, expectAtMost, expectEqual}
+import test.{expectAll, expectAtMost, expectEqual, expectTrue}
 
 -- # Helpers
 
@@ -182,10 +187,61 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
   let ms = nowEpochMillis ()
   let diff = ms / 1000 - secs
   expectAll [expectAtMost 1 diff, expectAtMost 1 (0 - diff)]
+
+-- # Weekday and day of the year
+
+wd : DateTime -> (Weekday, Int)
+wd dt = (weekday dt, dayOfYear dt)
+
+-- Expected values are the calendar's: 1970-01-01 and 2026-01-01 are
+-- Thursdays, 2000-01-01 and 1600-01-01 Saturdays, 0001-01-01 a Monday, 1900
+-- and 2100 are common years and 0, 2000 and 2024 leap years.
+test "weekday and dayOfYear on dates the calendar fixes" = expectAll [
+  expectEqual (Thursday, 1) (wd (at 1970 1 1 0 0 0 0)),
+  expectEqual (Wednesday, 365) (wd (at 1969 12 31 23 59 59 0)),
+  expectEqual (Tuesday, 60) (wd (at 2000 2 29 12 0 0 0)),
+  expectEqual (Sunday, 366) (wd (at 2000 12 31 0 0 0 0)),
+  expectEqual (Thursday, 60) (wd (at 1900 3 1 0 0 0 0)),
+  expectEqual (Tuesday, 366) (wd (at 2024 12 31 23 59 59 999)),
+  expectEqual (Thursday, 337) (wd (at 2026 12 3 8 0 0 0)),
+  expectEqual (Monday, 1) (wd (at 1 1 1 0 0 0 0)),
+  expectEqual (Saturday, 1) (wd (at 1600 1 1 0 0 0 0)),
+  expectEqual (Monday, 60) (wd (at 2100 3 1 0 0 0 0)),
+  expectEqual (Sunday, 201) (wd (at 1969 7 20 20 17 0 0)),
+  expectEqual (Tuesday, 254) (wd (at 2001 9 11 0 0 0 0)),
+  expectEqual (Wednesday, 61) (wd (at 0 3 1 0 0 0 0)),
+  expectEqual (Sunday, 365) (wd (at 2023 12 31 0 0 0 0)),
+  expectEqual (Monday, 1) (wd (at 2024 1 1 0 0 0 0)),
+  expectEqual (Friday, 288) (wd (at 1582 10 15 0 0 0 0)),
+]
+
+test "Weekday runs Monday to Sunday in Ord" = expectAll [
+  expectTrue (Monday < Tuesday && Saturday < Sunday),
+  expectEqual "Wednesday" (debug Wednesday),
+]
+
+-- The next day of the week, Sunday wrapping to Monday.
+nextDay : Weekday -> Weekday
+nextDay Monday = Tuesday
+nextDay Tuesday = Wednesday
+nextDay Wednesday = Thursday
+nextDay Thursday = Friday
+nextDay Friday = Saturday
+nextDay Saturday = Sunday
+nextDay Sunday = Monday
+
+prop "one day later is the next weekday" (n : Int) =
+  let dt = fromEpochSeconds (n % 3000000000)
+  weekday (shiftDateTime (days 1) dt) == nextDay (weekday dt)
+
+prop "dayOfYear counts the days since January 1st" (n : Int) =
+  let dt = fromEpochSeconds (n % 3000000000)
+  let midnight = { dt | hour = 0, minute = 0, second = 0 }
+  dayOfYear dt == toDays (durationBetween (at dt.year 1 1 0 0 0 0) midnight) + 1
 # DESUGAR
-(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectTrue" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
 (DTypeSig false "sane" (TyFun (TyCon "Int") (TyCon "Int")))
@@ -216,10 +272,24 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
 (DProp false "scaleDuration 1 is the identity" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "scaleDuration") (ELit (LInt 1))) (EApp (EVar "millis") (EVar "n"))) (EApp (EVar "millis") (EVar "n"))))
 (DProp false "scaleDuration (0 - 1) is negateDuration" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "scaleDuration") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "millis") (EVar "n"))) (EApp (EVar "negateDuration") (EApp (EVar "millis") (EVar "n")))))
 (DTest false "nowEpochMillis agrees with nowEpochSeconds to within one second" (EBlock (DoLet false false (PVar "secs") (EApp (EVar "nowEpochSeconds") (ELit LUnit))) (DoLet false false (PVar "ms") (EApp (EVar "nowEpochMillis") (ELit LUnit))) (DoLet false false (PVar "diff") (EBinOp "-" (EBinOp "/" (EVar "ms") (ELit (LInt 1000))) (EVar "secs"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EVar "diff")) (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (EVar "diff"))))))))
+(DTypeSig false "wd" (TyFun (TyCon "DateTime") (TyTuple (TyCon "Weekday") (TyCon "Int"))))
+(DFunDef false "wd" ((PVar "dt")) (ETuple (EApp (EVar "weekday") (EVar "dt")) (EApp (EVar "dayOfYear") (EVar "dt"))))
+(DTest false "weekday and dayOfYear on dates the calendar fixes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1970))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Wednesday") (ELit (LInt 365)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1969))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 366)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1900))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 366)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 337)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2026))) (ELit (LInt 12))) (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Saturday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1600))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2100))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 201)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1969))) (ELit (LInt 7))) (ELit (LInt 20))) (ELit (LInt 20))) (ELit (LInt 17))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 254)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2001))) (ELit (LInt 9))) (ELit (LInt 11))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Wednesday") (ELit (LInt 61)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 0))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 365)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Friday") (ELit (LInt 288)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1582))) (ELit (LInt 10))) (ELit (LInt 15))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))))))
+(DTest false "Weekday runs Monday to Sunday in Ord" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "<" (EVar "Monday") (EVar "Tuesday")) (EBinOp "<" (EVar "Saturday") (EVar "Sunday")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Wednesday"))) (EApp (EVar "debug") (EVar "Wednesday"))))))
+(DTypeSig false "nextDay" (TyFun (TyCon "Weekday") (TyCon "Weekday")))
+(DFunDef false "nextDay" ((PCon "Monday")) (EVar "Tuesday"))
+(DFunDef false "nextDay" ((PCon "Tuesday")) (EVar "Wednesday"))
+(DFunDef false "nextDay" ((PCon "Wednesday")) (EVar "Thursday"))
+(DFunDef false "nextDay" ((PCon "Thursday")) (EVar "Friday"))
+(DFunDef false "nextDay" ((PCon "Friday")) (EVar "Saturday"))
+(DFunDef false "nextDay" ((PCon "Saturday")) (EVar "Sunday"))
+(DFunDef false "nextDay" ((PCon "Sunday")) (EVar "Monday"))
+(DProp false "one day later is the next weekday" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoExpr (EBinOp "==" (EApp (EVar "weekday") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "days") (ELit (LInt 1)))) (EVar "dt"))) (EApp (EVar "nextDay") (EApp (EVar "weekday") (EVar "dt")))))))
+(DProp false "dayOfYear counts the days since January 1st" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoLet false false (PVar "midnight") (ERecordUpdate (EVar "dt") ((fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0)))))) (DoExpr (EBinOp "==" (EApp (EVar "dayOfYear") (EVar "dt")) (EBinOp "+" (EApp (EVar "toDays") (EApp (EApp (EVar "durationBetween") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "midnight"))) (ELit (LInt 1)))))))
 # MARK
-(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "addDuration" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toEpochSeconds" false))))
+(DUse false (UseGroup ("time") ((mem "DateTime" true) (mem "Weekday" true) (mem "addDuration" false) (mem "dayOfYear" false) (mem "days" false) (mem "durationBetween" false) (mem "formatIso" false) (mem "fromEpochSeconds" false) (mem "millis" false) (mem "negateDuration" false) (mem "nowEpochMillis" false) (mem "nowEpochSeconds" false) (mem "parseIso" false) (mem "scaleDuration" false) (mem "shiftDateTime" false) (mem "toDays" false) (mem "toEpochSeconds" false) (mem "weekday" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectTrue" false))))
 (DTypeSig false "at" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "DateTime")))))))))
 (DFunDef false "at" ((PVar "y") (PVar "mo") (PVar "d") (PVar "h") (PVar "mi") (PVar "s") (PVar "ms")) (ERecordCreate "DateTime" ((fa "year" (EVar "y")) (fa "month" (EVar "mo")) (fa "day" (EVar "d")) (fa "hour" (EVar "h")) (fa "minute" (EVar "mi")) (fa "second" (EVar "s")) (fa "millisecond" (EVar "ms")))))
 (DTypeSig false "sane" (TyFun (TyCon "Int") (TyCon "Int")))
@@ -250,3 +320,17 @@ test "nowEpochMillis agrees with nowEpochSeconds to within one second" =
 (DProp false "scaleDuration 1 is the identity" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "scaleDuration") (ELit (LInt 1))) (EApp (EVar "millis") (EVar "n"))) (EApp (EVar "millis") (EVar "n"))))
 (DProp false "scaleDuration (0 - 1) is negateDuration" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "scaleDuration") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EVar "millis") (EVar "n"))) (EApp (EVar "negateDuration") (EApp (EVar "millis") (EVar "n")))))
 (DTest false "nowEpochMillis agrees with nowEpochSeconds to within one second" (EBlock (DoLet false false (PVar "secs") (EApp (EVar "nowEpochSeconds") (ELit LUnit))) (DoLet false false (PVar "ms") (EApp (EVar "nowEpochMillis") (ELit LUnit))) (DoLet false false (PVar "diff") (EBinOp "-" (EBinOp "/" (EVar "ms") (ELit (LInt 1000))) (EVar "secs"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EVar "diff")) (EApp (EApp (EVar "expectAtMost") (ELit (LInt 1))) (EBinOp "-" (ELit (LInt 0)) (EVar "diff"))))))))
+(DTypeSig false "wd" (TyFun (TyCon "DateTime") (TyTuple (TyCon "Weekday") (TyCon "Int"))))
+(DFunDef false "wd" ((PVar "dt")) (ETuple (EApp (EVar "weekday") (EVar "dt")) (EApp (EVar "dayOfYear") (EVar "dt"))))
+(DTest false "weekday and dayOfYear on dates the calendar fixes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1970))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Wednesday") (ELit (LInt 365)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1969))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 2))) (ELit (LInt 29))) (ELit (LInt 12))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 366)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2000))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1900))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 366)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 23))) (ELit (LInt 59))) (ELit (LInt 59))) (ELit (LInt 999))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Thursday") (ELit (LInt 337)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2026))) (ELit (LInt 12))) (ELit (LInt 3))) (ELit (LInt 8))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Saturday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1600))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 60)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2100))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 201)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1969))) (ELit (LInt 7))) (ELit (LInt 20))) (ELit (LInt 20))) (ELit (LInt 17))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Tuesday") (ELit (LInt 254)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2001))) (ELit (LInt 9))) (ELit (LInt 11))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Wednesday") (ELit (LInt 61)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 0))) (ELit (LInt 3))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Sunday") (ELit (LInt 365)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2023))) (ELit (LInt 12))) (ELit (LInt 31))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Monday") (ELit (LInt 1)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 2024))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "Friday") (ELit (LInt 288)))) (EApp (EVar "wd") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (ELit (LInt 1582))) (ELit (LInt 10))) (ELit (LInt 15))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))))))
+(DTest false "Weekday runs Monday to Sunday in Ord" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "<" (EVar "Monday") (EVar "Tuesday")) (EBinOp "<" (EVar "Saturday") (EVar "Sunday")))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Wednesday"))) (EApp (EMethodRef "debug") (EVar "Wednesday"))))))
+(DTypeSig false "nextDay" (TyFun (TyCon "Weekday") (TyCon "Weekday")))
+(DFunDef false "nextDay" ((PCon "Monday")) (EVar "Tuesday"))
+(DFunDef false "nextDay" ((PCon "Tuesday")) (EVar "Wednesday"))
+(DFunDef false "nextDay" ((PCon "Wednesday")) (EVar "Thursday"))
+(DFunDef false "nextDay" ((PCon "Thursday")) (EVar "Friday"))
+(DFunDef false "nextDay" ((PCon "Friday")) (EVar "Saturday"))
+(DFunDef false "nextDay" ((PCon "Saturday")) (EVar "Sunday"))
+(DFunDef false "nextDay" ((PCon "Sunday")) (EVar "Monday"))
+(DProp false "one day later is the next weekday" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoExpr (EBinOp "==" (EApp (EVar "weekday") (EApp (EApp (EVar "shiftDateTime") (EApp (EVar "days") (ELit (LInt 1)))) (EVar "dt"))) (EApp (EVar "nextDay") (EApp (EVar "weekday") (EVar "dt")))))))
+(DProp false "dayOfYear counts the days since January 1st" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "dt") (EApp (EVar "fromEpochSeconds") (EBinOp "%" (EVar "n") (ELit (LInt 3000000000))))) (DoLet false false (PVar "midnight") (ERecordUpdate (EVar "dt") ((fa "hour" (ELit (LInt 0))) (fa "minute" (ELit (LInt 0))) (fa "second" (ELit (LInt 0)))))) (DoExpr (EBinOp "==" (EApp (EVar "dayOfYear") (EVar "dt")) (EBinOp "+" (EApp (EVar "toDays") (EApp (EApp (EVar "durationBetween") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "at") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "midnight"))) (ELit (LInt 1)))))))
