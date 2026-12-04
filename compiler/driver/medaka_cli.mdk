@@ -58,7 +58,7 @@ import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedStdlibFiles, seedCheckedLibraries, stdlibModuleParser, servedHeads
+  seedCheckedLibraries, stdlibModuleParser, servedHeadsUnlessProfile
 }
 import support.util.{
   envOr,
@@ -679,7 +679,8 @@ runCheckCmd argv =
             runCheckJsonCmd
               CheckFiles {
                 cfParse = parseModule,
-                cfSeed = seedStdlibFiles dieMsg prelude,
+                cfSeed = seedCheckedLibraries dieMsg prelude,
+                cfHeads = servedHeadsUnlessProfile,
               }
               perfOn
               perfT0
@@ -719,12 +720,10 @@ runCheckCmd argv =
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
-                  -- A selected profile's target gate walks every module's
-                  -- bodies, so only a check with none hands served modules on
-                  -- as their heads.
-                  let loaded = match !selectedProfile
-                    None => servedHeads inputs served modsWithPath
-                    Some _ => modsWithPath
+                  let loaded =
+                    optionOr
+                      modsWithPath
+                      (servedHeadsUnlessProfile inputs served modsWithPath)
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute

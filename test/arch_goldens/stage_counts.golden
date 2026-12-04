@@ -22,8 +22,8 @@ check_three_mod.typecheck.drive	1
 check_three_mod.typecheck.module	3
 check_json_three_mod.exit	0
 check_json_three_mod.desugar	6
-check_json_three_mod.exhaust.guards	6
-check_json_three_mod.exhaust.oracle	10
+check_json_three_mod.exhaust.guards	3
+check_json_three_mod.exhaust.oracle	7
 check_json_three_mod.lex.pairs	3
 check_json_three_mod.load.located	1
 check_json_three_mod.parse.prescan	3

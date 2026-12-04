@@ -5,7 +5,7 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
 import types.capability_manifest.{EntryKey(..)}
-import types.serve_policy.{ServedLibraries(..)}
+import types.serve_policy.{ServedLibraries(..), noServedLibraries}
 -- compiler/driver/diagnostics.mdk — structured error pipeline (Phase A.4)
 --
 -- Runs all pipeline stages accumulating diagnostics
@@ -63,7 +63,7 @@ import frontend.resolve.{
   resolveFile,
   resolveGraph,
   resolveGraphWithCheckedLibraries,
-  resolveModuleIn,
+  resolveGraphModule,
   resolvedCore,
   resolvedErrorsByFile,
   resolvedErrors,
@@ -1046,6 +1046,12 @@ frontNamedFile (mid, path, raw) =
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
 -- LSP's hover reads (the LSP, `check --json`, `build --json`).
+-- `DriveUnblockedServed chainKey steps served`: `DriveUnblocked`, the graph's
+-- served modules resolved as checked libraries and replayed from their files in
+-- place of the raw-tree passes, as `CheckServedLibraries` does (`check --json`,
+-- MCP).  A graph resolve rejects is driven as `sfFull` gives it: the drive checks
+-- the last module it does not block without its serve policy, so a module handed
+-- on as its heads must not reach it.
 -- `DriveUnblockedOf chainKey steps resolved`: `DriveUnblocked`'s verdict and
 -- drives over `resolved`, the graph as its caller already resolved it once for
 -- every reader of the tree (`medaka test`); no resolve here and no pass cache.
@@ -1058,8 +1064,18 @@ public export data FrontPolicy =
   | PlainRunLibraries ServedLibraries
   | CheckServedLibraries ServedLibraries
   | DriveUnblocked String ChainSteps
+  | DriveUnblockedServed String ChainSteps ServedFront
   | DriveUnblockedOf String ChainSteps ResolvedProgram
   | ResolvedByGate ResolvedProgram
+
+-- What `DriveUnblockedServed` serves: the modules a file stands for, whether the
+-- program holds them as their heads, and the program as a load that served
+-- nothing reads it.
+public export data ServedFront = ServedFront {
+  sfServed : ServedLibraries,
+  sfHeaded : Bool,
+  sfFull : Unit -> FrontProgram,
+}
 
 -- Whether a check drive of a graph passes its modules' source keys, so it serves
 -- unchanged modules from their recorded interfaces and records the ones it checks
@@ -1134,6 +1150,9 @@ frontEnd : (List String -> <e> List (String, List String)) ->
   (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
   FrontInput ->
   <e> FrontOutput a
+-- The one self-call re-enters with another policy and program, from inside the
+-- graph arm's closures; a where-local `go` would indent the whole function.
+-- lint-disable-next-line rule-threaded-invariant
 frontEnd exportsFor drive fi = match fi.fiProgram
   FrontFile file =>
     frontSingle
@@ -1165,25 +1184,35 @@ frontEnd exportsFor drive fi = match fi.fiProgram
         (driveIn resolved)
         (seedAll (map midPath mods) [])
     let unblocked =
-      chainKey steps (buckets, resolved) => match bucketsResolveRejected buckets
-        True =>
-          let (r, outputs, results) =
-            typecheckPassReport steps fi.fiInputs chainKey mods resolved buckets
-          FrontOutput {
-            foDiags = results,
-            foReport = r,
-            foOutputs = outputs,
-            foDriven = None,
-          }
-        False =>
-          drivenGraph
-            drive
-            (option
-              CompleteWarnings
-              CachedWarnings
-              (foldServeKey steps (resolvedPreludeKey resolved) chainKey))
-            (driveIn resolved)
-            buckets
+      chainKey steps served (buckets, resolved) =>
+        match bucketsResolveRejected buckets
+          True =>
+            let (r, outputs, results) =
+              typecheckPassReport
+                steps
+                fi.fiInputs
+                served.slDiags
+                chainKey
+                mods
+                resolved
+                buckets
+            FrontOutput {
+              foDiags = results,
+              foReport = r,
+              foOutputs = outputs,
+              foDriven = None,
+            }
+          False =>
+            drivenGraph
+              drive
+              (ServedWarnings
+                (option
+                  CompleteWarnings
+                  CachedWarnings
+                  (foldServeKey steps (resolvedPreludeKey resolved) chainKey))
+                served.slDiags)
+              (driveIn resolved)
+              buckets
     let accepted warnings resolved =
       let byFile =
         hintResErrorPairs
@@ -1206,11 +1235,37 @@ frontEnd exportsFor drive fi = match fi.fiProgram
         unblocked
           chainKey
           steps
-          (resolvedBuckets exportsFor walk chainKey mods pairs)
-      DriveUnblockedOf chainKey steps resolved => unblocked chainKey steps (
-        resolvedBucketsOf exportsFor mods resolved,
-        resolved,
-      )
+          noServedLibraries
+          (resolvedBuckets exportsFor walk chainKey noLibraryTrees mods pairs)
+      DriveUnblockedServed chainKey steps front =>
+        let served = front.sfServed
+        let resolvedPair =
+          resolvedBuckets
+            exportsFor
+            walk
+            chainKey
+            LibraryTrees {
+              ltChecked = omFromNames served.slIds omEmpty,
+              ltHeaded = front.sfHeaded,
+            }
+            mods
+            pairs
+        if bucketsResolveRejected (fst resolvedPair)
+          && not (isEmpty served.slIds) then
+          frontEnd exportsFor drive { fi |
+            fiPolicy = DriveUnblocked chainKey steps,
+            fiProgram = front.sfFull (),
+          }
+        else
+          unblocked chainKey steps served resolvedPair
+      DriveUnblockedOf chainKey steps resolved => unblocked
+        chainKey
+        steps
+        noServedLibraries
+        (
+          resolvedBucketsOf exportsFor mods resolved,
+          resolved,
+        )
       ResolvedByGate resolved => driveWith CompleteWarnings resolved
 
 -- A single file's front end: the raw-tree passes, resolve, then [drive] over the
@@ -1964,6 +2019,7 @@ projectEntryAnalysisOr exportsFor kept load =
             exportsFor
             walk
             (chainKeyOf load.plEntry roots)
+            noLibraryTrees
             mods
             (desugarGraph mods)
         let (inputs, files) = match load.plFacts
@@ -2033,10 +2089,13 @@ foldStale ((path, d) :: rest) buckets =
 -- serves each module's verdict from `passCacheRef`, `None` for one that resolves
 -- every module afresh; [ids] holds the resolve identities of the modules before
 -- and [done] their resolved values, last first.  A served module's value is the
--- one its entry recorded.
+-- one its entry recorded.  [trees] says which modules a file stands for, which a
+-- module's entry is keyed by: an entry recorded for a module resolved as a checked
+-- library, or as its heads, is never served to a pass that resolves it in full.
 resolvePass : (List String -> <e> List (String, List String)) ->
   ResolveWalk ->
   (String -> Option (String, List Decl)) ->
+  LibraryTrees ->
   Option String ->
   OrdMap ModuleExports ->
   OrdMap Int ->
@@ -2047,14 +2106,15 @@ resolvePass : (List String -> <e> List (String, List String)) ->
 -- Bound: written as a where-local `go`, the body is refused: `resolvePass runs the
 -- caller-chosen row <(a | b)> where only <a> is allowed` against the declared `<e>`.
 -- lint-disable-next-line rule-threaded-invariant
-resolvePass _ _ _ _ _ _ [] buckets done = (buckets, reverseL done)
-resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared)) :: rest) buckets done =
+resolvePass _ _ _ _ _ _ _ [] buckets done = (buckets, reverseL done)
+resolvePass exportsFor walk subjectOf trees served known ids ((m@(mid, path, desugared)) :: rest) buckets done =
   let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
   -- A module's verdict reads, beside its own decls and its imports' exports, its
   -- trust (#1362), whether any module came before it (a missing import is
   -- `UnknownModule` after the first module and a stub in the first), and whether
   -- it judges its imports as its subject's test sibling.
   let subject = subjectOf mid
+  let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
   let graph =
     map
       (k => joinNl [
@@ -2063,15 +2123,17 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
         classKey (moduleClass walk.rwClasses mid),
         boolKey (omSize known == 0),
         boolKey (isSome subject),
+        treeKey trees checked,
       ])
       served
   let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
-    let r = resolveModuleIn walk subject known mid desugared
+    let r = resolveGraphModule checked walk subject known mid desugared
     (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
   resolvePass
     exportsFor
     walk
     subjectOf
+    trees
     served
     (option
       known
@@ -2081,6 +2143,21 @@ resolvePass exportsFor walk subjectOf served known ids ((m@(mid, path, desugared
     rest
     (pushDiags path diags buckets)
     (resolved :: done)
+
+-- The modules a pass resolves as checked libraries (a fresh interface file stands
+-- for their body checks; the last module of a graph never is one), and whether
+-- the decls it was given for them are their heads.
+data LibraryTrees = LibraryTrees { ltChecked : OrdMap Unit, ltHeaded : Bool }
+
+noLibraryTrees : LibraryTrees
+noLibraryTrees = LibraryTrees { ltChecked = omEmpty, ltHeaded = False }
+
+-- The part of a module's pass key that says how its tree was resolved.
+treeKey : LibraryTrees -> Bool -> String
+treeKey trees checked
+  | not checked = "full"
+  | trees.ltHeaded = "heads"
+  | otherwise = "file"
 
 -- One module's resolve errors as its bucket's diagnostics, an unbound name with
 -- the import remedy [exportsFor] offers.
@@ -2136,12 +2213,13 @@ classKey TrustNoProject = "none"
 -- `frontEnd` runs it over a graph resolve rejected under `DriveUnblocked`.
 typecheckPassReport : ChainSteps ->
   DriveInputs ->
+  OrdMap (List TcDiag) ->
   String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   List (String, List Diag) ->
   (TcReport, DriveOutputs, List (String, List Diag))
-typecheckPassReport steps inputs chainKey mods resolved buckets =
+typecheckPassReport steps inputs carried chainKey mods resolved buckets =
   let coreP = resolvedCore resolved
   let preludeKey = resolvedPreludeKey resolved
   let modPairs = resolvedModules resolved
@@ -2175,10 +2253,12 @@ typecheckPassReport steps inputs chainKey mods resolved buckets =
     typecheckDiagsFold
       outputs
       inputs.diSibling
-      (option
-        CompleteWarnings
-        CachedWarnings
-        (foldServeKey steps preludeKey chainKey))
+      (ServedWarnings
+        (option
+          CompleteWarnings
+          CachedWarnings
+          (foldServeKey steps preludeKey chainKey))
+        carried)
       resolved
       mods
       modPairs
@@ -2378,30 +2458,33 @@ foldServeKey _ _ _ = None
 resolvedBuckets : (List String -> <e> List (String, List String)) ->
   ResolveWalk ->
   String ->
+  LibraryTrees ->
   List (String, String, List Decl) ->
   List (String, List Decl) ->
   <e> (List (String, List Diag), ResolvedProgram)
-resolvedBuckets exportsFor walk chainKey mods modPairs =
+resolvedBuckets exportsFor walk chainKey trees mods modPairs =
   -- A keyed prelude serves each module's verdict from `passCacheRef`; unkeyed,
   -- nothing is served or recorded, and no key is built.  The caches keep this
   -- graph's modules and no others.
   if isSome walk.rwPreludeKey then retainPassEntries (map modIdOf mods)
-  servedResolve exportsFor walk chainKey mods modPairs
+  servedResolve exportsFor walk chainKey trees mods modPairs
 
 -- `resolvedBuckets` without the retention: the graph's modules resolved through
 -- the pass cache, a module served when its entry is current.
 servedResolve : (List String -> <e> List (String, List String)) ->
   ResolveWalk ->
   String ->
+  LibraryTrees ->
   List (String, String, List Decl) ->
   List (String, List Decl) ->
   <e> (List (String, List Diag), ResolvedProgram)
-servedResolve exportsFor walk chainKey mods modPairs =
+servedResolve exportsFor walk chainKey trees mods modPairs =
   let (buckets, resolved) =
     resolvePass
       exportsFor
       walk
       (importerSubject walk.rwSibling modPairs)
+      trees
       (map ((rk, ck) => chainFullKey rk ck chainKey) walk.rwPreludeKey)
       omEmpty
       omEmpty
@@ -2471,12 +2554,27 @@ desugarModule path prog = match loadedSourceOf path
         moduleDesugarCacheRef := omInsert key decls !moduleDesugarCacheRef
         decls
 
+desugaredPairUnless : List String ->
+  (String, String, List Decl) ->
+  (String, List Decl)
+desugaredPairUnless unmemoed (m@(mid, _, prog))
+  | elem mid unmemoed = (mid, desugar prog)
+  | otherwise = midToDesugaredPair m
+
 -- `midToDesugaredPair` over a whole loaded graph, then the memo narrows to the
 -- graph's entries: it is bounded by the graph, and no graph size evicts a
 -- module another module of the same graph still needs.
 desugarGraph : List (String, String, List Decl) -> List (String, List Decl)
-desugarGraph mods =
-  let pairs = map midToDesugaredPair mods
+desugarGraph = desugarGraphSkipping []
+
+-- `desugarGraph`, the modules named by [unmemoed] desugared afresh and never
+-- recorded: the memo is keyed by path and source, and a module handed on as its
+-- heads shares both with the module in full.
+desugarGraphSkipping : List String ->
+  List (String, String, List Decl) ->
+  List (String, List Decl)
+desugarGraphSkipping unmemoed mods =
+  let pairs = map (desugaredPairUnless unmemoed) mods
   let old = !moduleDesugarCacheRef
   moduleDesugarCacheRef := omFromPairs (keptDesugared old mods) omEmpty
   pairs
@@ -3651,16 +3749,20 @@ checkJsonFile files allowInternal rsrc csrc target stdlibDir =
 
 -- The parser receives each module's path and exact source. Only a successful
 -- load hands the graph and its stdlib ownership to the interface reader.
+-- [cfSeed] answers which modules a fresh interface file serves; [cfHeads] hands
+-- those on as their declaration heads, or `None` where the door reads their bodies.
 public export data CheckFiles = CheckFiles {
   cfParse : ModuleParser,
-  cfSeed : List String -> List LoadedDecls -> <IO> Unit,
+  cfSeed : List String -> List LoadedDecls -> <IO> ServedLibraries,
+  cfHeads : DriveInputs -> ServedLibraries -> List LoadedDecls -> Option (List LoadedDecls),
 }
 
 export
 sourceCheckFiles : CheckFiles
 sourceCheckFiles = CheckFiles {
   cfParse = _ src => parseLocatedResult src,
-  cfSeed = _ _ => (),
+  cfSeed = _ _ => noServedLibraries,
+  cfHeads = _ _ _ => None,
 }
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
@@ -3689,15 +3791,15 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
       -- why it is not `trusted` above.
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      files.cfSeed ownedStdlib modsWithPath
-      let program = match modsWithPath
-        [m] => FrontFile m
-        _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
+      let served = files.cfSeed ownedStdlib modsWithPath
       let chainKey = chainKeyOf target roots
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
         diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
       }
+      let headed = files.cfHeads inputs served modsWithPath
+      let loaded = optionOr modsWithPath headed
+      let unmemoed = if isSome headed then served.slIds else []
       let front = frontEnd (stdlibExportsReader stdlibDir) (checkDriveReport
         chainKey) FrontInput {
         fiInputs = inputs,
@@ -3706,14 +3808,25 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
         fiClasses = classes,
         fiRuntimeSrc = rsrc,
         fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked chainKey NoSteps,
-        fiProgram = program,
+        fiPolicy = DriveUnblockedServed chainKey NoSteps ServedFront {
+          sfServed = served,
+          sfHeaded = isSome headed,
+          sfFull = _ => frontProgramOf modsWithPath [],
+        },
+        fiProgram = frontProgramOf loaded unmemoed,
       }
       let (cj, hasErr) = match modsWithPath
         [(_, _, decls)] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ => cjGraphParts target stdlibDir mods front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
+
+-- The program [mods] as a front end reads it, the modules named by [unmemoed]
+-- desugared outside the memo.
+frontProgramOf : List (String, String, List Decl) -> List String -> FrontProgram
+frontProgramOf [m] _ = FrontFile m
+frontProgramOf mods unmemoed =
+  FrontGraph mods (desugarGraphSkipping unmemoed mods)
 
 -- A text with no file checked as `check` checks a file whose imports resolve
 -- over the stdlib alone: the load has no directory (`textEntry`), so a module of
