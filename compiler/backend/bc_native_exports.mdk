@@ -551,7 +551,9 @@ clausesRefs : List CClause -> List String
 clausesRefs clauses =
   flatMap
     ((CClause pats body) =>
-      flatMap patRefs pats ++ foldExpr (acc e => acc ++ nodeRefs e) [] body)
+      let prependRefs =
+        seen expr => fold (acc name => name :: acc) seen (nodeRefs expr)
+      flatMap patRefs pats ++ reverse (foldExpr prependRefs [] body))
     clauses
 
 patRefs : Pat -> List String

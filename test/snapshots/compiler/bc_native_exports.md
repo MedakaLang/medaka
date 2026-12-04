@@ -1,5 +1,5 @@
 # META
-source_lines=610
+source_lines=612
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
@@ -555,7 +555,9 @@ clausesRefs : List CClause -> List String
 clausesRefs clauses =
   flatMap
     ((CClause pats body) =>
-      flatMap patRefs pats ++ foldExpr (acc e => acc ++ nodeRefs e) [] body)
+      let prependRefs =
+        seen expr => fold (acc name => name :: acc) seen (nodeRefs expr)
+      flatMap patRefs pats ++ reverse (foldExpr prependRefs [] body))
     clauses
 
 patRefs : Pat -> List String
@@ -712,7 +714,7 @@ stmtRefs _ = []
 (DTypeSig false "typeItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CensusItem")))))))
 (DFunDef false "typeItems" ((PVar "libs") (PVar "facts") (PVar "ctorTypes") (PVar "refs")) (EBlock (DoLet false false (PVar "hit") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "ctor") (PVar "ty"))) (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "ctor")) (EVar "refs")) (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EApp (EApp (EApp (EVar "typeModule") (EVar "facts")) (EVar "ctorTypes")) (EVar "ty")))))) (EVar "ctorTypes"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ty")) (EApp (EApp (EApp (EVar "CensusItem") (ELit (LString "C5"))) (EVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "typeModule") (EVar "facts")) (EVar "ctorTypes")) (EVar "ty")))) (ELit (LString ")")))))) (EApp (EVar "toList") (EApp (EVar "Elems.fromList") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "hit"))))))))
 (DTypeSig false "clausesRefs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EVar "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeRefs") (EVar "e"))))) (EListLit)) (EVar "body"))))) (EVar "clauses")))
+(DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EVar "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "prependRefs") (ELam ((PVar "seen") (PVar "expr")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "name")) (EBinOp "::" (EVar "name") (EVar "acc")))) (EVar "seen")) (EApp (EVar "nodeRefs") (EVar "expr"))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldExpr") (EVar "prependRefs")) (EListLit)) (EVar "body")))))))) (EVar "clauses")))
 (DTypeSig false "patRefs" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patRefs" ((PCon "PCon" (PVar "name") PWild (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "flatMap") (EVar "patRefs")) (EVar "ps"))))
 (DFunDef false "patRefs" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patRefs") (EVar "a")) (EApp (EVar "patRefs") (EVar "b"))))
@@ -855,7 +857,7 @@ stmtRefs _ = []
 (DTypeSig false "typeItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CensusItem")))))))
 (DFunDef false "typeItems" ((PVar "libs") (PVar "facts") (PVar "ctorTypes") (PVar "refs")) (EBlock (DoLet false false (PVar "hit") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "ctor") (PVar "ty"))) (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "ctor")) (EVar "refs")) (EApp (EApp (EVar "isLibrary") (EVar "libs")) (EApp (EApp (EApp (EVar "typeModule") (EVar "facts")) (EVar "ctorTypes")) (EVar "ty")))))) (EVar "ctorTypes"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ty")) (EApp (EApp (EApp (EVar "CensusItem") (ELit (LString "C5"))) (EVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type ")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "typeModule") (EVar "facts")) (EVar "ctorTypes")) (EVar "ty")))) (ELit (LString ")")))))) (EApp (EMethodRef "toList") (EApp (EVar "Elems.fromList") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "hit"))))))))
 (DTypeSig false "clausesRefs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EVar "acc") (EApp (EVar "nodeRefs") (EVar "e"))))) (EListLit)) (EVar "body"))))) (EVar "clauses")))
+(DFunDef false "clausesRefs" ((PVar "clauses")) (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "prependRefs") (ELam ((PVar "seen") (PVar "expr")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "name")) (EBinOp "::" (EVar "name") (EVar "acc")))) (EVar "seen")) (EApp (EVar "nodeRefs") (EVar "expr"))))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "pats")) (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "foldExpr") (EVar "prependRefs")) (EListLit)) (EVar "body")))))))) (EVar "clauses")))
 (DTypeSig false "patRefs" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patRefs" ((PCon "PCon" (PVar "name") PWild (PVar "ps"))) (EBinOp "::" (EVar "name") (EApp (EApp (EDictApp "flatMap") (EVar "patRefs")) (EVar "ps"))))
 (DFunDef false "patRefs" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patRefs") (EVar "a")) (EApp (EVar "patRefs") (EVar "b"))))

@@ -2,10 +2,12 @@ import backend.bc_emit_state.{EmitFault(..)}
 import backend.bc_native_exports.{
   CensusItem(..), NativeSelection(..), LibraryLinks(..), censusBlockers,
   censusItems, classifyLibraryBindings, libraryTypeNames, nativeNamesOwnedBy,
-  partitionNativeBindings, retainedProgram, splitCensus
+  clausesRefs, foreignNames, partitionNativeBindings, retainedProgram,
+  splitCensus
 }
 import frontend.ast.{
-  Addr(..), Lit(..), Pat(..), BinderId(..), noDeclLoc, noBinderId
+  Addr(..), Lit(..), Pat(..), Route(..), TyConOrigin(..), BinderId(..),
+  noDeclLoc, noBinderId
 }
 import ir.core_ir.{
   CBind(..), CClause(..), CExpr(..), CImplBody(..), CImplEntry(..),
@@ -451,3 +453,30 @@ test "an absent row only a copy nothing retained reaches names is dead" = expect
       (1, 1, 0, 2, 0)
       (counts (linkingCopies [copyNaming "$specialize$2:id" "reader"] [])),
   ]
+
+test "clause references keep pattern, node and child order with duplicates" =
+  let pat = PCon "Outer" OriginUnresolved [PCon "Inner" OriginUnresolved []]
+  let method =
+    CDict "dictionary" [RKey "prerequisite" [] [], RKey "super" [] []]
+  expectEqual
+    [
+      "Outer", "Inner", "first", "dictionary", "prerequisite", "super", "first",
+      "last"
+    ]
+    (clausesRefs [
+      CClause [pat] (CTuple [local "first", method, local "first"]),
+      CClause [] (local "last"),
+    ])
+
+referenceAllocation : Int -> <IO> Float
+referenceAllocation n =
+  let names = map (i => local (if isEven i then "even" else "odd")) [0..n]
+  let program = CProgram [fn "main" [] (CTuple names)] [] [] [] [] noDeclFacts
+  let before = allocBytes ()
+  let _ = length (foreignNames program)
+  allocBytes () - before
+
+test "doubling a wide clause doubles reference collection allocation" =
+  let small = referenceAllocation 512
+  let large = referenceAllocation 1024
+  expectAll [expectTrue (small > 0.0), expectTrue (large < small * 3.0)]
