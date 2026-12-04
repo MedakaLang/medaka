@@ -54,6 +54,8 @@ import tools.probe_transcript.{
   renameUserMain,
   runtimeAlias,
   runtimeDependencyName,
+  runtimeShimModule,
+  ioShimModule,
 }
 import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
 import tools.native_doctest.{
@@ -267,8 +269,8 @@ mergedSource nonce tsrc sections =
   joinNl
     (distinctLines
         ([
-            "import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}",
-            "import \{runtimeDependencyName nonce}.io as \{ioAlias nonce}",
+            "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
+            "import \{ioShimModule nonce} as \{ioAlias nonce}",
           ]
           ++ flatMap sectionImports sections)
         omEmpty

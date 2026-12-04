@@ -4,7 +4,7 @@
 -- (`gcSharedLibs`), the scratch-directory candidates
 -- (`scratchCandidatesFrom`), and the missing-library text (`missingLibMsg`).
 
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
@@ -188,3 +188,21 @@ test "a probe that does not link writes no library line for an absent library, a
         Err (TargetPackages _) => True
         _ => False),
     ])
+
+test "the scratch manifest's runtime dependency is a generated package, never the stdlib root" = withAbsentLibraryTarget
+  (dir =>
+    let shimDir = "\{dir}/np_runtime_dep_fixture"
+    match scratchProbeManifest (scratchProbeOf dir False)
+      Err _ => fail "the scratch manifest was refused"
+      Ok manifest => expectAll [
+        expectTrue (contains "np_runtime_dep_fixture = \"" manifest),
+        expectTrue (contains "/np_runtime_dep_fixture\"\n" manifest),
+        expectFalse (contains "stdlib\"" manifest),
+        expectEqual
+          (Ok "[package]\nname = \"np_runtime_dep_fixture\"\n")
+          (readFile "\{shimDir}/medaka.toml"),
+        expectEqual
+          (Ok "export import runtime.*\n")
+          (readFile "\{shimDir}/rt.mdk"),
+        expectEqual (Ok "export import io.*\n") (readFile "\{shimDir}/sys.mdk"),
+      ])
