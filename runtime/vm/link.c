@@ -705,8 +705,8 @@ static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
   for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
 }
 
-/* Each marker identifies an original producer whose next instruction consumes
-   its result as U64. Every marked instruction remains a valid branch entry. */
+/* Each marker names an original U64 producer. A branch to that byte offset
+   can start execution there with ordinary boxed operands. */
 static unsigned u64_producer(const unsigned char *code) {
   switch (*code) {
     case MDK_BC_ADD: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_ADD : 0;
@@ -722,6 +722,19 @@ static unsigned u64_producer(const unsigned char *code) {
   }
 }
 
+static int u64_binary_producer(unsigned opcode) {
+  return opcode >= MDK_VM_U64_CHAIN_ADD && opcode <= MDK_VM_U64_CHAIN_XOR;
+}
+
+/* After a binary producer the temporary load fits in the operand space just
+   vacated. A unary truncate alone does not provide that stack word. */
+static int u64_loaded_right(const unsigned char *code, uint32_t remaining) {
+  if (remaining <= 5 || (*code != MDK_BC_CONST && *code != MDK_BC_LOAD_SLOT)) return 0;
+  unsigned consumer = u64_producer(code + 5);
+  return u64_binary_producer(consumer) ||
+         consumer == MDK_VM_U64_CHAIN_SHL || consumer == MDK_VM_U64_CHAIN_SHR;
+}
+
 /* Keep every byte offset and instruction entry point. Branches into the
    middle of a sequence still execute the original constant or binary op. */
 static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
@@ -732,9 +745,9 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
   for (uint32_t at = 0; at < f->code_size;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
     unsigned producer = u64_producer(code + at);
-    /* A shift or truncate takes an Int on top, so it can only begin a chain. */
-    if (previous && ((producer >= MDK_VM_U64_CHAIN_ADD && producer <= MDK_VM_U64_CHAIN_XOR) ||
-                     code[at] == MDK_BC_U64_TO_INT))
+    if (previous && (u64_binary_producer(producer) || code[at] == MDK_BC_U64_TO_INT ||
+                     (previous != MDK_VM_U64_CHAIN_TRUNCATE &&
+                      u64_loaded_right(code + at, f->code_size - at))))
       code[previous_at] = (unsigned char)previous;
     previous = producer;
     previous_at = at;
