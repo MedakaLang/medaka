@@ -1,0 +1,35 @@
+import frontend.ast.{Decl}
+import ir.core_ir_lower.{lowerProgramEmitConfigured}
+import ir.dce.{dceFilter}
+import entries.entry_support.{
+  driveModulesLocated,
+  runEmitWith,
+  wholeProgramConfigOfEnv,
+  programOfRun,
+}
+import types.program_facts.{ProgramFacts}
+import types.tc_types.{DriveOutputs}
+
+import types.capability_manifest.{EntryKey(..), ManifestRequirement(..)}
+import ir.constructor_facts.{planConstructors}
+import backend.package_identity.{emptyPackage, planProgramIdentity}
+import support.ordmap.{omLookup}
+import map as M
+
+export
+buildSchema : Unit -> <IO> Unit
+buildSchema _ =
+  driveModulesLocated (runEmitWith RawUnchecked (EntryKey "async" "runAsyncMain") schemaTail)
+
+schemaTail : ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit
+schemaTail _ _ facts _ coreD modules =
+  let decls = dceFilter (coreD ++ flatMap snd modules)
+  let cp = programOfRun (lowerProgramEmitConfigured (wholeProgramConfigOfEnv ()) facts [] decls)
+  let constructors = planConstructors cp
+  match planProgramIdentity emptyPackage cp
+    Err _ => panic "invalid compiler identity"
+    Ok plan => each ((name, owner) =>
+      let id = optionOrPanic "missing type id" (omLookup owner plan.types)
+      let ordinal = optionOrPanic "missing ordinal" (omLookup name constructors.ordinals)
+      let arity = optionOrPanic "missing arity" (omLookup name constructors.arities)
+      putStrLn (stringJoin "\t" [name, owner, intToString id, intToString ordinal, intToString arity])) (M.entries constructors.owners)
