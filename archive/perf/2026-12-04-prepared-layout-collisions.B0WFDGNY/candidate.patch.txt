@@ -1,0 +1,83 @@
+diff --git a/compiler/tools/vm_run_test.mdk b/compiler/tools/vm_run_test.mdk
+index 908f4047a..3f9bb6318 100644
+--- a/compiler/tools/vm_run_test.mdk
++++ b/compiler/tools/vm_run_test.mdk
+@@ -297,6 +297,35 @@ runCase source wanted = withScratchDir (dir =>
+           ))
+           ["eval", "vm"]))
+
++test "a full prepared dictionary table still dispatches every instance and method slot" =
++  let indices = [0..=95]
++  let order = map (i => i * 53 % 96) indices
++  let declare =
++    i =>
++      let name = "Witness\{i}"
++      let methods =
++        if isEven i then
++          "impl Stamp \{name} where\n  stamp _ = \{i + 1}"
++        else
++          "impl PairStamp \{name} where\n  firstStamp _ = 0\n  lastStamp _ = \{i + 1}"
++      "data \{name} = \{name}\n\n\{methods}"
++  let call =
++    i =>
++      let read = if isEven i then "readStamp" else "readPair"
++      "  println (\{read} Witness\{i})"
++  let source =
++    join
++      "\n\n"
++      ([
++          "interface Stamp a where\n  stamp : a -> Int",
++          "interface PairStamp a where\n  firstStamp : a -> Int\n  lastStamp : a -> Int",
++          "readStamp : Stamp a => a -> Int\nreadStamp v = stamp v",
++          "readPair : PairStamp a => a -> Int\nreadPair v = lastStamp v",
++        ]
++        ++ map declare indices
++        ++ ["main =\n" ++ join "\n" (map call order)])
++  runCase source (map (i => "\{i + 1}\n") order)
++
+ test "VM and evaluator create and clean up private temporary entries" = runCase
+   """
+   import temp.{createDirIn, withFileIn}
+diff --git a/runtime/vm/dictionary.c b/runtime/vm/dictionary.c
+index 6227bf338..89905ef5f 100644
+--- a/runtime/vm/dictionary.c
++++ b/runtime/vm/dictionary.c
+@@ -14,9 +14,18 @@ static void register_displacement(void) {
+   GC_register_displacement(2 * sizeof(mdk_vm_word));
+ }
+
+-static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {
++/* Keep the search bounded even for programs with many prepared layouts.
++   On saturation the last probed slot can be replaced during linking. */
++static size_t prepared_slot(const mdk_vm_program *p, mdk_vm_word value) {
++  size_t count = sizeof(p->prepared_layouts) / sizeof(p->prepared_layouts[0]);
+   uintptr_t bits = (uintptr_t)value >> 4;
+-  return (bits ^ (bits >> 5)) % (sizeof(p->prepared_layouts) / sizeof(p->prepared_layouts[0]));
++  size_t slot = (bits ^ (bits >> 5)) % count;
++  for (unsigned probe = 1; probe < 4; ++probe) {
++    const mdk_vm_dictionary_template *known = p->prepared_layouts[slot];
++    if (!known || known->prepared == value) break;
++    slot = (slot + 1) % count;
++  }
++  return slot;
+ }
+
+ /* The private prefix identifies the allocation without changing the native
+@@ -25,7 +34,7 @@ static size_t prepared_bucket(const mdk_vm_program *p, mdk_vm_word value) {
+ static const mdk_vm_dictionary_template *layout(const mdk_vm_program *program, mdk_vm_word value) {
+   if (!value || (value & 1)) return NULL;
+   if (program) {
+-    const mdk_vm_dictionary_template *known = program->prepared_layouts[prepared_bucket(program, value)];
++    const mdk_vm_dictionary_template *known = program->prepared_layouts[prepared_slot(program, value)];
+     if (known && known->prepared == value) return known;
+   }
+   mdk_vm_word *base = GC_base((void *)(uintptr_t)value);
+@@ -96,7 +105,7 @@ mdk_vm_word mdk_vm_prepare_dictionary(mdk_vm_program *p, mdk_vm_dictionary_templ
+     t->prepared = mdk_vm_dictionary_new(t, witness);
+     if (!t->prepared) return 0;
+     if (witness) t->prepared_witness = *witness;
+-    p->prepared_layouts[prepared_bucket(p, t->prepared)] = t;
++    p->prepared_layouts[prepared_slot(p, t->prepared)] = t;
+   }
+   return !witness || *witness == t->prepared_witness ? t->prepared : 0;
+ }
