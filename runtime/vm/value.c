@@ -29,6 +29,12 @@ static size_t cell_bytes(const mdk_vm_word *cell) {
   return (size_t)mdk_static_cell_bytes(cell);
 }
 
+size_t mdk_vm_storage_words(mdk_vm_word value) {
+  if (!value || (value & 1)) return 0;
+  const mdk_vm_word *cell = (const void *)(uintptr_t)value;
+  return cell_bytes(cell) / sizeof(*cell);
+}
+
 int mdk_vm_string(mdk_vm_word value) {
   mdk_vm_word *cell = mdk_vm_cell(value, 3);
   if (!cell || cell[0] != MDK_STR_TAG || cell[1] < 0 || cell[2] < 0 || cell[2] > cell[1])
@@ -91,14 +97,6 @@ int mdk_vm_string_list(mdk_vm_word value) {
 int mdk_vm_cons(mdk_vm_word value) {
   mdk_vm_word *cell = mdk_vm_cell(value, 3);
   return cell && cell[0] == MDK_TAG_CONS;
-}
-
-int mdk_vm_field(mdk_vm_word value, uint32_t index, mdk_vm_word *result) {
-  mdk_vm_word *cell = mdk_vm_cell(value, (size_t)index + 2);
-  if (!cell || (cell[0] != MDK_TUPLE_TAG && (cell[0] != MDK_TAG_CONS || index >= 2)))
-    return 0;
-  *result = cell[(size_t)index + 1];
-  return 1;
 }
 
 mdk_vm_word mdk_vm_make_cell(mdk_vm_word header, size_t count, const mdk_vm_word *fields) {

@@ -1,5 +1,6 @@
 #include "medaka_abi.h"
 #include "vm/closure.h"
+#include "vm/constructor.h"
 #include "vm/opcodes.h"
 #include "vm/value.h"
 #include "vm/vm.h"
@@ -50,12 +51,12 @@ static int refuses(mdk_vm_word closure, mdk_vm_word left, mdk_vm_word right) {
     !strcmp(fault.reason, "append operands are not matching String or List values");
 }
 
-static int builders(void) {
+static int builders(const mdk_vm_program *program) {
   const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
   mdk_vm_word builder = mdk_vm_list_builder_new(), result = 0, projected;
   size_t length;
   if (!builder || mdk_vm_array(builder, &length) || mdk_vm_cons(builder) ||
-      mdk_vm_tuple(builder, 3) || mdk_vm_field(builder, 0, &projected) ||
+      mdk_vm_tuple(builder, 3) || mdk_vm_project_field(program, builder, 0, &projected) ||
       mdk_vm_list_builder_finish(builder, 3, &result)) return 1;
   mdk_vm_word *cell = mdk_vm_cell(builder, 4);
   mdk_vm_word copy = mdk_vm_make_cell(cell[0], 3, cell + 1);
@@ -85,7 +86,7 @@ int vm_sequence_tests(void) {
   object o = fixture(); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.bytes, o.size, &fault);
   mdk_vm_result result = {0};
-  if (!program || builders()) goto fail;
+  if (!program || builders(program)) goto fail;
   mdk_vm_word closure = mdk_vm_closure_new(program, 0, NULL);
   const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
   mdk_vm_word tail = cons(7, nil);
