@@ -388,6 +388,9 @@ runtimeChecks dir environment =
       (Ok (0, "", ""))
       (boundedVerb "env" (probe ++ ["--global-ownership"])),
     expectEqual
+      (Ok (0, "", ""))
+      (boundedVerb "env" (probe ++ ["--dictionary-ownership"])),
+    expectEqual
       (Ok (0, "VM runtime self-tests passed\n", ""))
       (boundedVerb "env" (probe ++ ["--self-test"])),
   ]
