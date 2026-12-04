@@ -13,7 +13,7 @@
    publishes no link and no unsolved effect summary, and a value-restricted
    binding publishes its weak variable. -}
 
-import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
@@ -25,14 +25,19 @@ import driver.diagnostics.{
   sourceCheckFiles, ppCheckJson, checkJsonText, stdlibExportsReader,
   desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
   DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  internalFrontWalk, guardedFrontWalk
+  internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
+  GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
+  diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
+  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef
 }
+import support.diag_codes.{DiagCode(..), codeText}
 import frontend.resolve.{
   ResolvedModule, ResolveWalk(..), noClasses, assembleResolved, ppResError,
   resolvedModuleErrors, resolveModuleIn, resolvedExports, resolvedModules,
   resolveGraph, resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
 }
 import frontend.desugar.{desugar}
+import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
@@ -57,7 +62,8 @@ import test.{
   expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
-  PubScheme(..), LiveCell(..), TcReport(..), graphCells, pubSchemes
+  TcDiag(..), tcCode, PubScheme(..), LiveCell(..), TcReport(..), graphCells,
+  pubSchemes
 }
 import types.repr.{ppSchemeCon}
 import test_process.{withScratchDir}
@@ -1727,6 +1733,17 @@ loadedGraph dir entry =
     (Ok mods, _) => Some mods
     _ => None
 
+-- [check] over the warm-cache pair written under [dir] and loaded, or the
+-- failure that says which of the two did not happen.
+withWarmGraph : String ->
+  (List (String, String, List Decl) -> <IO, FileWrite> Expectation) ->
+  <IO, FileWrite> Expectation
+withWarmGraph dir check = match writeWarmPair dir
+  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
+    Some mods => check mods
+    None => fail "could not load the warm-cache pair"
+  Err _ => fail "could not write the warm-cache pair"
+
 -- Each file's diagnostics, by file stem, from a front end over [mods] read as
 -- [pairs] under [policy].
 gateTexts : String ->
@@ -1749,11 +1766,7 @@ gateTexts rsrc csrc policy mods pairs =
   bucketTexts front.foDiags
 
 warmEntryCheck : String -> String -> String -> <IO, FileWrite> Expectation
-warmEntryCheck rsrc csrc dir = match writeWarmPair dir
-  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
-    Some mods => warmEntryExpect rsrc csrc mods
-    None => fail "could not load the warm-cache pair"
-  Err _ => fail "could not write the warm-cache pair"
+warmEntryCheck rsrc csrc dir = withWarmGraph dir (warmEntryExpect rsrc csrc)
 
 -- The loaded pair [mods] goes through the pass cache as written first, so the
 -- entry resolved again afterwards is read against a warm cache; then an example
@@ -1803,6 +1816,104 @@ warmEntryExpect rsrc csrc mods =
 
 test "an entry resolved again after its graph warmed the pass cache is the injected one" =
   withPreludeInScratch warmEntryCheck
+
+-- ── a served module's pass entry and desugared tree are keyed by how it was given ──
+
+-- The identity the resolve pass's cache holds for `wclib` after [mods] resolved
+-- with [trees]: the same across passes that serve it, new whenever one resolves it.
+treeIdentity : String ->
+  String ->
+  List (String, String, List Decl) ->
+  LibraryTrees ->
+  Option Int
+treeIdentity rsrc csrc mods trees =
+  let walk = internalFrontWalk [] rsrc csrc
+  let _ =
+    servedResolve noStdlibExports walk "k" trees mods (desugaredModPairs mods)
+  resolveCachedIdentity "wclib"
+
+treeRowsCheck : String -> String -> String -> <IO, FileWrite> Expectation
+treeRowsCheck rsrc csrc dir = withWarmGraph dir (treeRowsExpect rsrc csrc)
+
+treeRowsExpect : String ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> Expectation
+treeRowsExpect rsrc csrc mods =
+  let checked = omFromNames ["wclib"] omEmpty
+  let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
+  let file = LibraryTrees { ltChecked = checked, ltHeaded = False }
+  let first = treeIdentity rsrc csrc mods heads
+  let again = treeIdentity rsrc csrc mods heads
+  let full = treeIdentity rsrc csrc mods noLibraryTrees
+  let asFile = treeIdentity rsrc csrc mods file
+  let headsAgain = treeIdentity rsrc csrc mods heads
+  expectEach [
+    (
+      "a pass that resolves the module the same way serves it",
+      expectEqual first again,
+    ),
+    (
+      "a module resolved in full is not served the entry of its heads",
+      expectNotEqual first full,
+    ),
+    (
+      "nor the entry of the module resolved in full to one resolved as a checked library",
+      expectNotEqual full asFile,
+    ),
+    (
+      "nor the entry of its checked-library tree to one given as its heads",
+      expectNotEqual asFile headsAgain,
+    ),
+  ]
+
+test "a module's resolve entry is served only to a pass that gives it the same way" =
+  withPreludeInScratch treeRowsCheck
+
+-- The decls of `wclib` among [pairs], rendered.
+wclibView : List (String, List Decl) -> String
+wclibView pairs =
+  programToSexp
+    (optionOr [] (head (map snd (filter ((m, _) => m == "wclib") pairs))))
+
+memoRowsCheck : String -> <IO, FileWrite> Expectation
+memoRowsCheck dir = withWarmGraph dir memoRowsExpect
+
+memoRowsExpect : List (String, String, List Decl) -> <IO> Expectation
+memoRowsExpect mods =
+  moduleDesugarCacheRef := omEmpty
+  let given =
+    map
+      ((mid, path, decls) => (
+        mid,
+        path,
+        if mid == "wclib" then declHeads (_ => False) decls else decls,
+      ))
+      mods
+  let viaHeads = desugarGraphSkipping ["wclib"] given
+  let recorded = omSize !moduleDesugarCacheRef
+  let later = desugarGraph mods
+  let raw =
+    map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
+  expectEach [
+    (
+      "the module given as its heads is not recorded",
+      expectEqual 1 recorded,
+    ),
+    (
+      "it is desugared from the decls it was given",
+      expectNotEqual (wclibView viaHeads) (wclibView later),
+    ),
+    (
+      "a later request for the module in full gets its full tree",
+      expectEqual
+        (programToSexp (desugar (optionOr [] (head raw))))
+        (wclibView later),
+    ),
+  ]
+
+test "a module given as its heads never reaches the desugar memo" =
+  withPreludeInScratch (_ _ dir => memoRowsCheck dir)
 
 -- A walk as the comparison reads it (`ResolveWalk` has no `Eq`): its guard, its
 -- sibling pairs, its prelude key and its two prelude trees (rendered).
@@ -2079,3 +2190,61 @@ main = println (last [1])
 
 test "a text with no file is checked over the stdlib alone, as check checks a file" =
   withPrelude textRows
+
+-- ── the raw-tree rows a stdlib module's file carries ───────────────────────
+
+rawRows : List Diag
+rawRows = [
+  deriveErrToDiag ("unknown deriving `Frob`", Some (Loc "m.mdk" 3 1 3 5)),
+  guardWarnToDiag (
+    WNonexhaustiveClauses,
+    "Warning: non-exhaustive clauses of `f`",
+    Some (Loc "m.mdk" 7 1 7 2),
+  ),
+  guardWarnToDiag (WGuardInexhaustive, "guards may not be exhaustive", None),
+  preludeShadowWarnToDiag "m" ("", "length", Some (Loc "m.mdk" 9 3 9 9)),
+]
+
+-- A row as a text carrying everything a report renders from it.
+diagRow : Diag -> String
+diagRow (Diag sev code msg loc help fix) =
+  "\{severityText sev}|\{diagIdText code}|\{msg}|\{debug (map locRow loc)}|\{debug help}|\{debug (map fixRow fix)}"
+
+severityText : Severity -> String
+severityText SevError = "error"
+severityText SevWarning = "warning"
+
+locRow : Loc -> String
+locRow (Loc f a b c d) = "\{f}:\{a}:\{b}:\{c}:\{d}"
+
+fixRow : Fix -> String
+fixRow (Fix l r) = "\{locRow l}=>\{r}"
+fixRow (FixEdits k _) = k
+
+test "a raw-tree row is carried and replayed as the row the pass gave" =
+  expectEqual
+    (map diagRow rawRows)
+    (map (r => diagRow (diagOfCarried r)) (rawPassRows rawRows))
+
+test "only the rows the raw passes give are carried" =
+  let tc = diagOfTypeError (TcDiag TTypeMismatch 1 None "mismatch" None None)
+  expectEqual
+    (map diagRow rawRows)
+    (map (r => diagRow (diagOfCarried r)) (rawPassRows (tc :: rawRows)))
+
+test "a project run's warnings drop the carried guard rows, a check's keep every row" =
+  let rows = rawPassRows rawRows
+  let kept = w => map (r => codeText (tcCode r)) (filter (carriedKept w) rows)
+  expectAll [
+    expectEqual
+      [
+        "R-CANNOT-DERIVE",
+        "W-NONEXHAUSTIVE-CLAUSES",
+        "W-GUARD-INEXHAUSTIVE",
+        "W-PRELUDE-METHOD-SHADOW",
+      ]
+      (kept CompleteWarnings),
+    expectEqual
+      ["R-CANNOT-DERIVE", "W-PRELUDE-METHOD-SHADOW"]
+      (kept ProjectRunWarnings),
+  ]

@@ -23,7 +23,8 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
-  decodeModuleSectionGatedWith, decodeModuleFileGatedWith, readModuleFileKeyWith
+  decodeModuleSectionCarriedWith, decodeModuleFileGatedWith,
+  readModuleFileKeyWith
 }
 import types.module_tree_ids.{relocateTreeInterface}
 import types.module_tree_sexp.{treeFileCodec}
@@ -38,6 +39,11 @@ import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
+import types.invocation_basis.{captureModulesOf}
+import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
+import frontend.decl_heads.{declHeads}
+import driver.main_autoprint.{isDriverPin}
+import types.publish.{TcDiag}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
   InterfaceSection, readInterfaceGated, readInterfaceKey, cacheOfSections,
@@ -764,20 +770,6 @@ driveJoin _ =
     gctx.effectDomains.value
     (driveInputsFor !selectedProfile False [])).tcIoJoin
 
--- The stdlib module files of a drive that serves them, once [loaded] are: seed
--- the module cache from each fresh one and report the stale ones in one line,
--- through [stop] under MEDAKA_STRICT (`reportStaleLine`).  `check`, `check --json`
--- and a `run` whose drive serves the stdlib (`tools.run_drive.runDriveFor`) call
--- this. The MCP file check delivers its notice on the individual request.
-export
-seedStdlibFiles : (String -> <IO> Unit) ->
-  PreludeInputs ->
-  List String ->
-  List LoadedDecls ->
-  <IO> Unit
-seedStdlibFiles stop inputs owned loaded =
-  reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
-
 -- A fully decoded facts section was written after the module and its imports
 -- passed resolution. Missing sections and stale dependencies need source checks.
 export
@@ -785,21 +777,65 @@ seedCheckedLibraries : (String -> <IO> Unit) ->
   PreludeInputs ->
   List String ->
   List LoadedDecls ->
-  <IO> List String
+  <IO> ServedLibraries
 seedCheckedLibraries stop inputs owned loaded =
-  let done = seedModuleFiles inputs owned loaded
-  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
-  omKeys done.sdSeeded
+  let (served, notice) = seedCheckedNotice inputs owned loaded
+  reportStaleLine stop None notice
+  served
 
--- A server returns this notice to the request whose source graph it seeded.
+-- `seedCheckedLibraries`, handing the stale line back to the caller: the MCP file
+-- check delivers it on the individual request.
 export
-seedStdlibNotice : PreludeInputs ->
+seedCheckedNotice : PreludeInputs ->
   List String ->
   List LoadedDecls ->
-  <IO> Option String
-seedStdlibNotice inputs owned loaded =
+  <IO> (ServedLibraries, Option String)
+seedCheckedNotice inputs owned loaded =
   let done = seedModuleFiles inputs owned loaded
-  moduleStaleLine (reverse done.sdVerdicts)
+  (
+    ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
+    moduleStaleLine (reverse done.sdVerdicts),
+  )
+
+-- [loaded] (the loader's triples, entry last) with each module of it that
+-- [served] seeded and the drive of [inputs] serves from the file handed on as its
+-- heads (`frontend.decl_heads`).  `types.serve_policy.headedModules` decides which:
+-- the seeded modules `fileServable` admits (over the capture set that drive
+-- computes) whose loaded imports are served too.  The entry is never served.  The
+-- driver pins stay whole.  A module given as heads that the drive checks instead is
+-- refused there, so the two answers cannot part silently.
+export
+servedHeads : DriveInputs ->
+  ServedLibraries ->
+  List LoadedDecls ->
+  List LoadedDecls
+servedHeads inputs served loaded =
+  let seeded = omFromNames served.slIds omEmpty
+  let capture = captureModulesOf inputs None
+  let headed =
+    headedModules
+      (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
+      (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
+  headsBefore (mid => omHasKey mid headed) loaded
+
+-- `servedHeads` for a door that reads no served body: none when a profile is
+-- selected, whose target gate walks every module's bodies.
+export
+servedHeadsUnlessProfile : DriveInputs ->
+  ServedLibraries ->
+  List LoadedDecls ->
+  Option (List LoadedDecls)
+servedHeadsUnlessProfile inputs served loaded = match !selectedProfile
+  None => Some (servedHeads inputs served loaded)
+  Some _ => None
+
+-- [loaded] with each module but the last that [heads] names given as its heads.
+headsBefore : (String -> Bool) -> List LoadedDecls -> List LoadedDecls
+headsBefore _ [] = []
+headsBefore _ [entry] = [entry]
+headsBefore heads ((mid, path, decls) :: rest) =
+  let kept = if heads mid then declHeads isDriverPin decls else decls
+  (mid, path, kept) :: headsBefore heads rest
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
@@ -824,7 +860,8 @@ seedModuleFiles inputs owned loaded =
 -- module importing it can serve its own recording. A receipt belongs to one
 -- session and survives only while the next graph still reads that file.
 -- The exact verified bytes avoid hashing an unchanged file on each edit.
-export data FactReceipt = FactReceipt String FileKey Int ModuleInterface
+export data FactReceipt =
+  FactReceipt String FileKey Int ModuleInterface (List TcDiag)
 
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
@@ -892,7 +929,12 @@ seedFilesFrom : SeedFiles ->
   List LoadedDecls ->
   <IO> SeedState
 seedFilesFrom source inputs owned loaded =
-  let seed = SeedState { sdSeeded = omEmpty, sdHigh = 0, sdVerdicts = [] }
+  let seed = SeedState {
+    sdSeeded = omEmpty,
+    sdCarried = omEmpty,
+    sdHigh = 0,
+    sdVerdicts = [],
+  }
   if interfacesDisabled () then
     seed
   else match stdlibModulesOf inputs.pnStdlibDir owned loaded
@@ -966,6 +1008,7 @@ isStdlibModule stdlibDir owned (mid, path, _) =
 -- high-water of the files read, and each module's verdict, newest first.
 data SeedState = SeedState {
   sdSeeded : OrdMap String,
+  sdCarried : OrdMap (List TcDiag),
   sdHigh : Int,
   sdVerdicts : List (String, FileVerdict),
 }
@@ -994,7 +1037,7 @@ seedOne source join ids st (m, key) =
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
-        Ok (high, Some stored) => match seedValue source m stored
+        Ok (high, Some (stored, carried)) => match seedValue source m stored
           None => withVerdict st m (FileStale "binder span")
           Some mi =>
             seedModuleInterfaces [mi]
@@ -1002,6 +1045,7 @@ seedOne source join ids st (m, key) =
               { st |
                 sdSeeded =
                   omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+                sdCarried = omInsert m.lmId carried st.sdCarried,
                 sdHigh = max st.sdHigh high,
               }
               m
@@ -1013,11 +1057,11 @@ readSeedSection : SeedFiles ->
   List Atom ->
   ModuleKey ->
   String ->
-  <IO> Result InterfaceFault (Int, Option ModuleInterface)
+  <IO> Result InterfaceFault (Int, Option (ModuleInterface, List TcDiag))
 readSeedSection source path key join receiver text =
   let decode =
     codec =>
-      decodeModuleSectionGatedWith
+      decodeModuleSectionCarriedWith
         codec
         (keyDifference key)
         (joins => any (j => joinKey j == joinKey join) joins)
@@ -1027,13 +1071,15 @@ readSeedSection source path key join receiver text =
     FactFiles None => decode factsFileCodec
     FactFiles (Some (FactMemo old kept)) =>
       let decoded = match omLookup key.fkModule old
-        Some (FactReceipt bytes valid high mi) if bytes == text
+        Some (FactReceipt bytes valid high mi carried) if bytes == text
           && isNone (keyDifference key valid)
-          && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
+          && mi.miKeyText == moduleKeyText receiver =>
+          Ok (high, Some (mi, carried))
         _ => decode factsFileCodec
       match decoded
-        Ok (high, Some mi) =>
-          kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
+        Ok (high, Some (mi, carried)) =>
+          kept :=
+            omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
     TreeFiles _ _ => do

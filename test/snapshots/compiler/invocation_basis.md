@@ -1,5 +1,5 @@
 # META
-source_lines=238
+source_lines=248
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -7,7 +7,7 @@ import frontend.ast.{
 }
 import types.tc_types.{
   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), Polarity(..), Kind(..)
+  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -82,6 +82,16 @@ requestedWrapperViewModules selectors driver =
     option modules (key => omInsert (key : EntryKey).moduleId () modules) driver
   else
     modules
+
+-- The modules whose invocation views a drive of [inputs] captures, [executes]
+-- naming the driver of an executed `main`: the one answer the typechecker's
+-- drive and the interface files' choice of served modules must share.
+export
+captureModulesOf : DriveInputs -> Option String -> OrdMap Unit
+captureModulesOf inputs executes =
+  requestedWrapperViewModules
+    inputs.diManifestRequests
+    (manifestDriverFor inputs executes)
 
 export
 invocationResolver : (InvocationView -> InvocationOps) ->
@@ -242,7 +252,7 @@ completionInvocationViews entry core views =
       ]
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "Polarity" true) (mem "Kind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -266,6 +276,8 @@ completionInvocationViews entry core views =
 (DFunDef false "requestedViewModules" () (EApp (EApp (EVar "fold") (ELam ((PVar "mods") (PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" (PVar "key") PWild) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "key") "moduleId")) (ELit LUnit)) (EVar "mods"))) (arm (PCon "EntryOverPrelude" PWild PWild) () (EVar "mods"))))) (EVar "omEmpty")))
 (DTypeSig true "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "requestedWrapperViewModules" ((PVar "selectors") (PVar "driver")) (EBlock (DoLet false false (PVar "modules") (EApp (EVar "requestedViewModules") (EVar "selectors"))) (DoLet false false (PVar "executed") (EApp (EApp (EVar "any") (ELam ((PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm (PCon "EntryOverPrelude" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "selectors"))) (DoExpr (EIf (EVar "executed") (EApp (EApp (EApp (EVar "option") (EVar "modules")) (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EAnnot (EVar "key") (TyCon "EntryKey")) "moduleId")) (ELit LUnit)) (EVar "modules")))) (EVar "driver")) (EVar "modules")))))
+(DTypeSig true "captureModulesOf" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "captureModulesOf" ((PVar "inputs") (PVar "executes")) (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))))
 (DTypeSig true "invocationResolver" (TyFun (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "InvocationView"))) (TyFun (TyCon "InvocationOwner") (TyApp (TyCon "Option") (TyCon "InvocationOps"))))))
 (DFunDef false "invocationResolver" ((PVar "makeOps") (PVar "views")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "IdMap.fromList") (EVar "views"))) (DoExpr (ELam ((PVar "mid")) (EApp (EApp (EVar "map") (EVar "makeOps")) (EApp (EApp (EVar "IdMap.get") (EVar "mid")) (EVar "index")))))))
 (DTypeSig true "slotVariances" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))))
@@ -310,7 +322,7 @@ completionInvocationViews entry core views =
 (DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "invocationViewRef") "value"))))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "Polarity" true) (mem "Kind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -334,6 +346,8 @@ completionInvocationViews entry core views =
 (DFunDef false "requestedViewModules" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "mods") (PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" (PVar "key") PWild) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "key") "moduleId")) (ELit LUnit)) (EVar "mods"))) (arm (PCon "EntryOverPrelude" PWild PWild) () (EVar "mods"))))) (EVar "omEmpty")))
 (DTypeSig true "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "requestedWrapperViewModules" ((PVar "selectors") (PVar "driver")) (EBlock (DoLet false false (PVar "modules") (EApp (EVar "requestedViewModules") (EVar "selectors"))) (DoLet false false (PVar "executed") (EApp (EApp (EDictApp "any") (ELam ((PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm (PCon "EntryOverPrelude" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "selectors"))) (DoExpr (EIf (EVar "executed") (EApp (EApp (EApp (EVar "option") (EVar "modules")) (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EAnnot (EVar "key") (TyCon "EntryKey")) "moduleId")) (ELit LUnit)) (EVar "modules")))) (EVar "driver")) (EVar "modules")))))
+(DTypeSig true "captureModulesOf" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "captureModulesOf" ((PVar "inputs") (PVar "executes")) (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))))
 (DTypeSig true "invocationResolver" (TyFun (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "InvocationView"))) (TyFun (TyCon "InvocationOwner") (TyApp (TyCon "Option") (TyCon "InvocationOps"))))))
 (DFunDef false "invocationResolver" ((PVar "makeOps") (PVar "views")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "IdMap.fromList") (EVar "views"))) (DoExpr (ELam ((PVar "mid")) (EApp (EApp (EMethodRef "map") (EVar "makeOps")) (EApp (EApp (EVar "IdMap.get") (EVar "mid")) (EMethodRef "index")))))))
 (DTypeSig true "slotVariances" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Variance"))))))

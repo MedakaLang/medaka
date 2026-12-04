@@ -44,7 +44,7 @@
 
 import types.invocation_basis.{
   readInvocationView,
-  requestedWrapperViewModules,
+  captureModulesOf,
   invocationResolver,
   slotVariances,
   ctorsByHead,
@@ -2374,10 +2374,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
     graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
-  let capture =
-    requestedWrapperViewModules
-      inputs.diManifestRequests
-      (manifestDriverFor inputs executes)
+  let capture = captureModulesOf inputs executes
   let serve =
     map
       (k =>
