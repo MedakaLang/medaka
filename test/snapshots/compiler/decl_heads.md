@@ -1,0 +1,112 @@
+# META
+source_lines=58
+stages=DESUGAR,MARK
+# SOURCE
+-- A module's declarations as an importer sees them: every body replaced.
+--
+-- A `check` hands a stdlib module it serves from its interface file to desugar,
+-- resolve and the drive as its heads (`driver/interface_files.servedHeads`).  An
+-- importer reads a declaration's name, patterns, signature, type and location,
+-- never its body, so a head keeps those and holds one replacement body that
+-- `isHeadBody` recognises, which lets the drive refuse to check a module it was
+-- handed as heads (`types/serve_policy.mdk`).
+
+import frontend.ast.{
+  Decl(..), Expr(..), FunClause(..), ImplMethod(..), LetBind(..), Lit(..),
+  Loc(..)
+}
+
+-- [decls] with every function clause, impl method, `test`, `prop` and top-level
+-- `let rec` clause keeping its name, patterns, signature and location and losing
+-- its body.  A top-level function [kept] names stays whole, and so does an
+-- interface's default method: an impl that omits the method takes the default.
+export
+declHeads : (String -> Bool) -> List Decl -> List Decl
+declHeads kept = map (declHead kept)
+
+declHead : (String -> Bool) -> Decl -> Decl
+declHead kept (DAttrib attrs inner) = DAttrib attrs (declHead kept inner)
+declHead kept (d@(DFunDef pub name pats _ site binder))
+  | kept name = d
+  | otherwise = DFunDef pub name pats headBody site binder
+declHead _ (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map implMethodHead methods }
+declHead _ (DTest pub name _) = DTest pub name headBody
+declHead _ (DProp pub name params _) = DProp pub name params headBody
+declHead _ (DLetGroup pub binds) = DLetGroup pub (map letBindHead binds)
+declHead _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {})) =
+  d
+
+implMethodHead : ImplMethod -> ImplMethod
+implMethodHead (ImplMethod name pats _) = ImplMethod name pats headBody
+
+letBindHead : LetBind -> LetBind
+letBindHead (LetBind name clauses site binder) =
+  LetBind name (map clauseHead clauses) site binder
+
+clauseHead : FunClause -> FunClause
+clauseHead (FunClause pats _) = FunClause pats headBody
+
+-- Whether [e] is the body a head holds in place of its own.
+export
+isHeadBody : Expr -> Bool
+isHeadBody (ELoc site inner) = site == headSite || isHeadBody inner
+isHeadBody _ = False
+
+-- The replacement body: a unit under a span no parser gives (line 0), so it
+-- names no binder and no source body can equal it.
+headBody : Expr
+headBody = ELoc headSite (ELit LUnit)
+
+headSite : Loc
+headSite = Loc "<declaration head>" 0 0 0 0
+# DESUGAR
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true))))
+(DTypeSig true "declHeads" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "declHeads" ((PVar "kept")) (EApp (EVar "map") (EApp (EVar "declHead") (EVar "kept"))))
+(DTypeSig false "declHead" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "declHead" ((PVar "kept") (PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "declHead") (EVar "kept")) (EVar "inner"))))
+(DFunDef false "declHead" ((PVar "kept") (PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "site") (PVar "binder")))) (EIf (EApp (EVar "kept") (EVar "name")) (EVar "d") (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "headBody")) (EVar "site")) (EVar "binder")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "declHead" (PWild (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EVar "implMethodHead")) (EVar "methods"))))))
+(DFunDef false "declHead" (PWild (PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "headBody")))
+(DFunDef false "declHead" (PWild (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "headBody")))
+(DFunDef false "declHead" (PWild (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EVar "letBindHead")) (EVar "binds"))))
+(DFunDef false "declHead" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "implMethodHead" (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod")))
+(DFunDef false "implMethodHead" ((PCon "ImplMethod" (PVar "name") (PVar "pats") PWild)) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "name")) (EVar "pats")) (EVar "headBody")))
+(DTypeSig false "letBindHead" (TyFun (TyCon "LetBind") (TyCon "LetBind")))
+(DFunDef false "letBindHead" ((PCon "LetBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "binder"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "name")) (EApp (EApp (EVar "map") (EVar "clauseHead")) (EVar "clauses"))) (EVar "site")) (EVar "binder")))
+(DTypeSig false "clauseHead" (TyFun (TyCon "FunClause") (TyCon "FunClause")))
+(DFunDef false "clauseHead" ((PCon "FunClause" (PVar "pats") PWild)) (EApp (EApp (EVar "FunClause") (EVar "pats")) (EVar "headBody")))
+(DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "headSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
+(DFunDef false "isHeadBody" (PWild) (EVar "False"))
+(DTypeSig false "headBody" (TyCon "Expr"))
+(DFunDef false "headBody" () (EApp (EApp (EVar "ELoc") (EVar "headSite")) (EApp (EVar "ELit") (EVar "LUnit"))))
+(DTypeSig false "headSite" (TyCon "Loc"))
+(DFunDef false "headSite" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<declaration head>"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
+# MARK
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true))))
+(DTypeSig true "declHeads" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "declHeads" ((PVar "kept")) (EApp (EMethodRef "map") (EApp (EVar "declHead") (EVar "kept"))))
+(DTypeSig false "declHead" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "declHead" ((PVar "kept") (PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "declHead") (EVar "kept")) (EVar "inner"))))
+(DFunDef false "declHead" ((PVar "kept") (PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "site") (PVar "binder")))) (EIf (EApp (EVar "kept") (EVar "name")) (EVar "d") (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "headBody")) (EVar "site")) (EVar "binder")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "declHead" (PWild (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EVar "implMethodHead")) (EVar "methods"))))))
+(DFunDef false "declHead" (PWild (PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "headBody")))
+(DFunDef false "declHead" (PWild (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "headBody")))
+(DFunDef false "declHead" (PWild (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EVar "letBindHead")) (EVar "binds"))))
+(DFunDef false "declHead" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "implMethodHead" (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod")))
+(DFunDef false "implMethodHead" ((PCon "ImplMethod" (PVar "name") (PVar "pats") PWild)) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "name")) (EVar "pats")) (EVar "headBody")))
+(DTypeSig false "letBindHead" (TyFun (TyCon "LetBind") (TyCon "LetBind")))
+(DFunDef false "letBindHead" ((PCon "LetBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "binder"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "clauseHead")) (EVar "clauses"))) (EVar "site")) (EVar "binder")))
+(DTypeSig false "clauseHead" (TyFun (TyCon "FunClause") (TyCon "FunClause")))
+(DFunDef false "clauseHead" ((PCon "FunClause" (PVar "pats") PWild)) (EApp (EApp (EVar "FunClause") (EVar "pats")) (EVar "headBody")))
+(DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "headSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
+(DFunDef false "isHeadBody" (PWild) (EVar "False"))
+(DTypeSig false "headBody" (TyCon "Expr"))
+(DFunDef false "headBody" () (EApp (EApp (EVar "ELoc") (EVar "headSite")) (EApp (EVar "ELit") (EVar "LUnit"))))
+(DTypeSig false "headSite" (TyCon "Loc"))
+(DFunDef false "headSite" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString "<declaration head>"))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))

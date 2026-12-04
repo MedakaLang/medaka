@@ -1,0 +1,107 @@
+-- Sibling test for frontend/decl_heads.mdk: each declaration form that holds a
+-- body keeps everything but the body, which becomes the one `isHeadBody`
+-- recognises; an interface default and a kept top-level function stay whole.
+
+import test.{expectEqual, expectFalse}
+import list.{take}
+import frontend.ast.{Attr(..), Decl(..), Expr(..), Lit(..)}
+import frontend.ast_codec.{declsSExp}
+import frontend.ast_walk.{DeclBody(..), declBodies, mapDeclBodies}
+import frontend.decl_heads.{declHeads, isHeadBody}
+import frontend.parser.{parse}
+import support.sexp_value.{renderSExp}
+
+-- The declarations with every body blanked, rendered: what a head must keep.
+shape : List Decl -> String
+shape decls =
+  renderSExp (declsSExp (map (mapDeclBodies (_ => ELit LUnit)) decls))
+
+-- Whether each body of the declarations, in source order, is a head's.
+headFlags : List Decl -> List Bool
+headFlags decls =
+  map ((DeclBody _ body) => isHeadBody body) (flatMap declBodies decls)
+
+-- The shape and body flags of [src]'s heads with nothing kept.
+headsOf : String -> (String, List Bool)
+headsOf src =
+  let heads = declHeads (_ => False) (parse src)
+  (shape heads, headFlags heads)
+
+clausesSrc : String
+clausesSrc =
+  """f : Option Int -> Int -> Int
+f (Some x) y = x + y
+f None y = y
+"""
+
+test "a function's clauses keep their signature and patterns and lose their bodies" =
+  expectEqual (shape (parse clausesSrc), [True, True]) (headsOf clausesSrc)
+
+implSrc : String
+implSrc =
+  """interface Size a where
+  size : a -> Int
+impl Size Bool where
+  size True = 1
+  size False = 0
+"""
+
+test "an impl keeps its methods' names and patterns and loses their bodies" =
+  expectEqual (shape (parse implSrc), [True, True]) (headsOf implSrc)
+
+testSrc : String
+testSrc = "test \"t\" = expectEqual 1 1\n"
+
+test "a test keeps its description and loses its body" =
+  expectEqual (shape (parse testSrc), [True]) (headsOf testSrc)
+
+propSrc : String
+propSrc = "prop \"p\" (n : Int) (xs : List Int) = n == n\n"
+
+test "a property keeps its parameters and loses its body" =
+  expectEqual (shape (parse propSrc), [True]) (headsOf propSrc)
+
+letGroupSrc : String
+letGroupSrc = "let rec down n = if n == 0 then 0 else down (n - 1)\n"
+
+test "a top-level let rec keeps its clauses' patterns and loses their bodies" =
+  expectEqual (shape (parse letGroupSrc), [True]) (headsOf letGroupSrc)
+
+defaultSrc : String
+defaultSrc = """interface Size a where
+  size : a -> Int
+  size _ = 0
+"""
+
+test "an interface default stays whole" =
+  expectEqual
+    (renderSExp (declsSExp (parse defaultSrc)))
+    (renderSExp (declsSExp (declHeads (_ => False) (parse defaultSrc))))
+
+test "an attributed declaration of each form keeps its attribute and loses its bodies" =
+  let src = clausesSrc ++ implSrc ++ testSrc ++ propSrc ++ letGroupSrc
+  let attributed = map (DAttrib [AttrInline]) (parse src)
+  expectEqual
+    (shape attributed, [True, True, True, True, True, True, True])
+    (
+      shape (declHeads (_ => False) attributed),
+      headFlags (declHeads (_ => False) attributed),
+    )
+
+pinSrc : String
+pinSrc = """pin x = x + 1
+other x = x + 1
+"""
+
+test "a top-level function the predicate keeps stays whole" =
+  let heads = declHeads (== "pin") (parse pinSrc)
+  expectEqual
+    (renderSExp (declsSExp (take 1 (parse pinSrc))), [False, True])
+    (renderSExp (declsSExp (take 1 heads)), headFlags heads)
+
+test "a source body is never a head's" =
+  expectFalse
+    (any isHeadBody (map bodyOf (flatMap declBodies (parse clausesSrc))))
+
+bodyOf : DeclBody -> Expr
+bodyOf (DeclBody _ body) = body

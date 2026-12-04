@@ -38,7 +38,11 @@ import frontend.desugar_cache.{
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_types.{DriveInputs(..), manifestDriverFor}
+import types.invocation_basis.{requestedWrapperViewModules}
+import types.serve_policy.{fileServable}
+import frontend.decl_heads.{declHeads}
+import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}
 import types.publish.{TcDiag}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
@@ -805,6 +809,39 @@ seedCheckedLibraries stop inputs owned loaded =
   let done = seedModuleFiles inputs owned loaded
   reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
   ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried }
+
+-- [loaded] (the loader's triples, entry last) with each module the drive will
+-- serve from its file handed on as its heads (`frontend.decl_heads`): one
+-- [served] seeded that the drive of [inputs] may serve from a file
+-- (`types.serve_policy.fileServable`, over the capture set that drive computes).
+-- The entry is never served: the drive checks the last module without consulting
+-- its serve policy.  The driver pins stay whole.  A module given as heads that the
+-- drive checks instead is refused there, so the two answers cannot part silently.
+export
+servedHeads : DriveInputs ->
+  ServedLibraries ->
+  List LoadedDecls ->
+  List LoadedDecls
+servedHeads inputs served loaded =
+  let seeded = omFromNames served.slIds omEmpty
+  let capture =
+    requestedWrapperViewModules
+      inputs.diManifestRequests
+      (manifestDriverFor inputs None)
+  headsBefore
+    (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
+    loaded
+
+-- [loaded] with each module but the last that [heads] names given as its heads.
+headsBefore : (String -> Bool) -> List LoadedDecls -> List LoadedDecls
+headsBefore _ [] = []
+headsBefore _ [entry] = [entry]
+headsBefore heads ((mid, path, decls) :: rest) =
+  let kept = if heads mid then declHeads isDriverPin decls else decls
+  (mid, path, kept) :: headsBefore heads rest
+
+isDriverPin : String -> Bool
+isDriverPin name = name == autoPrintPinName || name == asyncMainPinName
 
 -- A server returns this notice to the request whose source graph it seeded.
 export
