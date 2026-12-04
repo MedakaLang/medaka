@@ -1695,7 +1695,7 @@ linkedLikeEval lowering source = withScratchDir (dir =>
   let report = dir ++ "/report"
   let runs = do
     _ <- writeFile path source
-    eval <- boundedVerb (underRoot "medaka") ["run", path]
+    eval <- boundedVerb (underRoot "medaka") ["run", "--engine=eval", path]
     vm <- boundedVerb "env" [
       "MEDAKA_VM_LINK=require",
       "MEDAKA_VM_LINK_REPORT=\{report}",
@@ -1994,7 +1994,9 @@ test "a main that returns main under an argument exits 0 on every VM policy as e
         expectAll [
           expectEqual
             (Ok (0, "tick\n", ""))
-            (boundedVerb (underRoot "medaka") ["run", path, "1"]),
+            (boundedVerb (underRoot "medaka") [
+              "run", "--engine=eval", path, "1"
+            ]),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "auto"),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "require"),
           expectEqual (Ok (0, "tick\n", "")) (viaPolicy "closed"),
