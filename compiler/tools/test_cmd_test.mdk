@@ -11,7 +11,7 @@ import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
   armResultsFor, noSelectedResult, skipEngineClause, cliGradedTestReportJson,
-  childDied, attributeEvalAbort
+  childDied, attributeEvalAbort, abortLine
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
@@ -535,6 +535,49 @@ test "childDied: no stdout, or a status other than 0 or 1, is a death" = expectA
     expectTrue (childDied "t/a_test.mdk" 1 ""),
     expectTrue (childDied "t/a_test.mdk" 139 closedReport),
     expectTrue (childDied "t/a_test.mdk" 2 closedReport),
+  ]
+
+test "abortLine: the last runtime error line is the abort, else the first non-empty line" = expectAll
+  [
+    expectEqual
+      "f.mdk:5:17: runtime error [E-PANIC]: real"
+      (abortLine [
+        "noise",
+        "runtime error [E-DECOY]: body line",
+        "  f.mdk:5:17: runtime error [E-PANIC]: real  ",
+        "trailing",
+      ]),
+    expectEqual
+      "runtime error [E-ONLY]: x"
+      (abortLine ["runtime error [E-ONLY]: x"]),
+    expectEqual "first" (abortLine ["", "first", "second"]),
+  ]
+
+test "childDied: an exit 0 needs a closed report or the empty-file notice" = expectAll
+  [
+    expectTrue (childDied "t/a_test.mdk" 0 ""),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        0
+        "running doctests in t/b_test.mdk\n  (no doctests found)\n"),
+    expectTrue
+      (childDied "t/a_test.mdk" 0 "running doctests in t/a_test.mdk\n"),
+    expectFalse
+      (childDied
+        "t/a_test.mdk"
+        0
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
+    expectFalse
+      (childDied
+        "t/a_test.mdk"
+        0
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n  ok   t/a_test.mdk:3: one [native]\n\nt/a_test.mdk: 1/1 passed\n"),
+    expectFalse
+      (childDied
+        "t/p_test.mdk"
+        0
+        "running doctests in t/p_test.mdk\n  (no doctests found)\nTesting \"id\" [native] ... OK (100 tests passed)\n"),
   ]
 
 test "childDied: a summary for another file, or a cut-off report, is a death" = expectAll

@@ -177,22 +177,30 @@ verdict() {
   exit "$code"
 }
 
+PY_MERGE_BASE_ID="$(cat <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))["id"])
+PY
+)"
+
+# Is the head an ancestor of main? A complete clone that holds the head decides with one full fetch of main
+# and git. Any other clone (shallow, or missing the head) never fetches: the API's merge base of the head and
+# main is the head itself exactly when the head is on main, whatever the caller's clone depth.
 on_main_or_verdict() {
-  git fetch --no-tags -q "$GIT_URL" main 2>/dev/null || verdict 9 ERROR "could not fetch main from $GIT_URL, so I cannot prove the head landed" \
-    "check network access, or compare by hand: git merge-base --is-ancestor $head0 <main>"
-  if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
-    verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
-  fi
-  # A shallow clone may not reach the head from main's tip. Deepen main only as far as the head: a depth
-  # fetch into a complete clone would make it shallow, so a complete clone never reaches this loop.
-  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
-    for depth in 2 8 64 512; do
-      git fetch --no-tags -q --depth="$depth" "$GIT_URL" main 2>/dev/null || break
-      if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
-        verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
-      fi
-      [ "$(git rev-list --count FETCH_HEAD 2>/dev/null || echo 0)" -ge "$depth" ] || break
-    done
+  on_main_hint="check network access, or compare by hand: git merge-base --is-ancestor $head0 <main>"
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] && git cat-file -e "$head0^{commit}" 2>/dev/null; then
+    git fetch --no-tags -q "$GIT_URL" main 2>/dev/null || verdict 9 ERROR "could not fetch main from $GIT_URL, so I cannot prove the head landed" "$on_main_hint"
+    if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
+      verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
+    fi
+  else
+    mb="$(api GET "/repository/merge_base?refs%5B%5D=$head0&refs%5B%5D=main" 2>"$wdir/api.err" > "$wdir/mb.json" &&
+          python3 -I -c "$PY_MERGE_BASE_ID" "$wdir/mb.json" 2>>"$wdir/api.err")" || mb=""
+    case "$mb" in
+      "$head0") verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main" ;;
+      *[!0-9a-f]* | "") verdict 9 ERROR "could not read the merge base of $(short "$head0") and main from the API, so I cannot prove the head landed" "$on_main_hint" ;;
+    esac
+    [ "${#mb}" -eq 40 ] || verdict 9 ERROR "the API's merge base of $(short "$head0") and main is not a commit id: $mb" "$on_main_hint"
   fi
   verdict 8 NOT_ON_MAIN "merged, but the head $(short "$head0") is not on main (merge commit ${MR_MERGE_SHA:-unknown})" \
     "a commit pushed after the MR joined the train can miss the merge; re-open the missing commit as a new MR"

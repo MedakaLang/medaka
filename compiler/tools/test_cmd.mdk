@@ -324,7 +324,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
-import list.{take, drop, nub, indexed}
+import list.{take, drop, nub, indexed, last}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -3961,7 +3961,9 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
     )
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
--- worker's stderr, and without one the first non-empty line.
+-- worker's stderr, and without one the first non-empty line. The runtime's
+-- abort line ends the process, so the last line holding the marker is it: a
+-- test body that printed a marker-shaped line earlier is not.
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
@@ -3970,7 +3972,8 @@ workerAbortDetail summary code stderr =
 
 abortLine : List String -> String
 abortLine stderrLines =
-  match find (line => isSome (indexOf "runtime error [E-" line)) stderrLines
+  match (last
+    (filter (line => isSome (indexOf "runtime error [E-" line)) stderrLines))
     Some line => trimAscii line
     None => firstNonEmptyLine stderrLines
 
@@ -5955,10 +5958,9 @@ testChildArgs engines cases filterOpt seedOpt f =
 -- 4-20 print nothing (#2589 item 1). Spawning per file means a
 -- dead file is contained to its own child result: its stdout up to
 -- the crash still prints, it is named as died in the aggregate, and the walk
--- continues. `envOr "MEDAKA" (executablePath ())` mirrors
--- `native_doctest.mdk`'s spawn precedent but defaults to the RUNNING
--- binary's own absolute path rather than a bare "medaka" that a bare `PATH`
--- lookup might resolve to a different, stale binary.
+-- continues. The child is the RUNNING binary (`executablePath ()`), never
+-- what `MEDAKA` names: the gate runner exports it for other purposes, and a
+-- foreign value would decide every file's verdict.
 export
 testFilesGo : List Engine ->
   String ->
@@ -5972,7 +5974,7 @@ testFilesGo : List Engine ->
   <IO> (Bool, Bool)
 testFilesGo _ _ _ _ _ _ _ [] acc = acc
 testFilesGo engines _ _ _ cases filterOpt seedOpt files acc =
-  let medaka = envOr "MEDAKA" (executablePath ())
+  let medaka = executablePath ()
   let childArgvs = map (testChildArgs engines cases filterOpt seedOpt) files
   let jobs = testJobs ()
   let prefix =
@@ -6063,7 +6065,7 @@ testFilesReport (f :: rest) (r :: results) acc =
       -- here pins the ordering: this file's captured stdout is fully on disk
       -- before any stderr write for it (or the next file) can occur.
       flushStdout ()
-      if code == 0 then
+      if code == 0 && not (childDied f code out) then
         WalkOutcome False seenLine True
       else
         let (shownErr, seenNote) = dropSeedLine err
@@ -6101,11 +6103,22 @@ childGateFailed file err = anyList (== typecheckGateHead file) (splitNl err)
 -- A closing line is any section's summary, so a child that dies after one
 -- section's summary is read as finished and gets no notice. An interpreter
 -- panic in a property or `test` body cannot do that: the isolated worker turns
--- it into an errored row and the section still closes.
+-- it into an errored row and the section still closes. A child that exits 0
+-- closed a report too, or printed the empty-file notice (`runDoctests`' header
+-- and "(no doctests found)", the whole of a file with no tests); a silent exit
+-- 0 is a child that never ran the file.
 childDied : String -> Int -> String -> Bool
-childDied file code out =
-  code /= 0
-    && (code /= 1 || not (anyList (reportClosingLine file) (splitNl out)))
+childDied file code out
+  | code == 0 =
+    not (anyList (reportClosingLine file) (splitNl out))
+      && not (printedEmptyNotice file (splitNl out))
+  | otherwise =
+    code /= 1 || not (anyList (reportClosingLine file) (splitNl out))
+
+printedEmptyNotice : String -> List String -> Bool
+printedEmptyNotice file outLines =
+  anyList (== "running doctests in \{file}") outLines
+    && anyList (== "  (no doctests found)") outLines
 
 -- A summary line for `file`, or a property result row (the prop phase prints
 -- no summary line, and its rows are the report).

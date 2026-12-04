@@ -380,6 +380,9 @@ sourceStalenessVerdict _ = match buildSources ()
 -- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
 -- any envelope can exist, so prose is the only channel there is.
 checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+-- The interpreter worker child (`test --eval-worker`) is the same binary its
+-- parent just checked, and the parent forwards the child's stderr to the user.
+checkSourceStaleness _ ("test" :: "--eval-worker" :: _) = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
     "warning: this ./medaka was built from compiler source that differs from "
