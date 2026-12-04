@@ -55,6 +55,7 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unnamed(..),
   Unread(..),
   GraphReading,
   contextOf,
@@ -570,7 +571,8 @@ public export data LoadError =
 
 -- The entry's manifest, the package name behind each manifest (path, name)
 -- that a fault of the load cites, and for each `KeyNotName` fault whose
--- package name is no key its manifest accepts, why not, by the manifest and
+-- package name is no key its manifest accepts, and each `NamesNoPackage` fault
+-- whose key is no name a package can take there, why not, by the manifest and
 -- line it is at (`lineRef`).
 public export data PackageNotes = PackageNotes {
   pnRootManifest : String,
@@ -701,6 +703,7 @@ packageErrorBody _ (UnreadLine u) =
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
 packageErrorBody _ (ManifestUnread manifest line why) =
   keyFaultText manifest KeyFault { kfLine = line, kfReason = why }
+packageErrorBody notes (NamesNoPackage l what) = namesNoPackageText notes l what
 packageErrorBody notes (KeyNotName l name) =
   let lead =
     "\{lineRef l}: dependency `\{l.dlName}` is the package `\{name}` (\{l.dlRoot}), and a dependency is declared under its package's own name"
@@ -712,6 +715,41 @@ packageErrorBody notes (KeyNotName l name) =
         "\{lead}, which `\{name}` cannot be: \{why}. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name."
       _ =>
         "\{lead}, which `\{name}` cannot be: \{why}. Rename the package in \{l.dlRoot}/medaka.toml, then declare it under its new name."
+
+-- A dependency line whose directory is no package, with the step that makes it
+-- one: the manifest to write, naming the package as the line does when the line's
+-- key is a name a package can have there (`keyAccepted`), else with a name of
+-- the author's choosing under which the line is then declared.  A fetched copy
+-- is not edited, so a git line asks for another commit.
+namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
+namesNoPackageText _ l TheStdlib =
+  "\{lineRef l}: dependency `\{l.dlName}` names the stdlib (\{l.dlRoot}), which is not a dependency: its modules are imported by their own names, such as `import list`. Remove the line."
+namesNoPackageText notes l what =
+  let lead = match what
+    NoManifest => "has no medaka.toml"
+    _ => "has a medaka.toml with no `[package] name` the reader reads"
+  let head =
+    "\{lineRef l}: dependency `\{l.dlName}` (\{l.dlRoot}) \{lead}, and a dependency is a package: a directory whose medaka.toml names it."
+  let own = "`name = \"\{l.dlName}\"`"
+  let anyName = "a `name` a dependency can have"
+  let ownStep = nameStep l what own
+  let anyStep = nameStep l what anyName
+  match (lookupAssoc (lineRef l) notes.pnNotKeys, l.dlSource)
+    (None, GitSource _ _) =>
+      "\{head} Use a commit of it whose medaka.toml has `[package]` and \{own}."
+    (None, _) => "\{head} \{ownStep}."
+    (Some why, GitSource _ _) =>
+      "\{head} `\{l.dlName}` cannot be its name: \{why}. Use a commit of it whose medaka.toml has \{anyName}, then declare it under that name."
+    (Some why, _) =>
+      "\{head} `\{l.dlName}` cannot be its name: \{why}. \{anyStep}, then declare it under that name."
+
+-- The step that gives the directory of [l] a package name, [nameText] the name
+-- (or what to write for one).
+nameStep : DepLine -> Unnamed -> String -> String
+nameStep l NoManifest nameText =
+  "Create \{l.dlRoot}/medaka.toml with `[package]` and \{nameText}"
+nameStep l _ nameText =
+  "Add \{nameText} under `[package]` in \{l.dlRoot}/medaka.toml"
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -2433,7 +2471,26 @@ notKeyIn stdlib rootDir (KeyNotName l name) =
     (why => (lineRef l, why))
     (toList
       (whyNotKey stdlib dir rootDir (canonicalOrSelf l.dlRoot) name taken))
+notKeyIn stdlib rootDir (NamesNoPackage l NoManifest) =
+  notKeyOfLine stdlib rootDir l
+notKeyIn stdlib rootDir (NamesNoPackage l NoName) =
+  notKeyOfLine stdlib rootDir l
 notKeyIn _ _ _ = []
+
+-- Why the key of [l], the name its package would be given, is no name a
+-- manifest at the line's own directory takes (`whyNotKey`).
+notKeyOfLine : Option String -> String -> DepLine -> <IO> List (String, String)
+notKeyOfLine stdlib rootDir l =
+  map
+    (why => (lineRef l, why))
+    (toList
+      (whyNotKey
+        stdlib
+        (dirOf l.dlManifest)
+        rootDir
+        (canonicalOrSelf l.dlRoot)
+        l.dlName
+        False))
 
 -- Why [name] is no key the manifest at [dir] takes for the package at the
 -- canonical directory [cBoundary], when it is none: the manifest declares it

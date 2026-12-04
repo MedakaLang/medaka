@@ -708,36 +708,8 @@ test "a dependency cycle back to the root reads the root once" = withScratchDir
         ),
       ]))
 
-test "a package with no manifest declares no library" = withScratchDir
-  (dir => expectEach [
-    (
-      "the root",
-      expectEqual
-        (Ok LinkPlan { lpLibs = [], lpNotes = [] })
-        (planIn dir [("app/main.mdk", mainText)]),
-    ),
-    (
-      "a dependency",
-      expectEqual
-        (Ok LinkPlan {
-          lpLibs = [lib "a" "" "\{dir}/app/medaka.toml" 8 NoRemedy],
-          lpNotes = [],
-        })
-        (planIn dir [
-          (
-            "app/medaka.toml",
-            """
-            [package]
-            name = "app"
-
-            [dependencies]
-            p = "../p"
-
-            [foreign-libraries]
-            a = ""
-            """,
-          ),
-          ("p/t.mdk", mainText),
-        ]),
-    ),
-  ])
+test "a root package with no manifest declares no library" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok LinkPlan { lpLibs = [], lpNotes = [] })
+      (planIn dir [("app/main.mdk", mainText)]))

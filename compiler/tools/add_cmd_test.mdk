@@ -332,7 +332,7 @@ unnamedOf : String -> String -> <IO> Result String String
 unnamedOf dir text = do
   _ <- mkdirAll "\{dir}/pkg"
   _ <- writeFile "\{dir}/pkg/medaka.toml" text
-  Ok (unnamed "\{dir}/pkg" "file:///r/pkg" "c0ffee")
+  Ok (unnamed "\{dir}/pkg" "file:///r/pkg")
 
 test "a package with no name line the reader reads says why, and names a refused line" = expectEach
   [
@@ -359,6 +359,14 @@ test "a package with no name line the reader reads says why, and names a refused
             said),
     ),
   ]
+
+test "a package that cannot be named offers no line to write by hand" = withScratchDir
+  (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+    Err e => Fail e "a written manifest" "none"
+    Ok said => expectEach [
+      ("no line to write", expectFalse (contains "<name> = " said)),
+      ("none by hand", expectFalse (contains "by hand" said)),
+    ])
 
 -- The package cannot be a dependency under its name, so no line is offered to
 -- write by hand.

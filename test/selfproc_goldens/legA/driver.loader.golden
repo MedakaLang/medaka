@@ -107,11 +107,14 @@ moduleIdOfPath : List String -> String -> String
 moduleIdsUnder : List String -> String -> String -> <IO> List String
 modulesShown : Int
 modulesText : List String -> String
+nameStep : DepLine -> Unnamed -> String -> String
 namesDependency : List String -> List String -> Bool
+namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
 noImportNotes : ImportNotes
 notImportableFile : String -> List String -> String -> <IO> Option String
 notImportableMessage : String -> String -> String
 notKeyIn : Option String -> String -> PackageError -> <IO> List (String, String)
+notKeyOfLine : Option String -> String -> DepLine -> <IO> List (String, String)
 notKeyReason : Option String -> PackageGraph -> String -> String -> String -> String -> <IO> Option String
 notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
 notPlainName : ModuleHome -> Bool

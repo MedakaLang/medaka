@@ -1,5 +1,0 @@
-[package]
-name = "app"
-
-[dependencies]
-sub = "./sub"

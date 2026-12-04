@@ -1,5 +1,0 @@
-import helper as H
-
-export
-val : String
-val = H.tag
