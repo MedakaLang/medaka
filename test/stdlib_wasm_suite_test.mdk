@@ -148,7 +148,7 @@ roster = [
   ("csv", Runs 7),
   ("csv_test", Runs 18),
   ("deque", Runs 18),
-  ("deque_test", Runs 28),
+  ("deque_test", Runs 34),
   ("diff", Runs 7),
   ("diff_test", Runs 18),
   ("file", NoAssertions),
