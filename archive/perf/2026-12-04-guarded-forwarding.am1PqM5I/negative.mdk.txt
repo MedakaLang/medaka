@@ -1,0 +1,4 @@
+import u64 as U
+main = match args ()
+  "left" :: _ => println (U.shiftLeft 8 (-1))
+  _ => println (U.shiftRight 8 (-2))

@@ -1,0 +1,9 @@
+import u64
+convert : Int -> U64
+convert n = fromInt n
+main = match args ()
+  "negative" :: _ => println (convert (-1))
+  _ =>
+    println (fromInt 0 : U64)
+    println (fromInt 12 : U64)
+    println (convert 4611686018427387903)
