@@ -11,7 +11,7 @@ import test_process.{underRoot, withScratchDir}
 import list.{get, indexed, zip, take, drop}
 import string as S
 import support.util.{lookupAssoc}
-import support.ordmap.{omEmpty, omLookup}
+import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import driver.interface_files.{
@@ -19,7 +19,7 @@ import driver.interface_files.{
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
-  seedSessionFacts, seedCheckedLibraries
+  seedSessionFacts, seedCheckedLibraries, ServedLibraries(..)
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,
@@ -562,8 +562,10 @@ test "a warm server drops both an unreadable interface and its importer, then se
               (None, ["a", "b"]),
             ]
             rows,
-          expectEqual ["a", "b"] present,
-          expectEqual [] missing,
+          expectEqual ["a", "b"] present.slIds,
+          expectEqual ["a", "b"] (omKeys present.slDiags),
+          expectEqual [] missing.slIds,
+          expectEqual [] (omKeys missing.slDiags),
         ])
 
 test "a session keeps valid interface identities and forgets files with unreadable dependencies" = withScratchDir

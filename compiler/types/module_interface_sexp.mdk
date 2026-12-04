@@ -17,13 +17,17 @@
 --   (module-interface <field> x20)               `ModuleInterface`, field
 --                                                order, less what is below
 -- The header's digest covers the line after it, the index, and nothing else:
---   (index <n> <high> (entry <joins> <length> <sha256>) ...)   one entry per section
--- followed by the `n` section lines.  The index repeats the header's high-water
--- so that the digest covers it: a reader refuses a header whose `(high n)` is not
--- the index's.  An entry's joins are the section's, its
+--   (index <n> <high> (carried <length> <sha256>) (entry <joins> <length> <sha256>) ...)
+-- followed by the carried block and then the `n` section lines.  The index repeats
+-- the header's high-water so that the digest covers it: a reader refuses a header
+-- whose `(high n)` is not the index's.  An entry's joins are the section's, its
 -- length is the section line's byte length and its digest that line's SHA-256.
+-- The carried block is the raw-tree diagnostics of the module's own body (guard and
+-- clause exhaustiveness, `deriving`, prelude-method shadows), a function of the
+-- module's source and import closure, so one per file and not one per join:
+--   (carried (<tcdiag> ...))                    empty, with length 0, when there are none
 -- A reader that wants one section checks the header, the index and that section,
--- and hashes nothing else.
+-- and hashes nothing else; one that wants the block checks the same and the block.
 -- Not written, and read back as the receiver's or as empty: the key and its text
 -- (the receiver's own `ModuleKey`), the serial (a process-global count, minted
 -- afresh on read), `miPrivate` (read only for the subject of a test sibling),
@@ -116,7 +120,7 @@ factsFileCodec = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 11
+moduleFormatVersion = 12
 
 fileTag : String
 fileTag = "medaka-module"
@@ -152,6 +156,12 @@ diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
   optionSExp SAtom help,
   optionSExp (pairSExp locNode SAtom) fix,
 ]
+
+-- The carried block's line: none for no diagnostics.
+carriedText : List TcDiag -> String
+carriedText [] = ""
+carriedText diags =
+  renderSExp (tagged "carried" [listSExp diagNode diags]) ++ "\n"
 
 modDiagsNode : ModDiags -> SExp
 modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
@@ -233,14 +243,18 @@ sectionLine s =
     ++ "\n"
 
 -- The index line of [sections], whose texts are [texts], under the writer's
--- high-water [high].
-indexLine : Int -> List ModuleSection -> List String -> String
-indexLine high sections texts =
+-- high-water [high], with the carried block [carried] (its text).
+indexLine : Int -> String -> List ModuleSection -> List String -> String
+indexLine high carried sections texts =
   renderSExp
       (tagged
         "index"
         (intNode (length sections)
           :: intNode high
+          :: tagged "carried" [
+            intNode (S.byteLength carried),
+            SAtom (sha256Hex carried),
+          ]
           :: zipWith
             (s t => tagged "entry" [
               tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
@@ -263,15 +277,26 @@ encodeModuleFileWith : ModuleFileCodec ->
   Int ->
   List ModuleSection ->
   String
-encodeModuleFileWith codec key high sections =
+encodeModuleFileWith codec key high = encodeModuleFileCarrying codec key high []
+
+-- `encodeModuleFileWith` with the carried block [carried] in the file.
+export
+encodeModuleFileCarrying : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  List TcDiag ->
+  List ModuleSection ->
+  String
+encodeModuleFileCarrying codec key high carried sections =
   let texts = map codec.mfEncode sections
+  let block = carriedText carried
   framedFilePrefix
     codec.mfTag
     moduleFormatVersion
     (moduleHeaderFields key high
       ++ [tagged "sections" [intNode (length sections)]])
-    (indexLine high sections texts)
-    (stringJoin "" texts)
+    (indexLine high block sections texts)
+    (block ++ stringJoin "" texts)
 
 -- ── reading ─────────────────────────────────────────────────────────────────
 
@@ -557,15 +582,32 @@ decEntry path (SList [SAtom "entry", js, n, d]) = do
     }
 decEntry path node = misfit path [("entry", 3)] node
 
--- The entries of the index line [prefix], whose count and high-water the header
--- says are [count] and [high].
-readIndex : Int -> Int -> String -> Result SexpError (List IndexEntry)
+-- The carried block's byte length and digest, as the index lists them.
+data CarriedEntry = CarriedEntry { ceLength : Int, ceDigest : String }
+
+decCarried : Reader CarriedEntry
+decCarried path (SList [SAtom "carried", n, d]) = do
+  len <- atomInt (at path "carried" 1) n
+  digest <- expectAtom (at path "carried" 2) d
+  if len < 0 then
+    refuse (at path "carried" 1) n "a negative length"
+  else
+    Ok CarriedEntry { ceLength = len, ceDigest = digest }
+decCarried path node = misfit path [("carried", 2)] node
+
+-- The carried entry and the entries of the index line [prefix], whose count and
+-- high-water the header says are [count] and [high].
+readIndex : Int ->
+  Int ->
+  String ->
+  Result SexpError (CarriedEntry, List IndexEntry)
 readIndex high count prefix = do
   node <- parseSExp prefix
   match node
-    SList ((SAtom "index") :: n :: h :: entries) => do
+    SList ((SAtom "index") :: n :: h :: c :: entries) => do
       declared <- atomInt "index/index.1" n
       indexHigh <- atomInt "index/index.2" h
+      carried <- decCarried "index/index.3" c
       rows <- listOfSExp decEntry "index" (SList entries)
       if declared /= count || length rows /= count then
         Err SexpError {
@@ -582,8 +624,8 @@ readIndex high count prefix = do
             "header high-water \{high}, the index (which the digest covers) says \{indexHigh}",
         }
       else
-        Ok (snd (mapAccumL placeEntry (0, 0) rows))
-    _ => misfit "index" [("index", 2)] node
+        Ok (carried, snd (mapAccumL placeEntry (0, carried.ceLength) rows))
+    _ => misfit "index" [("index", 3)] node
 
 -- [e] placed after the sections before it: [state] is their count and length.
 placeEntry : (Int, Int) -> IndexEntry -> ((Int, Int), IndexEntry)
@@ -592,9 +634,12 @@ placeEntry (n, offset) e =
 
 -- The file's text after the index must be as long as the entries say, which
 -- refuses a torn or extended file before any section is hashed.
-checkLength : List IndexEntry -> String -> Result InterfaceFault Unit
-checkLength entries rest =
-  let want = sum (map (e => e.ieLength) entries)
+checkLength : CarriedEntry ->
+  List IndexEntry ->
+  String ->
+  Result InterfaceFault Unit
+checkLength carried entries rest =
+  let want = carried.ceLength + sum (map (e => e.ieLength) entries)
   let have = S.byteLength rest
   if want /= have then
     F.refuse
@@ -622,12 +667,29 @@ readSection codec receiver rest e =
     else
       Ok section
 
--- The writer's high-water, the index's entries and the text after the index,
--- once [gate] has found the header's key fresh and the index matches its digest.
+-- The carried block of [rest] (the text after the index), once its digest matches
+-- the index's.
+readCarried : CarriedEntry -> String -> Result InterfaceFault (List TcDiag)
+readCarried carried rest
+  | carried.ceLength == 0 = Ok []
+  | otherwise =
+    let text = stringSliceBytes 0 carried.ceLength rest
+    if sha256Hex text /= carried.ceDigest then
+      F.refuse "file/carried" "the carried block does not match its digest"
+    else
+      mapErr Malformed (do
+        node <- parseSExp text
+        match node
+          SList [SAtom "carried", ds] => listOfSExp decDiag "carried" ds
+          _ => misfit "carried" [("carried", 1)] node)
+
+-- The writer's high-water, the index's carried entry and entries and the text
+-- after the index, once [gate] has found the header's key fresh and the index
+-- matches its digest.
 openGated : ModuleFileCodec ->
   (FileKey -> Option String) ->
   String ->
-  Result InterfaceFault (Int, List IndexEntry, String)
+  Result InterfaceFault (Int, CarriedEntry, List IndexEntry, String)
 openGated codec gate text = do
   (fields, digest, prefix, rest) <- openFramedPrefix
     codec.mfTag
@@ -637,8 +699,8 @@ openGated codec gate text = do
   (key, high, count) <- mapErr Malformed (readHeaderFields fields)
   _ <- stale (gate key)
   _ <- verifyDigest digest prefix
-  entries <- mapErr Malformed (readIndex high count prefix)
-  Ok (high, entries, rest)
+  (carried, entries) <- mapErr Malformed (readIndex high count prefix)
+  Ok (high, carried, entries, rest)
 
 -- The writer's high-water and the file's sections, read over the receiver's
 -- in-process [receiver] key, once [gate] has found the header's key fresh.  The
@@ -659,8 +721,9 @@ decodeModuleFileGatedWith : ModuleFileCodec ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
 decodeModuleFileGatedWith codec gate receiver text = do
-  (high, entries, rest) <- openGated codec gate text
-  _ <- checkLength entries rest
+  (high, carried, entries, rest) <- openGated codec gate text
+  _ <- checkLength carried entries rest
+  _ <- readCarried carried rest
   sections <- traverse (readSection codec receiver rest) entries
   Ok (high, sections)
 
@@ -685,13 +748,27 @@ decodeModuleSectionGatedWith : ModuleFileCodec ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
 decodeModuleSectionGatedWith codec gate holds receiver text = do
-  (high, entries, rest) <- openGated codec gate text
+  (high, found) <- decodeModuleSectionCarriedWith codec gate holds receiver text
+  Ok (high, map fst found)
+
+-- `decodeModuleSectionGatedWith` with the file's carried block beside the
+-- interface; the block is hashed and decoded only when a section is chosen.
+export
+decodeModuleSectionCarriedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option (ModuleInterface, List TcDiag))
+decodeModuleSectionCarriedWith codec gate holds receiver text = do
+  (high, carried, entries, rest) <- openGated codec gate text
   match find (e => holds e.ieJoins) entries
     None => Ok (high, None)
     Some e => do
-      _ <- checkLength entries rest
+      _ <- checkLength carried entries rest
       section <- readSection codec receiver rest e
-      Ok (high, Some section.msInterface)
+      diags <- readCarried carried rest
+      Ok (high, Some (section.msInterface, diags))
 
 -- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,
 -- and this one has already run, so it takes the component it found.

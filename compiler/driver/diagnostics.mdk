@@ -5,6 +5,7 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
 import types.capability_manifest.{EntryKey(..)}
+import driver.interface_files.{ServedLibraries(..)}
 -- compiler/driver/diagnostics.mdk — structured error pipeline (Phase A.4)
 --
 -- Runs all pipeline stages accumulating diagnostics
@@ -1036,8 +1037,11 @@ frontNamedFile (mid, path, raw) =
 -- single file resolve rejects is never driven, under any policy.
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
 -- it rejects is not driven (`check`, `run`, `check-policy`, `manifest`).
--- `PlainRunLibraries` uses verified library body checks and the warnings
+-- `PlainRunLibraries served` uses verified library body checks and the warnings
 -- rendered by a plain project run. The resolver still supplies scopes and exports.
+-- `CheckServedLibraries served`: `NeverDriveRejected`'s complete warnings, and the
+-- graph's served modules resolved as checked libraries and replayed from their
+-- files in place of the raw-tree passes (`check`).
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
@@ -1051,7 +1055,8 @@ frontNamedFile (mid, path, raw) =
 -- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
-  | PlainRunLibraries (List String)
+  | PlainRunLibraries ServedLibraries
+  | CheckServedLibraries ServedLibraries
   | DriveUnblocked String ChainSteps
   | DriveUnblockedOf String ChainSteps ResolvedProgram
   | ResolvedByGate ResolvedProgram
@@ -1189,10 +1194,14 @@ frontEnd exportsFor drive fi = match fi.fiProgram
         False => driveWith warnings resolved
     match fi.fiPolicy
       NeverDriveRejected => accepted CompleteWarnings (resolveGraph walk pairs)
-      PlainRunLibraries libs =>
+      PlainRunLibraries served =>
         accepted
-          projectRunWarnings
-          (resolveGraphWithCheckedLibraries libs walk pairs)
+          (ServedWarnings projectRunWarnings served.slDiags)
+          (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+      CheckServedLibraries served =>
+        accepted
+          (ServedWarnings CompleteWarnings served.slDiags)
+          (resolveGraphWithCheckedLibraries served.slIds walk pairs)
       DriveUnblocked chainKey steps =>
         unblocked
           chainKey
@@ -2253,10 +2262,14 @@ savedTreeKeys seeded mods resolved =
     (resolvedPreludeKey resolved)
 
 -- Only complete diagnostic folds can be reused by an editor or JSON request.
+-- `ServedWarnings base carried` is `base` for every module but those `carried`
+-- holds: a fresh interface file served them, and its rows stand for their
+-- raw-tree diagnostics.
 data GraphWarnings =
   | CompleteWarnings
   | CachedWarnings String
   | ProjectRunWarnings
+  | ServedWarnings GraphWarnings (OrdMap (List TcDiag))
 
 projectRunWarnings : GraphWarnings
 projectRunWarnings =
@@ -2284,7 +2297,10 @@ typecheckDiagsFold : DriveOutputs ->
   List (String, (List TcDiag, List TcDiag)) ->
   List (String, List Diag) ->
   List (String, List Diag)
-typecheckDiagsFold outputs sibling warnings resolved mods modPairs tcByMid buckets =
+typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid buckets =
+  let (warnings, carried) = match allWarnings
+    ServedWarnings base rows => (base, rows)
+    _ => (allWarnings, omEmpty)
   let served = match warnings
     CachedWarnings key => Some key
     _ => None
@@ -2293,6 +2309,7 @@ typecheckDiagsFold outputs sibling warnings resolved mods modPairs tcByMid bucke
   let desugaredPool = omFromPairs (reverseL modPairs) omEmpty
   let passes = RawPasses {
     rpWarnings = warnings,
+    rpCarried = carried,
     rpCoreExports = coreExports coreP,
     rpExports = resolvedExportTable resolved,
     rpSubjectOf = importerSubject sibling modPairs,
@@ -2332,6 +2349,7 @@ typecheckDiagsFold outputs sibling warnings resolved mods modPairs tcByMid bucke
 -- warns) by module id.
 data RawPasses = RawPasses {
   rpWarnings : GraphWarnings,
+  rpCarried : OrdMap (List TcDiag),
   rpCoreExports : ModuleExports,
   rpExports : OrdMap ModuleExports,
   rpSubjectOf : String -> Option (String, List Decl),
@@ -2535,7 +2553,7 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
           (map (k => joinNl [k, boolKey sibling]) graph)
           ids
           (mid, path, prog)
-          (_ => rawTreeDiags passes known (mid, path, prog))
+          (_ => servedOrRawDiags passes known (mid, path, prog))
       let (tcErrs, tcWarns) = optionOr ([], []) (omLookup mid passes.rpTc)
       let tcReported = match lookupBucket path buckets
         Some existing => not (resolveRejected existing)
@@ -2547,6 +2565,69 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
         (withIdentity mid ident ids)
         rest
         (pushDiags path (rawDiags ++ errDiags ++ warnDiags) buckets)
+
+-- A served module's raw-tree diagnostics are the rows its file carries and its
+-- exports are resolve's, which no pass reads the body for; any other module's,
+-- and a served one resolve gave no exports, are computed by `rawTreeDiags`.
+-- Under `ProjectRunWarnings` the guard rows are not kept, as that arm never
+-- computes them.
+servedOrRawDiags : RawPasses ->
+  OrdMap ModuleExports ->
+  (String, String, List Decl) ->
+  (List Diag, ModuleExports)
+servedOrRawDiags passes known (mid, path, prog) = match (
+  omLookup mid passes.rpCarried,
+  omLookup mid passes.rpExports,
+)
+  (Some rows, Some exp) => (
+    map diagOfCarried (filter (carriedKept passes.rpWarnings) rows),
+    exp,
+  )
+  _ => rawTreeDiags passes known (mid, path, prog)
+
+carriedKept : GraphWarnings -> TcDiag -> Bool
+carriedKept ProjectRunWarnings (TcDiag code _ _ _ _ _) =
+  code /= WGuardInexhaustive && code /= WNonexhaustiveClauses
+carriedKept _ _ = True
+
+-- The codes only `rawTreeDiags` gives a bucket: the typecheck's own rows never
+-- carry them.
+isRawPassCode : DiagCode -> Bool
+isRawPassCode RCannotDerive = True
+isRawPassCode WGuardInexhaustive = True
+isRawPassCode WNonexhaustiveClauses = True
+isRawPassCode WPreludeMethodShadow = True
+isRawPassCode _ = False
+
+-- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
+export
+rawPassRows : List Diag -> List TcDiag
+rawPassRows = filterMap rawPassRow
+
+rawPassRow : Diag -> Option TcDiag
+rawPassRow (Diag sev (Coded code) msg loc help fix)
+  | isRawPassCode code =
+    Some (TcDiag code (carriedSeverity sev) loc msg help (carriedFix fix))
+rawPassRow _ = None
+
+carriedSeverity : Severity -> Int
+carriedSeverity SevError = 1
+carriedSeverity SevWarning = 2
+
+carriedFix : Option Fix -> Option (Loc, String)
+carriedFix (Some (Fix l r)) = Some (l, r)
+carriedFix _ = None
+
+-- The `Diag` a carried row stands for, unlike `diagOfTypeError` keeping its severity.
+diagOfCarried : TcDiag -> Diag
+diagOfCarried (TcDiag code severity loc msg help fix) =
+  Diag
+    (if severity == 1 then SevError else SevWarning)
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
 
 -- One module's derive, guard-exhaustiveness and prelude-shadow diagnostics, and its
 -- exports for the modules after it.

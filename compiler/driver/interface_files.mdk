@@ -23,7 +23,8 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
-  decodeModuleSectionGatedWith, decodeModuleFileGatedWith, readModuleFileKeyWith
+  decodeModuleSectionCarriedWith, decodeModuleFileGatedWith,
+  readModuleFileKeyWith
 }
 import types.module_tree_ids.{relocateTreeInterface}
 import types.module_tree_sexp.{treeFileCodec}
@@ -38,6 +39,7 @@ import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
+import types.publish.{TcDiag}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
   InterfaceSection, readInterfaceGated, readInterfaceKey, cacheOfSections,
@@ -778,6 +780,19 @@ seedStdlibFiles : (String -> <IO> Unit) ->
 seedStdlibFiles stop inputs owned loaded =
   reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
 
+-- The stdlib modules a drive may take as checked libraries and what their files
+-- carry: [slIds] the ids seeded from a fresh file, [slDiags] for each of them the
+-- raw-tree diagnostics of its own body, as `interface write` recorded them.
+public export data ServedLibraries = ServedLibraries {
+  slIds : List String,
+  slDiags : OrdMap (List TcDiag),
+}
+
+-- Serving nothing: every module is checked.
+export
+noServedLibraries : ServedLibraries
+noServedLibraries = ServedLibraries { slIds = [], slDiags = omEmpty }
+
 -- A fully decoded facts section was written after the module and its imports
 -- passed resolution. Missing sections and stale dependencies need source checks.
 export
@@ -785,11 +800,11 @@ seedCheckedLibraries : (String -> <IO> Unit) ->
   PreludeInputs ->
   List String ->
   List LoadedDecls ->
-  <IO> List String
+  <IO> ServedLibraries
 seedCheckedLibraries stop inputs owned loaded =
   let done = seedModuleFiles inputs owned loaded
   reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
-  omKeys done.sdSeeded
+  ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried }
 
 -- A server returns this notice to the request whose source graph it seeded.
 export
@@ -824,7 +839,8 @@ seedModuleFiles inputs owned loaded =
 -- module importing it can serve its own recording. A receipt belongs to one
 -- session and survives only while the next graph still reads that file.
 -- The exact verified bytes avoid hashing an unchanged file on each edit.
-export data FactReceipt = FactReceipt String FileKey Int ModuleInterface
+export data FactReceipt =
+  FactReceipt String FileKey Int ModuleInterface (List TcDiag)
 
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
@@ -892,7 +908,12 @@ seedFilesFrom : SeedFiles ->
   List LoadedDecls ->
   <IO> SeedState
 seedFilesFrom source inputs owned loaded =
-  let seed = SeedState { sdSeeded = omEmpty, sdHigh = 0, sdVerdicts = [] }
+  let seed = SeedState {
+    sdSeeded = omEmpty,
+    sdCarried = omEmpty,
+    sdHigh = 0,
+    sdVerdicts = [],
+  }
   if interfacesDisabled () then
     seed
   else match stdlibModulesOf inputs.pnStdlibDir owned loaded
@@ -966,6 +987,7 @@ isStdlibModule stdlibDir owned (mid, path, _) =
 -- high-water of the files read, and each module's verdict, newest first.
 data SeedState = SeedState {
   sdSeeded : OrdMap String,
+  sdCarried : OrdMap (List TcDiag),
   sdHigh : Int,
   sdVerdicts : List (String, FileVerdict),
 }
@@ -994,7 +1016,7 @@ seedOne source join ids st (m, key) =
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
-        Ok (high, Some stored) => match seedValue source m stored
+        Ok (high, Some (stored, carried)) => match seedValue source m stored
           None => withVerdict st m (FileStale "binder span")
           Some mi =>
             seedModuleInterfaces [mi]
@@ -1002,6 +1024,7 @@ seedOne source join ids st (m, key) =
               { st |
                 sdSeeded =
                   omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+                sdCarried = omInsert m.lmId carried st.sdCarried,
                 sdHigh = max st.sdHigh high,
               }
               m
@@ -1013,11 +1036,11 @@ readSeedSection : SeedFiles ->
   List Atom ->
   ModuleKey ->
   String ->
-  <IO> Result InterfaceFault (Int, Option ModuleInterface)
+  <IO> Result InterfaceFault (Int, Option (ModuleInterface, List TcDiag))
 readSeedSection source path key join receiver text =
   let decode =
     codec =>
-      decodeModuleSectionGatedWith
+      decodeModuleSectionCarriedWith
         codec
         (keyDifference key)
         (joins => any (j => joinKey j == joinKey join) joins)
@@ -1027,13 +1050,15 @@ readSeedSection source path key join receiver text =
     FactFiles None => decode factsFileCodec
     FactFiles (Some (FactMemo old kept)) =>
       let decoded = match omLookup key.fkModule old
-        Some (FactReceipt bytes valid high mi) if bytes == text
+        Some (FactReceipt bytes valid high mi carried) if bytes == text
           && isNone (keyDifference key valid)
-          && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
+          && mi.miKeyText == moduleKeyText receiver =>
+          Ok (high, Some (mi, carried))
         _ => decode factsFileCodec
       match decoded
-        Ok (high, Some mi) =>
-          kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
+        Ok (high, Some (mi, carried)) =>
+          kept :=
+            omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
     TreeFiles _ _ => do
