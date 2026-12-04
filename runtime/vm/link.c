@@ -738,6 +738,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
 
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
+  mdk_vm_word previous = 0;
+  int known_witness = 0;
   uint32_t instructions = 0;
   f->layout = GC_malloc_atomic(f->code_size);
   if (!f->layout) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
@@ -752,6 +754,14 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t args[3] = {0, 0, 0};
     for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
     if (!operands(p, owner, at, op, args, fault)) return 0;
+    if (op == MDK_BC_MAKE_DICT && (!args[1] || (args[1] == 1 && known_witness))) {
+      previous = mdk_vm_prepare_dictionary(p, p->references[args[0]].dictionary,
+                                           args[1] ? &previous : NULL);
+      known_witness = previous != 0;
+    } else {
+      previous = 0;
+      known_witness = op == MDK_BC_NULL_DICT;
+    }
     uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     unsigned compact = pops < MDK_VM_WIDE_POPS ? (unsigned)pops : MDK_VM_WIDE_POPS;
     f->layout[at] = (unsigned char)(1 + (compact << 2) + (unsigned)shape->operands);
