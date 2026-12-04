@@ -371,6 +371,7 @@ eval,native` runs them under both and fails if either does. `--engines wasm`
 runs them as WebAssembly under Node; it needs a Wasm emitter
 (`MEDAKA_WASM_EMITTER`), `wasm-tools` and `node`. The interpreter used for tests
 is deliberately closed off from the machine: file and environment primitives are
-refused there, and printed output is captured.
+refused there, and printed output is captured. Under `--engines eval` a `test`
+that panics is an errored row that names it, and the later tests still run.
 [Engines and Targets](engines-and-targets.md) explains the difference and how to
 look up what each engine does with a given primitive.

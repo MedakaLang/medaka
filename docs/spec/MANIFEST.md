@@ -1577,7 +1577,7 @@ module: in a project that does not grant, an example of `lib.mdk` that calls `ar
 is an `ERROR` example (``name error: `arrayGetUnsafe` is an internal-only primitive ...``), and in
 a project that grants, it passes. `medaka test` takes no `--allow-internal` flag
 (`medaka test: unrecognized flag '--allow-internal' (known: --native, --json, --engines,
---filter, --seed, --cases, --props-worker)`); a project that needs the privilege grants it in
+--filter, --seed, --cases, --eval-worker)`); a project that needs the privilege grants it in
 its manifest, which the first remedy names. A module's own top-level definition spelled like an internal extern shadows it,
 as on every verb (`docs/spec/SHADOW-SEMANTICS.md` L2): a test file that defines
 `arrayGetUnsafe () = 99` and calls it passes, and `check` accepts it. An own `extern` of that
