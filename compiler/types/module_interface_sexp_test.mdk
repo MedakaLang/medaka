@@ -387,6 +387,21 @@ test "a standalone alternative that renders as the scheme is written as same and
             _ => fail "a file refused"
         _ => fail "the library lacks total or birthday"
 
+test "a standalone alternative with an unknown head is refused with the heads that position admits" =
+  let _ = richDrive "sb" 7803 "sb-k"
+  match interfaceOf "sb_lib"
+    None => fail "the library recorded no interface"
+    Some lib => match lookupAssoc "total" lib.miExports
+      None => fail "the library lacks total"
+      Some total =>
+        let good =
+          fileOf (withStandalone lib "total" total (Some total.feScheme))
+        let sane =
+          withSectionText good (S.replace " same " " sane " (sectionsText good))
+        expectEqual
+          "malformed file/0/section.2/module-interface.2/0/1/export.2: sane: unknown head; expected one of none, same, some"
+          (verdict (readAny lib.miKey sane))
+
 test "the writer's high-water and ids above any a drive mints come back" =
   let _ = richDrive "mh" 7745 "mh-k"
   match interfaceOf "mh_lib"
@@ -1357,24 +1372,27 @@ test "a carried block that does not match its index is refused" =
 
 -- ── refusals carry the path of the node they name ───────────────────────────
 
-test "a node deep in a section is refused at its path by the whole-file and the served reader" =
+-- [text] read by the full reader's section door over [mi]'s key.
+fullPicked : ModuleInterface -> String -> String
+fullPicked mi text =
+  picked (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
+
+test "a node deep in a section is refused at its path by the whole-file and the full reader" =
   match recorded ()
     None => fail "no interface recorded"
     Some (mi, good) =>
       let bad = withSectionText good (withBadTyvarId (sectionsText good))
+      let deepRefusal =
+        "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
       expectEach [
         ("the file as written", expectEqual "ok" (verdict (readFor mi good))),
         (
           "a bad integer in a scheme, whole-file reader",
-          expectEqual
-            "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
-            (verdict (readFor mi bad)),
+          expectEqual deepRefusal (verdict (readFor mi bad)),
         ),
         (
-          "a bad integer in a scheme, served reader",
-          expectEqual
-            "malformed file/0/section.2/module-interface.1/moddiags.2/0/binding/binding.2/pub.1/forall.6/fun.1/tv.1: expected an integer"
-            (picked (decodeModuleSectionGated noGate (_ => True) mi.miKey bad)),
+          "a bad integer in a scheme, full reader",
+          expectEqual deepRefusal (fullPicked mi bad),
         ),
       ]
 
@@ -1400,21 +1418,24 @@ test "a carried row whose node is wrong is refused at its path" =
     Some (mi, _) =>
       let text = carryingFile mi carriedRows
       let bad = withBadCarriedRow text
+      let badSeverity = "malformed carried/0/tcdiag.2: expected an integer"
       expectEach [
         ("the file as written", expectEqual "ok" (fullVerdict mi text)),
         (
           "a bad severity, served reader",
-          expectEqual
-            "malformed carried/0/tcdiag.2: expected an integer"
-            (verdict (carriedOfFile mi bad)),
+          expectEqual badSeverity (verdict (carriedOfFile mi bad)),
         ),
         (
           "a bad severity, whole-file reader",
-          expectEqual
-            "malformed carried/0/tcdiag.2: expected an integer"
-            (fullVerdict mi bad),
+          expectEqual badSeverity (fullVerdict mi bad),
         ),
       ]
+
+-- The refusal of a tree payload as its path and text, or "ok".
+treePayloadVerdict : String -> String
+treePayloadVerdict text = match decodeTreePayload text
+  Err e => "\{e.sePath}: \{e.seWhat}"
+  Ok _ => "ok"
 
 test "a torn tree payload is refused at its path" =
   let node = "(trees ((a (x))) () () () () () () () () () () () () ())"
@@ -1423,17 +1444,13 @@ test "a torn tree payload is refused at its path" =
       "a pair deep in the first field",
       expectEqual
         "file/trees.1/0/1/0: expected an integer"
-        (match decodeTreePayload "()\n()\n()\n\{node}"
-          Err e => "\{e.sePath}: \{e.seWhat}"
-          Ok _ => "ok"),
+        (treePayloadVerdict "()\n()\n()\n\{node}"),
     ),
     (
       "a record of the wrong width",
       expectEqual
         "file: trees: expected 14 field(s)"
-        (match decodeTreePayload "()\n()\n()\n(trees)"
-          Err e => "\{e.sePath}: \{e.seWhat}"
-          Ok _ => "ok"),
+        (treePayloadVerdict "()\n()\n()\n(trees)"),
     ),
   ]
 
@@ -1471,9 +1488,9 @@ sectionLinesOf : Result InterfaceFault (List ModuleSection) -> List String
 sectionLinesOf (Ok sections) = map sectionLine sections
 sectionLinesOf (Err fault) = [verdict (Err fault)]
 
--- The binder rows the full reader finds in the file [text].
-bindersIn : String -> Int
-bindersIn text = match sectionsReadBy fullSectionReader (mi => mi) text
+-- The number of binder rows the full reader finds in the file [text].
+binderCountIn : String -> Int
+binderCountIn text = match sectionsReadBy fullSectionReader (mi => mi) text
   Ok sections => sum (map (s => length s.msInterface.miBinders) sections)
   Err _ => 0
 
@@ -1492,7 +1509,9 @@ test "the facts doors' reader of every stdlib file is the full reader's less the
       labelFail "module files" (expectGreaterThan 0 (length files)),
       labelFail
         "binder rows the full reader finds"
-        (expectGreaterThan 0 (sum (map ((_, text) => bindersIn text) files))),
+        (expectGreaterThan
+          0
+          (sum (map ((_, text) => binderCountIn text) files))),
       expectEach
         (map
           ((path, text) => (
@@ -1525,9 +1544,7 @@ test "a section the facts doors' reader refuses is refused as the full reader re
               (_ => True)
               mi.miKey
               text)
-      let full =
-        text =>
-          picked (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
+      let full = fullPicked mi
       let longRow = withFields withLongRow good
       let wide = withFields (++ [SList []]) good
       expectEach [

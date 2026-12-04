@@ -40,9 +40,14 @@ import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), interfaceFormatVersion,
   cacheOfSections, encodeInterface, decodeInterface, readInterface,
   readInterfaceGated, renderFault, monoNode, schemeNode, paramNode, originNode,
-  rooted, decMono, decScheme, decRow, decParam, decOrigin, decClasses
+  rooted, decMono, decScheme, decRow, decParam, decOrigin, decClasses, Reader,
+  atomOfSExp, atomUnder, effLabelOfSExp, effLabelUnder, monoUnder, effRowUnder,
+  authorityOfSExp, authorityUnder, vecOblOfSExp, vecOblUnder, pubSchemeUnder,
+  ifaceRefUnder, bindingUnder, surfaceTyUnder, variantUnder, tabKeyUnder,
+  dataVisUnder, recordInfoUnder, predicateSlotUnder, methodPredicateSlotUnder,
+  cDeclaredPrefixUnder
 }
-import types.interface_frame.{sha256Hex}
+import types.interface_frame.{sha256Hex, InterfaceFault}
 import types.prelude_interface.{
   PreludeInterface(..), InterfaceKey(..), keysMatch, currentPreludeInterface
 }
@@ -1842,31 +1847,81 @@ withBadTyvarId text = match S.indexOf "(tv " text
   Some i => "\{S.take (i + 4) text}x\{S.drop (i + 5) text}"
   None => text
 
+-- The fault of a read as text, or "ok".
+faultText : Result InterfaceFault a -> String
+faultText (Err f) = renderFault f
+faultText (Ok _) = "ok"
+
+-- The file of the prelude's interface under the one IO join.
+goodFile : PreludeInterface -> String
+goodFile pi = encodeInterface (fileOf [([[ioUnit]], pi)])
+
 test "the gated reader refuses a node deep in a scheme with the path it is at" =
   match preludeInterface ()
     Err e => fail e
     Ok pi =>
-      let good = encodeInterface (fileOf [([[ioUnit]], pi)])
-      let said =
-        r => match r
-          Err f => renderFault f
-          Ok _ => "ok"
+      let good = goodFile pi
       let deep = withBadTyvarId good
       expectEach [
-        ("the file as written", expectEqual "ok" (said (readInterface good))),
+        (
+          "the file as written",
+          expectEqual "ok" (faultText (readInterface good)),
+        ),
         (
           "a bad integer in a scheme",
           expectEqual
             "file/0/section.2/interface.3/pop.1/0/1/0/sprow.3/pub/pub.1/forall.6/fun.1/tv.1: expected an integer"
-            (said (readInterfaceGated (_ => None) deep)),
+            (faultText (readInterfaceGated (_ => None) deep)),
         ),
         (
           "a field of the wrong shape, gated reader",
           expectEqual
             "file/0/section.2/interface.16: expected an integer"
-            (said (readInterfaceGated (_ => None) (corrupted good))),
+            (faultText (readInterfaceGated (_ => None) (corrupted good))),
         ),
       ]
+
+-- A node no fixed-root reader accepts.
+unknownHeadNode : SExp
+unknownHeadNode = SList [SAtom "zz", SAtom "zz"]
+
+-- Under the tracked path "p", the reader of root name [root] refuses at
+-- "p/<root>", and with the path and text its whole-value reader gives nested
+-- under "p".
+pinsRoot : String -> (SExp -> Result SexpError a) -> Reader a -> Expectation
+pinsRoot root ofSExp under =
+  let viaNested = refusal (nested ofSExp "p" unknownHeadNode)
+  expectAll [
+    expectEqual (Some "p/\{root}") (map fst viaNested),
+    expectEqual viaNested (refusal (under "p" unknownHeadNode)),
+  ]
+
+test "a fixed-root reader under a tracked path refuses as its whole-value reader nested does" = expectEach
+  [
+    ("atom", pinsRoot "atom" atomOfSExp atomUnder),
+    ("label", pinsRoot "label" effLabelOfSExp effLabelUnder),
+    ("mono", pinsRoot "mono" monoOfSExp monoUnder),
+    ("row", pinsRoot "row" effRowOfSExp effRowUnder),
+    ("authority", pinsRoot "authority" authorityOfSExp authorityUnder),
+    ("obl", pinsRoot "obl" vecOblOfSExp vecOblUnder),
+    ("pub", pinsRoot "pub" pubSchemeOfSExp pubSchemeUnder),
+    ("iface", pinsRoot "iface" ifaceRefOfSExp ifaceRefUnder),
+    ("binding", pinsRoot "binding" bindingOfSExp bindingUnder),
+    ("ty", pinsRoot "ty" surfaceTyOfSExp surfaceTyUnder),
+    ("variant", pinsRoot "variant" variantOfSExp variantUnder),
+    ("tabkey", pinsRoot "tabkey" tabKeyOfSExp tabKeyUnder),
+    ("vis", pinsRoot "vis" dataVisOfSExp dataVisUnder),
+    ("record", pinsRoot "record" recordInfoOfSExp recordInfoUnder),
+    ("slot", pinsRoot "slot" predicateSlotOfSExp predicateSlotUnder),
+    (
+      "mslot",
+      pinsRoot "mslot" methodPredicateSlotOfSExp methodPredicateSlotUnder,
+    ),
+    (
+      "prefix",
+      pinsRoot "prefix" cDeclaredPrefixOfSExp cDeclaredPrefixUnder,
+    ),
+  ]
 
 test "the prelude's file round-trips with its key, joins and every row" =
   match preludeInterface ()
