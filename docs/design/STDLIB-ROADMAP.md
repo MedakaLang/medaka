@@ -236,7 +236,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 
 | Area | Medaka today | Reference norm | Verdict |
 |---|---|---|---|
-| Strings | 64 names, always valid UTF-8, an opaque cursor | Elixir `String` | solid for ASCII; case mapping follows Unicode 17.0, character classification is ASCII, under `Ascii` names (`isAlphaAscii` and the rest) (`MedakaLang/medaka#417`) |
+| Strings | 64 names, always valid UTF-8, an opaque cursor | Elixir `String` | solid for ASCII; case mapping follows Unicode 17.0, letter and punctuation classification is ASCII, under `Ascii` names (`isAlphaAscii` and the rest); `isDigit` accepts ASCII digits and `isSpace` also accepts the Unicode spaces (`MedakaLang/medaka#417`) |
 | Unicode | grapheme clusters at Unicode 17 | Elixir, Go `unicode`, Rust `char` | thin: no general categories, no normalization, no caseless comparison |
 | Number formatting | interpolation, `toFixed`, `groupThousands`, padding, `toHex` on fixed widths, `fromIntRadix` and `toIntRadix` | Go `strconv`, Rust `fmt` | thin: no exponent or precision control |
 | Bytes and binary | `bytes`, `mut_bytes`, `bytebuilder`, `byteparser`, hex, base32, base64 (padded and unpadded), percent, uvarint | Go `bytes` and `encoding/binary` | solid |
