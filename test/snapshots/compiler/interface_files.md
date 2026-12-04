@@ -1,5 +1,5 @@
 # META
-source_lines=1152
+source_lines=1139
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -44,7 +44,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..), manifestDriverFor}
 import types.invocation_basis.{requestedWrapperViewModules}
-import types.serve_policy.{fileServable}
+import types.serve_policy.{fileServable, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads}
 import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}
 import types.publish.{TcDiag}
@@ -788,19 +788,6 @@ seedStdlibFiles : (String -> <IO> Unit) ->
 seedStdlibFiles stop inputs owned loaded =
   reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
 
--- The stdlib modules a drive may take as checked libraries and what their files
--- carry: [slIds] the ids seeded from a fresh file, [slDiags] for each of them the
--- raw-tree diagnostics of its own body, as `interface write` recorded them.
-public export data ServedLibraries = ServedLibraries {
-  slIds : List String,
-  slDiags : OrdMap (List TcDiag),
-}
-
--- Serving nothing: every module is checked.
-export
-noServedLibraries : ServedLibraries
-noServedLibraries = ServedLibraries { slIds = [], slDiags = omEmpty }
-
 -- A fully decoded facts section was written after the module and its imports
 -- passed resolution. Missing sections and stale dependencies need source checks.
 export
@@ -1179,7 +1166,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "requestedWrapperViewModules" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false) (mem "asyncMainPinName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
@@ -1316,9 +1303,6 @@ staleModule _ = None
 (DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EApp (EApp (EVar "seedStdlibNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))))
-(DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
-(DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
-(DFunDef false "noServedLibraries" () (ERecordCreate "ServedLibraries" ((fa "slIds" (EListLit)) (fa "slDiags" (EVar "omEmpty")))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
 (DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
@@ -1396,7 +1380,7 @@ staleModule _ = None
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "requestedWrapperViewModules" false))))
-(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false) (mem "asyncMainPinName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
@@ -1533,9 +1517,6 @@ staleModule _ = None
 (DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EApp (EApp (EVar "seedStdlibNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))))
-(DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
-(DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
-(DFunDef false "noServedLibraries" () (ERecordCreate "ServedLibraries" ((fa "slIds" (EListLit)) (fa "slDiags" (EVar "omEmpty")))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
 (DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))

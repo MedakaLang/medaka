@@ -14,12 +14,13 @@ import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
 import driver.build_cmd.{readPreludeSourcesAs}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
   stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
-  seedSessionFacts, seedCheckedLibraries, ServedLibraries(..)
+  seedSessionFacts, seedCheckedLibraries
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), fileKeyText,

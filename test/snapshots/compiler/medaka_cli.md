@@ -58,11 +58,11 @@ import driver.build_cmd.{
   defaultMedakaRoot,
   readPreludeSources,
 }
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedStdlibFiles, seedCheckedLibraries, ServedLibraries(..),
-  stdlibModuleParser, servedHeads
+  seedStdlibFiles, seedCheckedLibraries, stdlibModuleParser, servedHeads
 }
 import support.util.{
   envOr,
@@ -3771,7 +3771,8 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false) (mem "fetchHelpText" false) (mem "fetchArgSpec" false))))
 (DUse false (UseGroup ("tools" "add_cmd") ((mem "runAdd" false) (mem "addHelpText" false) (mem "addArgSpec" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "checkPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false) (mem "seedStdlibFiles" false) (mem "seedCheckedLibraries" false) (mem "ServedLibraries" true) (mem "stdlibModuleParser" false) (mem "servedHeads" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "checkPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false) (mem "seedStdlibFiles" false) (mem "seedCheckedLibraries" false) (mem "stdlibModuleParser" false) (mem "servedHeads" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromNames" false))))
@@ -4244,7 +4245,8 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "fetch_cmd") ((mem "runFetch" false) (mem "fetchHelpText" false) (mem "fetchArgSpec" false))))
 (DUse false (UseGroup ("tools" "add_cmd") ((mem "runAdd" false) (mem "addHelpText" false) (mem "addArgSpec" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildTarget" true) (mem "BuildPaths" true) (mem "BuildOptions" true) (mem "defaultBuildOptions" false) (mem "ppBuildReport" false) (mem "runBuild" false) (mem "emitRtObj" false) (mem "emitPreludeObj" false) (mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "checkPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false) (mem "seedStdlibFiles" false) (mem "seedCheckedLibraries" false) (mem "ServedLibraries" true) (mem "stdlibModuleParser" false) (mem "servedHeads" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "shippedInputs" false) (mem "checkPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false) (mem "seedStdlibFiles" false) (mem "seedCheckedLibraries" false) (mem "stdlibModuleParser" false) (mem "servedHeads" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "reverseL" false) (mem "testFileSuffix" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "endsWith" false) (mem "filterList" false) (mem "contains" false) (mem "listLen" false) (mem "schemeLineName" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omFromNames" false))))

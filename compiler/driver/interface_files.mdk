@@ -40,7 +40,7 @@ import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..), manifestDriverFor}
 import types.invocation_basis.{requestedWrapperViewModules}
-import types.serve_policy.{fileServable}
+import types.serve_policy.{fileServable, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads}
 import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}
 import types.publish.{TcDiag}
@@ -783,19 +783,6 @@ seedStdlibFiles : (String -> <IO> Unit) ->
   <IO> Unit
 seedStdlibFiles stop inputs owned loaded =
   reportStaleLine stop None (seedStdlibNotice inputs owned loaded)
-
--- The stdlib modules a drive may take as checked libraries and what their files
--- carry: [slIds] the ids seeded from a fresh file, [slDiags] for each of them the
--- raw-tree diagnostics of its own body, as `interface write` recorded them.
-public export data ServedLibraries = ServedLibraries {
-  slIds : List String,
-  slDiags : OrdMap (List TcDiag),
-}
-
--- Serving nothing: every module is checked.
-export
-noServedLibraries : ServedLibraries
-noServedLibraries = ServedLibraries { slIds = [], slDiags = omEmpty }
 
 -- A fully decoded facts section was written after the module and its imports
 -- passed resolution. Missing sections and stale dependencies need source checks.

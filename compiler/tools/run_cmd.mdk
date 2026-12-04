@@ -10,9 +10,10 @@ import tools.run_drive.{
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
-  PreludeInputs(..), ServedLibraries(..), reportStaleLine, interfacesDisabled,
-  stdlibModuleParser, loadsStdlibModule, packageSourceDigests
+  PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
+  loadsStdlibModule, packageSourceDigests
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc}
 import support.opcount.{setOpCounting, opSnap}
