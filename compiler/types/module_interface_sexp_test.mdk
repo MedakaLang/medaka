@@ -23,9 +23,9 @@ import types.module_interface_test_support.{
   bareDrive, chainDrive, entrySrc, leafSrc, render, renderRow
 }
 import types.module_interface.{
-  FileKey(..), ModuleInterface(..), ModuleKey(..), applyModuleInterface,
-  fileKeyText, freshModuleSerial, moduleInterfaceIdentity, moduleKeyText,
-  seedModuleInterfaces
+  FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
+  applyModuleInterface, fileKeyText, freshModuleSerial, moduleInterfaceIdentity,
+  moduleKeyText, seedModuleInterfaces
 }
 import fs.{walkFiles}
 import test_process.{underRoot}
@@ -42,7 +42,7 @@ import types.effect_rows.{Atom, atomWith, builtinLabel}
 import types.prelude_interface.{joinKey}
 import types.module_tree_sexp.{decodeTreePayload}
 import types.interface_sexp_test.{withBadTyvarId}
-import types.publish.{TcDiag(..)}
+import types.publish.{PubScheme, TcDiag(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
 import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
@@ -314,6 +314,78 @@ test "an interface with constructors, a record, an interface and an impl round-t
         "private bindings are recorded and not written"
         (expectAll (roundTripRows { lib | miPrivate = lib.miExports } 7742)),
     ]
+
+-- [lib] holding the one export [name] with the standalone alternative [alt].
+withStandalone : ModuleInterface ->
+  String ->
+  FrozenExport ->
+  Option PubScheme ->
+  ModuleInterface
+withStandalone lib name fe alt =
+  { lib | miExports = [(name, { fe | feStandalone = alt })] }
+
+-- The standalone alternatives of [mi]'s exports, rendered.
+standalonesOf : ModuleInterface -> List (Option String)
+standalonesOf mi = map ((_, fe) => map ppPubScheme fe.feStandalone) mi.miExports
+
+-- The section line of [mi] alone.
+lineOf : ModuleInterface -> String
+lineOf mi = sectionLine ModuleSection { msJoins = [], msInterface = mi }
+
+test "a standalone alternative that renders as the scheme is written as same and read back equal" =
+  let _ = richDrive "sa" 7801 "sa-k"
+  match interfaceOf "sa_lib"
+    None => fail "the library recorded no interface"
+    Some lib =>
+      let found = (
+        lookupAssoc "total" lib.miExports,
+        lookupAssoc "birthday" lib.miExports,
+      )
+      match found
+        (Some total, Some birthday) =>
+          let equalAlt = withStandalone lib "total" total (Some total.feScheme)
+          let otherAlt =
+            withStandalone lib "total" total (Some birthday.feScheme)
+          let noAlt = withStandalone lib "total" total None
+          let read = (
+            readAny lib.miKey (fileOf equalAlt),
+            readAny lib.miKey (fileOf otherAlt),
+            readAny lib.miKey (fileOf noAlt),
+          )
+          match read
+            (Ok (_, sameBack), Ok (_, otherBack), Ok (_, noneBack)) => expectEach
+              [
+                (
+                  "an equal alternative is the atom same",
+                  expectEqual 1 (S.countOccurrences " same " (lineOf equalAlt)),
+                ),
+                (
+                  "an equal alternative is read back equal",
+                  expectEqual
+                    [Some (ppPubScheme total.feScheme)]
+                    (standalonesOf sameBack),
+                ),
+                (
+                  "writing the read value gives the same text",
+                  expectEqual (fileOf equalAlt) (fileOf sameBack),
+                ),
+                (
+                  "a differing alternative is not the atom same",
+                  expectEqual 0 (S.countOccurrences " same " (lineOf otherAlt)),
+                ),
+                (
+                  "a differing alternative is read back equal",
+                  expectEqual
+                    [Some (ppPubScheme birthday.feScheme)]
+                    (standalonesOf otherBack),
+                ),
+                (
+                  "no alternative is read back as none",
+                  expectEqual [None] (standalonesOf noneBack),
+                ),
+              ]
+            _ => fail "a file refused"
+        _ => fail "the library lacks total or birthday"
 
 test "the writer's high-water and ids above any a drive mints come back" =
   let _ = richDrive "mh" 7745 "mh-k"

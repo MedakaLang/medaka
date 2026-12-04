@@ -43,7 +43,9 @@
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <pub-opt> <extern> <dictionary>)           `FrozenExport`
+--   (export <pub> <alt> <extern> <dictionary>)               `FrozenExport`; <alt> is
+--                                  `none`, `(some <pub>)` or `same`, the atom a
+--                                  standalone alternative that renders as <pub> is
 --   (grant <arity> (<name> ...))              `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
@@ -87,7 +89,7 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, TcDiag(..)}
+import types.publish.{ModDiags, PubScheme, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -130,7 +132,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 12
+moduleFormatVersion = 13
 
 fileTag : String
 fileTag = "medaka-module"
@@ -182,12 +184,22 @@ modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
 ]
 
 exportNode : FrozenExport -> SExp
-exportNode fe = tagged "export" [
-  pubSchemeSExp fe.feScheme,
-  optionSExp pubSchemeSExp fe.feStandalone,
-  boolNode fe.feExtern,
-  boolNode fe.feDictionary,
-]
+exportNode fe =
+  let scheme = pubSchemeSExp fe.feScheme
+  tagged "export" [
+    scheme,
+    standaloneNode scheme fe.feStandalone,
+    boolNode fe.feExtern,
+    boolNode fe.feDictionary,
+  ]
+
+-- An export's standalone alternative beside its scheme's node [scheme]: the atom
+-- `same` when it renders as the scheme does, `none` or `(some <pub>)` otherwise.
+standaloneNode : SExp -> Option PubScheme -> SExp
+standaloneNode scheme (Some alt) =
+  let node = pubSchemeSExp alt
+  if node == scheme then SAtom "same" else tagged "some" [node]
+standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
@@ -346,7 +358,9 @@ decModDiags path node = misfit path [("moddiags", 4)] node
 decExport : Reader FrozenExport
 decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
   scheme <- pubSchemeUnder (at path "export" 1) s
-  standalone <- optionOfSExp pubSchemeUnder (at path "export" 2) alt
+  standalone <- match alt
+    SAtom "same" => Ok (Some scheme)
+    _ => optionOfSExp pubSchemeUnder (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
   dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
