@@ -1,5 +1,5 @@
 # META
-source_lines=1137
+source_lines=1138
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -775,8 +775,9 @@ driveJoin _ =
     gctx.effectDomains.value
     (driveInputsFor !selectedProfile False [])).tcIoJoin
 
--- A fully decoded facts section was written after the module and its imports
--- passed resolution. Missing sections and stale dependencies need source checks.
+-- A facts section was written after the module and its imports passed
+-- resolution; the reader of the facts doors does not decode two of its fields
+-- (`factsSectionReader`). Missing sections and stale dependencies need source checks.
 export
 seedCheckedLibraries : (String -> <IO> Unit) ->
   PreludeInputs ->

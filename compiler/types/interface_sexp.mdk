@@ -50,9 +50,9 @@
 -- element decoders and the path it reads at, as `atomInt` does; a `...Under`
 -- reader lets a component's own decoder stand as an element.  A map is written
 -- as its pairs in key order, and a decoded map whose keys do not ascend
--- strictly is refused.  A surface type is written without its locations, which decode as
--- `None`, so two types that differ only in a location encode alike.  A
--- record, a slot and a method slot are one value each for the cell rule above,
+-- strictly is refused.  A surface type is written without its locations, which
+-- decode as `None`, so two types that differ only in a location encode alike.
+-- A record, a slot and a method slot are one value each for the cell rule above,
 -- as their freeze zonks each from an empty state; a population's payloads are
 -- one value each.
 --   (<x> ...) | (<a> <b>) | (<a> <b> <c>)    list, pair, triple
@@ -881,79 +881,114 @@ rooted dec path node = map snd (dec emptyZonk path node)
 rootUnder : String -> String -> String
 rootUnder path root = if isUntracked path then path else "\{path}/\{root}"
 
+-- A component's decoder of a whole value and the name of its own root node: the
+-- two readers of it, from its root (`readFixed`) and as a child of a path
+-- (`readFixedUnder`), are derived from this one pair.
+data FixedRoot a = FixedRoot String (Reader a)
+
+readFixed : FixedRoot a -> SExp -> Result SexpError a
+readFixed (FixedRoot root dec) node = dec root node
+
+readFixedUnder : FixedRoot a -> Reader a
+readFixedUnder (FixedRoot root dec) path node = dec (rootUnder path root) node
+
+atomRoot : FixedRoot Atom
+atomRoot = FixedRoot "atom" (rooted decAtom)
+
 export
 atomOfSExp : SExp -> Result SexpError Atom
-atomOfSExp = rooted decAtom "atom"
+atomOfSExp = readFixed atomRoot
 
 -- [atomOfSExp] read as a child of the path given.
 atomUnder : Reader Atom
-atomUnder path node = rooted decAtom (rootUnder path "atom") node
+atomUnder path node = readFixedUnder atomRoot path node
+
+effLabelRoot : FixedRoot EffLabel
+effLabelRoot = FixedRoot "label" decLabel
 
 export
 effLabelOfSExp : SExp -> Result SexpError EffLabel
-effLabelOfSExp = decLabel "label"
+effLabelOfSExp = readFixed effLabelRoot
 
 -- [effLabelOfSExp] read as a child of the path given.
 effLabelUnder : Reader EffLabel
-effLabelUnder path node = decLabel (rootUnder path "label") node
+effLabelUnder path node = readFixedUnder effLabelRoot path node
+
+monoRoot : FixedRoot Mono
+monoRoot = FixedRoot "mono" (rooted decMono)
 
 export
 monoOfSExp : SExp -> Result SexpError Mono
-monoOfSExp = rooted decMono "mono"
+monoOfSExp = readFixed monoRoot
 
 -- [monoOfSExp] read as a child of the path given.
 export
 monoUnder : Reader Mono
-monoUnder path node = rooted decMono (rootUnder path "mono") node
+monoUnder path node = readFixedUnder monoRoot path node
+
+effRowRoot : FixedRoot EffRow
+effRowRoot = FixedRoot "row" (rooted decRow)
 
 export
 effRowOfSExp : SExp -> Result SexpError EffRow
-effRowOfSExp = rooted decRow "row"
+effRowOfSExp = readFixed effRowRoot
 
 -- [effRowOfSExp] read as a child of the path given.
 export
 effRowUnder : Reader EffRow
-effRowUnder path node = rooted decRow (rootUnder path "row") node
+effRowUnder path node = readFixedUnder effRowRoot path node
+
+authorityRoot : FixedRoot Authority
+authorityRoot = FixedRoot "authority" (rooted decAuth)
 
 export
 authorityOfSExp : SExp -> Result SexpError Authority
-authorityOfSExp = rooted decAuth "authority"
+authorityOfSExp = readFixed authorityRoot
 
 -- [authorityOfSExp] read as a child of the path given.
 export
 authorityUnder : Reader Authority
-authorityUnder path node = rooted decAuth (rootUnder path "authority") node
+authorityUnder path node = readFixedUnder authorityRoot path node
 
 export
 authResidualOfSExp : SExp -> Result SexpError AuthResidual
 authResidualOfSExp = rooted decResidual "residual"
 
+vecOblRoot : FixedRoot VecObl
+vecOblRoot = FixedRoot "obl" (rooted decObl)
+
 export
 vecOblOfSExp : SExp -> Result SexpError VecObl
-vecOblOfSExp = rooted decObl "obl"
+vecOblOfSExp = readFixed vecOblRoot
 
 -- [vecOblOfSExp] read as a child of the path given.
 export
 vecOblUnder : Reader VecObl
-vecOblUnder path node = rooted decObl (rootUnder path "obl") node
+vecOblUnder path node = readFixedUnder vecOblRoot path node
+
+pubSchemeRoot : FixedRoot PubScheme
+pubSchemeRoot = FixedRoot "pub" (rooted decPub)
 
 export
 pubSchemeOfSExp : SExp -> Result SexpError PubScheme
-pubSchemeOfSExp = rooted decPub "pub"
+pubSchemeOfSExp = readFixed pubSchemeRoot
 
 -- [pubSchemeOfSExp] read as a child of the path given.
 export
 pubSchemeUnder : Reader PubScheme
-pubSchemeUnder path node = rooted decPub (rootUnder path "pub") node
+pubSchemeUnder path node = readFixedUnder pubSchemeRoot path node
+
+ifaceRefRoot : FixedRoot IfaceRef
+ifaceRefRoot = FixedRoot "iface" decIface
 
 export
 ifaceRefOfSExp : SExp -> Result SexpError IfaceRef
-ifaceRefOfSExp = decIface "iface"
+ifaceRefOfSExp = readFixed ifaceRefRoot
 
 -- [ifaceRefOfSExp] read as a child of the path given.
 export
 ifaceRefUnder : Reader IfaceRef
-ifaceRefUnder path node = decIface (rootUnder path "iface") node
+ifaceRefUnder path node = readFixedUnder ifaceRefRoot path node
 
 decBinding : Reader (String, PubScheme)
 decBinding path (SList [SAtom "binding", n, p]) = do
@@ -962,14 +997,17 @@ decBinding path (SList [SAtom "binding", n, p]) = do
   Ok (name, pub)
 decBinding path node = misfit path [("binding", 2)] node
 
+bindingRoot : FixedRoot (String, PubScheme)
+bindingRoot = FixedRoot "binding" decBinding
+
 export
 bindingOfSExp : SExp -> Result SexpError (String, PubScheme)
-bindingOfSExp = decBinding "binding"
+bindingOfSExp = readFixed bindingRoot
 
 -- [bindingOfSExp] read as a child of the path given.
 export
 bindingUnder : Reader (String, PubScheme)
-bindingUnder path node = decBinding (rootUnder path "binding") node
+bindingUnder path node = readFixedUnder bindingRoot path node
 
 -- ── reading the other components ────────────────────────────────────────────
 
@@ -1293,77 +1331,101 @@ spellingPopOfSExp payload path (SList [SAtom "pop", rows, floor, collided]) = do
   Ok (spFromProjections rows1 floor1 collided1)
 spellingPopOfSExp _ path node = misfit path [("pop", 3)] node
 
+surfaceTyRoot : FixedRoot Ty
+surfaceTyRoot = FixedRoot "ty" decSurface
+
 export
 surfaceTyOfSExp : SExp -> Result SexpError Ty
-surfaceTyOfSExp = decSurface "ty"
+surfaceTyOfSExp = readFixed surfaceTyRoot
 
 -- [surfaceTyOfSExp] read as a child of the path given.
 surfaceTyUnder : Reader Ty
-surfaceTyUnder path node = decSurface (rootUnder path "ty") node
+surfaceTyUnder path node = readFixedUnder surfaceTyRoot path node
+
+variantRoot : FixedRoot Variant
+variantRoot = FixedRoot "variant" decVariant
 
 export
 variantOfSExp : SExp -> Result SexpError Variant
-variantOfSExp = decVariant "variant"
+variantOfSExp = readFixed variantRoot
 
 -- [variantOfSExp] read as a child of the path given.
 export
 variantUnder : Reader Variant
-variantUnder path node = decVariant (rootUnder path "variant") node
+variantUnder path node = readFixedUnder variantRoot path node
+
+tabKeyRoot : FixedRoot TabKey
+tabKeyRoot = FixedRoot "tabkey" decTabKey
 
 export
 tabKeyOfSExp : SExp -> Result SexpError TabKey
-tabKeyOfSExp = decTabKey "tabkey"
+tabKeyOfSExp = readFixed tabKeyRoot
 
 -- [tabKeyOfSExp] read as a child of the path given.
 export
 tabKeyUnder : Reader TabKey
-tabKeyUnder path node = decTabKey (rootUnder path "tabkey") node
+tabKeyUnder path node = readFixedUnder tabKeyRoot path node
+
+dataVisRoot : FixedRoot DataVis
+dataVisRoot = FixedRoot "vis" decDataVis
 
 export
 dataVisOfSExp : SExp -> Result SexpError DataVis
-dataVisOfSExp = decDataVis "vis"
+dataVisOfSExp = readFixed dataVisRoot
 
 -- [dataVisOfSExp] read as a child of the path given.
 export
 dataVisUnder : Reader DataVis
-dataVisUnder path node = decDataVis (rootUnder path "vis") node
+dataVisUnder path node = readFixedUnder dataVisRoot path node
+
+recordInfoRoot : FixedRoot RecordInfo
+recordInfoRoot = FixedRoot "record" (rooted decRecord)
 
 export
 recordInfoOfSExp : SExp -> Result SexpError RecordInfo
-recordInfoOfSExp = rooted decRecord "record"
+recordInfoOfSExp = readFixed recordInfoRoot
 
 -- [recordInfoOfSExp] read as a child of the path given.
 export
 recordInfoUnder : Reader RecordInfo
-recordInfoUnder path node = rooted decRecord (rootUnder path "record") node
+recordInfoUnder path node = readFixedUnder recordInfoRoot path node
+
+predicateSlotRoot : FixedRoot PredicateSlot
+predicateSlotRoot = FixedRoot "slot" (rooted decSlot)
 
 export
 predicateSlotOfSExp : SExp -> Result SexpError PredicateSlot
-predicateSlotOfSExp = rooted decSlot "slot"
+predicateSlotOfSExp = readFixed predicateSlotRoot
 
 -- [predicateSlotOfSExp] read as a child of the path given.
 export
 predicateSlotUnder : Reader PredicateSlot
-predicateSlotUnder path node = rooted decSlot (rootUnder path "slot") node
+predicateSlotUnder path node = readFixedUnder predicateSlotRoot path node
+
+methodPredicateSlotRoot : FixedRoot MethodPredicateSlot
+methodPredicateSlotRoot = FixedRoot "mslot" (rooted decMethodSlot)
 
 export
 methodPredicateSlotOfSExp : SExp -> Result SexpError MethodPredicateSlot
-methodPredicateSlotOfSExp = rooted decMethodSlot "mslot"
+methodPredicateSlotOfSExp = readFixed methodPredicateSlotRoot
 
 -- [methodPredicateSlotOfSExp] read as a child of the path given.
 export
 methodPredicateSlotUnder : Reader MethodPredicateSlot
 methodPredicateSlotUnder path node =
-  rooted decMethodSlot (rootUnder path "mslot") node
+  readFixedUnder methodPredicateSlotRoot path node
+
+cDeclaredPrefixRoot : FixedRoot CDeclaredPrefix
+cDeclaredPrefixRoot = FixedRoot "prefix" decPrefix
 
 export
 cDeclaredPrefixOfSExp : SExp -> Result SexpError CDeclaredPrefix
-cDeclaredPrefixOfSExp = decPrefix "prefix"
+cDeclaredPrefixOfSExp = readFixed cDeclaredPrefixRoot
 
 -- [cDeclaredPrefixOfSExp] read as a child of the path given.
 export
 cDeclaredPrefixUnder : Reader CDeclaredPrefix
-cDeclaredPrefixUnder path node = decPrefix (rootUnder path "prefix") node
+cDeclaredPrefixUnder path node = readFixedUnder cDeclaredPrefixRoot path node
 
 -- ── the whole file ──────────────────────────────────────────────────────────
 
@@ -1594,47 +1656,74 @@ export
 decPairAtoms : Reader (String, String)
 decPairAtoms = pairOfSExp expectAtom expectAtom
 
+-- The field decoders the prelude's interface and a module's interface share:
+-- each reads the field at the path its caller gives it.
+export
+decDispatch : Reader (List ((IfaceRef, String), Int))
+decDispatch =
+  listOfSExp (pairOfSExp (pairOfSExp ifaceRefUnder expectAtom) atomInt)
+
+export
+decDataCtors : Reader (List (TabKey, (DataVis, List String, List Variant)))
+decDataCtors =
+  listOfSExp
+    (pairOfSExp
+      tabKeyUnder
+      (tripleOfSExp
+        dataVisUnder
+        (listOfSExp expectAtom)
+        (listOfSExp variantUnder)))
+
+export
+decCtorPop : Reader (SpellingPop PubScheme)
+decCtorPop = spellingPopOfSExp pubSchemeUnder
+
+export
+decRecordPop : Reader (SpellingPop RecordInfo)
+decRecordPop = spellingPopOfSExp recordInfoUnder
+
+export
+decFunSlots : Reader (List (String, List PredicateSlot))
+decFunSlots = listOfSExp (pairOfSExp expectAtom (listOfSExp predicateSlotUnder))
+
+export
+decFunSlotsQual : Reader (List ((String, String), List PredicateSlot))
+decFunSlotsQual =
+  listOfSExp (pairOfSExp decPairAtoms (listOfSExp predicateSlotUnder))
+
+export
+decDeclared : Reader (List (String, CDeclaredPrefix))
+decDeclared = listOfSExp (pairOfSExp expectAtom cDeclaredPrefixUnder)
+
+export
+decDeclaredQual : Reader (List ((String, String), CDeclaredPrefix))
+decDeclaredQual = listOfSExp (pairOfSExp decPairAtoms cDeclaredPrefixUnder)
+
+export
+decMethodSlots : Reader (List (String, List MethodPredicateSlot))
+decMethodSlots =
+  listOfSExp (pairOfSExp expectAtom (listOfSExp methodPredicateSlotUnder))
+
+export
+decMethodSlotsQual : Reader (List ((String, String), List MethodPredicateSlot))
+decMethodSlotsQual =
+  listOfSExp (pairOfSExp decPairAtoms (listOfSExp methodPredicateSlotUnder))
+
 decInterface : Reader PreludeInterface
 decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20]) =
   do
     let p = at path "interface"
-    dispatch <- listOfSExp
-      (pairOfSExp (pairOfSExp ifaceRefUnder expectAtom) atomInt)
-      (p 1)
-      n1
-    ctors <- listOfSExp
-      (pairOfSExp
-        tabKeyUnder
-        (tripleOfSExp
-          dataVisUnder
-          (listOfSExp expectAtom)
-          (listOfSExp variantUnder)))
-      (p 2)
-      n2
-    ctorPop <- spellingPopOfSExp pubSchemeUnder (p 3) n3
-    recordPop <- spellingPopOfSExp recordInfoUnder (p 4) n4
+    dispatch <- decDispatch (p 1) n1
+    ctors <- decDataCtors (p 2) n2
+    ctorPop <- decCtorPop (p 3) n3
+    recordPop <- decRecordPop (p 4) n4
     classes <- decClasses (p 5) n5
-    funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp predicateSlotUnder))
-      (p 6)
-      n6
-    funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp predicateSlotUnder))
-      (p 7)
-      n7
-    declared <- listOfSExp (pairOfSExp expectAtom cDeclaredPrefixUnder) (p 8) n8
-    declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms cDeclaredPrefixUnder)
-      (p 9)
-      n9
-    methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp methodPredicateSlotUnder))
-      (p 10)
-      n10
-    methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp methodPredicateSlotUnder))
-      (p 11)
-      n11
+    funSlots <- decFunSlots (p 6) n6
+    funSlotsQual <- decFunSlotsQual (p 7) n7
+    declared <- decDeclared (p 8) n8
+    declaredQual <- decDeclaredQual (p 9) n9
+    methodSlots <- decMethodSlots (p 10) n10
+    methodSlotsQual <- decMethodSlotsQual (p 11) n11
     ctorEx <- intMapOfSExp unitOfSExp (p 12) n12
     anyEx <- atomBool (p 13) n13
     externs <- ordMapOfSExp

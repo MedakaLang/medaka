@@ -43,17 +43,21 @@
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <alt> <extern> <dictionary>)               `FrozenExport`; <alt> is
---                                  `none`, `(some <pub>)` or `same`, the atom a
---                                  standalone alternative that renders as <pub> is
+--   (export <pub> <alt> <extern> <dictionary>)   `FrozenExport`
+--   none | (some <pub>) | same                the <alt>: `same` is the standalone
+--                                             alternative that renders as <pub>
 --   (grant <arity> (<name> ...))              `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
 -- A file whose key the reader's gate calls stale is refused before its digest
 -- is checked and before any section is decoded.  A reader returns `Err`, never a
 -- partial value, for a stale key, a lying digest, a torn or extended text, a
--- version other than `moduleFormatVersion`, an unknown tag or a truncated list.
--- What the served reader (`decodeModuleSectionGated`) guarantees: the header, the
+-- version other than `moduleFormatVersion`, an unknown tag or a truncated list;
+-- the facts doors' reader (`factsSectionReader`) is the exception inside the two
+-- fields it steps over: there a malformed node is not seen, and it returns `Ok`
+-- with both fields empty.
+-- What a section reader (`decodeModuleSectionGated`, over the full reader; the
+-- facts doors serve through `factsSectionReader`) guarantees: the header, the
 -- index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
@@ -74,15 +78,14 @@ import types.interface_frame.{
   verifyDigest
 }
 import types.interface_sexp.{
-  Reader, at, atomSExp, decJoins, decPairAtoms, pairAtoms, boolNode,
-  bindingUnder, bindingSExp, cDeclaredPrefixUnder, cDeclaredPrefixSExp,
-  dataVisUnder, dataVisSExp, ifaceRefUnder, ifaceRefSExp, intNode, listOfSExp,
-  listSExp, methodPredicateSlotUnder, methodPredicateSlotSExp, misfit,
-  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotUnder,
-  predicateSlotSExp, pubSchemeUnder, pubSchemeSExp, recordInfoUnder,
-  recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyUnder,
-  tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantUnder, variantSExp,
-  vecOblUnder, vecOblSExp, withoutPaths
+  Reader, at, atomSExp, decCtorPop, decDataCtors, decDeclared, decDeclaredQual,
+  decDispatch, decFunSlots, decFunSlotsQual, decJoins, decMethodSlots,
+  decMethodSlotsQual, decPairAtoms, decRecordPop, pairAtoms, boolNode,
+  bindingUnder, bindingSExp, cDeclaredPrefixSExp, dataVisSExp, ifaceRefSExp,
+  intNode, listOfSExp, listSExp, methodPredicateSlotSExp, misfit, optionOfSExp,
+  optionSExp, pairOfSExp, pairSExp, predicateSlotSExp, pubSchemeUnder,
+  pubSchemeSExp, recordInfoSExp, refuse, spellingPopSExp, tabKeySExp, tagged,
+  tripleSExp, variantSExp, vecOblUnder, vecOblSExp, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
@@ -108,7 +111,7 @@ public export data ModuleSection = ModuleSection {
 public export data ModuleFileCodec = ModuleFileCodec {
   mfTag : String,
   mfEncode : ModuleSection -> String,
-  mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
+  mfDecode : SectionReader,
 }
 
 -- A reader of one section line [text] of a facts file, over the receiver's
@@ -355,12 +358,19 @@ decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
   Ok (mid, (schemes, errs, warns))
 decModDiags path node = misfit path [("moddiags", 4)] node
 
+-- A standalone alternative: `none`, `(some <pub>)`, or `same` for [scheme] itself.
+decStandalone : PubScheme -> Reader (Option PubScheme)
+decStandalone scheme _ (SAtom "same") = Ok (Some scheme)
+decStandalone _ _ (SAtom "none") = Ok None
+decStandalone _ path (SList [SAtom "some", x]) =
+  map Some (pubSchemeUnder (at path "some" 1) x)
+decStandalone _ path node =
+  misfit path [("none", 0), ("same", 0), ("some", 1)] node
+
 decExport : Reader FrozenExport
 decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
   scheme <- pubSchemeUnder (at path "export" 1) s
-  standalone <- match alt
-    SAtom "same" => Ok (Some scheme)
-    _ => optionOfSExp pubSchemeUnder (at path "export" 2) alt
+  standalone <- decStandalone scheme (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
   dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
@@ -420,42 +430,16 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     let p = at path "module-interface"
     row <- decModDiags (p 1) n1
     exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
-    dispatchIdx <- listOfSExp
-      (pairOfSExp (pairOfSExp ifaceRefUnder expectAtom) atomInt)
-      (p 3)
-      n3
-    dataCtors <- listOfSExp
-      (pairOfSExp
-        tabKeyUnder
-        (tripleOfSExp
-          dataVisUnder
-          (listOfSExp expectAtom)
-          (listOfSExp variantUnder)))
-      (p 4)
-      n4
-    ctorPop <- spellingPopOfSExp pubSchemeUnder (p 5) n5
-    recordPop <- spellingPopOfSExp recordInfoUnder (p 6) n6
-    funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp predicateSlotUnder))
-      (p 7)
-      n7
-    funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp predicateSlotUnder))
-      (p 8)
-      n8
-    declared <- listOfSExp (pairOfSExp expectAtom cDeclaredPrefixUnder) (p 9) n9
-    declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms cDeclaredPrefixUnder)
-      (p 10)
-      n10
-    methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp methodPredicateSlotUnder))
-      (p 11)
-      n11
-    methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp methodPredicateSlotUnder))
-      (p 12)
-      n12
+    dispatchIdx <- decDispatch (p 3) n3
+    dataCtors <- decDataCtors (p 4) n4
+    ctorPop <- decCtorPop (p 5) n5
+    recordPop <- decRecordPop (p 6) n6
+    funSlots <- decFunSlots (p 7) n7
+    funSlotsQual <- decFunSlotsQual (p 8) n8
+    declared <- decDeclared (p 9) n9
+    declaredQual <- decDeclaredQual (p 10) n10
+    methodSlots <- decMethodSlots (p 11) n11
+    methodSlotsQual <- decMethodSlotsQual (p 12) n12
     schemeObls <- listOfSExp
       (pairOfSExp decPairAtoms (listOfSExp vecOblUnder))
       (p 13)
@@ -463,7 +447,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     existentials <- listOfSExp atomInt (p 14) n14
     patternAuth <- listOfSExp atomInt (p 15) n15
     anyEx <- atomBool (p 16) n16
-    binders <- listOfSExp decBinder (p 17) n17
+    binders <- listOfSExp decBinder (p binderField) n17
     topIds <- listOfSExp (pairOfSExp expectAtom (listOfSExp atomInt)) (p 18) n18
     grants <- listOfSExp (pairOfSExp expectAtom decGrant) (p 19) n19
     sticky <- listOfSExp (pairOfSExp expectAtom decDiag) (p 20) n20
@@ -532,9 +516,14 @@ factsSectionReader key path text = match skimSection key path text
   Ok section => Ok section
   Err _ => fullSectionReader key path text
 
--- The interface field that holds the binder rows.
+-- The interface field that holds the binder rows, and the first field after the
+-- diagnostics row: the positions `decInterface` reads and `skimSection` steps
+-- over.
 binderField : Int
 binderField = 17
+
+firstSkimmedField : Int
+firstSkimmedField = 2
 
 -- The section of [text] with the diagnostics row's schemes and the binder rows
 -- stepped over: every other node is parsed from its own slice of the text.
@@ -553,7 +542,7 @@ skimSection key path text =
   let errs = cursorSkipText cur
   let warns = cursorSkipText cur
   cursorClose cur
-  let fields = skimFields cur 2
+  let fields = skimFields cur firstSkimmedField
   cursorClose cur
   cursorClose cur
   if not (cursorAtEnd cur) then
