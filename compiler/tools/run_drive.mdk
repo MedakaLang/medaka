@@ -1,13 +1,14 @@
 -- The run engine determines which parts of the checked program must come
 -- from this drive. Only the linked VM can execute library code without trees.
-import support.ordmap.{omKeys}
+import support.ordmap.{omEmpty, omKeys}
 import tools.run_args.{RunEngine(..)}
 import tools.vm_run.{
   RunProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..), vmPathFor,
   vmLinkVerdict
 }
 import driver.interface_files.{
-  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
+  PreludeInputs, ServedLibraries(..), noServedLibraries, seedCheckedLibraries,
+  seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
 import driver.loader.{LoadedDecls}
@@ -80,7 +81,8 @@ servedFor ServeStdlib modules fullDrive = Some ServedStdlib {
   fullDrive = fullDrive,
 }
 
--- The library ids whose trees or facts this drive loaded from disk.
+-- The libraries whose trees or facts this drive loaded from disk, and what their
+-- facts files carry (nothing for trees).
 export
 seedRun : (String -> <IO> Unit) ->
   RunDrive ->
@@ -88,12 +90,14 @@ seedRun : (String -> <IO> Unit) ->
   List String ->
   List LoadedDecls ->
   List (String, List Decl) ->
-  <IO> List String
-seedRun stop ServeTrees prelude owned raw decls =
-  omKeys (seedStdlibTreeFiles stop prelude owned raw decls)
+  <IO> ServedLibraries
+seedRun stop ServeTrees prelude owned raw decls = ServedLibraries {
+  slIds = omKeys (seedStdlibTreeFiles stop prelude owned raw decls),
+  slDiags = omEmpty,
+}
 seedRun stop ServeStdlib prelude owned raw _ =
   seedCheckedLibraries stop prelude owned raw
-seedRun _ CheckAll _ _ _ _ = []
+seedRun _ CheckAll _ _ _ _ = noServedLibraries
 
 export
 elaborateRun : (String -> <IO> Unit) ->

@@ -39,7 +39,8 @@ import driver.diagnostics.{
   analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, ppDiagCliSrc,
   diagIsError, chainKeyOf, desugaredModPairs, graphIdOf, GraphId(..), frontEnd,
   FrontDriveIn(..), FrontInput(..), FrontOutput(..), FrontPolicy(..),
-  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf
+  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf,
+  rawPassRows
 }
 import driver.loader.{
   loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust, dropPathTriple
@@ -59,7 +60,8 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   ModuleSection(..), ModuleFileCodec(..), factsFileCodec, encodeModuleFileWith,
-  decodeModuleFileGatedWith, isModuleFile, readModuleFileKeyWith
+  encodeModuleFileCarrying, decodeModuleFileGatedWith, isModuleFile,
+  readModuleFileKeyWith
 }
 import types.module_tree_sexp.{treeFileCodec, treeFileTag}
 import types.tc_state.{interfaceHighWater}
@@ -79,7 +81,7 @@ import types.prelude_decls.{
 import types.prelude_interface.{
   PreludeInterface(..), InterfaceKey(..), keysMatch, currentPreludeInterface
 }
-import types.publish.{ppPubScheme, CheckedProgram(..), TcReport(..)}
+import types.publish.{ppPubScheme, CheckedProgram(..), TcReport(..), TcDiag}
 import types.target_profile.{TargetProfile, lookupProfile, selectedProfile}
 import types.tc_types.{DriveOutputs(..), StepKeys(..)}
 import types.typecheck.{
@@ -425,12 +427,14 @@ idOfOne root path = match moduleIdUnder root path
   None => Err "`\{path}` is not below `\{root}`"
 
 -- One profile's drive over the modules: the IO joins the profile judges under,
--- the interface recorded for each module that checked, and each module's errors
--- by its source path.
+-- the interface recorded for each module that checked, each module's errors
+-- by its source path, and the raw-tree diagnostics each module's own body gave
+-- (`rawPassRows`), by its source path.
 data ProfileRun = ProfileRun {
   prJoins : List (List Atom),
   prInterfaces : List ModuleInterface,
   prErrors : List (String, List Diag),
+  prCarried : List (String, List TcDiag),
   prHigh : Int,
 }
 
@@ -444,6 +448,10 @@ driveModules inputs probe profile = withProfile profile (_ =>
     prJoins = [driveJoin ()],
     prInterfaces = currentModuleInterfaces (),
     prErrors = filter (b => not (isEmpty (snd b))) (map errorsOf buckets),
+    prCarried =
+      filter
+        (b => not (isEmpty (snd b)))
+        (map (b => (fst b, rawPassRows (snd b))) buckets),
     prHigh = interfaceHighWater (),
   })
 
@@ -525,6 +533,17 @@ cleanSections mods runs m =
           (mi => (run.prJoins, mi))
           (filter (mi => mi.miKey.mkModule == m.lmId) run.prInterfaces))
     runs
+
+-- The raw-tree diagnostics of [m]'s own body: they do not depend on the IO join,
+-- so the first run [m] checked cleanly in gives them.
+cleanCarried : List LoadedModule ->
+  List ProfileRun ->
+  LoadedModule ->
+  List TcDiag
+cleanCarried mods runs m =
+  match filter (run => not (omHasKey m.lmId (taintedIds mods run))) runs
+    run :: _ => optionOr [] (lookupAssoc m.lmPath run.prCarried)
+    [] => []
 
 -- [sections] with those that encode alike made one, listing every
 -- join of them: a section is addressed by its content, so equal sections share
@@ -686,6 +705,7 @@ completeUnblocked inputs root mods profile run
               (mi => not (omHasKey mi.miKey.mkModule replaced))
               run.prInterfaces,
         prErrors = run.prErrors ++ recovered.prErrors,
+        prCarried = recovered.prCarried ++ run.prCarried,
         prHigh = max run.prHigh recovered.prHigh,
       })
 
@@ -705,7 +725,12 @@ writeModule keys mods runs m = match lookupAssoc m.lmId keys
       let target = moduleInterfacePath m.lmPath
       let facts = (
         target,
-        encodeModuleFileWith factsFileCodec key (highWaterOf sections) sections,
+        encodeModuleFileCarrying
+          factsFileCodec
+          key
+          (highWaterOf sections)
+          (cleanCarried mods runs m)
+          sections,
       )
       let codec = treeFileCodec (snd facts)
       let trees =

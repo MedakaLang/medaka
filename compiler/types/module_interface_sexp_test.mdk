@@ -29,8 +29,9 @@ import types.module_interface.{
 }
 import types.module_interface_sexp.{
   ModuleSection(..), decodeModuleFileGated, decodeModuleSectionGated,
-  encodeModuleFile, keyDifference, moduleFormatVersion, readModuleFileKey,
-  sectionLine
+  decodeModuleSectionCarriedWith, encodeModuleFile, encodeModuleFileCarrying,
+  factsFileCodec, keyDifference, moduleFormatVersion, readModuleFileKey,
+  sectionLine, diagNode
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
@@ -495,10 +496,10 @@ withIndexText good index = withDigestOf good index ++ sectionsText good
 -- the section is wrong.
 withSectionText : String -> String -> String
 withSectionText good text = match parseSExp (indexText good)
-  Ok (SList [i, n, h, SList [e, js, _, _]]) =>
+  Ok (SList [i, n, h, c, SList [e, js, _, _]]) =>
     withDigestOf
         good
-        "\{renderSExp (SList [i, n, h, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
+        "\{renderSExp (SList [i, n, h, c, SList [e, js, SAtom (intToString (S.byteLength text)), SAtom (sha256Hex text)]])}\n"
       ++ text
   _ => good
 
@@ -884,8 +885,8 @@ fullVerdict mi text = verdict (decodeModuleFileGated noGate mi.miKey text)
 -- recomputed over the index: only the entries are wrong.
 withEntries : (List SExp -> List SExp) -> String -> String
 withEntries f good = match parseSExp (indexText good)
-  Ok (SList (i :: n :: h :: entries)) =>
-    withIndexText good "\{renderSExp (SList (i :: n :: h :: f entries))}\n"
+  Ok (SList (i :: n :: h :: c :: entries)) =>
+    withIndexText good "\{renderSExp (SList (i :: n :: h :: c :: f entries))}\n"
   _ => good
 
 -- The entries with the digest of the [k]th one changed to another.
@@ -1131,5 +1132,123 @@ test "the served reader names a stale key before it hashes anything" =
             (read
               (S.take (optionOr 0 (S.indexOf "\n" good)) good
                 ++ "\n))) not an index ((\n")),
+        ),
+      ]
+
+-- ── the carried block ───────────────────────────────────────────────────────
+
+carriedRows : List TcDiag
+carriedRows = [
+  TcDiag
+    WGuardInexhaustive
+    2
+    (Some (Loc "m.mdk" 6 12 6 17))
+    "guards may not be exhaustive"
+    None
+    None,
+  TcDiag
+    WNonexhaustiveClauses
+    2
+    (Some (Loc "m.mdk" 11 19 11 20))
+    "non-exhaustive clauses of `f`: missing `[]`"
+    (Some "add a `[]` clause")
+    (Some (Loc "m.mdk" 11 1 11 2, "g")),
+  TcDiag RCannotDerive 1 None "unknown deriving `Frob`" None None,
+]
+
+rowTexts : List TcDiag -> List String
+rowTexts = map (d => renderSExp (diagNode d))
+
+-- The file of [mi] holding the carried rows [rows].
+carryingFile : ModuleInterface -> List TcDiag -> String
+carryingFile mi rows = encodeModuleFileCarrying factsFileCodec (fileKeyOf
+  mi.miKey.mkModule) writerHigh rows [
+  ModuleSection { msJoins = [], msInterface = mi },
+]
+
+-- The carried rows the served reader hands back with the interface of [text].
+carriedOfFile : ModuleInterface -> String -> Result InterfaceFault (List TcDiag)
+carriedOfFile mi text = do
+  (_, found) <- decodeModuleSectionCarriedWith
+    factsFileCodec
+    noGate
+    (_ => True)
+    mi.miKey
+    text
+  match found
+    Some (_, rows) => Ok rows
+    None =>
+      Err
+        (Malformed SexpError {
+          seOffset = 0,
+          sePath = "",
+          seWhat = "no section",
+        })
+
+-- The carried block of a file written with rows, its newline included: the line
+-- after the index.
+carriedBlockOf : String -> String
+carriedBlockOf text =
+  let after = S.drop (S.length (indexText text)) (bodyText text)
+  S.take (optionOr 0 (S.indexOf "\n" after) + 1) after
+
+test "a carried block is read back as written, with the section it is stored beside" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, plain) =>
+      let text = carryingFile mi carriedRows
+      expectAll [
+        expectEqual
+          (Some (rowTexts carriedRows))
+          (map rowTexts (fromResult (carriedOfFile mi text))),
+        expectEqual
+          (Some [])
+          (map rowTexts (fromResult (carriedOfFile mi plain))),
+        expectEqual plain (carryingFile mi []),
+        expectEqual "ok" (fullVerdict mi text),
+      ]
+
+test "a carried block that does not match its index is refused" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, _) =>
+      let text = carryingFile mi carriedRows
+      let block = carriedBlockOf text
+      let held =
+        S.byteLength block
+          + S.byteLength
+            (S.drop
+              (S.length block)
+              (S.drop (S.length (indexText text)) (bodyText text)))
+      let lying =
+        withIndexText
+          text
+          (S.replace
+            "(carried \{S.byteLength block}"
+            "(carried 1\{S.byteLength block}"
+            (indexText text))
+      expectEach [
+        (
+          "a changed byte",
+          expectEqual
+            "malformed file/carried: the carried block does not match its digest"
+            (verdict
+              (carriedOfFile mi (S.replace "guards may" "guards MAY" text))),
+        ),
+        (
+          "a changed byte, whole-file reader",
+          expectEqual
+            "malformed file/carried: the carried block does not match its digest"
+            (verdict
+              (decodeModuleFileGated
+                noGate
+                mi.miKey
+                (S.replace "guards may" "guards MAY" text))),
+        ),
+        (
+          "a length the file does not have",
+          expectEqual
+            "malformed file: the index lists \{1000 + held} byte(s) of sections, the file holds \{held}"
+            (verdict (carriedOfFile mi lying)),
         ),
       ]
