@@ -374,11 +374,11 @@ test "the Ascii predicates accept exactly their ASCII code points" = expectAll [
 
 -- Written from the definition of `isAlphaAscii`: the ASCII letters.
 asciiAlphaCodes : List Int
-asciiAlphaCodes = [65..=90] ++ [97..=122]
+asciiAlphaCodes = asciiUpperCodes ++ asciiLowerCodes
 
 -- Written from the definition of `isAlphaNumAscii`: the ASCII letters and digits.
 asciiAlphaNumCodes : List Int
-asciiAlphaNumCodes = [48..=57] ++ [65..=90] ++ [97..=122]
+asciiAlphaNumCodes = [48..=57] ++ asciiAlphaCodes
 
 -- Written from the definition of `isUpperAscii`: the ASCII uppercase letters.
 asciiUpperCodes : List Int
@@ -399,10 +399,18 @@ spaceCodePoints =
     ++ [8192..=8202]
     ++ [8232, 8233, 8239, 8287, 12288]
 
--- Every code point 0..=1114111 that `p` accepts, swept in blocks so that no
+-- The largest Unicode code point.
+maxCodePoint : Int
+maxCodePoint = 1114111
+
+-- The code points per block that the sweep walks.
+sweepBlockSize : Int
+sweepBlockSize = 4096
+
+-- Every code point 0..=maxCodePoint that `p` accepts, swept in blocks so that no
 -- recursion is deeper than one block (the eval engine has no tail calls).
 acceptedCodePoints : (Char -> Bool) -> List Int
-acceptedCodePoints p = acceptedBlocks p 271 []
+acceptedCodePoints p = acceptedBlocks p (maxCodePoint / sweepBlockSize) []
 
 -- The accepted code points of blocks `b` down to 0, ascending, onto `acc`.
 acceptedBlocks : (Char -> Bool) -> Int -> List Int -> List Int
@@ -412,7 +420,11 @@ acceptedBlocks p b acc
     acceptedBlocks
       p
       (b - 1)
-      (acceptedIn p (b * 4096) (min (b * 4096 + 4095) 1114111) acc)
+      (acceptedIn
+        p
+        (b * sweepBlockSize)
+        (min (b * sweepBlockSize + (sweepBlockSize - 1)) maxCodePoint)
+        acc)
 
 -- The code points from `hi` down to `lo` that `p` accepts, ascending.
 acceptedIn : (Char -> Bool) -> Int -> Int -> List Int -> List Int
