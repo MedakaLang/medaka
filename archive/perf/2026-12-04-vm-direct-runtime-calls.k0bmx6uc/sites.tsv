@@ -1,0 +1,11 @@
+arm	program	direct_C_sites	located_direct_C_sites	calls_to_C_wrappers	first_class_C_refs	wrappers	bytes
+extern-baseline	order	0	0	1	0	1	10901
+extern-baseline	firstclass	0	0	1	1	2	10647
+extern-baseline	gzip	0	0	101	0	14	137275
+extern-baseline	PDS	0	0	112	0	18	630772
+extern-baseline	SQL	0	0	50	0	13	358861
+extern-candidate	order	1	1	0	0	1	10959
+extern-candidate	firstclass	1	0	0	1	2	10709
+extern-candidate	gzip	101	101	0	0	14	137339
+extern-candidate	PDS	112	112	0	0	18	630840
+extern-candidate	SQL	50	47	0	0	13	358942

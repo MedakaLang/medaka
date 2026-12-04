@@ -1,0 +1,194 @@
+diff --git a/compiler/backend/bc_emit.mdk b/compiler/backend/bc_emit.mdk
+index 1683f57c9..3fec3728d 100644
+--- a/compiler/backend/bc_emit.mdk
++++ b/compiler/backend/bc_emit.mdk
+@@ -300,8 +300,11 @@ emitOrdinaryCall state output head args mode tail loc =
+   match (direct, resolvedMode)
+     (Some (_, (index, arity)), CallExact) => do
+       emitArgs output args
+-      match M.get index !state.integerOpcodes
+-        Some opcode if arity == count => Ok (instruction output opcode [])
++      match M.get index !state.directRuntimeCalls
++        Some (IntegerOpcode opcode) if arity == count =>
++          Ok (instruction output opcode [])
++        Some (ExternReference target) if arity == count =>
++          Ok (instruction output 36 [target, count, sourceSite state loc])
+         _ =>
+           Ok
+             (directCall
+diff --git a/compiler/backend/bc_emit_extern.mdk b/compiler/backend/bc_emit_extern.mdk
+index c9e0454b2..4538db6cb 100644
+--- a/compiler/backend/bc_emit_extern.mdk
++++ b/compiler/backend/bc_emit_extern.mdk
+@@ -1,4 +1,6 @@
+-import backend.bc_emit_state.{EmitState, EmitFault(..), reference}
++import backend.bc_emit_state.{
++  EmitState, EmitFault(..), DirectRuntimeCall(..), reference
++}
+ import backend.bc_extern.{VmLowering(..), vmExtern}
+ import backend.bc_isa.{
+   OpcodeRow, OperandKind(..), StackUse(..), Flow(..), opcodeAt
+@@ -36,28 +38,31 @@ wrapperCode : EmitState ->
+   String ->
+   Int ->
+   VmLowering ->
+-  Result EmitFault (List AsmItem)
++  Result EmitFault (List AsmItem, Option DirectRuntimeCall)
+ wrapperCode _ key arity (VmOpcode opcode) = do
+   (row, operands) <- inlineShape key opcode arity
+   if row.flow == Trap then
+-    Ok [Emit opcode (map Immediate operands)]
++    Ok ([Emit opcode (map Immediate operands)], None)
+   else
+-    Ok
+-      (argumentLoads arity
+-        ++ [Emit opcode (map Immediate operands), Emit 35 []])
++    let code =
++      argumentLoads arity ++ [Emit opcode (map Immediate operands), Emit 35 []]
++    let direct =
++      if opcode >= 77 && opcode <= 94 then Some (IntegerOpcode opcode) else None
++    Ok (code, direct)
+ wrapperCode state key arity (VmCSymbol _) =
+   let index = reference state (RuntimeExtern key)
+-  Ok
+-    (argumentLoads arity
++  let code =
++    argumentLoads arity
+       ++ [
+         Emit 36 [Immediate index, Immediate arity, Immediate 0],
+         Emit 35 [],
+-      ])
++      ]
++  Ok (code, Some (ExternReference index))
+ wrapperCode _ key _ (VmUnavailable reason) = Err (EmitFault key reason)
+ 
+ makeWrapper : EmitState -> String -> Int -> VmLowering -> Result EmitFault Int
+ makeWrapper state key arity lowering = do
+-  code <- wrapperCode state key arity lowering
++  (code, direct) <- wrapperCode state key arity lowering
+   assembled <- match assemble code []
+     Ok result => Ok result
+     Err fault => Err (EmitFault key (display fault))
+@@ -70,12 +75,10 @@ makeWrapper state key arity lowering = do
+         (FunctionCode ("<runtime:" ++ key ++ ">") arity arity 0 assembled.code)
+         !state.functions
+   let target = reference state (BytecodeFunction index)
+-  -- Fixed-width integer primitives consume only their arguments and need no
+-  -- caller site. Their wrappers also serve first-class function values.
+-  let _ = match lowering
+-    VmOpcode opcode if opcode >= 77 && opcode <= 94 =>
+-      state.integerOpcodes := M.set target opcode !state.integerOpcodes
+-    _ => ()
++  let _ = match direct
++    Some call =>
++      state.directRuntimeCalls := M.set target call !state.directRuntimeCalls
++    None => ()
+   Ok target
+ 
+ reserveConstant : EmitState ->
+diff --git a/compiler/backend/bc_emit_state.mdk b/compiler/backend/bc_emit_state.mdk
+index 87e70696e..79ae500b1 100644
+--- a/compiler/backend/bc_emit_state.mdk
++++ b/compiler/backend/bc_emit_state.mdk
+@@ -32,6 +32,9 @@ public export data StaticMethod = StaticMethod {
+   contexts : Int,
+   requirements : Int,
+ }
++-- Extern references carry a caller site. Integer opcodes take no operands.
++-- lint-disable-next-line rule-clone-type
++public export data DirectRuntimeCall = IntegerOpcode Int | ExternReference Int
+ public export data EmitState = EmitState {
+   binderTypes : Ref BinderTypeTable,
+   units : Ref (List FunctionUnit),
+@@ -40,7 +43,7 @@ public export data EmitState = EmitState {
+   globalValues : Ref (M.Map String Int),
+   globalBinders : Ref (M.Map String BinderId),
+   runtimeConstants : Ref (M.Map String (Int, List Int)),
+-  integerOpcodes : Ref (M.Map Int Int),
++  directRuntimeCalls : Ref (M.Map Int DirectRuntimeCall),
+   runtimeResults : Ref (M.Map String (Int, String)),
+   nextFunction : Ref Int,
+   constants : Ref (List Constant),
+diff --git a/compiler/backend/bc_emit_test.mdk b/compiler/backend/bc_emit_test.mdk
+index 49d7bde24..036dcbb55 100644
+--- a/compiler/backend/bc_emit_test.mdk
++++ b/compiler/backend/bc_emit_test.mdk
+@@ -943,11 +943,12 @@ test "local runtime-name shadows keep dynamic calls" = withObject
+     expectEqual (Ok ()) (validateObject object),
+   ])
+ 
+-test "unit-argument runtime functions retain their callable ABI" = withObject
++test "unit-argument externs execute directly and retain their callable wrapper" = withObject
+   "main = args ()\n"
+   (object => expectAll [
+     expectTrue
+       (elem (RuntimeExtern "args") (object : BytecodeObject).references),
++    expectTrue (elem (Instruction 36 [1, 1, 0]) (instructions object 0)),
+     expectEqual 1 (getAt 1 object.functions).argumentCount,
+     expectEqual
+       [Instruction 1 [0], Instruction 36 [1, 1, 0], Instruction 35 []]
+diff --git a/compiler/tools/vm_run_test.mdk b/compiler/tools/vm_run_test.mdk
+index 9e99d9ac8..9d62e517e 100644
+--- a/compiler/tools/vm_run_test.mdk
++++ b/compiler/tools/vm_run_test.mdk
+@@ -929,6 +929,16 @@ test "VM runtime diagnostics retain exact source locations" = expectAll [
+     1
+     7
+     "[E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
++  locatedTrapCase
++    "bad : Int -> Int\nbad ix = indexErrorAt ix\nmain = println (bad 7)\n"
++    2
++    9
++    "[E-INDEX-OOB]: index 7 out of bounds",
++  locatedTrapCase
++    "bad : Int -> Int\nbad ix = 1 + indexErrorAt ix\nmain = println (bad 7)\n"
++    2
++    13
++    "[E-INDEX-OOB]: index 7 out of bounds",
+   locatedTrapCase "main = panic \"fish🐟\"\n" 1 7 "[E-PANIC]: fish🐟",
+   locatedTrapCase
+     "main = [1, 2][7]\n"
+diff --git a/runtime/vm/budget.c b/runtime/vm/budget.c
+index f5e5cc9a9..562d7a061 100644
+--- a/runtime/vm/budget.c
++++ b/runtime/vm/budget.c
+@@ -12,6 +12,7 @@ static const struct mdk_source_location *call_source(const struct mdk_call_scope
+                                                      struct mdk_source_location *scratch) {
+   (void)scratch;
+   const mdk_vm_budget *scope = (const mdk_vm_budget *)source;
++  if (scope->extern_site && scope->extern_site->file) return scope->extern_site;
+   const mdk_vm_call_site *located = scope->site_count ? &scope->sites[scope->site_count - 1] : NULL;
+   const mdk_vm_program *program = scope->current_program;
+   const program_return *boundary = scope->boundary;
+diff --git a/runtime/vm/budget.h b/runtime/vm/budget.h
+index 2d7264967..db82667a1 100644
+--- a/runtime/vm/budget.h
++++ b/runtime/vm/budget.h
+@@ -25,6 +25,7 @@ typedef struct mdk_vm_budget {
+   mdk_vm_stack *stack;
+   const mdk_vm_program *program, *current_program;
+   program_return *boundary;
++  const struct mdk_source_location *extern_site;
+   /* A repeated tail transfer at the same depth already owns its saved site. */
+   const unsigned char *last_tail;
+   size_t tail_depth;
+diff --git a/runtime/vm/interp.c b/runtime/vm/interp.c
+index ae8096d3b..49d4cd3ff 100644
+--- a/runtime/vm/interp.c
++++ b/runtime/vm/interp.c
+@@ -410,9 +410,12 @@ external_call:
+       }
+       if (site != 1) source = &program->sites[site / 2];
+     }
+-    if (!external->invoke(stack.words + base, &value, source)) {
+-      reason = "invalid runtime extern value"; goto failed;
+-    }
++    /* A direct extern has no suspended bytecode wrapper from which to recover
++       the caller. A callback can consult this site until the extern returns. */
++    budget.extern_site = &program->sites[OPERAND(2)];
++    int ok = external->invoke(stack.words + base, &value, source);
++    budget.extern_site = NULL;
++    if (!ok) { reason = "invalid runtime extern value"; goto failed; }
+     if (!mdk_vm_stack_resize(&stack, base)) goto failed;
+     goto push;
+   }
