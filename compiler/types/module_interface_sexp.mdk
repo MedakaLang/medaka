@@ -78,7 +78,7 @@ import types.interface_sexp.{
   predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, recordInfoOfSExp,
   recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyOfSExp,
   tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantOfSExp, variantSExp,
-  vecOblOfSExp, vecOblSExp
+  vecOblOfSExp, vecOblSExp, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
@@ -669,7 +669,7 @@ readSection codec receiver rest e =
   if sha256Hex text /= e.ieDigest then
     F.refuse path "the section does not match its digest"
   else do
-    section <- codec.mfDecode receiver path text
+    section <- withoutPaths (p => codec.mfDecode receiver p text) path
     if map joinKey section.msJoins /= map joinKey e.ieJoins then
       F.refuse path "the section's joins are not the index's"
     else
@@ -688,7 +688,8 @@ readCarried carried rest
       mapErr Malformed (do
         node <- parseSExp text
         match node
-          SList [SAtom "carried", ds] => listOfSExp decDiag "carried" ds
+          SList [SAtom "carried", ds] =>
+            withoutPaths (p => listOfSExp decDiag p ds) "carried"
           _ => misfit "carried" [("carried", 1)] node)
 
 -- The writer's high-water, the index's carried entry and entries and the text

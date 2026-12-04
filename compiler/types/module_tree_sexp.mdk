@@ -12,7 +12,7 @@ import types.interface_sexp.{
   Reader, at, atomSExp, decJoins, authorityOfSExp, authoritySExp, effRowOfSExp,
   effRowSExp, intNode, listOfSExp, listSExp, misfit, monoOfSExp, monoSExp,
   nested, optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp,
-  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, tagged
+  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, tagged, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..)
@@ -193,7 +193,7 @@ decodeTreePayload text = do
   published <- readEvEntries cur
   evidence <- readEvEntries cur
   node <- parseSExp (cursorSkipText cur)
-  trees <- decMetadata marked evidence "file" node
+  trees <- withoutPaths (p => decMetadata marked evidence p node) "file"
   if cursorAtEnd cur then
     Ok (trees, published)
   else

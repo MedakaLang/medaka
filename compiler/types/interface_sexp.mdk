@@ -556,9 +556,28 @@ misfit path heads node = match find (h => fst h == headOf node) heads
       node
       "unknown head; expected one of \{stringJoin ", " (map fst heads)}"
 
+-- The root a read is handed to build no path text: every path below it is the
+-- same value, and no real root is empty (`withoutPaths` re-reads under the
+-- real one when a read refuses).
+untrackedPath : String
+untrackedPath = ""
+
+-- Reads [attempt] under [untrackedPath], and under [path] only if that refuses, so
+-- a read that succeeds builds no path text and a refusal is the one a read
+-- under [path] gives.
+export
+withoutPaths : (String -> Result e a) -> String -> Result e a
+withoutPaths attempt path = match attempt untrackedPath
+  Ok v => Ok v
+  Err _ => attempt path
+
+-- The path of the [i]th child of [path].
+sub : String -> Int -> String
+sub path i = if path == untrackedPath then path else "\{path}/\{i}"
+
 export
 at : String -> String -> Int -> String
-at path head i = "\{path}/\{head}.\{i}"
+at path head i = if path == untrackedPath then path else "\{path}/\{head}.\{i}"
 
 stateless : (String -> SExp -> Result SexpError a) ->
   ZState ->
@@ -585,7 +604,7 @@ decItems : (ZState -> String -> SExp -> Dec a) ->
 -- lint-disable-next-line rule-threaded-invariant
 decItems _ z _ _ [] = Ok (z, [])
 decItems f z path i (x :: rest) = do
-  (z1, y) <- f z "\{path}/\{i}" x
+  (z1, y) <- f z (sub path i) x
   (z2, ys) <- decItems f z1 path (i + 1) rest
   Ok (z2, y :: ys)
 
@@ -596,7 +615,7 @@ decList : (String -> SExp -> Result SexpError a) ->
 decList f path (SList items) = go 0 [] items
   where
     go _ found [] = Ok (reverse found)
-    go i found (x :: rest) = match f "\{path}/\{i}" x
+    go i found (x :: rest) = match f (sub path i) x
       Err e => Err e
       Ok value => go (i + 1) (value :: found) rest
 decList _ path node = refuse path node "expected a list"
@@ -610,8 +629,8 @@ decNamed : String ->
   SExp ->
   Dec (String, a)
 decNamed _ f z path (SList [n, x]) = do
-  name <- expectAtom "\{path}/0" n
-  (z1, v) <- f z "\{path}/1" x
+  name <- expectAtom (sub path 0) n
+  (z1, v) <- f z (sub path 1) x
   Ok (z1, (name, v))
 decNamed what _ _ path node = refuse path node what
 
@@ -912,17 +931,17 @@ listOfSExp item path node = decList item path node
 export
 pairOfSExp : Reader a -> Reader b -> Reader (a, b)
 pairOfSExp first second path (SList [a, b]) = do
-  x <- first "\{path}/0" a
-  y <- second "\{path}/1" b
+  x <- first (sub path 0) a
+  y <- second (sub path 1) b
   Ok (x, y)
 pairOfSExp _ _ path node = refuse path node "expected a pair"
 
 export
 tripleOfSExp : Reader a -> Reader b -> Reader c -> Reader (a, b, c)
 tripleOfSExp first second third path (SList [a, b, c]) = do
-  x <- first "\{path}/0" a
-  y <- second "\{path}/1" b
-  w <- third "\{path}/2" c
+  x <- first (sub path 0) a
+  y <- second (sub path 1) b
+  w <- third (sub path 2) c
   Ok (x, y, w)
 tripleOfSExp _ _ _ path node = refuse path node "expected a triple"
 
@@ -1658,7 +1677,9 @@ decodeParsed : KeyGate ->
 decodeParsed gate body (SList (header :: sections)) = do
   (key, count, claimed) <- mapErr Malformed (decHeader "header" header)
   _ <- gated gate key
-  secs <- mapErr Malformed (decList decSection "file" (SList sections))
+  secs <- mapErr
+    Malformed
+    (withoutPaths (p => decList decSection p (SList sections)) "file")
   let found = sha256Hex body
   if length secs /= count then
     mapErr
