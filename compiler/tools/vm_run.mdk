@@ -18,7 +18,7 @@ import backend.bc_emit.{
 import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{
   classifyLibraryBindings, LibraryLinks(..), HeldInBytecode(..),
-  libraryTypeNames, retainedProgram, linkedNativeSelections, foreignNames,
+  libraryTypeNames, retainedProgram, selectNamedNatives, foreignNameSet,
   startsWithDigit
 }
 import backend.bc_object.{
@@ -405,21 +405,8 @@ data UserLowered = UserLowered {
   loweredUnit : LinkedUnits,
   loweredPins : List String,
   loweredProgram : CProgram,
+  loweredForeign : Elems.Set String,
 }
-
-linkLowered : String ->
-  PackageInterface ->
-  String ->
-  UserLowered ->
-  Result String (PreparedVm, LinkCounts)
-linkLowered digest pkg stdlibRoot lowered =
-  linkUserProgram
-    digest
-    pkg
-    stdlibRoot
-    lowered.loweredUnit
-    lowered.loweredPins
-    lowered.loweredProgram
 
 -- [checked]'s user modules lowered alone (`lowerUserVm`), or the class
 -- `wholeLoweringClass` names when the program cannot be linked so.
@@ -457,11 +444,13 @@ lowerUserOnly stdlibRoot pkg checked =
     unitModules = modules,
     unitOwner = owner,
   }
-  match wholeLoweringClass pkg pins units origins program
+  let named = foreignNameSet program
+  match wholeLoweringClass pkg pins units origins program named
     None => Ok UserLowered {
       loweredUnit = unit,
       loweredPins = pins,
       loweredProgram = program,
+      loweredForeign = named,
     }
     Some reason => Err reason
 
@@ -517,10 +506,10 @@ wholeLoweringClass : PackageInterface ->
   List (String, List Decl) ->
   SymbolOrigins ->
   CProgram ->
+  Elems.Set String ->
   Option String
-wholeLoweringClass pkg pins units origins program =
+wholeLoweringClass pkg pins units origins program named =
   let libs = pkg.modules
-  let named = Elems.fromList (foreignNames program)
   let libraryUnits = filter ((mid, _) => elem mid libs) units
   let unpinned =
     flatMap
@@ -618,13 +607,14 @@ compileSessionWith root digest pkg libs lib session input = do
         if omHasKey mid libs then filter (libraryDeclaration []) decls else [])
       (("core", coreD) :: renamed)
   let declarations = libraryHeads ++ current
-  let program =
-    withNamedInstances
-      (lowerProgramEmitLinked
-        rows
-        linkedConfig
-        (withSymbolOrigins origins input.inputFacts)
-        declarations)
+  let lowered =
+    lowerProgramEmitLinked
+      rows
+      linkedConfig
+      (withSymbolOrigins origins input.inputFacts)
+      declarations
+  let named = foreignNameSet lowered
+  let program = withNamedInstances named lowered
   let (CProgram _ _ _ _ _ facts) = program
   let domain = runtimeDomain (externDecls input.inputRuntime)
   let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
@@ -633,7 +623,7 @@ compileSessionWith root digest pkg libs lib session input = do
     display
     (emitProgramObjectLinked
       (nativeSiteEncoding pkg)
-      (linkedNativeSelections facts.factLinked program)
+      (selectNamedNatives facts.factLinked named)
       input.inputRequirement
       input.inputOwner
       program
@@ -648,24 +638,22 @@ compileSessionWith root digest pkg libs lib session input = do
     identity
     emitted
 
--- The object of the user-only [program]: each library function and value it
+-- The object of the user-only lowering: each library function and value it
 -- names is a native reference to its package row, each library instance it
 -- names is imported, and the driver pins in [pins] are its only library
 -- bindings in bytecode.
-linkUserProgram : String ->
+linkLowered : String ->
   PackageInterface ->
   String ->
-  LinkedUnits ->
-  List String ->
-  CProgram ->
+  UserLowered ->
   Result String (PreparedVm, LinkCounts)
-linkUserProgram digest pkg stdlibRoot unit pins lowered = do
-  let program = withNamedInstances lowered
+linkLowered digest pkg stdlibRoot (UserLowered unit pins lowered named) = do
+  let program = withNamedInstances named lowered
   let (CProgram binds _ _ _ _ facts) = program
   let domain = runtimeDomain (externDecls unit.unitRuntime)
   let plan = buildEmitPlanWithIdentity VmBackend domain pkg.identity program
   identity <- linkedIdentity [] pkg plan program
-  let natives = linkedNativeSelections facts.factLinked program
+  let natives = selectNamedNatives facts.factLinked named
   emitted <- mapErr
     display
     (emitProgramObjectLinked
@@ -704,9 +692,8 @@ linkUserProgram digest pkg stdlibRoot unit pins lowered = do
 
 -- [program] with only the linked instances it names, so the object imports
 -- those and no other.
-withNamedInstances : CProgram -> CProgram
-withNamedInstances (program@(CProgram binds ctors ctorTypes impls externs facts)) =
-  let named = Elems.fromList (foreignNames program)
+withNamedInstances : Elems.Set String -> CProgram -> CProgram
+withNamedInstances named (CProgram binds ctors ctorTypes impls externs facts) =
   let linked = facts.factLinked
   CProgram binds ctors ctorTypes impls externs { facts |
     factLinked = { linked |
