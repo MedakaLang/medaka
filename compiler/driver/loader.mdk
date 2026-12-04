@@ -1701,15 +1701,22 @@ importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
 -- resolved to nothing.  [edges] are `importEdges` of [prog], so they pair with
 -- its `DUse`s in order.
 rewriteDecls : List ImportEdge -> List Decl -> List Decl
-rewriteDecls _ [] = []
-rewriteDecls edges ((DUse exported path loc) :: ds) =
+rewriteDecls edges prog =
+  if any importKeyChanged edges then rewriteImports edges prog else prog
+
+importKeyChanged : ImportEdge -> Bool
+importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
+importKeyChanged (EdgeMissing _ _ _) = False
+
+rewriteImports : List ImportEdge -> List Decl -> List Decl
+rewriteImports [] prog = prog
+rewriteImports _ [] = []
+rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
   if useModId path == "core" then
-    DUse exported path loc :: rewriteDecls edges ds
-  else match edges
-    e :: rest =>
-      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
-    [] => DUse exported path loc :: rewriteDecls [] ds
-rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
+    d :: rewriteImports edges ds
+  else
+    DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
+rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
 
 rewrittenPath : ImportEdge -> UsePath -> UsePath
 rewrittenPath (EdgeTo { written, id }) path =

@@ -1,0 +1,44 @@
+"""Rebuild the post-desugar experiment from the published raw environment."""
+from pathlib import Path
+import os
+import shutil
+import subprocess as sp
+import sys
+
+repo, raw, install, previous, work = map(lambda value: Path(value).resolve(), sys.argv[1:])
+report = Path(__file__).resolve().parent
+work.mkdir(parents=True, exist_ok=False)
+shutil.copytree(raw / "compiler", work / "compiler")
+for name in ("inject.py","capture.c","load.c"):
+    shutil.copyfile(previous / (name + ".txt"), work / name)
+for patch in ("declarations.patch.txt", "capture.patch.txt"):
+    with (report / patch).open("rb") as stream:
+        sp.run(["patch","--batch","-p1"], stdin=stream, cwd=work, check=True)
+stdlib = install / "stdlib"
+cli = work / "compiler/driver/medaka_cli.mdk"
+sp.run([repo/"medaka","check",cli], cwd=repo, stdout=sp.DEVNULL, check=True)
+ir = work/"worker-unlinked.ll"
+with ir.open("wb") as stream:
+    sp.run([repo/"medaka_emitter",stdlib/"runtime.mdk",stdlib/"core.mdk",cli,work/"compiler",stdlib], cwd=work, stdout=stream, check=True)
+with ir.open("rb+") as stream:
+    stream.seek(-3,2)
+    if stream.read()==b"()\n":
+        stream.seek(-3,2)
+        stream.truncate()
+sp.run([sys.executable,work/"inject.py",work], check=True)
+cc = ["clang-21","-O2","-g","-pthread","-I"+str(repo/"runtime")]
+sp.run([*cc,"-c",work/"cli.ll","-o",work/"cli.o"], check=True)
+common = [*cc,work/"cli.o",raw/"package.o",raw/"provenance.c",*sorted(raw.glob("rt-*.o"))]
+flags = ["-Wl,-u,mdk_pkg","-lgc","-lm","-ldl"]
+sp.run([*common,work/"capture.c","-DRECORDING","-Wl,--wrap=mdk_alloc",*flags,"-o",work/"producer"], check=True)
+captures=work/"captures"
+captures.mkdir()
+env={k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_","GC_","VM_IMAGE"))}
+env.update(MEDAKA_ROOT=str(install),VM_IMAGE_OUT=str(captures),MEDAKA_VM_LINK="require",GC_MARKERS="1")
+capture=sp.run([work/"producer","run",raw/"imports.mdk"],cwd=work,env=env,capture_output=True,check=True)
+assert (capture.stdout,capture.stderr)==(b"ok\n",b""),capture
+sp.run([sys.executable,previous/"pack.py.txt",work,captures],check=True)
+out=work/"bin-install"
+shutil.copytree(stdlib,out/"stdlib")
+sp.run([*common,work/"load.c",work/"library-offsets.o",*flags,"-o",out/"medaka"],check=True)
+sp.run([sys.executable,report/"place.py.txt",repo,work,raw],check=True)

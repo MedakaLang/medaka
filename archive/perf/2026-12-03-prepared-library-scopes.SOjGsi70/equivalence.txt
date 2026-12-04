@@ -1,0 +1,3 @@
+reference 60
+startup 12 equal; changed string binding rejected
+reversed 60 equal; changed string binding rejected
