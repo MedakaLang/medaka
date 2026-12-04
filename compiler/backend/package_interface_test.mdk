@@ -498,3 +498,25 @@ test "extending the linked package keeps method tables and gives the latest bind
     expectEqual base.linkedTables.ltEntries extended.linkedTables.ltEntries,
     expectEqual base.linkedTables.ltLeast extended.linkedTables.ltLeast,
   ]
+
+test "a package forwards a wide literal and relocates its call site" =
+  let row n file =
+    LinkedUnfolding
+      (TopLevel "flipBits")
+      (ForwardWithLiteral
+        (LU64 4294967295 4294967295)
+        n
+        (HeadVar "xor" AGlobal)
+        (Loc file 4 5 4 10))
+  let text n = encodeInterface (withUnfoldings [row n "<stdlib>/bits.mdk"])
+  expectAll [
+    expectOkThen
+      (back =>
+        expectEqual
+          (renderedRows [row 1 "/installed/bits.mdk"])
+          (renderedRows
+            (linkedRowsOfPackage "/installed" back).linkedUnfoldings))
+      (decodeInterface (text 1)),
+    decodedWith "invalid literal forwarding arity" (text 0),
+    decodedWith "invalid literal forwarding arity" (text (-1)),
+  ]
