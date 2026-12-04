@@ -71,14 +71,14 @@ import types.interface_frame.{
 }
 import types.interface_sexp.{
   Reader, at, atomSExp, decJoins, decPairAtoms, pairAtoms, boolNode,
-  bindingOfSExp, bindingSExp, cDeclaredPrefixOfSExp, cDeclaredPrefixSExp,
-  dataVisOfSExp, dataVisSExp, ifaceRefOfSExp, ifaceRefSExp, intNode, listOfSExp,
-  listSExp, methodPredicateSlotOfSExp, methodPredicateSlotSExp, misfit, nested,
-  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotOfSExp,
-  predicateSlotSExp, pubSchemeOfSExp, pubSchemeSExp, recordInfoOfSExp,
-  recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyOfSExp,
-  tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantOfSExp, variantSExp,
-  vecOblOfSExp, vecOblSExp, withoutPaths
+  bindingUnder, bindingSExp, cDeclaredPrefixUnder, cDeclaredPrefixSExp,
+  dataVisUnder, dataVisSExp, ifaceRefUnder, ifaceRefSExp, intNode, listOfSExp,
+  listSExp, methodPredicateSlotUnder, methodPredicateSlotSExp, misfit,
+  optionOfSExp, optionSExp, pairOfSExp, pairSExp, predicateSlotUnder,
+  predicateSlotSExp, pubSchemeUnder, pubSchemeSExp, recordInfoUnder,
+  recordInfoSExp, refuse, spellingPopOfSExp, spellingPopSExp, tabKeyUnder,
+  tabKeySExp, tagged, tripleOfSExp, tripleSExp, variantUnder, variantSExp,
+  vecOblUnder, vecOblSExp, withoutPaths
 }
 import types.module_interface.{
   FileKey(..), FrozenExport(..), ModuleInterface(..), ModuleKey(..),
@@ -327,7 +327,7 @@ decDiag path node = misfit path [("tcdiag", 6)] node
 decModDiags : Reader ModDiags
 decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
   mid <- expectAtom (at path "moddiags" 1) m
-  schemes <- listOfSExp (nested bindingOfSExp) (at path "moddiags" 2) ss
+  schemes <- listOfSExp bindingUnder (at path "moddiags" 2) ss
   errs <- listOfSExp decDiag (at path "moddiags" 3) es
   warns <- listOfSExp decDiag (at path "moddiags" 4) ws
   Ok (mid, (schemes, errs, warns))
@@ -335,8 +335,8 @@ decModDiags path node = misfit path [("moddiags", 4)] node
 
 decExport : Reader FrozenExport
 decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
-  scheme <- nested pubSchemeOfSExp (at path "export" 1) s
-  standalone <- optionOfSExp (nested pubSchemeOfSExp) (at path "export" 2) alt
+  scheme <- pubSchemeUnder (at path "export" 1) s
+  standalone <- optionOfSExp pubSchemeUnder (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
   dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
@@ -397,46 +397,43 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
     row <- decModDiags (p 1) n1
     exports <- listOfSExp (pairOfSExp expectAtom decExport) (p 2) n2
     dispatchIdx <- listOfSExp
-      (pairOfSExp (pairOfSExp (nested ifaceRefOfSExp) expectAtom) atomInt)
+      (pairOfSExp (pairOfSExp ifaceRefUnder expectAtom) atomInt)
       (p 3)
       n3
     dataCtors <- listOfSExp
       (pairOfSExp
-        (nested tabKeyOfSExp)
+        tabKeyUnder
         (tripleOfSExp
-          (nested dataVisOfSExp)
+          dataVisUnder
           (listOfSExp expectAtom)
-          (listOfSExp (nested variantOfSExp))))
+          (listOfSExp variantUnder)))
       (p 4)
       n4
-    ctorPop <- spellingPopOfSExp (nested pubSchemeOfSExp) (p 5) n5
-    recordPop <- spellingPopOfSExp (nested recordInfoOfSExp) (p 6) n6
+    ctorPop <- spellingPopOfSExp pubSchemeUnder (p 5) n5
+    recordPop <- spellingPopOfSExp recordInfoUnder (p 6) n6
     funSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested predicateSlotOfSExp)))
+      (pairOfSExp expectAtom (listOfSExp predicateSlotUnder))
       (p 7)
       n7
     funSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested predicateSlotOfSExp)))
+      (pairOfSExp decPairAtoms (listOfSExp predicateSlotUnder))
       (p 8)
       n8
-    declared <- listOfSExp
-      (pairOfSExp expectAtom (nested cDeclaredPrefixOfSExp))
-      (p 9)
-      n9
+    declared <- listOfSExp (pairOfSExp expectAtom cDeclaredPrefixUnder) (p 9) n9
     declaredQual <- listOfSExp
-      (pairOfSExp decPairAtoms (nested cDeclaredPrefixOfSExp))
+      (pairOfSExp decPairAtoms cDeclaredPrefixUnder)
       (p 10)
       n10
     methodSlots <- listOfSExp
-      (pairOfSExp expectAtom (listOfSExp (nested methodPredicateSlotOfSExp)))
+      (pairOfSExp expectAtom (listOfSExp methodPredicateSlotUnder))
       (p 11)
       n11
     methodSlotsQual <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested methodPredicateSlotOfSExp)))
+      (pairOfSExp decPairAtoms (listOfSExp methodPredicateSlotUnder))
       (p 12)
       n12
     schemeObls <- listOfSExp
-      (pairOfSExp decPairAtoms (listOfSExp (nested vecOblOfSExp)))
+      (pairOfSExp decPairAtoms (listOfSExp vecOblUnder))
       (p 13)
       n13
     existentials <- listOfSExp atomInt (p 14) n14
