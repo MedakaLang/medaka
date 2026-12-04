@@ -46,8 +46,7 @@ int mdk_vm_integer_cached(unsigned opcode, const mdk_vm_word *input, mdk_vm_word
     if (opcode >= MDK_BC_U64_AND && opcode <= MDK_BC_U64_MUL_HIGH) {
       if (opcode == MDK_BC_U64_SHL || opcode == MDK_BC_U64_SHR) {
         if (!(input[1] & 1)) return 0;
-        long long shift = (input[1] - 1) / 2;
-        b = shift < 0 || shift >= 64 ? 64 : (uint64_t)shift;
+        b = (uint64_t)((input[1] - 1) / 2);
       } else if (!mdk_vm_u64_bits(recent, input[1], &b)) return 0;
     }
     switch (opcode) {
@@ -55,8 +54,8 @@ int mdk_vm_integer_cached(unsigned opcode, const mdk_vm_word *input, mdk_vm_word
       case MDK_BC_U64_AND: bits = a & b; break;
       case MDK_BC_U64_OR: bits = a | b; break;
       case MDK_BC_U64_XOR: bits = a ^ b; break;
-      case MDK_BC_U64_SHL: bits = b == 64 ? 0 : a << b; break;
-      case MDK_BC_U64_SHR: bits = b == 64 ? 0 : a >> b; break;
+      case MDK_BC_U64_SHL: case MDK_BC_U64_SHR:
+        bits = mdk_vm_u64_shift(a, b, opcode == MDK_BC_U64_SHL); break;
       case MDK_BC_U64_MUL_HIGH: bits = (uint64_t)(((unsigned __int128)a * b) >> 64); break;
       case MDK_BC_I64_FROM_BITS:
         *result = mdk_vm_number(MDK_BC_KIND_I64, a);

@@ -141,6 +141,14 @@ static const char *u64_sequence(mdk_vm_budget *budget, mdk_vm_u64_cache *recent,
   size_t bottom = stack->frames[stack->frame_count - 1].operands;
   size_t top = stack->word_count - 1;
   uint64_t bits;
+  if (opcode == MDK_VM_U64_CHAIN_SHL || opcode == MDK_VM_U64_CHAIN_SHR) {
+    if (top == bottom) return "VM operand stack underflow";
+    mdk_vm_word count = stack->words[top--];
+    if (!mdk_vm_u64_bits(recent, stack->words[top], &bits) || !(count & 1))
+      return u64_operand_error(opcode);
+    bits = mdk_vm_u64_shift(bits, (uint64_t)((count - 1) / 2), opcode == MDK_VM_U64_CHAIN_SHL);
+    goto advance;
+  }
   if (opcode == MDK_VM_U64_CHAIN_TRUNCATE) {
     mdk_vm_word integer = stack->words[top];
     if (!(integer & 1)) return "invalid integer primitive operand or allocation failure";
@@ -175,6 +183,7 @@ static const char *u64_sequence(mdk_vm_budget *budget, mdk_vm_u64_cache *recent,
       stack->words[top] = result;
       break;
     }
+advance:
     *offset = pc;
     if (!mdk_vm_budget_tick(budget)) return "VM instruction limit reached";
     opcode = function->code[pc];
@@ -214,6 +223,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_VM_U64_CHAIN_MUL] = &&u64_chain, [MDK_VM_U64_CHAIN_AND] = &&u64_chain,
     [MDK_VM_U64_CHAIN_OR] = &&u64_chain, [MDK_VM_U64_CHAIN_XOR] = &&u64_chain,
     [MDK_VM_U64_CHAIN_TRUNCATE] = &&u64_chain,
+    [MDK_VM_U64_CHAIN_SHL] = &&u64_chain, [MDK_VM_U64_CHAIN_SHR] = &&u64_chain,
     [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
     [MDK_VM_SLOT_INT_BRANCH] = &&slot_int_branch,
     [MDK_VM_SLOT_INT_CALL] = &&slot_int_call,
