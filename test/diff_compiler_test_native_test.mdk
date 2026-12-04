@@ -8,7 +8,8 @@
 
 import string.{contains, lines, unlines, words}
 import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir
+  medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir,
+  expectSpawnOkLine
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
@@ -785,7 +786,21 @@ test "merged native probe: a smoke example's side effect runs once" =
 -- target's modules neither shadow them nor are imported by mistake.
 shadowRootSrc : String
 shadowRootSrc =
-  "import test.{expectEqual}\n\n-- > double 2\n-- 4\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\ntest \"double doubles\" =\n  expectEqual 6 (double 3)\n\nprop \"double is even\" (n : Int) =\n  double n % 2 == 0\n"
+  """
+  import test.{expectEqual}
+
+  -- > double 2
+  -- 4
+  export
+  double : Int -> Int
+  double x = x * 2
+
+  test "double doubles" =
+    expectEqual 6 (double 3)
+
+  prop "double is even" (n : Int) =
+    double n % 2 == 0
+  """
 
 shadowRootRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 shadowRootRow dir = match writeShadowRoot dir
@@ -813,3 +828,57 @@ writeShadowRoot dir = do
 
 test "native probe: a project root holding its own runtime.mdk and io.mdk still reaches the stdlib's" =
   withScratchDir shadowRootRow
+
+-- Runs medaka with MEDAKA_ROOT and TMPDIR, the one scratch root a native probe
+-- stages under. argv: root tmpdir bin args...
+scratchRootRunScript : String
+scratchRootRunScript =
+  "export MEDAKA_ROOT=\"$1\"; export TMPDIR=\"$2\"; shift 2; exec \"$@\""
+
+-- A file with a doctest, a `test` and a `prop`, so the probe stages its scratch
+-- project with the generated runtime package.
+scratchRootSrc : String
+scratchRootSrc =
+  """
+  import test.{expectEqual}
+
+  -- > triple 2
+  -- 6
+  export
+  triple : Int -> Int
+  triple x = x * 3
+
+  test "triple triples" =
+    expectEqual 9 (triple 3)
+
+  prop "triple is a multiple of three" (n : Int) =
+    triple n % 3 == 0
+  """
+
+scratchRootRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+scratchRootRow dir =
+  let root = "\{dir}/scratch_root"
+  let path = "\{dir}/scratch_target.mdk"
+  match (makeDir root, writeFile path scratchRootSrc)
+    (Ok _, Ok _) =>
+      let ran =
+        expectSpawnOkLine
+          "sh"
+          [
+            "-c",
+            scratchRootRunScript,
+            "medaka",
+            medakaRoot (),
+            root,
+            medakaBin (),
+            "test",
+            "--engines",
+            "native",
+            path,
+          ]
+          "\{path}: total 3/3 passed"
+      expectAll [ran, expectEqual (Ok []) (listDir root)]
+    _ => fail "could not stage the scratch root and the target"
+
+test "native probe: nothing is left under the scratch root once the probe is torn down" =
+  withScratchDir scratchRootRow

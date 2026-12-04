@@ -1,5 +1,5 @@
 # META
-source_lines=2709
+source_lines=2724
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -476,7 +476,9 @@ writeProbeShim : ScratchProbe -> <IO> Result String String
 writeProbeShim probe =
   let dir = joinPath probe.spTmpDir probe.spRuntimeDep
   match mkdirAll dir
-    Err e => Err "native probe scratch manifest: could not create \{dir}: \{e}"
+    Err e =>
+      Err
+        "native probe scratch manifest: could not create \{dir}: \{hostText e}"
     Ok _ => match firstWriteError [
       (
         joinPath dir "medaka.toml",
@@ -591,18 +593,31 @@ scratchLibRoot : ForeignLib -> <IO> (String, String)
 scratchLibRoot lib =
   (lib.flName, if lib.flDir == "" then "" else canonicalOrSelf lib.flDir)
 
--- Best-effort unlink of every entry the build staged in the scratch dir.  The
--- driver only ever writes flat files there, so removeFile suffices.
+-- Best-effort removal of every entry the build staged in the scratch dir: the
+-- flat files, and the directories a native probe stages (its shim package).
 removeEntries : String -> List String -> <IO> Unit
 removeEntries _ [] = ()
 removeEntries dir (n :: rest) =
-  bestEffort
-    "unlinking staged scratch files at teardown; a leftover file is swept by the next build's startup sweep"
-    (removeFile (joinPath dir n))
+  removeEntry dir n
   removeEntries dir rest
 
--- Tear the scratch dir down so a build leaks nothing into the scratch root.  Every Result is
--- discarded on purpose: a cleanup failure must never fail an otherwise-good build.
+-- One staged entry.  `removeFile` unlinks a file or a symbolic link itself and
+-- refuses a directory, so only a refused entry can be one, and it is entered
+-- (`cleanupTempDir`, the recursion) only when its real path is directly under
+-- `dir`'s own: a link whose unlink failed resolves elsewhere and is left, so the
+-- teardown never leaves the scratch dir.
+removeEntry : String -> String -> <IO> Unit
+removeEntry dir n =
+  let path = joinPath dir n
+  match removeFile path
+    Ok _ => ()
+    Err _ =>
+      if canonicalOrSelf path == joinPath (canonicalOrSelf dir) n then
+        cleanupTempDir path
+
+-- Tear the scratch dir down, its subdirectories with it, so a build leaks nothing into the
+-- scratch root.  Every Result is discarded on purpose: a cleanup failure must never fail an
+-- otherwise-good build.
 export
 cleanupTempDir : String -> <IO> Unit
 cleanupTempDir dir = match listDir dir
@@ -635,9 +650,9 @@ cleanupTempDir dir = match listDir dir
 -- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
 -- `find` absent, a foreign user's dir we cannot remove, a dir another process
 -- removed mid-sweep — is swallowed (the Err arm is (), and cleanupTempDir already
--- discards every Result).  A leaked dir only ever holds the flat files a build
--- stages (program.ll, the gc probe, a stub .mdk / obj), so cleanupTempDir's
--- listDir + flat removeFile + removeDir tears it down exactly as for a live build.
+-- discards every Result).  A leaked dir holds the files a build stages (program.ll,
+-- the gc probe, a stub .mdk / obj) and a native probe's shim package directory, so
+-- cleanupTempDir tears it down exactly as for a live build.
 sweepStaleTempDirs : Unit -> <IO> Unit
 sweepStaleTempDirs _ =
   sweepEachRoot
@@ -2794,7 +2809,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
 (DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
 (DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2827,7 +2842,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "scratchLibRoot" ((PVar "lib")) (ETuple (EFieldAccess (EVar "lib") "flName") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "lib") "flDir")))))
 (DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "unlinking staged scratch files at teardown; a leftover file is swept by the next build's startup sweep"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
+(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "removeEntry") (EVar "dir")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
+(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "removeEntry" ((PVar "dir") (PVar "n")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))) (DoExpr (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "n"))) (EApp (EVar "cleanupTempDir") (EVar "path")) (ELit LUnit)))))))
 (DTypeSig true "cleanupTempDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
 (DTypeSig false "sweepStaleTempDirs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -3137,7 +3154,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "scratchProbeManifest" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ScratchManifestError")) (TyCon "String")))))
 (DFunDef false "scratchProbeManifest" ((PVar "probe")) (EBlock (DoLet false false (PVar "stdlib") (EApp (EVar "installedStdlib") (ELit LUnit))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget"))) (DoLet false false (PVar "targetRoot") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home")))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EVar "targetRoot"))) (DoExpr (EIf (EApp (EApp (EVar "scratchDepExists") (EFieldAccess (EVar "probe") "spRuntimeDep")) (EVar "deps")) (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: target dependency name ")) (EFieldAccess (EVar "probe") "spRuntimeDep")) (ELit (LString " is already declared"))))) (EMatch (EApp (EApp (EVar "targetGraph") (EVar "stdlib")) (EFieldAccess (EVar "probe") "spTarget")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "fault")))) (arm (PCon "Ok" (PVar "g")) () (EMatch (EApp (EApp (EApp (EVar "scratchLibs") (EVar "probe")) (EVar "home")) (EVar "g")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "TargetPackages") (EVar "why")))) (arm (PCon "Ok" (PVar "libs")) () (EMatch (EApp (EVar "writeProbeShim") (EVar "probe")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EVar "ScratchFailure") (EVar "why")))) (arm (PCon "Ok" (PVar "shimDir")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "scratchManifestText") (EFieldAccess (EVar "probe") "spName")) (EBinOp "++" (EVar "deps") (EListLit (ETuple (EFieldAccess (EVar "probe") "spRuntimeDep") (EVar "shimDir"))))) (EVar "libs")))))))))))))
 (DTypeSig false "writeProbeShim" (TyFun (TyCon "ScratchProbe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
+(DFunDef false "writeProbeShim" ((PVar "probe")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "probe") "spTmpDir")) (EFieldAccess (EVar "probe") "spRuntimeDep"))) (DoExpr (EMatch (EApp (EVar "mkdirAll") (EVar "dir")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "native probe scratch manifest: could not create ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "hostText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EVar "firstWriteError") (EListLit (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "medaka.toml"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[package]\nname = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "probe") "spRuntimeDep"))) (ELit (LString "\"\n")))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "rt.mdk"))) (ELit (LString "export import runtime.*\n"))) (ETuple (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "sys.mdk"))) (ELit (LString "export import io.*\n"))))) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))))))))
 (DTypeSig false "scratchLibs" (TyFun (TyCon "ScratchProbe") (TyFun (TyCon "String") (TyFun (TyCon "PackageGraph") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "scratchLibs" ((PVar "probe") (PVar "home") (PVar "g")) (EIf (EFieldAccess (EVar "probe") "spLinks") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "judgedPlanOf") (EApp (EApp (EApp (EVar "PlanSite") (EApp (EVar "buildCc") (ELit LUnit))) (EFieldAccess (EVar "probe") "spTmpDir")) (EVar "home"))) (EVar "g"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "plan")) () (ELet false PWild (EApp (EVar "noteOnce") (EFieldAccess (EVar "plan") "lpNotes")) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "scratchLibRoot")) (EFieldAccess (EVar "plan") "lpLibs")))))))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "printedNotes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3170,7 +3187,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "scratchLibRoot" ((PVar "lib")) (ETuple (EFieldAccess (EVar "lib") "flName") (EIf (EBinOp "==" (EFieldAccess (EVar "lib") "flDir") (ELit (LString ""))) (ELit (LString "")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "lib") "flDir")))))
 (DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "unlinking staged scratch files at teardown; a leftover file is swept by the next build's startup sweep"))) (EApp (EVar "removeFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
+(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "removeEntry") (EVar "dir")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
+(DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "removeEntry" ((PVar "dir") (PVar "n")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))) (DoExpr (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "n"))) (EApp (EVar "cleanupTempDir") (EVar "path")) (ELit LUnit)))))))
 (DTypeSig true "cleanupTempDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
 (DTypeSig false "sweepStaleTempDirs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
