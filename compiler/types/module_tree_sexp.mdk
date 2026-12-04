@@ -20,8 +20,8 @@ import types.module_interface.{
 import types.interface_frame as F
 import types.interface_frame.{InterfaceFault(..)}
 import types.module_interface_sexp.{
-  decGrant, grantNode, decodeModuleSectionGated, ModuleSection(..),
-  ModuleFileCodec(..)
+  decGrant, grantNode, decodeModuleSectionGatedWith, factsFileCodecReading,
+  fullSectionReader, ModuleSection(..), ModuleFileCodec(..)
 }
 import types.prelude_interface.{joinKey}
 import types.effect_rows.{Atom}
@@ -249,7 +249,8 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
       Err (StaleKey "interface (.mdki)")
     else do
       let matches = js => all (j => elem (joinKey j) (map joinKey js)) joins
-      (_, value) <- decodeModuleSectionGated
+      (_, value) <- decodeModuleSectionGatedWith
+        (factsFileCodecReading fullSectionReader)
         (k => if k.fkModule == key.mkModule then None else Some "module")
         matches
         key

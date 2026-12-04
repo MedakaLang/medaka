@@ -59,9 +59,9 @@ import types.module_interface.{
   currentModuleInterfaces, retainModuleInterfaces
 }
 import types.module_interface_sexp.{
-  ModuleSection(..), ModuleFileCodec(..), factsFileCodec, encodeModuleFileWith,
-  encodeModuleFileCarrying, decodeModuleFileGatedWith, isModuleFile,
-  readModuleFileKeyWith
+  ModuleSection(..), ModuleFileCodec(..), factsFileCodec, factsFileCodecReading,
+  fullSectionReader, encodeModuleFileWith, encodeModuleFileCarrying,
+  decodeModuleFileGatedWith, isModuleFile, readModuleFileKeyWith
 }
 import types.module_tree_sexp.{treeFileCodec, treeFileTag}
 import types.tc_state.{interfaceHighWater}
@@ -891,7 +891,7 @@ showFile path = match readFile path
   Err e => cannotReadInterface path e
   Ok text =>
     if isModuleFile text then
-      showModuleFile factsFileCodec path text
+      showModuleFile (factsFileCodecReading fullSectionReader) path text
     else match readInterface text
       Err fault =>
         failWith "medaka interface show: `\{path}`: \{renderFault fault}"

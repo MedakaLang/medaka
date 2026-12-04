@@ -61,7 +61,9 @@ import list.{mapAccumL, zipWith}
 import string as S
 import support.diag_codes.{codeOfText, codeText}
 import support.sexp_value.{
-  SExp(..), SexpError(..), atomBool, atomInt, expectAtom, parseSExp, renderSExp
+  SExp(..), SexpCursor, SexpError(..), atomBool, atomInt, cursorAtEnd,
+  cursorAtom, cursorClose, cursorOf, cursorOffset, cursorOpen, cursorPeek,
+  cursorSkip, cursorSkipText, expectAtom, isCloseByte, parseSExp, renderSExp
 }
 import types.effect_rows.{Atom}
 import types.interface_frame as F
@@ -107,15 +109,23 @@ public export data ModuleFileCodec = ModuleFileCodec {
   mfDecode : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection,
 }
 
+-- A reader of one section line [text] of a facts file, over the receiver's
+-- [key], whose refusals are named under [path].
+export type SectionReader = ModuleKey -> String -> String -> Result InterfaceFault ModuleSection
+
+-- The facts file's codec as the writer uses it.  A decoder names the section
+-- reader it reads with through `factsFileCodecReading`.
 export
 factsFileCodec : ModuleFileCodec
-factsFileCodec = ModuleFileCodec {
+factsFileCodec = factsFileCodecReading fullSectionReader
+
+-- The facts file's codec reading its sections with [reader].
+export
+factsFileCodecReading : SectionReader -> ModuleFileCodec
+factsFileCodecReading reader = ModuleFileCodec {
   mfTag = fileTag,
   mfEncode = sectionLine,
-  mfDecode =
-    key path text => mapErr Malformed (do
-      node <- parseSExp text
-      decSection key path node),
+  mfDecode = reader,
 }
 
 export
@@ -481,6 +491,93 @@ decSection key path (SList [SAtom "section", js, i]) = do
   Ok ModuleSection { msJoins = joins, msInterface = value }
 decSection _ path node = misfit path [("section", 2)] node
 
+-- Every field of the section, decoded: the reader of every door but the facts
+-- doors.
+export
+fullSectionReader : SectionReader
+fullSectionReader key path text = mapErr Malformed (do
+  node <- parseSExp text
+  decSection key path node)
+
+-- The facts doors' reader (`check`, `check --json`, the MCP check tool and
+-- `run --engine vm`, through `interface_files.readSeedSection`).  It steps over
+-- two fields without building them and gives each the empty value
+-- `decInterface` gives a field no file holds:
+--   the diagnostics row's scheme list, read back as `[]`: its only readers are
+--   keyed by the entry module (`typecheck.setMainSchemeIfEntry`,
+--   `diagnostics.publishedEntrySchemes`), which is never served from a file,
+--   and `publish.graphCells` finds no live cell in a scheme decoded from one;
+--   the binder rows (`miBinders`), read back as `[]`: their only reader is
+--   `cpBinders` (the tree drives and `interface write`), and the VM's policy
+--   empties them before replay (`serve_policy.fileServed`).
+-- A section it refuses is read again by `fullSectionReader`, whose refusal it
+-- returns; a malformed node inside a field it steps over is not seen.
+export
+factsSectionReader : SectionReader
+factsSectionReader key path text = match skimSection key path text
+  Ok section => Ok section
+  Err _ => fullSectionReader key path text
+
+-- The interface field that holds the binder rows.
+binderField : Int
+binderField = 17
+
+-- The section of [text] with the diagnostics row's schemes and the binder rows
+-- stepped over: every other node is parsed from its own slice of the text.
+skimSection : ModuleKey -> String -> String -> Result SexpError ModuleSection
+skimSection key path text =
+  let cur = cursorOf text
+  cursorOpen cur
+  let sectionTag = cursorAtom cur
+  let joins = cursorSkipText cur
+  cursorOpen cur
+  let interfaceTag = cursorAtom cur
+  cursorOpen cur
+  let rowTag = cursorAtom cur
+  let rowId = cursorAtom cur
+  cursorSkip cur
+  let errs = cursorSkipText cur
+  let warns = cursorSkipText cur
+  cursorClose cur
+  let fields = skimFields cur 2
+  cursorClose cur
+  cursorClose cur
+  if not (cursorAtEnd cur) then
+    Err SexpError {
+      seOffset = cursorOffset cur,
+      sePath = path,
+      seWhat = "not a section the facts reader can step through",
+    }
+  else do
+    joinsNode <- parseSExp joins
+    errsNode <- parseSExp errs
+    warnsNode <- parseSExp warns
+    rest <- fields
+    let row = SList [SAtom rowTag, SAtom rowId, SList [], errsNode, warnsNode]
+    decSection
+      key
+      path
+      (SList [
+        SAtom sectionTag,
+        joinsNode,
+        SList (SAtom interfaceTag :: row :: rest),
+      ])
+
+-- The interface's fields from field [i] to its close, each parsed from its own
+-- slice of the text, the binder rows stepped over and read as `()`.
+skimFields : SexpCursor -> Int -> Result SexpError (List SExp)
+skimFields cur i =
+  let c = cursorPeek cur
+  if c < 0 || isCloseByte c then
+    Ok []
+  else if i == binderField then
+    cursorSkip cur
+    map (SList [] :: _) (skimFields cur (i + 1))
+  else do
+    node <- parseSExp (cursorSkipText cur)
+    rest <- skimFields cur (i + 1)
+    Ok (node :: rest)
+
 -- The file key of the header's fields, the writer's high-water and the section
 -- count after it.
 readHeaderFields : List SExp -> Result SexpError (FileKey, Int, Int)
@@ -718,7 +815,8 @@ decodeModuleFileGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
-decodeModuleFileGated = decodeModuleFileGatedWith factsFileCodec
+decodeModuleFileGated =
+  decodeModuleFileGatedWith (factsFileCodecReading fullSectionReader)
 
 export
 decodeModuleFileGatedWith : ModuleFileCodec ->
@@ -744,7 +842,8 @@ decodeModuleSectionGated : (FileKey -> Option String) ->
   ModuleKey ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
-decodeModuleSectionGated = decodeModuleSectionGatedWith factsFileCodec
+decodeModuleSectionGated =
+  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
 
 export
 decodeModuleSectionGatedWith : ModuleFileCodec ->

@@ -27,11 +27,15 @@ import types.module_interface.{
   fileKeyText, freshModuleSerial, moduleInterfaceIdentity, moduleKeyText,
   seedModuleInterfaces
 }
+import fs.{walkFiles}
+import test_process.{underRoot}
 import types.module_interface_sexp.{
-  ModuleSection(..), decodeModuleFileGated, decodeModuleSectionGated,
-  decodeModuleSectionCarriedWith, encodeModuleFile, encodeModuleFileCarrying,
-  factsFileCodec, keyDifference, moduleFormatVersion, readModuleFileKey,
-  sectionLine, diagNode
+  ModuleSection(..), SectionReader, decodeModuleFileGated,
+  decodeModuleFileGatedWith, decodeModuleSectionGated,
+  decodeModuleSectionGatedWith, decodeModuleSectionCarriedWith,
+  encodeModuleFile, encodeModuleFileCarrying, factsFileCodec,
+  factsFileCodecReading, factsSectionReader, fullSectionReader, keyDifference,
+  moduleFormatVersion, readModuleFileKey, sectionLine, diagNode
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
@@ -1360,3 +1364,120 @@ test "a torn tree payload is refused at its path" =
           Ok _ => "ok"),
     ),
   ]
+
+-- ── the facts doors' reader ─────────────────────────────────────────────────
+
+-- [mi] with the two fields `factsSectionReader` steps over read back empty.
+withSkippedEmptied : ModuleInterface -> ModuleInterface
+withSkippedEmptied mi = match mi.miRow
+  (mid, (_, errs, warns)) =>
+    { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+
+-- The sections of the file [text], read by [reader] under the key the file
+-- claims, each interface passed through [f].
+sectionsReadBy : SectionReader ->
+  (ModuleInterface -> ModuleInterface) ->
+  String ->
+  Result InterfaceFault (List ModuleSection)
+sectionsReadBy reader f text = do
+  key <- readModuleFileKey text
+  let receiver = ModuleKey {
+    mkModule = key.fkModule,
+    mkSource = "",
+    mkImports = [],
+    mkGraph = "",
+  }
+  (_, sections) <- decodeModuleFileGatedWith
+    (factsFileCodecReading reader)
+    noGate
+    receiver
+    text
+  Ok (map (s => { s | msInterface = f s.msInterface }) sections)
+
+-- The section lines of [read], or its refusal.
+sectionLinesOf : Result InterfaceFault (List ModuleSection) -> List String
+sectionLinesOf (Ok sections) = map sectionLine sections
+sectionLinesOf (Err fault) = [verdict (Err fault)]
+
+-- The binder rows the full reader finds in the file [text].
+bindersIn : String -> Int
+bindersIn text = match sectionsReadBy fullSectionReader (mi => mi) text
+  Ok sections => sum (map (s => length s.msInterface.miBinders) sections)
+  Err _ => 0
+
+-- Every module file under the built stdlib, with its text.
+stdlibModuleFiles : Unit -> <IO, FileRead> Result String (List (String, String))
+stdlibModuleFiles () = do
+  paths <- walkFiles (underRoot "stdlib")
+  traverse
+    (p => map (text => (p, text)) (readFile p))
+    (filter (S.endsWith ".mdki") paths)
+
+test "the facts doors' reader of every stdlib file is the full reader's less the two fields it steps over" =
+  match stdlibModuleFiles ()
+    Err e => fail e
+    Ok files => expectAll [
+      labelFail "module files" (expectGreaterThan 0 (length files)),
+      labelFail
+        "binder rows the full reader finds"
+        (expectGreaterThan 0 (sum (map ((_, text) => bindersIn text) files))),
+      expectEach
+        (map
+          ((path, text) => (
+            path,
+            expectEqual
+              (sectionLinesOf
+                (sectionsReadBy fullSectionReader withSkippedEmptied text))
+              (sectionLinesOf
+                (sectionsReadBy factsSectionReader (mi => mi) text)),
+          ))
+          files),
+    ]
+
+-- The interface's fields with one field too many in the diagnostics row.
+withLongRow : List SExp -> List SExp
+withLongRow (tag :: (SList row) :: rest) =
+  tag :: SList (row ++ [SList []]) :: rest
+withLongRow fields = fields
+
+test "a section the facts doors' reader refuses is refused as the full reader refuses it" =
+  match recorded ()
+    None => fail "no interface recorded"
+    Some (mi, good) =>
+      let facts =
+        text =>
+          picked
+            (decodeModuleSectionGatedWith
+              (factsFileCodecReading factsSectionReader)
+              noGate
+              (_ => True)
+              mi.miKey
+              text)
+      let full =
+        text =>
+          picked (decodeModuleSectionGated noGate (_ => True) mi.miKey text)
+      let longRow = withFields withLongRow good
+      let wide = withFields (++ [SList []]) good
+      expectEach [
+        ("the file as written", expectEqual (full good) (facts good)),
+        (
+          "a diagnostics row of five fields, facts reader",
+          expectEqual
+            "malformed file/0/section.2/module-interface.1: moddiags: expected 4 field(s)"
+            (facts longRow),
+        ),
+        (
+          "a diagnostics row of five fields, full reader",
+          expectEqual (full longRow) (facts longRow),
+        ),
+        (
+          "an interface of 21 fields, facts reader",
+          expectEqual
+            "malformed file/0/section.2: module-interface: expected 20 field(s)"
+            (facts wide),
+        ),
+        (
+          "an interface of 21 fields, full reader",
+          expectEqual (full wide) (facts wide),
+        ),
+      ]
