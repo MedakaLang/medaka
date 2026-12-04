@@ -1,5 +1,5 @@
 # META
-source_lines=3998
+source_lines=4000
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -1040,7 +1040,8 @@ frontNamedFile (mid, path, raw) =
 -- How a graph's resolve verdict is reached and what a rejection drives; a
 -- single file resolve rejects is never driven, under any policy.
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
--- it rejects is not driven (`check`, `run`, `check-policy`, `manifest`).
+-- it rejects is not driven (`run` outside a serving drive, `test`, `check-policy`,
+-- `manifest`).
 -- `PlainRunLibraries served` uses verified library body checks and the warnings
 -- rendered by a plain project run. The resolver still supplies scopes and exports.
 -- `CheckServedLibraries served`: `NeverDriveRejected`'s complete warnings, and the
@@ -1049,7 +1050,7 @@ frontNamedFile (mid, path, raw) =
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
--- LSP's hover reads (the LSP, `check --json`, `build --json`).
+-- LSP's hover reads (the LSP, `build --json`, `interface write`).
 -- `DriveUnblockedServed chainKey steps served`: `DriveUnblocked`, the graph's
 -- served modules resolved as checked libraries and replayed from their files in
 -- place of the raw-tree passes, as `CheckServedLibraries` does (`check --json`,
@@ -2318,8 +2319,9 @@ fileStepKeys owned =
   map (m => if omHasKey (modIdOf m) owned then moduleStepKey m else None)
 
 -- The keys of a drive of [d]'s graph that serves the stdlib modules a seed read
--- (`interface_files.seedStdlibFiles`) and records nothing, as `check`'s does; None
--- for a single file, which loads no stdlib module.
+-- (`interface_files.seedCheckedLibraries`) and records nothing, as `run`'s serving
+-- drive does (`tools/run_drive`); None for a single file, which loads no stdlib
+-- module.
 export
 servingKeys : FrontDriveIn -> Option StepKeys
 servingKeys d = match d.fdMods

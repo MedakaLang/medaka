@@ -1,5 +1,5 @@
 # META
-source_lines=560
+source_lines=586
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -10,9 +10,12 @@ stages=DESUGAR,MARK
 import list.{drop, take}
 import string.{lines}
 import frontend.visibility.{isSubjectIn, useModuleIds}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omInsert, omLookup, omHasKey
+}
 import support.util.{
-  anyList, dedup, filterList, isNonEmptyL, joinNl, listLen, zipL
+  allList, anyList, dedup, initList, filterList, isNonEmptyL, joinNl, listLen,
+  zipL
 }
 import types.chain_key.{chainGraphKey, interfaceRows}
 import types.invocation_basis.{readInvocationView}
@@ -321,15 +324,38 @@ fileEligible st prev mid =
   fileServable prev.mcGraph.config.value.tcSibling st.ssCapture mid
 
 -- Whether a read-only drive over a graph whose test sibling pairs are [sibling]
--- and whose capture set is [capture] serves [mid] from the interface file seeded
--- for it.  A sibling's subject and a module in the capture set are checked: a
--- file holds neither private bindings nor an invocation view.  The door that
--- hands a seeded module on as its heads reads the same answer
--- (`driver/interface_files.servedHeads`).
+-- and whose capture set is [capture] may serve [mid] from the interface file
+-- seeded for it: a necessary condition.  A sibling's subject and a module in the
+-- capture set are checked, a file holding neither private bindings nor an
+-- invocation view; `headedModules` adds the condition on the module's imports.
 export
 fileServable : List SiblingPair -> OrdMap Unit -> String -> Bool
 fileServable sibling capture mid =
   not (isSubjectIn sibling mid || omHasKey mid capture)
+
+-- The modules of [order] (each module with the modules it imports, imports
+-- before importers, the entry last) the drive serves from their files, given
+-- [eligible], the modules `fileServable` admits that a file was seeded for.  A
+-- module the drive checks gets a fresh identity, which every module importing it
+-- carries in its key, so an eligible module is served only when each module of
+-- [order] it imports is served.  The entry is checked without consulting this
+-- policy and is never in the result.  The door that hands a seeded module on as
+-- its declaration heads reads this answer (`driver/interface_files.servedHeads`).
+export
+headedModules : (String -> Bool) -> List (String, List String) -> OrdMap Unit
+headedModules eligible order =
+  let loaded = omFromNames (map fst order) omEmpty
+  fold
+    (done (mid, imports) =>
+      if eligible mid
+        && allList
+          (m => not (omHasKey m loaded) || omHasKey m done)
+          imports then
+        omInsert mid () done
+      else
+        done)
+    omEmpty
+    (initList order)
 
 -- [step], the check of [mid], unless [prog] holds a declaration head
 -- (`frontend.decl_heads`): a module handed on without its bodies is one the
@@ -567,8 +593,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "isSubjectIn" false) (mem "useModuleIds" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "initList" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "chainGraphKey" false) (mem "interfaceRows" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "ModuleKey" true) (mem "ModuleInterface" false) (mem "ModuleRows" false) (mem "applyModuleInterface" false) (mem "applyModuleTrees" false) (mem "captureModuleRows" false) (mem "freezeModuleInterface" false) (mem "freezeModuleTrees" false) (mem "freshModuleSerial" false) (mem "moduleCacheHit" false) (mem "moduleInterfaceIdentity" false) (mem "privateBindingsOf" false) (mem "recordModuleInterface" false))))
@@ -609,6 +635,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DFunDef false "fileEligible" ((PVar "st") (PVar "prev") (PVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EFieldAccess (EVar "st") "ssCapture")) (EVar "mid")))
 (DTypeSig true "fileServable" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "fileServable" ((PVar "sibling") (PVar "capture") (PVar "mid")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isSubjectIn") (EVar "sibling")) (EVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")))))
+(DTypeSig true "headedModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "headedModules" ((PVar "eligible") (PVar "order")) (EBlock (DoLet false false (PVar "loaded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "order"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "done") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EVar "allList") (ELam ((PVar "m")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "loaded"))) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "done"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "done")) (EVar "done")))) (EVar "omEmpty")) (EApp (EVar "initList") (EVar "order"))))))
 (DTypeSig false "refuseHeads" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")) (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload"))))))
 (DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "declHasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "declHasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
@@ -660,8 +688,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "isSubjectIn" false) (mem "useModuleIds" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "initList" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "listLen" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "chainGraphKey" false) (mem "interfaceRows" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "readInvocationView" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "ModuleKey" true) (mem "ModuleInterface" false) (mem "ModuleRows" false) (mem "applyModuleInterface" false) (mem "applyModuleTrees" false) (mem "captureModuleRows" false) (mem "freezeModuleInterface" false) (mem "freezeModuleTrees" false) (mem "freshModuleSerial" false) (mem "moduleCacheHit" false) (mem "moduleInterfaceIdentity" false) (mem "privateBindingsOf" false) (mem "recordModuleInterface" false))))
@@ -702,6 +730,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DFunDef false "fileEligible" ((PVar "st") (PVar "prev") (PVar "mid")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EFieldAccess (EVar "st") "ssCapture")) (EVar "mid")))
 (DTypeSig true "fileServable" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "fileServable" ((PVar "sibling") (PVar "capture") (PVar "mid")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "isSubjectIn") (EVar "sibling")) (EVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "capture")))))
+(DTypeSig true "headedModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "headedModules" ((PVar "eligible") (PVar "order")) (EBlock (DoLet false false (PVar "loaded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "order"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "done") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EVar "allList") (ELam ((PVar "m")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "loaded"))) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "done"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "done")) (EVar "done")))) (EVar "omEmpty")) (EApp (EVar "initList") (EVar "order"))))))
 (DTypeSig false "refuseHeads" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")) (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload"))))))
 (DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "declHasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "declHasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))

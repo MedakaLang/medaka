@@ -19,7 +19,7 @@ import driver.interface_files.{
   staleLine, SideFile(..), preludeDeclsVerdict, PreludeInputs(..),
   FileVerdict(..), LoadedModule(..), moduleInterfacePath, moduleIdUnder,
   stdlibRootOf, loadModuleClosure, moduleFileKeys, moduleFileVerdict,
-  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedStdlibNotice,
+  stdlibModulePaths, stdlibModuleParser, shippedInputsFor, seedCheckedNotice,
   seedSessionFacts, seedCheckedLibraries
 }
 import types.module_interface.{
@@ -535,7 +535,7 @@ test "a warm server drops both an unreadable interface and its importer, then se
         valid <- readFile "\{lib}/a.mdki"
         let seeded =
           () =>
-            let notice = seedStdlibNotice inputs ["a", "b"] mods
+            let (_, notice) = seedCheckedNotice inputs ["a", "b"] mods
             let names =
               map (mi => mi.miKey.mkModule) (currentModuleInterfaces ())
             (notice, filter (mid => elem mid names) ["a", "b"])
