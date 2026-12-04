@@ -32,7 +32,10 @@
 --   * A path line of a package that lies in a cache entry names a directory
 --     inside that entry.
 --   * A dependency is a package: its directory holds a `medaka.toml` that
---     states a `[package] name`, and is not the stdlib's.
+--     states a `[package] name`, and is not the stdlib's or inside it.
+--   * A dependency is declared under its package's own name: a line whose
+--     key is not the `[package] name` of the directory it names is the one
+--     fault of that line.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
 -- the decision is a function of what was read and not of the order it was read
@@ -1674,10 +1677,12 @@ namingFault facts clashing lf
       Some why => [NamesNoPackage lf.lfLine why]
       None => []
 
--- Whether the canonical directory [c] is the stdlib's.
+-- Whether the canonical directory [c] is the stdlib's or lies inside it.
 isStdlibDir : Facts -> String -> Bool
 isStdlibDir facts c = match facts.fStdlib
-  Some s => optionOr s (omLookup s facts.fCanon) == c
+  Some s =>
+    let root = optionOr s (omLookup s facts.fCanon)
+    c == root || startsWith "\{root}/" c
   None => False
 
 -- Whether the manifest of the package [c] has a line the reader refuses.

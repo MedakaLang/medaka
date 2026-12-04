@@ -986,7 +986,7 @@ project that had no fault; the manifest is byte for byte as it was, the fault is
 printed once, and `q` is in the cache):
 
 ```
-<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in <cache>/pkg/q/<commit>/./x/medaka.toml and declare it under its new name.
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.
 <cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/./x` (resolved).
 medaka add: the line was rejected and has been taken back
 ```
@@ -1117,7 +1117,11 @@ dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by 
 
 (probe `p5351`, with `app` declaring `alpha` and `beta`, each declaring `gamma` at a
 different directory. The result does not depend on the order of the imports or of
-the lines.) Two lines for one name in one manifest are the same fault, and say so
+the lines.) When the name is the `[package] name` of neither package, the root cannot
+choose it either, because a dependency is declared under its package's own name: the
+message says the two declaring lines are the fault, each to be rewritten under its
+package's own name (a line in a fetched copy by another commit of the copy). Two lines
+for one name in one manifest are the same fault, and say so
 instead (`test/cross_project_fixtures/graph/pduplicate`, `app` declaring `gamma` on lines 7 and 8):
 
 ```

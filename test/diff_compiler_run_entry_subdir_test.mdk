@@ -924,7 +924,7 @@ test "a dependency's own dependency named like a project directory is refused (M
 
 test "two dependencies each declaring foo for different roots are refused (MedakaLang/medaka#5259)" = onFixtures
   (t => expectRejectedOnEngines "\{t}/twofoo/P" "main.mdk" [
-    "dependency `foo` names two directories", "in the root manifest"
+    "dependency `foo` names two directories", "the root manifest cannot choose"
   ])
 
 -- A dependency inside the project tree is reached by its declared name only:

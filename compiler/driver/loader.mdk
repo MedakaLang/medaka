@@ -570,15 +570,46 @@ public export data LoadError =
   | LoadImport String String ImportTarget (Option (String, Loc)) ImportNotes
 
 -- The entry's manifest, the package name behind each manifest (path, name)
--- that a fault of the load cites, and for each `KeyNotName` fault whose
--- package name is no key its manifest accepts, and each `NamesNoPackage` fault
--- whose key is no name a package can take there, why not, by the manifest and
--- line it is at (`lineRef`).
+-- that a fault of the load cites, for each `KeyNotName` fault whose package
+-- name is no key its manifest accepts, and each `NamesNoPackage` fault whose
+-- key is no name a package can take there, why not, and what each fault's
+-- line sits in, all by the manifest and line the fault is at (`lineRef`).
 public export data PackageNotes = PackageNotes {
   pnRootManifest : String,
   pnNames : List (String, String),
-  pnNotKeys : List (String, String),
+  pnNotKeys : List (String, NotKey),
+  pnLineNotes : List (String, LineNote),
 }
+
+-- Why a name is no key (`nkWhy`), and when the manifest holds that key
+-- already, the line that does (`nkHolder`).
+public export data NotKey = NotKey {
+  nkWhy : String,
+  nkHolder : Option KeyHolder,
+} deriving (Eq, Debug)
+
+-- The line of a manifest that holds a key a fault's line needs, by what the
+-- step that frees the key is: `HeldSame` names the fault's own directory, so
+-- the fault's line is the one to drop; `HeldFaulted` is itself a key fault,
+-- whose own step frees the key; `HeldOther` names another package of that
+-- name.
+public export data KeyHolder =
+  | HeldSame DepLine
+  | HeldFaulted DepLine
+  | HeldOther DepLine
+  deriving (Eq, Debug)
+
+-- What the wording of a fault reads of its line.  `InFetchedCopy`: the
+-- manifest of the line lies in a fetched copy, which is not edited.
+-- `DirectoryAbsent`: the line's directory does not exist, so no package is
+-- there to change.  `KeyOfNeither a b` (on the first line of a two-roots
+-- fault): the key is the `[package] name` of neither package, whose names are
+-- [a] and [b], both read.
+public export data LineNote =
+  | InFetchedCopy
+  | DirectoryAbsent
+  | KeyOfNeither String String
+  deriving (Eq, Debug)
 
 -- For an import that names a package: the modules of that package, and for a
 -- package the importer does not declare, the names of the declaring package and
@@ -586,7 +617,7 @@ public export data PackageNotes = PackageNotes {
 -- give the package.  For an import that finds nothing in a dependency: the
 -- dependency's name, its directory and the names it declares.  For an import
 -- that reaches a file of another package: the importer's name, the directory of
--- its package and its manifest (`inHasManifest`: a dependency may have none),
+-- its package and its manifest (`inHasManifest`: the root package may have none),
 -- the name of the package the file belongs to (`None` for the stdlib), the path
 -- the importer's manifest should give it, and the step the reader takes
 -- (`OtherRemedy`); `inRename`, the step for a package whose name is no key
@@ -674,9 +705,15 @@ packageErrorBody _ (TwoRoots a b)
   | a.dlManifest == b.dlManifest =
     "dependency `\{a.dlName}` is declared twice in \{a.dlManifest} (lines \{intToString (min a.dlLine b.dlLine)} and \{intToString (max a.dlLine b.dlLine)}): keep one."
 packageErrorBody notes (TwoRoots a b) =
-  "dependency `\{a.dlName}` names two \{twoWhat a b}: `\{sourceText a}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{sourceText b}` (required by `\{packageOf notes b}` at \{lineRef b}). One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+  let clash =
+    "dependency `\{a.dlName}` names two \{twoWhat a b}: `\{sourceText a}` (required by `\{packageOf notes a}` at \{lineRef a}) and `\{sourceText b}` (required by `\{packageOf notes b}` at \{lineRef b})."
+  match keyOfNeither (lineNotes notes a)
+    None =>
+      "\{clash} One name means one directory per build: declare `\{a.dlName}` in the root manifest \{notes.pnRootManifest} to choose."
+    Some (nameA, nameB) =>
+      "\{clash} One name means one directory per build, and the root manifest cannot choose: `\{a.dlName}` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: \{ownNameStep notes a nameA}, and \{ownNameStep notes b nameB}."
 packageErrorBody notes (ShadowingName l what) =
-  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either, and a package named `\{l.dlName}` cannot be declared here. \{shadowRemedy l what}"
+  "\{lineRef l}: dependency `\{l.dlName}` has the name of \{shadowText notes l.dlName what}, so `import \{l.dlName}.x` could mean either, and a package named `\{l.dlName}` cannot be declared here.\{shadowRemedy notes l what}"
 packageErrorBody _ (MissingDirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a directory that does not exist: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved)."
 packageErrorBody notes (NotADirectory l)
@@ -707,21 +744,110 @@ packageErrorBody _ (ManifestUnread manifest line why) =
 packageErrorBody notes (NamesNoPackage l what) = namesNoPackageText notes l what
 packageErrorBody notes (KeyNotName l name) =
   let lead =
-    "\{lineRef l}: dependency `\{l.dlName}` is the package `\{name}` (\{l.dlRoot}), and a dependency is declared under its package's own name"
+    "\{lineRef l}: dependency `\{l.dlName}` is \{packageText name} (\{l.dlRoot}), and a dependency is declared under its package's own name"
   match lookupAssoc (lineRef l) notes.pnNotKeys
     None =>
-      "\{lead}. Write `\{name} = \"\{l.dlPath}\"`, then import it as `\{name}.<module>`."
-    Some why => match l.dlSource
-      GitSource _ _ =>
-        "\{lead}, which `\{name}` cannot be: \{why}. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name."
-      _ =>
-        "\{lead}, which `\{name}` cannot be: \{why}. Rename the package in \{l.dlRoot}/medaka.toml, then declare it under its new name."
+      let line = "`\{name} = \"\{l.dlPath}\"`"
+      let write = "Write \{line}, then import it as `\{name}.<module>`."
+      let copy = "that holds \{line}"
+      "\{lead}. \{copyStep notes l copy write}"
+    Some nk => "\{lead}\{notKeyStep notes l name nk}"
+
+-- What a package is called in a fault's lead: by its name, which can be empty.
+packageText : String -> String
+packageText "" = "a package with an empty name"
+packageText name = "the package `\{name}`"
+
+-- The name as the reason a key cannot be it names it.
+cannotBeText : String -> String
+cannotBeText "" = "an empty name"
+cannotBeText name = "`\{name}`"
+
+-- What follows the lead of a key fault whose package name is no key
+-- ([nk]): why, and the step that frees the line.
+notKeyStep : PackageNotes -> DepLine -> String -> NotKey -> String
+notKeyStep notes l name nk = match nk.nkHolder
+  Some (HeldSame held) =>
+    let said =
+      "and line \{intToString held.dlLine} declares that directory as `\{name}` already"
+    ", \{said}. \{copyStep notes l "that does not declare it twice" "Remove this line."}"
+  Some (HeldFaulted held) =>
+    let n = intToString held.dlLine
+    let line = "`\{name} = \"\{l.dlPath}\"`"
+    let edit =
+      "Mend line \{n} first, which frees `\{name}`, then write \{line} here."
+    let copy = "in which line \{n} is mended, and this one holds \{line}"
+    ", which `\{name}` cannot be yet: \{nk.nkWhy} (line \{n}), and that line is itself refused. \{copyStep notes l copy edit}"
+  Some (HeldOther held) =>
+    let at = "line \{intToString held.dlLine}, for \{held.dlRoot}"
+    ", which `\{name}` cannot be: \{nk.nkWhy} (\{at}). \{copyStep notes l (renamed l) (renameEither l held)}"
+  None =>
+    ", which \{cannotBeText name} cannot be: \{nk.nkWhy}. \{copyStep notes l (renamed l) (renameOwn l)}"
+
+-- What another commit of a fetched copy does about a package whose name is
+-- no key.
+renamed : DepLine -> String
+renamed l =
+  "in which the package at \{l.dlRoot} has a name a dependency can have, declared under that name"
+
+-- The step that gives the package of the line [l] another name.
+renameOwn : DepLine -> String
+renameOwn l = match l.dlSource
+  GitSource _ _ =>
+    "Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name."
+  _ =>
+    "Rename the package in \{l.dlRoot}/medaka.toml, then declare it under its new name."
+
+-- The same, when the line [held] of the manifest names another package of that
+-- name: either one is renamed.
+renameEither : DepLine -> DepLine -> String
+renameEither l held = match l.dlSource
+  GitSource _ _ =>
+    "Use a commit of it whose `[package] name` is a name a dependency can have, or rename the package line \{intToString held.dlLine} names, then declare it under that name."
+  _ =>
+    "Rename the package in \{l.dlRoot}/medaka.toml, or the one in \{held.dlRoot}/medaka.toml, then declare it under its new name."
+
+-- The step [edit] that changes the manifest of the line [l]; when that manifest
+-- lies in a fetched copy, which is not edited, another commit of the copy
+-- [what].
+copyStep : PackageNotes -> DepLine -> String -> String -> String
+copyStep notes l what edit =
+  if hasNote InFetchedCopy notes l then
+    "That manifest is in a fetched copy of `\{packageOf notes l}`, which is not edited: use another commit of it \{what}."
+  else
+    edit
+
+-- The notes of the fault line [l].
+lineNotes : PackageNotes -> DepLine -> List LineNote
+lineNotes notes l =
+  map snd (filter (kv => fst kv == lineRef l) notes.pnLineNotes)
+
+-- Whether the fault line [l] has the note [note].
+hasNote : LineNote -> PackageNotes -> DepLine -> Bool
+hasNote note notes l = any (== note) (lineNotes notes l)
+
+-- The names of the two packages of a two-roots fault whose key is the name of
+-- neither.
+keyOfNeither : List LineNote -> Option (String, String)
+keyOfNeither [] = None
+keyOfNeither ((KeyOfNeither a b) :: _) = Some (a, b)
+keyOfNeither (_ :: rest) = keyOfNeither rest
+
+-- The step that declares the package of the line [l] under its own name
+-- [named], when the key of [l] is no package's name.
+ownNameStep : PackageNotes -> DepLine -> String -> String
+ownNameStep notes l named =
+  if hasNote InFetchedCopy notes l then
+    "\{lineRef l} is in a fetched copy of `\{packageOf notes l}`, which is not edited: use another commit of it that declares the package under its own name"
+  else
+    "rewrite \{lineRef l} as `\{named} = \"\{l.dlPath}\"`"
 
 -- A dependency line whose directory is no package, with the step that makes it
 -- one: the manifest to write, naming the package as the line does when the line's
 -- key is a name a package can have there (`keyAccepted`), else with a name of
--- the author's choosing under which the line is then declared.  A fetched copy
--- is not edited, so a git line asks for another commit.
+-- the author's choosing under which the line is then declared.  A git line
+-- asks for another commit of the dependency, and a line in a fetched copy,
+-- which is not edited, for another commit of the copy.
 namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
 namesNoPackageText _ l TheStdlib =
   "\{lineRef l}: dependency `\{l.dlName}` names the stdlib (\{l.dlRoot}), which is not a dependency: its modules are imported by their own names, such as `import list`. Remove the line."
@@ -735,14 +861,29 @@ namesNoPackageText notes l what =
   let anyName = "a `name` a dependency can have"
   let ownStep = nameStep l what own
   let anyStep = nameStep l what anyName
+  let ownCopy = becomesPackage l own
+  let anyCopy = "\{becomesPackage l anyName}, declared under that name"
   match (lookupAssoc (lineRef l) notes.pnNotKeys, l.dlSource)
     (None, GitSource _ _) =>
-      "\{head} Use a commit of it whose medaka.toml has `[package]` and \{own}."
-    (None, _) => "\{head} \{ownStep}."
-    (Some why, GitSource _ _) =>
-      "\{head} `\{l.dlName}` cannot be its name: \{why}. Use a commit of it whose medaka.toml has \{anyName}, then declare it under that name."
-    (Some why, _) =>
-      "\{head} `\{l.dlName}` cannot be its name: \{why}. \{anyStep}, then declare it under that name."
+      let edit =
+        "Use a commit of it whose medaka.toml has `[package]` and \{own}."
+      "\{head} \{copyStep notes l ownCopy edit}"
+    (None, _) =>
+      let edit = "\{ownStep}."
+      "\{head} \{copyStep notes l ownCopy edit}"
+    (Some nk, GitSource _ _) =>
+      let edit =
+        "Use a commit of it whose medaka.toml has \{anyName}, then declare it under that name."
+      "\{head} `\{l.dlName}` cannot be its name: \{nk.nkWhy}. \{copyStep notes l anyCopy edit}"
+    (Some nk, _) =>
+      let edit = "\{anyStep}, then declare it under that name."
+      "\{head} `\{l.dlName}` cannot be its name: \{nk.nkWhy}. \{copyStep notes l anyCopy edit}"
+
+-- What another commit of a fetched copy does about a line whose directory is
+-- no package: [nameText] is what its medaka.toml gives it.
+becomesPackage : DepLine -> String -> String
+becomesPackage l nameText =
+  "in which \{l.dlRoot} is a package whose medaka.toml has `[package]` and \{nameText}"
 
 -- The step that gives the directory of [l] a package name, [nameText] the name
 -- (or what to write for one).
@@ -791,18 +932,23 @@ formFaultText l (NotACommit "") =
 formFaultText l (NotACommit commit) =
   "dependency `\{l.dlName}` (`\{l.dlPath}`) does not name a full commit: a git source ends in `#` and the commit's full 40-digit hex id, and `\{commit}` is not one. Write the id; `git rev-parse \{commit}` prints it."
 
--- What a package whose name shadows [what] does to be declared: the thing it
--- shadows is renamed (the stdlib's is not ours to rename), or the package is.
-shadowRemedy : DepLine -> Shadowed -> String
-shadowRemedy l what =
+-- What a package whose name shadows [what] does to be declared, with the space
+-- that sets it off: the thing it shadows is renamed (the stdlib's is not ours
+-- to rename), or the package is.  A line whose directory does not exist has no
+-- package to rename: its missing directory is the fault to mend first.
+shadowRemedy : PackageNotes -> DepLine -> Shadowed -> String
+shadowRemedy notes l what =
   let package = match l.dlSource
     GitSource _ _ =>
       "use a commit of the package whose `[package] name` is another name, and declare it under that name"
     _ =>
       "rename the package in \{l.dlRoot}/medaka.toml and declare it under its new name"
-  match what.shOwner
-    StdlibPackage => "To declare it, \{package}."
-    _ => "To declare it, rename \{shadowedText what}, or \{package}."
+  let absent = hasNote DirectoryAbsent notes l
+  match (what.shOwner, absent)
+    (StdlibPackage, True) => ""
+    (StdlibPackage, False) => " To declare it, \{package}."
+    (_, True) => " To declare it, rename \{shadowedText what}."
+    (_, False) => " To declare it, rename \{shadowedText what}, or \{package}."
 
 -- A line's source as the two-roots fault names it: a path as resolved, any
 -- other line as written.
@@ -872,7 +1018,7 @@ importErrorText written importer (OtherPackage file boundary) notes =
       OwnPackage =>
         "\{at} this package, `\{own}` (\{boundary}), which a dependency on its parent reaches. Write `import \{rest}`."
       SameName =>
-        "\{at} a different package that is also named `\{own}` (\{boundary}), not to the one that imports it. \{chooseKeyText rest notes}"
+        "\{at} a different package that is also named `\{own}` (\{boundary}), not to the one that imports it. \{packageStepText rest notes}"
       remedy =>
         let first =
           "\{at} package `\{name}` (\{boundary}), not to \{ownText notes}."
@@ -895,7 +1041,7 @@ otherRemedyText : String -> String -> ImportNotes -> OtherRemedy -> String
 otherRemedyText _ rest notes (DeclaredAs k) =
   "`\{noteText notes.inImporter}` declares it as `\{k}`: write `import \{k}.\{rest}`."
 otherRemedyText _ rest notes (Overridden k by path) =
-  "`\{noteText notes.inImporter}` declares it as `\{k}`, but `\{by}` overrides `\{k}` to `\{path}`. \{chooseKeyText rest notes}"
+  "`\{noteText notes.inImporter}` declares it as `\{k}`, but `\{by}` overrides `\{k}` to `\{path}`. \{packageStepText rest notes}"
 otherRemedyText name _ notes (FetchedImporter why) =
   let fetched =
     "`\{noteText notes.inImporter}` is a fetched, immutable copy, so its manifest is not edited here"
@@ -908,7 +1054,7 @@ otherRemedyText name _ _ (FetchedBoundary (Some k)) =
   "`\{name}` is inside the fetched copy of `\{k}` and is reached through `\{k}`; a path into the cache is not a line to commit. Depend on `\{name}` from its own source, or use what `\{k}` offers."
 otherRemedyText name _ _ (FetchedBoundary None) =
   "`\{name}` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `\{name}` from its own source."
-otherRemedyText _ rest notes RenamePackage = chooseKeyText rest notes
+otherRemedyText _ rest notes RenamePackage = packageStepText rest notes
 otherRemedyText name _ notes AddLine = addLineText "\{name}" notes
 otherRemedyText _ _ _ OwnPackage = ""
 otherRemedyText _ _ _ SameName = ""
@@ -929,11 +1075,12 @@ addLineThen key notes tail =
   else
     "Create \{manifest} with \{line} under `[dependencies]`\{tail}"
 
--- The step for a package the importer's manifest does not declare under an
--- accepted key: the package's own name as the key, when a manifest accepts it
--- (`inRename` is `None`), else the package is renamed.
-chooseKeyText : String -> ImportNotes -> String
-chooseKeyText rest notes = match notes.inRename
+-- The step that makes an import of [rest] from a package the importer's
+-- manifest does not declare load: a line under the package's own name, when a
+-- manifest accepts it as a key (`inRename` is `None`), else the package is
+-- renamed.
+packageStepText : String -> ImportNotes -> String
+packageStepText rest notes = match notes.inRename
   Some rename => rename
   None =>
     addLineThen
@@ -1261,7 +1408,8 @@ canonRootGo (r :: rs) cPath best =
 -- mint's rules (`spellingTaken`) see every directory a name was declared for
 -- and do not depend on which one the graph chose; they are read once, before
 -- the walk.  Roots are compared by realpath, so the entry's
--- `pc = "../parsec"` and a transitive `parsec = "../parsec"` are one package.
+-- `parsec = "../parsec"` and a transitive `parsec = "../../lib/parsec"` that
+-- names the same directory are one package.
 dependencyDecls : List (String, String) -> <IO> List (String, String)
 dependencyDecls deps = go omEmpty deps
   where
@@ -2267,7 +2415,7 @@ importNotes _ _ _ root NotFound = { noImportNotes |
 importNotes _ _ _ _ (Found _ _) = noImportNotes
 
 -- The notes naming the importer's package at [dir]: its name, directory and
--- manifest, which a dependency may not have.
+-- manifest, which only the root package may not have.
 importerNotes : String -> <IO> ImportNotes
 importerNotes dir = { noImportNotes |
   inImporter = Some (packageNameIn dir),
@@ -2277,8 +2425,8 @@ importerNotes dir = { noImportNotes |
 }
 
 -- The directory of the package that holds the module [importer], which the
--- load found under [root].  A dependency's package is [root] whether or not it
--- has a manifest; the entry's is that of the nearest manifest.
+-- load found under [root].  A dependency's package is [root], which holds its
+-- manifest; the entry's is that of the nearest manifest, if any.
 importingPackageDir : PackageGraph -> String -> String -> <IO> String
 importingPackageDir graph importer root =
   if importer == "" then
@@ -2339,8 +2487,7 @@ notKeyReason : Option String ->
   String ->
   <IO> Option String
 notKeyReason stdlib graph root dir boundary name =
-  let taken =
-    any (kd => fst kd == name) (declaredNamesOf (contextOf graph root))
+  let taken = map fst (declaredNamesOf (contextOf graph root))
   whyNotKey
     stdlib
     dir
@@ -2452,7 +2599,40 @@ packageNotes entry errs = PackageNotes {
       (m => (m, packageNameIn (dirOf m)))
       (sortUniqS (flatMap citedManifests errs)),
   pnNotKeys = [],
+  pnLineNotes =
+    flatMap (lineNotesIn (map canonicalOrSelf (packageCacheRoot ()))) errs,
 }
+
+-- What the fault [err] reads of its lines: whether the manifest of a line is a
+-- fetched copy in the package cache [cache], whether a line's directory is
+-- absent, and the names of the packages of a two-roots fault.
+lineNotesIn : Option String -> PackageError -> <IO> List (String, LineNote)
+lineNotesIn cache (TwoRoots a b) =
+  clashNote a b ++ copyNote cache a ++ copyNote cache b
+lineNotesIn cache (KeyNotName l _) = copyNote cache l
+lineNotesIn cache (NamesNoPackage l _) = copyNote cache l
+lineNotesIn _ (MissingDirectory l) = [(lineRef l, DirectoryAbsent)]
+lineNotesIn _ _ = []
+
+-- `InFetchedCopy` for the line [l], when its manifest lies in the cache.
+copyNote : Option String -> DepLine -> <IO> List (String, LineNote)
+copyNote cache l =
+  if inFetchedCache cache (canonicalOrSelf (dirOf l.dlManifest)) then
+    [(lineRef l, InFetchedCopy)]
+  else
+    []
+
+-- `KeyOfNeither`, on the line [a], when the key the lines [a] and [b] require
+-- two directories under is the `[package] name` of neither, both of which are
+-- read.
+clashNote : DepLine -> DepLine -> <IO> List (String, LineNote)
+clashNote a b = match (readPackageName a.dlRoot, readPackageName b.dlRoot)
+  (Some nameA, Some nameB) =>
+    if nameA == a.dlName || nameB == a.dlName then
+      []
+    else
+      [(lineRef a, KeyOfNeither nameA nameB)]
+  _ => []
 
 -- [notes] with the reason each key fault of [errs] has no line to write, read
 -- from the manifests of the load of the root package at [rootDir] over the
@@ -2463,51 +2643,75 @@ withNotKeys : Option String ->
   PackageNotes ->
   <IO> PackageNotes
 withNotKeys stdlib rootDir errs notes =
-  { notes | pnNotKeys = flatMap (notKeyIn stdlib rootDir) errs }
+  { notes | pnNotKeys = flatMap (notKeyIn stdlib rootDir errs) errs }
 
--- Why the package name of the fault [err] cannot be written as the key, when
--- it cannot (`whyNotKey`).
-notKeyIn : Option String -> String -> PackageError -> <IO> List (String, String)
-notKeyIn stdlib rootDir (KeyNotName l name) =
+-- Why the package name of a `KeyNotName` fault, or the key of a
+-- `NamesNoPackage` one that names no stdlib, cannot be written as the key, when
+-- it cannot (`whyNotKey`), and for a key fault the line that holds the key
+-- already.  The key of a `NamesNoPackage` line is judged at the line's own
+-- directory.  Every other fault carries no note.
+notKeyIn : Option String ->
+  String ->
+  List PackageError ->
+  PackageError ->
+  <IO> List (String, NotKey)
+notKeyIn stdlib rootDir errs (KeyNotName l name) =
   let dir = dirOf l.dlManifest
-  let taken = any (d => d.dlName == name) (readDepLines dir)
+  let lines = readDepLines dir
+  let holder = find (d => d.dlName == name) lines
   map
-    (why => (lineRef l, why))
-    (toList
-      (whyNotKey stdlib dir rootDir (canonicalOrSelf l.dlRoot) name taken))
-notKeyIn stdlib rootDir (NamesNoPackage l NoManifest) =
-  notKeyOfLine stdlib rootDir l
-notKeyIn stdlib rootDir (NamesNoPackage l NoName) =
-  notKeyOfLine stdlib rootDir l
-notKeyIn _ _ _ = []
-
--- Why the key of [l], the name its package would be given, is no name a
--- manifest at the line's own directory takes (`whyNotKey`).
-notKeyOfLine : Option String -> String -> DepLine -> <IO> List (String, String)
-notKeyOfLine stdlib rootDir l =
-  map
-    (why => (lineRef l, why))
+    (why => (
+      lineRef l,
+      NotKey { nkWhy = why, nkHolder = map (keyHolder errs l) holder },
+    ))
     (toList
       (whyNotKey
         stdlib
-        (dirOf l.dlManifest)
+        dir
         rootDir
         (canonicalOrSelf l.dlRoot)
-        l.dlName
-        False))
+        name
+        (map (d => d.dlName) lines)))
+notKeyIn stdlib rootDir _ (NamesNoPackage l what)
+  | what /= TheStdlib =
+    map
+      (why => (lineRef l, NotKey { nkWhy = why, nkHolder = None }))
+      (toList
+        (whyNotKey
+          stdlib
+          (dirOf l.dlManifest)
+          rootDir
+          (canonicalOrSelf l.dlRoot)
+          l.dlName
+          []))
+notKeyIn _ _ _ _ = []
+
+-- What the line [held] of the manifest of [l] is to the fault of [l], which
+-- needs the key [held] has.
+keyHolder : List PackageError -> DepLine -> DepLine -> <IO> KeyHolder
+keyHolder errs l held
+  | canonicalOrSelf held.dlRoot == canonicalOrSelf l.dlRoot = HeldSame held
+  | any (isKeyFaultAt held) errs = HeldFaulted held
+  | otherwise = HeldOther held
+
+isKeyFaultAt : DepLine -> PackageError -> Bool
+isKeyFaultAt held (KeyNotName l _) =
+  l.dlManifest == held.dlManifest && l.dlLine == held.dlLine
+isKeyFaultAt _ _ = False
 
 -- Why [name] is no key the manifest at [dir] takes for the package at the
 -- canonical directory [cBoundary], when it is none: the manifest declares it
--- already ([taken]), or `keyAccepted` refuses it.
+-- already (it is one of the keys [taken]), or `keyAccepted` refuses it.
 whyNotKey : Option String ->
   String ->
   String ->
   String ->
   String ->
-  Bool ->
+  List String ->
   <IO> Option String
 whyNotKey stdlib dir rootDir cBoundary name taken
-  | taken = Some "`\{name}` is a key this manifest declares already"
+  | contains name taken =
+    Some "`\{name}` is a key this manifest declares already"
   | keyAccepted stdlib dir rootDir cBoundary name = None
   | otherwise = Some (notKeyWhy stdlib dir rootDir cBoundary name)
 
