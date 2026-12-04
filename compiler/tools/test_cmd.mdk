@@ -215,8 +215,10 @@ import tools.prop_runner.{
 }
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
+  EvalWorkerRequest(..),
   emitEvalPropPrepared,
   emitEvalPropRow,
+  emitEvalTestRow,
   emitEvalPropRows,
   emitEvalPropEnd,
   decodeEvalPropRows,
@@ -321,7 +323,7 @@ import args.{
 }
 import json.{Json(..), jObject, jArray, stringify}
 import string.{toInt, replaceAll, trimAscii, split, words}
-import list.{take, drop, nub}
+import list.{take, drop, nub, indexed}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
@@ -1717,7 +1719,6 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
   | hasUseDecls userDecls =
     driveMulti
       engines
-      runtimeDecls
       rsrc
       csrc
       stdlibDir
@@ -1764,7 +1765,6 @@ driveAll engines runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots ca
           index
 
 driveMulti : List Engine ->
-  List Decl ->
   String ->
   String ->
   String ->
@@ -1778,7 +1778,7 @@ driveMulti : List Engine ->
   String ->
   PinIndex ->
   <IO> Bool
-driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index =
+driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index =
   currentEvalFile := target
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
@@ -1825,12 +1825,25 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
             userDecls
             examples
             synthResults
+        let worker =
+          evalWorkerFor
+            True
+            engines
+            stdlibDir
+            pair
+            target
+            tsrc
+            userDecls
+            cases
+            filterOpt
+            file
+            index
         let (propsOk, propsTally) =
           runPropsPinned
             engines
             pair
             native
-            stdlibDir
+            worker
             target
             tsrc
             userDecls
@@ -1841,9 +1854,8 @@ driveMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filt
         let (testsOk, testsTally) =
           runTestDeclsPinned
             engines
-            pair
             native
-            runtimeDecls
+            worker
             target
             tsrc
             userDecls
@@ -1928,12 +1940,25 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
       let pair = match early
         Some p => p
         None => trees ()
+      let worker =
+        evalWorkerFor
+          True
+          engines
+          stdlibDir
+          pair
+          target
+          tsrc
+          userDecls
+          cases
+          filterOpt
+          file
+          index
       let (propsOk, propsTally) =
         runPropsPinned
           engines
           pair
           native
-          stdlibDir
+          worker
           target
           tsrc
           userDecls
@@ -1944,9 +1969,8 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
       let (testsOk, testsTally) =
         runTestDeclsPinned
           engines
-          pair
           native
-          runtimeDecls
+          worker
           target
           tsrc
           userDecls
@@ -2684,7 +2708,7 @@ elaborateModulesMangledReport valueMain resolved =
 runPropsPinned : List Engine ->
   TestPair ->
   Option NativeArmResults ->
-  String ->
+  EvalWorkerRows ->
   String ->
   String ->
   List Decl ->
@@ -2693,7 +2717,7 @@ runPropsPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runPropsPinned engines pair native stdlibDir target tsrc userDecls cases filterOpt file index
+runPropsPinned engines pair native worker target tsrc userDecls cases filterOpt file index
   | not (hasProps userDecls) = (True, noTally)
   | otherwise = match pair
     TestPairErr err =>
@@ -2707,7 +2731,7 @@ runPropsPinned engines pair native stdlibDir target tsrc userDecls cases filterO
           (nativePropRowsOr engines native (_ =>
             propsReportEngines
               engines
-              stdlibDir
+              worker
               runtimeM
               rawCoreM
               coreM
@@ -2786,9 +2810,8 @@ lastModule (_ :: rest) = lastModule rest
 -- `engines` selects the execution engine(s) the same way the doctest phase's
 -- does, and each engine's block is labelled when there is more than one.
 runTestDeclsPinned : List Engine ->
-  TestPair ->
   Option NativeArmResults ->
-  List Decl ->
+  EvalWorkerRows ->
   String ->
   String ->
   List Decl ->
@@ -2796,7 +2819,7 @@ runTestDeclsPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runTestDeclsPinned engines pair native runtimeDecls target tsrc userDecls filterOpt file index
+runTestDeclsPinned engines native worker target tsrc userDecls filterOpt file index
   | not (hasTests userDecls) = (True, noTally)
   | otherwise =
     let rows =
@@ -2806,9 +2829,8 @@ runTestDeclsPinned engines pair native runtimeDecls target tsrc userDecls filter
         (testRowsForPins
           (testDeclsReportPinned
             engines
-            pair
             native
-            runtimeDecls
+            worker
             target
             tsrc
             userDecls
@@ -3009,16 +3031,12 @@ joinCommas [n] = "`\{n}`"
 joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 
 -- Reuses the doctest reporting SHAPE (`ok`/`FAIL <f>:<line>: <name>`, then the
--- `<f>: P/T passed[ (F failed, E errors)]` summary + exit code, P0-6).  Like the
--- prop phase, each result is printed AS its body is evaluated (not batched), so a
--- body that aborts the run still leaves the tests that already passed on screen.
--- Returns True iff every test passed.
--- #2293: name the test BEFORE its outcome is known. Panics are uncatchable by
--- design (settled: isolation only, never catchability), so under the
--- interpreter this print is the runner's only chance to attribute a mid-run
--- process death — if the process dies inside `runOneTest`, this line is the
--- last thing on stdout, and the disappearance of every test after it is
--- explained rather than mysterious.
+-- `<f>: P/T passed[ (F failed, E errors)]` summary + exit code, P0-6).  Returns
+-- True iff every test passed.
+-- The rows print after the whole phase has run, in the interpreter worker or
+-- the compiled probe, so this line does not attribute a death.  A panic is
+-- uncatchable by design (isolation only, never catchability): the worker or
+-- probe names the test that was running in that test's own errored row.
 printTestRunning : String -> Int -> String -> <IO> Unit
 printTestRunning target line name =
   putStrLn "  running \{target}:\{intToString line}: \{name}"
@@ -3136,7 +3154,6 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
   if hasUseDecls userDecls then
     reportMulti
       engines
-      runtimeDecls
       runtimeSrc
       coreSrc
       stdlibDir
@@ -3300,7 +3317,6 @@ testNamesOf (_ :: rest) = testNamesOf rest
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
 -- MCP and the CLI can never disagree about a module.
 reportMulti : List Engine ->
-  List Decl ->
   String ->
   String ->
   String ->
@@ -3315,7 +3331,7 @@ reportMulti : List Engine ->
   String ->
   PinIndex ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
+reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
   let allExamples = targetExamples tsrc
   let examples = filterExamplesByName filterOpt allExamples
   let prepared = prepareMultiParts
@@ -3344,8 +3360,7 @@ reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases fil
           file
           index
       armAbortReport engines
-      (
-        None,
+      let doctestRuns =
         doctestReport
           engines
           (DtPair pair)
@@ -3354,12 +3369,28 @@ reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases fil
           tsrc
           userDecls
           examples
-          synthResults,
+          synthResults
+      let worker =
+        evalWorkerFor
+          includeTestDecls
+          engines
+          stdlibDir
+          pair
+          target
+          tsrc
+          userDecls
+          cases
+          filterOpt
+          file
+          index
+      (
+        None,
+        doctestRuns,
         propsReportPinned
           engines
           pair
           native
-          stdlibDir
+          worker
           target
           tsrc
           userDecls
@@ -3370,9 +3401,8 @@ reportMulti engines runtimeDecls rsrc csrc stdlibDir target tsrc roots cases fil
         reportTestDecls
           includeTestDecls
           engines
-          pair
           native
-          runtimeDecls
+          worker
           target
           tsrc
           userDecls
@@ -3453,6 +3483,19 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
     let pair = match early
       Some p => p
       None => trees ()
+    let worker =
+      evalWorkerFor
+        includeTestDecls
+        engines
+        stdlibDir
+        pair
+        target
+        tsrc
+        userDecls
+        cases
+        filterOpt
+        file
+        index
     (
       None,
       doctestRuns,
@@ -3460,7 +3503,7 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
         engines
         pair
         native
-        stdlibDir
+        worker
         target
         tsrc
         userDecls
@@ -3471,9 +3514,8 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
       reportTestDecls
         includeTestDecls
         engines
-        pair
         native
-        runtimeDecls
+        worker
         target
         tsrc
         userDecls
@@ -3490,9 +3532,8 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
 -- decl cannot kill the MCP server through a result it never reports.
 reportTestDecls : Bool ->
   List Engine ->
-  TestPair ->
   Option NativeArmResults ->
-  List Decl ->
+  EvalWorkerRows ->
   String ->
   String ->
   List Decl ->
@@ -3500,13 +3541,12 @@ reportTestDecls : Bool ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
-reportTestDecls False _ _ _ _ _ _ _ _ _ _ = []
-reportTestDecls True engines pair native runtimeDecls target tsrc userDecls filterOpt file index =
+reportTestDecls False _ _ _ _ _ _ _ _ _ = []
+reportTestDecls True engines native worker target tsrc userDecls filterOpt file index =
   testDeclsReportPinned
     engines
-    pair
     native
-    runtimeDecls
+    worker
     target
     tsrc
     userDecls
@@ -3583,7 +3623,7 @@ doctestReportGo (e :: rest) trees native target tsrc userDecls examples synthRes
 propsReportPinned : List Engine ->
   TestPair ->
   Option NativeArmResults ->
-  String ->
+  EvalWorkerRows ->
   String ->
   String ->
   List Decl ->
@@ -3592,7 +3632,7 @@ propsReportPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportPinned engines pair native stdlibDir target tsrc userDecls cases filterOpt file index
+propsReportPinned engines pair native worker target tsrc userDecls cases filterOpt file index
   | not (hasProps userDecls) = []
   | otherwise = match pair
     TestPairErr _ => []
@@ -3602,7 +3642,7 @@ propsReportPinned engines pair native stdlibDir target tsrc userDecls cases filt
       (_ =>
         propsReportEngines
           engines
-          stdlibDir
+          worker
           runtimeM
           rawCoreM
           coreM
@@ -3704,7 +3744,7 @@ propsReportEnginesInProcess leaf engines runtimeM rawCoreM coreM rawM modsM fact
 -- property batch. A language panic cannot cross this process boundary, so native
 -- results still arrive after a panicking generator, shrinker, or property body.
 propsReportEngines : List Engine ->
-  String ->
+  EvalWorkerRows ->
   List Decl ->
   List Decl ->
   List Decl ->
@@ -3722,13 +3762,9 @@ propsReportEngines : List Engine ->
 -- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
 -- lint-disable-next-line rule-threaded-invariant
 propsReportEngines [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
+propsReportEngines (engine :: rest) worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
   let here = match probeBackendOf engine
-    None =>
-      superviseEvalProps
-        (propWorkerCli stdlibDir)
-        target
-        (propRequestsFor index file "eval" userDecls cases filterOpt)
+    None => workerPropRows worker
     Some backend =>
       propsReportEnginesInProcess
         (runNativePlannedPropRequests backend)
@@ -3749,7 +3785,7 @@ propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM
   here
     ++ propsReportEngines
       rest
-      stdlibDir
+      worker
       runtimeM
       rawCoreM
       coreM
@@ -3764,10 +3800,10 @@ propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM
       file
       index
 
--- The evaluator child runs every selected law of a batch in one process, so
--- refs and memoized globals stay shared between them. A panic aborts the
--- process: the rows it finished stand, the first request without one takes the
--- abort detail, and the rest run in a fresh child with a fresh root
+-- The evaluator child runs every selected law and `test` of a file in one
+-- process, so refs and memoized globals stay shared between them. A panic
+-- aborts the process: the rows it finished stand, the first request without one
+-- takes the abort detail, and the rest run in a fresh child with a fresh root
 -- environment. Its executable must be the compiler CLI, not whichever native
 -- entry called this shared library. The caller's concrete stdlib path
 -- identifies that CLI's install root even when a frozen test entry runs with no
@@ -3775,55 +3811,135 @@ propsReportEngines (engine :: rest) stdlibDir runtimeM rawCoreM coreM rawM modsM
 propWorkerCli : String -> <IO> String
 propWorkerCli stdlibDir = envOr "MEDAKA" (joinPath (dirOf stdlibDir) "medaka")
 
-superviseEvalProps : String ->
+-- What the interpreter worker answered for one file: its property rows and its
+-- `test` rows, each in request order. The run asks once, at the first phase it
+-- reaches, and every phase reads this value.
+data EvalWorkerRows =
+  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
+
+workerPropRows : EvalWorkerRows -> List PropResult
+workerPropRows (EvalWorkerRows props _) = props
+
+workerTestRows : EvalWorkerRows -> List (String, Int, ExResult)
+workerTestRows (EvalWorkerRows _ tests) = tests
+
+appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
+appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =
+  EvalWorkerRows (props ++ moreProps) (tests ++ moreTests)
+
+-- The worker's rows for a file under [engines], or none when no interpreter
+-- engine runs, the trees are unavailable, or nothing was selected.
+-- [includeTests] is False for callers that report no `test` decls.
+evalWorkerFor : Bool ->
+  List Engine ->
   String ->
-  List PropRequest ->
-  <IO> List PropResult
-superviseEvalProps _ _ [] = []
-superviseEvalProps medaka target requests =
-  let argv = ["test", "--props-worker"] ++ workerPositionals target requests
-  match runUnderSeed ([medaka] ++ argv)
-    Err message =>
-      workerRuntimeRows
-        requests
-        "could not start interpreter property worker: \{message}"
-    Ok (code, stdout, workerErr) =>
-      let stderr = forwardStageLines workerErr
-      match takeEvalPropBootstrap stdout
+  TestPair ->
+  String ->
+  String ->
+  List Decl ->
+  Int ->
+  Option String ->
+  String ->
+  PinIndex ->
+  <IO> EvalWorkerRows
+evalWorkerFor _ _ _ (TestPairErr _) _ _ _ _ _ _ _ = EvalWorkerRows [] []
+evalWorkerFor includeTests engines stdlibDir (TestPair _ _ _ _ modsM _) target tsrc userDecls cases filterOpt file index
+  | not (hasInterpEngine engines) = EvalWorkerRows [] []
+  | otherwise =
+    superviseEvalWorker
+      (propWorkerCli stdlibDir)
+      target
+      filterOpt
+      (evalWorkerRequests (propRequestsFor
+        index
+        file
+        "eval"
+        userDecls
+        cases
+        filterOpt) (if includeTests then
+        rootTestsOf filterOpt tsrc modsM userDecls
+      else
+        []))
+
+-- The properties first, then each test by its position among [tests].
+evalWorkerRequests : List PropRequest ->
+  List (String, Int, Expr) ->
+  List EvalWorkerRequest
+evalWorkerRequests props tests =
+  map EvalPropRequest props
+    ++ map
+      (indexedTest => match indexedTest
+        (index, (name, line, _)) => EvalTestRequest index name line)
+      (indexed tests)
+
+superviseEvalWorker : String ->
+  String ->
+  Option String ->
+  List EvalWorkerRequest ->
+  <IO> EvalWorkerRows
+superviseEvalWorker medaka target filterOpt requests0 = run requests0
+  where
+    run [] = EvalWorkerRows [] []
+    run requests =
+      let argv =
+        ["test", "--eval-worker"] ++ workerPositionals target filterOpt requests
+      match runUnderSeed ([medaka] ++ argv)
         Err message =>
-          if code == 0 then
-            workerProtocolRows requests message
-          else
-            workerRuntimeRows requests (workerAbortDetail code stderr)
-        Ok (nonce, transcript) =>
-          if code == 0 then match decodeEvalPropRows nonce requests transcript
-            Ok rows => rows
-            Err message => workerProtocolRows requests message
-          else
-            abortedEvalProps
-              medaka
-              target
-              requests
-              (workerAbortDetail code stderr)
-              (decodeEvalPropPrefix nonce requests transcript)
+          workerRuntimeRequestRows
+            requests
+            "could not start interpreter property worker: \{message}"
+            "could not start interpreter test worker: \{message}"
+        Ok (code, stdout, workerErr) =>
+          let stderr = forwardStageLines workerErr
+          match takeEvalPropBootstrap stdout
+            Err message =>
+              if code == 0 then
+                workerProtocolRows requests message
+              else
+                workerRuntimeRequestRows
+                  requests
+                  (workerAbortDetail code stderr)
+                  (workerTestAbortDetail code stderr)
+            Ok (nonce, transcript) =>
+              if code == 0 then
+                let decoded = decodeEvalPropRows nonce requests transcript
+                match decoded
+                  Ok (props, tests) => EvalWorkerRows props tests
+                  Err message => workerProtocolRows requests message
+              else
+                let (decided, later) =
+                  attributeEvalAbort
+                    requests
+                    (workerAbortDetail code stderr)
+                    (workerTestAbortDetail code stderr)
+                    (map
+                      (rows => EvalWorkerRows (fst rows) (snd rows))
+                      (decodeEvalPropPrefix nonce requests transcript))
+                appendWorkerRows decided (run later)
 
 -- [finished] is what the aborted child printed before it died, None when it
 -- never prepared. The first request after the finished rows ran when the child
--- died; the ones behind it never started and run again.
-abortedEvalProps : String ->
+-- died; the ones behind it never started and run again. Returns the rows
+-- decided now, and the requests to run again.
+attributeEvalAbort : List EvalWorkerRequest ->
   String ->
-  List PropRequest ->
   String ->
-  Option (List PropResult) ->
-  <IO> List PropResult
-abortedEvalProps _ _ requests detail None = workerRuntimeRows requests detail
-abortedEvalProps medaka target requests detail (Some finished) =
-  match drop (length finished) requests
-    [] => workerRuntimeRows requests detail
-    culprit :: later =>
-      finished
-        ++ workerRuntimeRows [culprit] detail
-        ++ superviseEvalProps medaka target later
+  Option EvalWorkerRows ->
+  (EvalWorkerRows, List EvalWorkerRequest)
+attributeEvalAbort requests propDetail testDetail None =
+  (workerRuntimeRequestRows requests propDetail testDetail, [])
+attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRows props tests))) =
+  match drop (length props + length tests) requests
+    [] => (workerRuntimeRequestRows requests propDetail testDetail, [])
+    culprit :: later => (
+      appendWorkerRows
+        finished
+        (workerRuntimeRequestRows
+          [culprit]
+          propDetail
+          "\{testDetail}; the abort happened while this test was running"),
+      later,
+    )
 
 workerAbortDetail : Int -> String -> String
 workerAbortDetail code stderr =
@@ -3831,17 +3947,51 @@ workerAbortDetail code stderr =
   "interpreter property worker batch aborted (exit \{intToString code})"
     ++ (if first == "" then "" else " — \{first}")
 
-workerPositionals : String -> List PropRequest -> List String
-workerPositionals target requests = target :: workerRequestPositionals requests
+workerTestAbortDetail : Int -> String -> String
+workerTestAbortDetail code stderr =
+  let first = firstNonEmptyLine (splitNl stderr)
+  "interpreter test worker aborted (exit \{intToString code})"
+    ++ (if first == "" then "" else " — \{first}")
 
-workerRequestPositionals : List PropRequest -> List String
+-- The target, the filter, the property count, then each request's fields: the
+-- properties as name, seed, cases and the tests as index, name, line, each a
+-- JSON string.
+workerPositionals : String ->
+  Option String ->
+  List EvalWorkerRequest ->
+  List String
+workerPositionals target filterOpt requests =
+  target
+    :: stringify (optionOr JNull (map JString filterOpt))
+    :: stringify (JString (intToString (length (workerPropRequests requests))))
+    :: workerRequestPositionals requests
+
+workerRequestPositionals : List EvalWorkerRequest -> List String
 workerRequestPositionals [] = []
-workerRequestPositionals ((PropRequest name seed cases) :: rest) =
+workerRequestPositionals ((EvalPropRequest (PropRequest name seed cases)) :: rest) =
   stringify (JString name)
     :: stringify (JString (intToString seed))
     :: stringify (JString (intToString cases))
     :: workerRequestPositionals rest
+workerRequestPositionals ((EvalTestRequest index name line) :: rest) =
+  stringify (JString (intToString index))
+    :: stringify (JString name)
+    :: stringify (JString (intToString line))
+    :: workerRequestPositionals rest
 
+workerPropRequests : List EvalWorkerRequest -> List PropRequest
+workerPropRequests [] = []
+workerPropRequests ((EvalPropRequest request) :: rest) =
+  request :: workerPropRequests rest
+workerPropRequests (_ :: rest) = workerPropRequests rest
+
+workerTestRequests : List EvalWorkerRequest -> List (Int, String, Int)
+workerTestRequests [] = []
+workerTestRequests ((EvalTestRequest index name line) :: rest) =
+  (index, name, line) :: workerTestRequests rest
+workerTestRequests (_ :: rest) = workerTestRequests rest
+
+-- A property worker's runtime-error rows.
 workerRuntimeRows : List PropRequest -> String -> List PropResult
 workerRuntimeRows [] _ = []
 workerRuntimeRows ((PropRequest name seed cases) :: rest) message =
@@ -3855,25 +4005,48 @@ workerRuntimeRows ((PropRequest name seed cases) :: rest) message =
       cases
     :: workerRuntimeRows rest message
 
-workerProtocolRows : List PropRequest -> String -> List PropResult
-workerProtocolRows [] _ = []
-workerProtocolRows ((PropRequest name seed cases) :: rest) message =
-  PropResult
-      "eval"
-      name
-      PropErroredResult
-      (Some PropProtocolError)
-      message
-      seed
-      cases
-    :: workerProtocolRows rest message
+-- Every request errored: a property with [propDetail] as a runtime error, a
+-- test with [testDetail].
+workerRuntimeRequestRows : List EvalWorkerRequest ->
+  String ->
+  String ->
+  EvalWorkerRows
+workerRuntimeRequestRows requests propDetail testDetail =
+  EvalWorkerRows
+    (workerRuntimeRows (workerPropRequests requests) propDetail)
+    (map
+      (request => match request
+        (_, name, line) => (name, line, Errored testDetail))
+      (workerTestRequests requests))
+
+-- Every request errored with [message] as a protocol error.
+workerProtocolRows : List EvalWorkerRequest -> String -> EvalWorkerRows
+workerProtocolRows requests message =
+  EvalWorkerRows
+    (map
+      (request => match request
+        PropRequest name seed cases =>
+          PropResult
+            "eval"
+            name
+            PropErroredResult
+            (Some PropProtocolError)
+            message
+            seed
+            cases)
+      (workerPropRequests requests))
+    (map
+      (request => match request
+        (_, name, line) => (name, line, Errored message))
+      (workerTestRequests requests))
 
 -- The internal worker reuses the normal loading, elaboration, helper injection,
--- and actual-root-environment paths. It deliberately runs no doctests or test
--- declarations: this child exists solely to contain property evaluation panics.
+-- and actual-root-environment paths. It runs the property requests, then the
+-- `test` requests, and no doctests: this child exists to contain the panics of
+-- property and test evaluation.
 export
-runEvalPropsWorker : String -> List PropRequest -> <IO> Unit
-runEvalPropsWorker target requests =
+runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
+runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = joinPath root "stdlib"
@@ -3884,9 +4057,10 @@ runEvalPropsWorker target requests =
       Ok tsrc => match parseTargetResult tsrc
         Err _ => evalWorkerDie "could not parse property target"
         Ok _ =>
-          runEvalPropsWorkerSource
+          runEvalWorkerSource
             target
             nonce
+            filterOpt
             requests
             prelude
             tsrc
@@ -3894,17 +4068,18 @@ runEvalPropsWorker target requests =
 
 evalWorkerDie : String -> <IO> Unit
 evalWorkerDie message = do
-  let _ = ePutStrLn "medaka test --props-worker: \{message}"
+  let _ = ePutStrLn "medaka test --eval-worker: \{message}"
   stageExit 1
 
-runEvalPropsWorkerSource : String ->
+runEvalWorkerSource : String ->
   String ->
-  List PropRequest ->
+  Option String ->
+  List EvalWorkerRequest ->
   PreludeInputs ->
   String ->
   List Decl ->
   <IO> Unit
-runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
+runEvalWorkerSource target nonce filterOpt requests prelude tsrc userDecls =
   let runtimeSrc = prelude.pnRuntimeSrc
   let coreSrc = prelude.pnCoreSrc
   let stdlibDir = prelude.pnStdlibDir
@@ -3921,14 +4096,32 @@ runEvalPropsWorkerSource target nonce requests prelude tsrc userDecls =
     match prepared
       (Some message, _, _) => evalWorkerDie (gateFail exempt target message)
       (None, work, _) =>
-        runEvalRequestRows nonce (work ()) None target tsrc userDecls requests
+        runEvalRequestRows
+          nonce
+          (work ())
+          None
+          runtimeDecls
+          target
+          tsrc
+          userDecls
+          filterOpt
+          requests
         emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
     let (pair, diags) =
       prepareSingleDiags runtimeDecls coreDecls target roots userDecls
-    runEvalRequestRows nonce pair (Some diags) target tsrc userDecls requests
+    runEvalRequestRows
+      nonce
+      pair
+      (Some diags)
+      runtimeDecls
+      target
+      tsrc
+      userDecls
+      filterOpt
+      requests
     emitEvalPropEnd nonce
 
 emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
@@ -3948,17 +4141,44 @@ emitPlanErrorRows nonce err requests =
 runEvalRequestRows : String ->
   TestPair ->
   Option (List (String, TcDiag)) ->
+  List Decl ->
+  String ->
+  String ->
+  List Decl ->
+  Option String ->
+  List EvalWorkerRequest ->
+  <IO> Unit
+runEvalRequestRows nonce pair held runtimeDecls target tsrc userDecls filterOpt requests =
+  let props = workerPropRequests requests
+  let hasPropRequests = isNonEmptyL props
+  if hasPropRequests then
+    runEvalPropRows nonce pair held target tsrc userDecls props
+  runEvalTestRows
+    nonce
+    (length props)
+    hasPropRequests
+    pair
+    runtimeDecls
+    target
+    tsrc
+    userDecls
+    filterOpt
+    (workerTestRequests requests)
+
+runEvalPropRows : String ->
+  TestPair ->
+  Option (List (String, TcDiag)) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
   <IO> Unit
-runEvalRequestRows nonce (TestPairErr message) _ _ _ _ requests =
+runEvalPropRows nonce (TestPairErr message) _ _ _ _ requests =
   emitWorkerRuntimeRows
     nonce
     requests
     "interpreter property worker could not prepare properties: \{message}"
-runEvalRequestRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
+runEvalPropRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
   let root = rootPlanModuleId rawM target
   let modules = planModules rawCoreM coreM rawM modsM
   match (planPropRequestsTimed
@@ -4089,6 +4309,88 @@ withRootEvalEnv : ProgramFacts ->
 withRootEvalEnv facts coreM modsM consume =
   consume
     (evalModulesRootEvalEnvFacts facts (testCapableExterns ()) coreM modsM)
+
+-- The `test` requests, after the property requests: [offset] is how many
+-- requests come before them, and [marked] says the marker is already out. The
+-- capability refusal is the parent's own (`uncapableExternsEnv`), decided over
+-- the whole file's selected tests before any body runs. Each row goes out the
+-- moment its body finishes. A request whose index, name or line disagrees with
+-- the worker's own selection gets an error row and runs nothing.
+runEvalTestRows : String ->
+  Int ->
+  Bool ->
+  TestPair ->
+  List Decl ->
+  String ->
+  String ->
+  List Decl ->
+  Option String ->
+  List (Int, String, Int) ->
+  <IO> Unit
+runEvalTestRows _ _ _ _ _ _ _ _ _ [] = ()
+runEvalTestRows nonce offset marked (TestPairErr message) _ _ _ _ _ requests =
+  if marked then () else emitEvalPropPrepared nonce
+  emitTestRequestErrors
+    nonce
+    offset
+    "interpreter test worker could not prepare tests: \{message}"
+    requests
+runEvalTestRows nonce offset marked (TestPair _ _ coreM _ modsM factsM) runtimeDecls target tsrc userDecls filterOpt requests = withRootEvalEnv
+  factsM
+  coreM
+  modsM
+  (evalEnv =>
+    if marked then () else emitEvalPropPrepared nonce
+    let tests = rootTestsOf filterOpt tsrc modsM userDecls
+    let refused =
+      uncapableExternsEnv
+        (runtimeDecls ++ coreM ++ flatMap snd modsM)
+        evalEnv
+        tests
+    match refused
+      [] => runRequestedTests nonce offset evalEnv tests requests
+      names =>
+        emitTestRequestErrors
+          nonce
+          offset
+          (uncapableExternsMsg target names)
+          requests)
+
+runRequestedTests : String ->
+  Int ->
+  EvalEnv (Value <IO>) ->
+  List (String, Int, Expr) ->
+  List (Int, String, Int) ->
+  <IO> Unit
+runRequestedTests nonce offset env tests requests0 = go offset requests0
+  where
+    go _ [] = ()
+    go tag ((index, name, line) :: rest) =
+      match drop index tests
+        (selectedName, selectedLine, body) :: _ if selectedName == name
+          && selectedLine == line =>
+          emitEvalTestRow nonce tag name line (runOneTestEnv env body)
+        _ =>
+          emitEvalTestRow
+            nonce
+            tag
+            name
+            line
+            (Errored
+              "interpreter test worker selected different tests than its parent: no test \{debug name} at index \{intToString index}, line \{intToString line}")
+      go (tag + 1) rest
+
+emitTestRequestErrors : String ->
+  Int ->
+  String ->
+  List (Int, String, Int) ->
+  <IO> Unit
+emitTestRequestErrors nonce offset message requests0 = go offset requests0
+  where
+    go _ [] = ()
+    go tag ((_, name, line) :: rest) =
+      emitEvalTestRow nonce tag name line (Errored message)
+      go (tag + 1) rest
 
 -- The structural-only path keeps the established engine behavior unchanged.
 propsReportEnginesPlain : NativePropLeaf ->
@@ -4847,9 +5149,8 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 -- the same test judged twice is two results, not one, because that is exactly
 -- the disagreement a second engine exists to expose.
 testDeclsReportPinned : List Engine ->
-  TestPair ->
   Option NativeArmResults ->
-  List Decl ->
+  EvalWorkerRows ->
   String ->
   String ->
   List Decl ->
@@ -4857,57 +5158,41 @@ testDeclsReportPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
-testDeclsReportPinned engines pair native runtimeDecls target tsrc userDecls filterOpt file index
+testDeclsReportPinned engines native worker target tsrc userDecls filterOpt file index
   | not (hasTests userDecls) = []
   | otherwise =
     testDeclsReportEngines
       engines
-      pair
       native
-      runtimeDecls
+      worker
       target
       tsrc
-      userDecls
       filterOpt
       file
       index
 
 testDeclsReportEngines : List Engine ->
-  TestPair ->
   Option NativeArmResults ->
-  List Decl ->
+  EvalWorkerRows ->
   String ->
   String ->
-  List Decl ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
 -- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
 -- lint-disable-next-line rule-threaded-invariant
-testDeclsReportEngines [] _ _ _ _ _ _ _ _ _ = []
-testDeclsReportEngines (e :: rest) pair native runtimeDecls target tsrc userDecls filterOpt file index =
+testDeclsReportEngines [] _ _ _ _ _ _ _ = []
+testDeclsReportEngines (e :: rest) native worker target tsrc filterOpt file index =
   map
       (t => tagWithEngine e t)
-      (testDeclsReportOn
-        e
-        pair
-        native
-        runtimeDecls
-        target
-        tsrc
-        userDecls
-        filterOpt
-        file
-        index)
+      (testDeclsReportOn e native worker target tsrc filterOpt file index)
     ++ testDeclsReportEngines
       rest
-      pair
       native
-      runtimeDecls
+      worker
       target
       tsrc
-      userDecls
       filterOpt
       file
       index
@@ -4918,43 +5203,19 @@ tagWithEngine : Engine ->
 tagWithEngine e (name, line, result) = (e, name, line, result)
 
 testDeclsReportOn : Engine ->
-  TestPair ->
   Option NativeArmResults ->
-  List Decl ->
+  EvalWorkerRows ->
   String ->
   String ->
-  List Decl ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (String, Int, ExResult)
-testDeclsReportOn engine pair native runtimeDecls target tsrc userDecls filterOpt file index =
+testDeclsReportOn engine native worker target tsrc filterOpt file index =
   match probeBackendOf engine
-    None =>
-      interpTestDeclsReport pair runtimeDecls target tsrc userDecls filterOpt
+    None => workerTestRows worker
     Some backend =>
       compiledTestsReport engine backend native target tsrc filterOpt file index
-
--- The interpreter's `test "…"` results.
-interpTestDeclsReport : TestPair ->
-  List Decl ->
-  String ->
-  String ->
-  List Decl ->
-  Option String ->
-  <IO> List (String, Int, ExResult)
-interpTestDeclsReport (TestPairErr _) _runtimeDecls _target _tsrc _userDecls _filterOpt =
-  []
-interpTestDeclsReport (TestPair _runtimeM _rawCoreM coreM _rawM modsM factsM) runtimeDecls target tsrc userDecls filterOpt = withRootEvalEnv
-  factsM
-  coreM
-  modsM
-  (evalEnv =>
-    gatedTestsCollect
-      target
-      (runtimeDecls ++ coreM ++ flatMap snd modsM)
-      evalEnv
-      (rootTestsOf filterOpt tsrc modsM userDecls))
 
 -- A compiled engine's `test "…"` results: the merged probe's when that engine
 -- built it, else the batch probe and one probe per pinned test.
@@ -5072,32 +5333,6 @@ noSelectedResult : String -> ExResult
 noSelectedResult engine =
   Errored "\{engine} test runner returned no selected result"
 
--- The `--json` twin of the human arm's capability gate: the capability refusal reaches this
--- surface as one `Errored` per test carrying the same message, so a machine
--- reader sees `"status":"error"` with the offending extern named rather than a
--- silently empty `tests` array.
-gatedTestsCollect : String ->
-  List Decl ->
-  EvalEnv (Value e) ->
-  List (String, Int, Expr) ->
-  <e> List (String, Int, ExResult)
-gatedTestsCollect target corpus env tests =
-  match uncapableExternsEnv corpus env tests
-    [] => runTestsCollectEnv env tests
-    names =>
-      let msg = uncapableExternsMsg target names
-      map (t => (fst3 t, snd3 t, Errored msg)) tests
-
-snd3 : (a, b, c) -> b
-snd3 (_, b, _) = b
-
-runTestsCollectEnv : EvalEnv (Value e) ->
-  List (String, Int, Expr) ->
-  <e> List (String, Int, ExResult)
-runTestsCollectEnv _ [] = []
-runTestsCollectEnv env ((name, line, body) :: rest) =
-  (name, line, runOneTestEnv env body) :: runTestsCollectEnv env rest
-
 -- ── test: flags, engine selection, --json rendering ─────────────────────
 -- Moved from `driver/medaka_cli.mdk` (S-test-verb): the engine/flag
 -- vocabulary and the `--json` envelope for `medaka test`. The verb's entry
@@ -5135,7 +5370,7 @@ testHelpText = stringConcat [
   "                      affects a program under test's own random draws\n",
   "  --cases <n>           run each property with <n> generated cases\n",
   "                      instead of the default 100\n", "\n",
-  "  --props-worker        internal evaluator property worker, invoked by the test runner\n",
+  "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
   "\n",
   "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
   "when set, else OS entropy. A run whose tests failed prints `seed: N (rerun with\n",
@@ -5188,8 +5423,8 @@ testArgSpec =
       value ["--cases"] "N" "property cases per test",
       internal
         (switch
-          ["--props-worker"]
-          "INTERNAL: run isolated interpreter properties"),
+          ["--eval-worker"]
+          "INTERNAL: run the isolated interpreter worker"),
     ])
 
 -- `--cases <n>`/`--seed <n>` must parse as integers — same "named + located"
@@ -5846,9 +6081,10 @@ childGateFailed file err = anyList (== typecheckGateHead file) (splitNl err)
 
 -- A child that exits 1 after closing its report only found failing tests; any
 -- other status, or no closing line on its stdout, means it did not finish.
--- A closing line is any section's summary, so a child whose engine dies after
--- one section's summary (the eval engine on a panic in a later section) is read
--- as finished and gets no notice.
+-- A closing line is any section's summary, so a child that dies after one
+-- section's summary is read as finished and gets no notice. An interpreter
+-- panic in a property or `test` body cannot do that: the isolated worker turns
+-- it into an errored row and the section still closes.
 childDied : String -> Int -> String -> Bool
 childDied file code out =
   code /= 0

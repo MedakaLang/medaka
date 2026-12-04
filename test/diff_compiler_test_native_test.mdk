@@ -779,3 +779,160 @@ smokeSideEffectRow dir =
 
 test "merged native probe: a smoke example's side effect runs once" =
   withScratchDir smokeSideEffectRow
+
+-- ── --engines eval: a `test` that panics is an errored row (#5466, #5515) ─────
+-- The interpreter worker runs a file's `test` decls beside its properties. A
+-- panic ends the worker, not the run: the running test is the errored row, the
+-- later tests run in a fresh worker, and the file's report closes.
+
+-- Runs `medaka test <args>` and requires exit [expected] and every needle in
+-- stdout and stderr together.
+evalWorkerRun : String ->
+  Int ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead> Expectation
+evalWorkerRun label expected args needles = match runVerb 120 ("test" :: args)
+  Err e => fail "\{label}: could not spawn: \{e}"
+  Ok (code, out, err) =>
+    if code == expected then
+      expectAll (map (requireText label (out ++ err)) needles)
+    else
+      fail
+        "\{label}: exited \{intToString code} (expected \{intToString expected}): \{out ++ err}"
+
+-- The rows of eval_worker_test_panic.mdk (a doctest and three tests, the second
+-- panicking) at [path].
+panicRows : String -> List String
+panicRows path = [
+  "ok   \{path}:5: double 2",
+  "ok   \{path}:13: fine first [eval]",
+  "FAIL \{path}:15: panics [eval]",
+  "interpreter test worker aborted (exit 1) — \{path}:11:23: runtime error [E-PANIC]: boom; the abort happened while this test was running",
+  "ok   \{path}:17: never reached [eval]",
+  "\{path}: 2/3 passed (0 failed, 1 errors, 0 known-red)",
+  "\{path}: total 3/4 passed (1 failed)",
+]
+
+test "eval worker: a panicking test is an errored row and the later tests still run" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  evalWorkerRun
+    "eval_worker_test_panic.mdk"
+    1
+    ["--engines", "eval", path]
+    (panicRows path)
+
+-- A directory run reads the file's own errored row, not a `1/1 passed` beside a
+-- dead runner.
+directoryPanicRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+directoryPanicRow dir = match readFile (fixture "eval_worker_test_panic.mdk")
+  Err e => fail "could not read eval_worker_test_panic.mdk: \{e}"
+  Ok src =>
+    let path = "\{dir}/panic_test.mdk"
+    match writeFile path src
+      Err e => fail "could not write panic_test.mdk: \{e}"
+      Ok _ => match runVerb 120 ["test", "--engines", "eval", dir]
+        Err e => fail "directory run: could not spawn: \{e}"
+        Ok (code, out, err) =>
+          if code == 1 then
+            expectAll [
+              expectAll
+                (map
+                  (requireText "directory run" (out ++ err))
+                  (panicRows path)),
+              forbidText "directory run" (out ++ err) "test runner died",
+            ]
+          else
+            fail
+              "directory run: exited \{intToString code} (expected 1): \{out ++ err}"
+
+test "eval worker: a directory run closes the panicking file's report" =
+  withScratchDir directoryPanicRow
+
+test "eval worker: an untyped helper's type error names the test that was running" =
+  let path = fixture "eval_worker_untyped_helper.mdk"
+  evalWorkerRun
+    "eval_worker_untyped_helper.mdk"
+    1
+    ["--engines", "eval", path]
+    [
+      "FAIL \{path}:6: zzhelper [eval]",
+      "interpreter test worker aborted (exit 1) — ",
+      "runtime error [E-PANIC]: intToString: not an Int",
+      "\{path}: 0/1 passed (0 failed, 1 errors, 0 known-red)",
+    ]
+
+test "eval worker: --engines eval,native prints both groups in full" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  evalWorkerRun
+    "eval,native"
+    1
+    ["--engines", "eval,native", path]
+    [
+      "-- eval --",
+      "FAIL \{path}:15: panics [eval]",
+      "ok   \{path}:17: never reached [eval]",
+      "-- native --",
+      "ok   \{path}:13: fine first [native]",
+      "FAIL \{path}:15: panics [native]",
+      "native test run ended (probe exit 1)",
+      "\{path}: total 5/8 passed (3 failed)",
+    ]
+
+test "eval worker: a panicking property and passing tests report both kinds" =
+  let path = fixture "eval_worker_prop_panic.mdk"
+  evalWorkerRun
+    "eval_worker_prop_panic.mdk"
+    1
+    ["--engines", "eval", path]
+    [
+      "Testing \"p first\" [eval] ... OK",
+      "Testing \"p panics\" [eval] ... FAILED (interpreter property worker batch aborted (exit 1) — \{path}:4:23: runtime error [E-PANIC]: boom)",
+      "Testing \"p after\" [eval] ... OK",
+      "ok   \{path}:12: t ok [eval]",
+      "\{path}: total 3/4 passed (1 failed)",
+    ]
+
+test "eval worker: --json carries the three test rows, the panicking one an error" =
+  let path = fixture "eval_worker_test_panic.mdk"
+  evalWorkerRun
+    "--json"
+    1
+    ["--json", "--engines", "eval", path]
+    [
+      "\"tests\":[{\"name\":\"fine first\",\"line\":13,\"engine\":\"eval\",\"status\":\"pass\"",
+      "{\"name\":\"panics\",\"line\":15,\"engine\":\"eval\",\"status\":\"error\"",
+      "{\"name\":\"never reached\",\"line\":17,\"engine\":\"eval\",\"status\":\"pass\"",
+      "\"summary\":{\"passed\":3,\"failed\":1",
+    ]
+
+test "eval worker: --filter selects the tests the worker runs" = expectAll [
+  evalWorkerRun
+    "--filter never"
+    0
+    [
+      "--engines",
+      "eval",
+      "--filter",
+      "never",
+      fixture "eval_worker_test_panic.mdk",
+    ]
+    [
+      "ok   \{fixture "eval_worker_test_panic.mdk"}:17: never reached [eval]",
+      "1/1 passed",
+    ],
+  evalWorkerRun
+    "--filter panics"
+    1
+    [
+      "--engines",
+      "eval",
+      "--filter",
+      "panics",
+      fixture "eval_worker_test_panic.mdk",
+    ]
+    [
+      "FAIL \{fixture "eval_worker_test_panic.mdk"}:15: panics [eval]",
+      "0/1 passed (0 failed, 1 errors, 0 known-red)",
+    ],
+]
