@@ -1,0 +1,97 @@
+"""Find the first consumer of each profiled U64 result in its basic block."""
+from collections import Counter
+import gzip
+from pathlib import Path
+import re
+import sys
+
+def isa(path):
+    header = path.read_text()
+    names = {int(number): name for name, number in re.findall(
+        r'  MDK_BC_([A-Z_0-9]+) = (\d+),', header.split('MDK_BC_OPCODE_COUNT')[0])}
+    layout = re.findall(r'\{\d+, (-?\d+), (\d+), (\d+), \d+, MDK_BC_FLOW_([A-Z]+)\}', header)
+    assert len(layout) == len(names)
+    return [(names[i], int(index), int(pops), int(pushes), flow)
+            for i, (index, pops, pushes, flow) in enumerate(layout)]
+
+def trace(path):
+    code, hits, targets = {}, {}, set()
+    with gzip.open(path, 'rt') as stream:
+        for line in stream:
+            tag, fid, *rest = line.split()
+            if tag == 'F':
+                continue
+            at, *fields = map(int, rest)
+            site = (int(fid), at)
+            if tag == 'I':
+                code[site] = tuple(fields)
+            elif tag == 'H':
+                hits[site], = fields
+            elif tag == 'T':
+                targets.add(site)
+            else:
+                raise ValueError(tag)
+    return code, hits, targets
+
+ARITHMETIC = {
+    'ADD', 'SUB', 'MUL', 'DIV', 'REM', 'NEGATE', 'ADD_CHECKED', 'SUB_CHECKED',
+    'MUL_CHECKED', 'DIV_CHECKED', 'REM_CHECKED', 'NEGATE_CHECKED',
+}
+COMPARISONS = {'EQ', 'NE', 'LT', 'LE', 'GT', 'GE'}
+BITWISE = {'U64_AND', 'U64_OR', 'U64_XOR', 'U64_MUL_HIGH'}
+
+def produces_u64(name, kind):
+    return ((kind == 5 and name in ARITHMETIC) or name in BITWISE
+            or name in ('U64_TRUNCATE', 'U64_SHL', 'U64_SHR', 'I64_TO_BITS'))
+
+def reads_u64(name, kind, operand):
+    if name in ('U64_SHL', 'U64_SHR'):
+        return operand == 0
+    return ((kind == 5 and (name in ARITHMETIC or name in COMPARISONS))
+            or name in BITWISE or name in ('U64_TO_INT', 'I64_FROM_BITS'))
+
+def first_use(function, offset, code, targets, shapes, references):
+    above = 0
+    while (function, offset) in code:
+        if (function, offset) in targets:
+            return 'control', 'join'
+        offset, opcode, arg0, arg1 = code[function, offset]
+        if opcode >= len(shapes):
+            return 'private', str(opcode)
+        name, count_arg, pops, pushes, flow = shapes[opcode]
+        if count_arg >= 0:
+            pops += (arg0, arg1)[count_arg]
+        if above < pops:
+            if reads_u64(name, arg0, pops - 1 - above):
+                return 'numeric', name
+            if name in ('CALL_EXACT', 'TAIL_EXACT', 'CALL_EXACT_AT', 'TAIL_EXACT_AT'):
+                return 'call', references[arg0]
+            if name == 'STORE_SLOT':
+                return 'stored', str(arg0)
+            return 'other', name
+        if flow != 'NEXT':
+            return 'control', flow
+        above += pushes - pops
+    return 'control', 'end'
+
+def main(header, sites, names):
+    shapes = isa(header)
+    code, hits, targets = trace(sites)
+    with gzip.open(names, 'rt') as stream:
+        references = {int(i): name for i, name in (line.rstrip().split(' ', 1) for line in stream)}
+    totals, calls = Counter(), Counter()
+    for (function, offset), count in hits.items():
+        next_offset, opcode, kind, _ = code[function, offset]
+        if opcode >= len(shapes) or not produces_u64(shapes[opcode][0], kind):
+            continue
+        category, detail = first_use(function, next_offset, code, targets, shapes, references)
+        totals[category] += count
+        if category == 'call':
+            calls[detail] += count
+    for category, count in totals.most_common():
+        print(category, count, sep='\t')
+    for target, count in calls.most_common():
+        print('direct call', target, count, sep='\t')
+
+if __name__ == '__main__':
+    main(*map(Path, sys.argv[1:]))

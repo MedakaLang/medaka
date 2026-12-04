@@ -1,0 +1,13 @@
+numeric	71671821
+stored	39237786
+call	13123141
+other	222352
+private	36
+direct call	u64.m753634__shiftRight	8242423
+direct call	m6c69622e6669656c64__subPSelect	2683828
+direct call	m6c69622e6669656c64__canonicalizeLimbs	1972025
+direct call	m6c69622e6669656c64__zeroBitOf	222340
+direct call	bytebuilder.m627974656275696c646572__emitUvarint	1317
+direct call	m6c69622e7363616c6172__putLimb	584
+direct call	m6c69622e7363616c6172__subNSelect	560
+direct call	m6c69622e6669656c64__putWord	64

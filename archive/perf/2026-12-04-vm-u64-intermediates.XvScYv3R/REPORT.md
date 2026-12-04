@@ -21,7 +21,7 @@ Twenty-one additional ordinary fresh processes per arm on CPU 4 gave gzip median
 
 ## Where the allocations go
 
-On a full PDS repository run the VM produced 124,255,136 U64 opcode results. A dynamic instruction census found 41,075,205 consumed by a numeric operation within the same basic block. The largest adjacent pairs were bitwise AND followed by OR (8.02 million) and multiply followed by add (5.19 million). Stores to local slots accounted for 39.24 million results, and calls and tail calls for a further 43.72 million. [Use census](result-uses.txt)
+On a full PDS repository run the VM produced 124,255,136 U64 opcode results. Tracking the operand stack through each instruction finds 71,671,821 results consumed by a numeric operation within the same basic block, 39,237,786 stored in a local slot, 13,123,141 passed to a call and 222,352 returned. The other 36 reach a private VM instruction. The largest adjacent pairs were bitwise AND followed by OR (8.02 million) and multiply followed by add (5.19 million). The earlier census stopped at the first call even when its arguments sat above the result being tracked. That gave 41.08 million numeric uses and assigned 43.72 million results to calls. The measured allocation reduction uses separate runtime counters. [Corrected stack uses](stack-uses.tsv) · [Earlier census and adjacent pairs](result-uses.txt)
 
 The linker marks an arithmetic or bitwise producer whose immediate successor accepts its U64 result. The interpreter keeps the intermediate bits in a C integer, charges each original instruction and boxes the result when it leaves the sequence. A branch to a marked instruction can still enter with ordinary boxed operands. Each VM execution also remembers the addresses of up to 32 live U64 boxes that it allocated. On a hit the decoder rechecks the numeric tag. All other addresses take the usual checked cell path. Both changes apply to existing objects at load or execution time.
 
@@ -65,3 +65,9 @@ python3 vectors.py.txt "$SOURCE" "$CANDIDATE" "$WORK/vectors-after"
 ~~~
 
 To repeat the allocation census, run the counter script once per source tree, supplying that checkout and a fresh scratch directory. In a separate measurement checkout, use the generated `number.c` and `integer.c` in place of its two runtime files, build and set `VM_U64_RESULT_COUNTS` to an output path. The file records checked reads, address hits and result allocations. Only the last field is instrumented on the baseline. The archived census used the same CLI and package objects with the two versions of the runtime and a single baseline-emitted PDS object, following the integer-extern replay method. [Replay worker and controls](../2026-12-04-vm-integer-externs.GAxsNgHp/REPORT.md#reproduction)
+
+To reproduce the corrected use census, run the analysis with the matching ISA header, the full workload's instruction listing and executed site counts, and its decoded reference names. An instruction's declared pop count includes its variable argument count. When all popped operands are above the tracked result, the analysis carries that result past the instruction at its new stack depth. It stops conservatively at a branch target or an unknown private opcode. [Analyzer](stack-uses.py.txt) · [Instruction counts](full-sites.txt.gz) · [Reference names](full-targets.txt.gz)
+
+~~~sh
+python3 stack-uses.py.txt "$SOURCE/runtime/vm/opcodes.h" full-sites.txt.gz full-targets.txt.gz
+~~~
