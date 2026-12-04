@@ -1,0 +1,72 @@
+"""Reproduce the existing experimental Linux reader and extract its exact package text."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("step", choices=("objects", "link"))
+parser.add_argument("source", type=Path)
+parser.add_argument("installation", type=Path)
+parser.add_argument("objects", type=Path)
+parser.add_argument("--compact", type=Path, help="compact directory made by produce.py")
+args = parser.parse_args()
+source, installation, work = (p.resolve() for p in (args.source, args.installation, args.objects))
+lib = installation / "stdlib"
+rt = source / "runtime"
+here = Path(__file__).resolve().parent
+reader = here.parent / "2026-12-04-compact-library-records.G8IuhyXU"
+hooks = here.parent / "2026-12-03-installed-library-environment.0jteqh2r"
+cc = [os.environ.get("CC", "clang-21"), "-O2", "-g", "-pthread", "-I" + str(rt)]
+flags = ["-Wl,-u,mdk_pkg", "-lgc", "-lm", "-ldl"]
+
+
+def run(command, **kwargs):
+    subprocess.run(command, cwd=kwargs.pop("cwd", work), check=True, **kwargs)
+
+
+def emitted(path, inputs, **settings):
+    env = dict(os.environ, **settings)
+    with path.open("xb") as stream:
+        run([source / "medaka_emitter", lib / "runtime.mdk", lib / "core.mdk", *inputs], env=env, stdout=stream)
+    with path.open("rb+") as stream:
+        stream.seek(-3, 2)
+        if stream.read() == b"()\n":
+            stream.seek(-3, 2)
+            stream.truncate()
+
+
+if args.step == "objects":
+    work.mkdir()
+    compiler = work / "compiler"
+    shutil.copytree(source / "compiler", compiler, ignore=shutil.ignore_patterns("seed", "*_test.mdk"))
+    with (reader / "modern-hooks.patch.txt").open("rb") as patch:
+        run(["patch", "--batch", "-p1"], stdin=patch)
+    entry = compiler / "driver/medaka_cli.mdk"
+    run([source / "medaka", "check", entry], stdout=subprocess.DEVNULL)
+    emitted(work / "worker-unlinked.ll", [entry, compiler, lib])
+    emitted(work / "package.ll", [lib], MEDAKA_EMIT_HALF="package")
+    run([sys.executable, hooks / "inject.py.txt", work])
+    run([*cc, "-c", "cli.ll", "-o", "cli.o"])
+    run([*cc, "-fPIC", "-c", "package.ll", "-o", "package.o"])
+    for path in [rt / "medaka_rt.c", rt / "medaka_process.c", rt / "medaka_stdio.c", *sorted((rt / "vm").glob("*.c"))]:
+        run([*cc, "-c", path, "-o", "rt-" + path.stem + ".o"])
+    stamp = (source / ".medaka.srcstamp").read_text().strip()
+    if len(stamp) != 64 or any(c not in "0123456789abcdef" for c in stamp):
+        raise ValueError("invalid compiler fingerprint")
+    (work / "provenance.c").write_text(f'const char mdk_build_fingerprint_str[] = "{stamp}";\n'
+                                       'const long long mdk_gc_initial_heap_bytes=134217728;\n')
+    shutil.copyfile(here / "package-text.c.txt", work / "package-text.c")
+    run([*cc, "package-text.c", "package.o", "provenance.c", *sorted(work.glob("rt-*.o")), *flags, "-o", "package-text"])
+    with (work / "embedded.mdkp").open("xb") as stream:
+        run([work / "package-text"], stdout=stream)
+else:
+    if not args.compact:
+        parser.error("link needs --compact")
+    compact = args.compact.resolve()
+    run([*cc, "-c", "graphs.S", "-o", "graphs.o"], cwd=compact)
+    shutil.copyfile(reader / "read.c.txt", compact / "read.c")
+    run([*cc, "cli.o", "package.o", "provenance.c", *sorted(work.glob("rt-*.o")),
+         compact / "read.c", compact / "graphs.o", *flags, "-o", "prepared-medaka"])

@@ -1,0 +1,22 @@
+import support.sexp_value.{parseSExp}
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_sexp.{ModuleSection(..), decodeModuleFileGated}
+
+blank : ModuleKey
+blank = ModuleKey { mkModule = "", mkSource = "", mkImports = [], mkGraph = "" }
+
+freeze : ModuleSection -> ModuleSection
+freeze section = { section | msInterface = { section.msInterface | miKey = blank, miKeyText = "", miSerial = 0 } }
+
+readSections : String -> <FileRead> List ModuleSection
+readSections path =
+  let key = { blank | mkModule = "prepared" }
+  match readFile path
+    Err msg => panic msg
+    Ok bytes => match decodeModuleFileGated (_ => None) key bytes
+      Ok (_, sections) => map freeze sections
+      Err _ => panic "module interface failed the checked reader"
+
+prepare () = map readSections (args ())
+
+main = ()

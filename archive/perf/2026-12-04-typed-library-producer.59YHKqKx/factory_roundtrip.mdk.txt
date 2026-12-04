@@ -1,0 +1,25 @@
+import driver.prepared_module_facts.{preparedFileCodec, preparedHits}
+import types.module_interface.{ModuleKey(..)}
+import types.module_interface_sexp.{decodeModuleFileGatedWith, factsFileCodec}
+import string as S
+
+checkFile root mid =
+  let path = root ++ "/" ++ S.replace "." "/" mid ++ ".mdki"
+  let key = ModuleKey { mkModule = mid, mkSource = "receiver", mkImports = [], mkGraph = "roundtrip" }
+  match readFile path
+    Err reason => panic reason
+    Ok bytes =>
+      let before = !preparedHits
+      let load = codec => decodeModuleFileGatedWith codec (_ => None) key bytes
+      match (load preparedFileCodec, load factsFileCodec)
+        (Ok (a, xs), Ok (b, ys)) =>
+          let canonical = map factsFileCodec.mfEncode
+          if a == b && length xs == 2 && !preparedHits - before == 2 && canonical xs == canonical ys then
+            putStrLn mid
+          else
+            panic ("prepared sections changed for " ++ mid)
+        _ => panic ("cannot decode " ++ mid)
+
+main = match args ()
+  root :: mids => each (checkFile root) mids
+  _ => panic "expected stdlib path and module names"
