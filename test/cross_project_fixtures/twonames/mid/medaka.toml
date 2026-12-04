@@ -3,4 +3,4 @@ name = "mid"
 version = "0.1.0"
 
 [dependencies]
-core2 = "../shared"
+shared = "../mid/../shared"

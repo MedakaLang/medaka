@@ -578,7 +578,7 @@ dependencyFixtureFiles t = [
     ],
   ),
   ("\{t}/trust/A/medaka.toml", manifest "a" [("foo", "../F")]),
-  ("\{t}/trust/F/medaka.toml", manifest "f" []),
+  ("\{t}/trust/F/medaka.toml", manifest "foo" []),
   (
     "\{t}/trust/F/x.mdk",
     unlines ["export v : Int", "v = arrayGetUnsafe 0 (arrayFromList [1, 2])"],

@@ -315,13 +315,25 @@ declSpelling dir d =
   else
     "\{dir}/\{d.mdTarget}"
 
-manifestOf : String -> List MintDecl -> String -> String
-manifestOf dir decls declarer =
+-- The manifest of [declarer]: its declarations, and when [named] and one key
+-- declares it, that key as its own name.
+manifestOf : Bool -> String -> List MintDecl -> String -> String
+manifestOf named dir decls declarer =
   let lines =
     decls
       |> filter (d => d.mdDeclarer == declarer)
       |> map (d => "\{d.mdName} = \"\{declSpelling dir d}\"")
-  stringJoin "\n" ("[dependencies]" :: lines) ++ "\n"
+  let keys =
+    decls
+      |> filter (d => d.mdTarget == declarer)
+      |> map (d => d.mdName)
+      |> sortUniqS
+  let header = if named then nameHeader keys else ""
+  "\{header}\{stringJoin "\n" ("[dependencies]" :: lines)}\n"
+
+nameHeader : List String -> String
+nameHeader [key] = "[package]\nname = \"\{key}\"\n\n"
+nameHeader _ = ""
 
 -- The declarations the package [from] makes, every one of them.
 declsOf : List MintDecl -> String -> List MintDecl
@@ -353,18 +365,20 @@ onMintTree : List String ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
 onMintTree files decls check =
-  onTree files decls (sortUniqS (map (d => d.mdDeclarer) decls)) [] check
+  onTree False files decls (sortUniqS (map (d => d.mdDeclarer) decls)) [] check
 
 -- The same with a manifest in each of [manifestDirs], which hold the
--- declarations of their package, and each of [links]: (from, to) is a link
--- `<from>/ln` to the directory `<to>`.
-onTree : List String ->
+-- declarations of their package (and, when [named], the name its one key
+-- gives it), and each of [links]: (from, to) is a link `<from>/ln` to the
+-- directory `<to>`.
+onTree : Bool ->
+  List String ->
   List MintDecl ->
   List String ->
   List (String, String) ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
-onTree files decls manifestDirs links check =
+onTree named files decls manifestDirs links check =
   let result = withScratchDir (dir =>
     let made =
       map (r => mkdirAll r) (mintRoots dir)
@@ -374,7 +388,8 @@ onTree files decls manifestDirs links check =
     let written =
       map (f => writeFile "\{dir}/\{f}" "") files
         ++ map
-          (p => writeFile "\{dir}/\{p}/medaka.toml" (manifestOf dir decls p))
+          (p =>
+            writeFile "\{dir}/\{p}/medaka.toml" (manifestOf named dir decls p))
           manifestDirs
         ++ map (linkUnder dir) links
     if all isOk (made ++ written) then
@@ -736,16 +751,30 @@ extentHolds : (Option Bool -> Bool) ->
   List (Int, Int) ->
   <Exec, IO, FileRead, FileWrite> Bool
 extentHolds accepts tree declared mask linkPairs =
+  extentHoldsWith False accepts tree declared mask linkPairs
+
+-- The same, and when [named], every declared package holds a manifest that
+-- names it by its one key, so the fixed rows that declare a package name it.
+extentHoldsWith : Bool ->
+  (Option Bool -> Bool) ->
+  List (Int, Int, Int) ->
+  List (Int, Int, Int) ->
+  Int ->
+  List (Int, Int) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+extentHoldsWith named accepts tree declared mask linkPairs =
   let written = sortUniqS (flatMap mintFiles tree)
   let decls = map mintDecl declared
   let links = extentLinks linkPairs
   let files = linkedFiles links written
+  let targets = if named then map (d => d.mdTarget) decls else []
   let manifests =
     sortUniqS
       ("proj"
         :: map (d => d.mdDeclarer) decls
+          ++ targets
           ++ byMask extentManifestDirs ((mask % 64 + 64) % 64))
-  onTree written decls manifests links (dir =>
+  onTree named written decls manifests links (dir =>
     accepts (extentHoldsUnder files manifests decls links dir (mintRoots dir))
       && accepts
         (extentHoldsUnder
@@ -767,13 +796,25 @@ test "a module of an undeclared package nested in the project is that package's"
 -- `proj` declares `d = proj/vendor/d`; `vendor.d.x` passes its root.
 test "a dependency inside the project is reached by its name only" =
   expectTrue
-    (extentHolds (== Some True) [(32, 0, 4), (1, 0, 4)] [(0, 1, 2)] 0 [])
+    (extentHoldsWith
+      True
+      (== Some True)
+      [(32, 0, 4), (1, 0, 4)]
+      [(0, 1, 2)]
+      0
+      [])
 
 -- `proj` declares `a = dA`, `dA/sub` holds a manifest, and `dA/sub/x.mdk` is
 -- spelled `sub.x` from `dA` and `a.sub.x` from the project.
 test "a package nested in a dependency is not the dependency's" =
   expectTrue
-    (extentHolds (== Some True) [(64, 0, 4), (8, 0, 4)] [(0, 0, 0)] 8 [])
+    (extentHoldsWith
+      True
+      (== Some True)
+      [(64, 0, 4), (8, 0, 4)]
+      [(0, 0, 0)]
+      8
+      [])
 
 -- `proj/foo` holds a manifest, and `proj/ln` links to `proj/foo/a`, so
 -- `ln.x` from the project is `proj/foo/a/x.mdk`, a file of `proj/foo`.
@@ -782,7 +823,8 @@ test "a link from the project into a package nested in it is that package's" =
 
 -- `proj` declares `a = dA`, and `proj/ln` links to `dA/a`.
 test "a link from the project into a dependency's interior is the dependency's" =
-  expectTrue (extentHolds (== Some True) [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
+  expectTrue
+    (extentHoldsWith True (== Some True) [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
 
 -- `proj/ln` links to `std/a`, a directory of the stdlib.
 test "a link from the project into the stdlib is the stdlib's" =
@@ -935,7 +977,7 @@ test "a dependency's nested package named like a directory of the root package i
     ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
     ("app/foo/z.mdk", ""),
     ("app/main.mdk", ""),
-    ("d/medaka.toml", ""),
+    ("d/medaka.toml", "[package]\nname = \"d\"\n"),
     ("d/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
     ("d/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
   ]) (_ =>
@@ -1087,9 +1129,12 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
 main = 1
 """,
       ),
-      ("alpha/medaka.toml", "[dependencies]\ngamma = \"../gamma1\"\n"),
-      ("gamma1/medaka.toml", ""),
-      ("gamma2/medaka.toml", ""),
+      (
+        "alpha/medaka.toml",
+        "[dependencies]\ngamma = \"../gamma1\"\n\n[package]\nname = \"alpha\"\n",
+      ),
+      ("gamma1/medaka.toml", "[package]\nname = \"gamma\"\n"),
+      ("gamma2/medaka.toml", "[package]\nname = \"gamma\"\n"),
     ]
     let written =
       forEach

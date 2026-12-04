@@ -2160,7 +2160,7 @@ test "a package fault the disk repairs is cleared on the manifest" = withScratch
           "\{dir}/session.out"
           [didOpenMsg uri mainSrc]
           2
-          "mkdir -p '\{dir}/beta' && printf 'export\\nv : String\\nv = \"b\"\\n' > '\{dir}/beta/api.mdk'"
+          "mkdir -p '\{dir}/beta' && printf 'export\\nv : String\\nv = \"b\"\\n' > '\{dir}/beta/api.mdk' && printf '[package]\\nname = \"beta\"\\n' > '\{dir}/beta/medaka.toml'"
           [didChangeMsg uri mainSrc, bye]
       match decodeFrames out
         Err e => fail e
