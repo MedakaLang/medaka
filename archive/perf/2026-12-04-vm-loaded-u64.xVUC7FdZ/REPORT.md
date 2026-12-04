@@ -8,6 +8,21 @@ The linker recognizes a U64 binary result followed by a constant or local load a
 
 Both split-package runners executed the same saved bytecode and native library. Five shuffled pairs measured 3.17% fewer user instructions on full PDS and 3.18% fewer on the representative subset. Cycles fell by 0.94% and 3.37% respectively. Full PDS took 5.64% longer in this cohort, while representative PDS took 10.42% less time. Gzip used 1.87% fewer instructions and SQL was within 0.02%. These runs include loading the bytecode and exclude checking the source. [Execution samples](execution-counters.tsv)
 
+## Installed commands against the landed baseline
+
+The two GitLab builds contain the same compiler and standard library. Their only runtime source differences are the interpreter and linker changes in this report. Both installations regenerated 60 interfaces. Seven shuffled pairs used ordinary collector settings on CPU 8. Five separate hardware-counter pairs used one collector marker on CPU 6. Every warmup confirmed that the VM lowered only user code, and every measured process checked its output. [Baseline build](https://gitlab.com/medakalang/medaka/-/pipelines/3152952020) · [Candidate build](https://gitlab.com/medakalang/medaka/-/pipelines/3153089374) · [Wall samples](installed-wall.tsv) · [Counter samples](installed-counters.tsv)
+
+| Workload | Median ms before | Median ms after | Change in retired instructions |
+|---|---:|---:|---:|
+| Full PDS | 9,194 | 9,098 | −3.94% |
+| Representative PDS | 4,763 | 4,730 | −3.42% |
+| Gzip | 1,073 | 1,052 | −0.60% |
+| SQL | 1,445 | 1,463 | −0.02% |
+| Four imports | 182.3 | 181.8 | −0.01% |
+| Typed Fibonacci 25 | 69.8 | 72.0 | <0.01% |
+
+The full PDS command took 1.04% less wall time here. Its allocation and instruction reductions also repeated in the saved-bytecode comparison. Elapsed times varied more across cohorts.
+
 ## Installed commands with both U64 changes
 
 The installed control and candidate shared the same compiler and standard library source. The candidate included both the zero-and-one reuse and the loaded-operand change. Seven shuffled pairs on CPU 7 measured medians of 9.94 to 9.28 seconds for full PDS and 5.32 to 4.72 seconds for representative PDS. Gzip moved from 1,097 to 1,038 ms, SQL from 1,422 to 1,435 ms, four imports from 198 to 201 ms and typed Fibonacci 25 from 79.4 to 78.6 ms. These measurements include source checking and use ordinary collector settings. The driver checked output, exit status, clean stderr and the linked, user-only route. It compared the decoded gzip bytes with zlib. [Installed samples](combined-installed-wall.tsv) · [Control build](https://gitlab.com/medakalang/medaka/-/pipelines/3152775284) · [Candidate build](https://gitlab.com/medakalang/medaka/-/pipelines/3152993044)
