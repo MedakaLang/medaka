@@ -5,7 +5,7 @@
 
    It runs nightly, not in the merge queue (#2208). The cost is the engine,
    not the assertions: the same driver over the same corpus takes about
-   18 minutes under `medaka run` and a third of a second natively. The
+   18 minutes under `medaka run --engine=eval` and a third of a second natively. The
    representative routes themselves run on native and Wasm with a
    cross-engine comparison in `pds/test/repo_vectors_test.mdk`; this is the
    one thing left that needs the interpreter. #2181's charter keeps
@@ -99,13 +99,19 @@ nativeRun scratch corpus =
 evalRun : String -> String -> <Exec, IO> List String
 evalRun corpus native =
   let label = "\{gate} (eval)"
-  let args = ["run", "\{medakaRoot ()}/\{driver}", corpus, "--representative"]
+  let args = [
+    "run",
+    "--engine=eval",
+    "\{medakaRoot ()}/\{driver}",
+    corpus,
+    "--representative",
+  ]
   match (gradedSpawn
     label
     evalArm
     (spawnFindings
       label
-      "medaka run"
+      "medaka run --engine=eval"
       (spawn evalSeconds (medakaEnv ()) (medakaBin ()) args)))
     (out, []) =>
       if out == native then
