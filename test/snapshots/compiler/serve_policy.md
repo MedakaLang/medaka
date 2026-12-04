@@ -1,5 +1,5 @@
 # META
-source_lines=547
+source_lines=560
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -54,6 +54,19 @@ public export data ServeOps = ServeOps {
   soDrain : ModuleCtx -> List ModDiags -> List ModDiags,
   soUnboundIds : Mono -> List Int,
 }
+
+-- The stdlib modules a drive may take as checked libraries and what their files
+-- carry: [slIds] the ids seeded from a fresh file, [slDiags] for each of them the
+-- raw-tree diagnostics of its own body, as `interface write` recorded them.
+public export data ServedLibraries = ServedLibraries {
+  slIds : List String,
+  slDiags : OrdMap (List TcDiag),
+}
+
+-- Serving nothing: every module is checked.
+export
+noServedLibraries : ServedLibraries
+noServedLibraries = ServedLibraries { slIds = [], slDiags = omEmpty }
 
 -- A diagnostics drive's per-module payload (`graphModuleWorker`): the module's
 -- marked tree (empty on a drive that keeps none), its published schemes, its
@@ -567,6 +580,9 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "isHeadBody" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
+(DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
+(DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
+(DFunDef false "noServedLibraries" () (ERecordCreate "ServedLibraries" ((fa "slIds" (EListLit)) (fa "slDiags" (EVar "omEmpty")))))
 (DData Public "DiagsPayload" () ((variant "DiagsPayload" (ConNamed (field "dpMarked" (TyApp (TyCon "List") (TyCon "Decl"))) (field "dpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "dpErrs" (TyApp (TyCon "List") (TyCon "TcDiag"))) (field "dpWarns" (TyApp (TyCon "List") (TyCon "TcDiag"))) (field "dpView" (TyApp (TyCon "Option") (TyCon "InvocationView")))))) ())
 (DTypeSig true "diagsPayload" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "Option") (TyCon "InvocationView")) (TyCon "DiagsPayload")))))))
 (DFunDef false "diagsPayload" ((PVar "marked") (PVar "schemes") (PVar "errs") (PVar "warns") (PVar "view")) (ERecordCreate "DiagsPayload" ((fa "dpMarked" (EVar "marked")) (fa "dpSchemes" (EVar "schemes")) (fa "dpErrs" (EVar "errs")) (fa "dpWarns" (EVar "warns")) (fa "dpView" (EVar "view")))))
@@ -657,6 +673,9 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "isHeadBody" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
+(DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
+(DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
+(DFunDef false "noServedLibraries" () (ERecordCreate "ServedLibraries" ((fa "slIds" (EListLit)) (fa "slDiags" (EVar "omEmpty")))))
 (DData Public "DiagsPayload" () ((variant "DiagsPayload" (ConNamed (field "dpMarked" (TyApp (TyCon "List") (TyCon "Decl"))) (field "dpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "dpErrs" (TyApp (TyCon "List") (TyCon "TcDiag"))) (field "dpWarns" (TyApp (TyCon "List") (TyCon "TcDiag"))) (field "dpView" (TyApp (TyCon "Option") (TyCon "InvocationView")))))) ())
 (DTypeSig true "diagsPayload" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "Option") (TyCon "InvocationView")) (TyCon "DiagsPayload")))))))
 (DFunDef false "diagsPayload" ((PVar "marked") (PVar "schemes") (PVar "errs") (PVar "warns") (PVar "view")) (ERecordCreate "DiagsPayload" ((fa "dpMarked" (EVar "marked")) (fa "dpSchemes" (EVar "schemes")) (fa "dpErrs" (EVar "errs")) (fa "dpWarns" (EVar "warns")) (fa "dpView" (EVar "view")))))

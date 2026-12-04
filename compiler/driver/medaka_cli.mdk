@@ -54,11 +54,11 @@ import driver.build_cmd.{
   defaultMedakaRoot,
   readPreludeSources,
 }
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedStdlibFiles, seedCheckedLibraries, ServedLibraries(..),
-  stdlibModuleParser, servedHeads
+  seedStdlibFiles, seedCheckedLibraries, stdlibModuleParser, servedHeads
 }
 import support.util.{
   envOr,

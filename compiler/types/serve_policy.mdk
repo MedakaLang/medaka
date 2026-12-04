@@ -51,6 +51,19 @@ public export data ServeOps = ServeOps {
   soUnboundIds : Mono -> List Int,
 }
 
+-- The stdlib modules a drive may take as checked libraries and what their files
+-- carry: [slIds] the ids seeded from a fresh file, [slDiags] for each of them the
+-- raw-tree diagnostics of its own body, as `interface write` recorded them.
+public export data ServedLibraries = ServedLibraries {
+  slIds : List String,
+  slDiags : OrdMap (List TcDiag),
+}
+
+-- Serving nothing: every module is checked.
+export
+noServedLibraries : ServedLibraries
+noServedLibraries = ServedLibraries { slIds = [], slDiags = omEmpty }
+
 -- A diagnostics drive's per-module payload (`graphModuleWorker`): the module's
 -- marked tree (empty on a drive that keeps none), its published schemes, its
 -- errors and warnings, and its invocation view when it is in the capture set.

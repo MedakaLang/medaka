@@ -1,5 +1,5 @@
 # META
-source_lines=444
+source_lines=445
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_args.{
@@ -14,9 +14,10 @@ import tools.run_drive.{
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
-  PreludeInputs(..), ServedLibraries(..), reportStaleLine, interfacesDisabled,
-  stdlibModuleParser, loadsStdlibModule, packageSourceDigests
+  PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
+  loadsStdlibModule, packageSourceDigests
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc}
 import support.opcount.{setOpCounting, opSnap}
@@ -454,7 +455,8 @@ runInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "ServedLibraries" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "endsWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
@@ -521,7 +523,8 @@ runInvocation invocation sourcesMatch argv =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "defaultMedakaRoot" false) (mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "ServedLibraries" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "reportStaleLine" false) (mem "interfacesDisabled" false) (mem "stdlibModuleParser" false) (mem "loadsStdlibModule" false) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "endsWith" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "setOpCounting" false) (mem "opSnap" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))

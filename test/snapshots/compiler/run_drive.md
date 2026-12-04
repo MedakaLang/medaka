@@ -10,9 +10,9 @@ import tools.vm_run.{
   RunProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..), vmPathFor,
   vmLinkVerdict
 }
+import types.serve_policy.{ServedLibraries(..), noServedLibraries}
 import driver.interface_files.{
-  PreludeInputs, ServedLibraries(..), noServedLibraries, seedCheckedLibraries,
-  seedStdlibTreeFiles
+  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
 import driver.loader.{LoadedDecls}
@@ -131,7 +131,8 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "ServedLibraries" true) (mem "noServedLibraries" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true) (mem "noServedLibraries" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
@@ -164,7 +165,8 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("tools" "run_args") ((mem "RunEngine" true))))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "RunProgram" false) (mem "LinkVerdict" true) (mem "ServedStdlib" true) (mem "VmPath" true) (mem "vmPathFor" false) (mem "vmLinkVerdict" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "ServedLibraries" true) (mem "noServedLibraries" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
+(DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true) (mem "noServedLibraries" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))

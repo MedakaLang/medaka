@@ -6,9 +6,9 @@ import tools.vm_run.{
   RunProgram, LinkVerdict(..), ServedStdlib(..), VmPath(..), vmPathFor,
   vmLinkVerdict
 }
+import types.serve_policy.{ServedLibraries(..), noServedLibraries}
 import driver.interface_files.{
-  PreludeInputs, ServedLibraries(..), noServedLibraries, seedCheckedLibraries,
-  seedStdlibTreeFiles
+  PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
 import driver.loader.{LoadedDecls}
