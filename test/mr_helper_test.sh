@@ -52,6 +52,7 @@ MERGE_P1="$(git -C "$SERVER" rev-parse "main^1")"
 CLONE="$WORK/clone"                       # the cwd mr.sh runs in (a repo, for git fetch)
 git_quiet init -q "$CLONE"
 FULL="$WORK/full"                         # a complete clone of $SERVER: mr.sh must leave it complete
+SHAL="$WORK/shallow"                      # a depth-1 clone of $SERVER: mr.sh may deepen it only as far as land needs
 
 A=1111111111111111111111111111111111111111
 B=2222222222222222222222222222222222222222
@@ -72,11 +73,22 @@ put_pl_none() { printf '[]' > "$MD/_merge_requests_7_pipelines.$1"; }
 # put_commit SHA PARENT1 PARENT2: the API's answer for the merge commit of a merged-results or train pipeline
 put_commit() { printf '{"id":"%s","parent_ids":["%s","%s"]}' "$1" "$2" "$3" > "$MD/_repository_commits_$1.1"; }
 
-# fresh_full: a new complete clone in $FULL; full_stays_complete NAME: mr.sh left it complete
+# fresh_full: a new complete clone in $FULL; full_stays_complete NAME: mr.sh left it complete.
+# fresh_shallow: a new depth-1 clone in $SHAL; shallow_unchanged / shallow_deepened NAME: what mr.sh did to it.
 fresh_full() { rm -rf "$FULL"; git_quiet clone -q "$SERVER" "$FULL" 2>/dev/null; }
+fresh_shallow() { rm -rf "$SHAL"; git_quiet clone -q --depth=1 "file://$SERVER" "$SHAL" 2>/dev/null; shallow_before="$(cat "$SHAL/.git/shallow")"; }
 full_stays_complete() {
   if [ "$(git -C "$FULL" rev-parse --is-shallow-repository)" = false ]; then pass=$((pass + 1))
   else fail=$((fail + 1)); echo "FAIL: $1 — mr.sh made the caller's complete clone shallow" >&2; fi
+}
+shallow_unchanged() {
+  if [ "$(cat "$SHAL/.git/shallow" 2>/dev/null)" = "$shallow_before" ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL: $1 — mr.sh changed the depth-1 clone's .git/shallow" >&2; fi
+}
+# land fetches main deeper than the clone's tip, and only that far: still shallow, boundary moved
+shallow_deepened() {
+  if [ "$(git -C "$SHAL" rev-parse --is-shallow-repository)" = true ] && [ "$(cat "$SHAL/.git/shallow")" != "$shallow_before" ]; then pass=$((pass + 1))
+  else fail=$((fail + 1)); echo "FAIL: $1 — expected a depth-1 clone deepened only to the head" >&2; fi
 }
 
 # check NAME EXPECT_EXIT NEEDLE ARGS...   (NEEDLE '' = none; fixed-string match on stdout+stderr)
@@ -175,26 +187,90 @@ reset_mock; put_mr 1 opened "$STRAY_SHA"; put_pl 1 601 success "$MERGE_SHA" refs
 check "merged-results pipeline for another head is not green" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
 
 # The merge commit is read through the API, never fetched: a depth fetch into the caller's complete
-# clone makes it shallow at the commit's parents. Each row runs in a fresh complete clone of $SERVER.
-RUNDIR="$FULL"
-fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
-check "full clone: merged-results pipeline whose 2nd parent is the head is GREEN" 0 "verdict: GREEN" watch --iid 7 $W
-full_stays_complete "merged-results GREEN"
-fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge; put_commit "$MERGE_SHA" "$MERGE_P1" "$STRAY_SHA"
-check "full clone: merged-results pipeline whose 2nd parent differs is not green" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
-full_stays_complete "merged-results other head"
-fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
-check "full clone: an unreadable merge commit is not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
-check "full clone: an unreadable merge commit is green on the same pipeline twice" 0 "verdict: GREEN" watch --iid 7 $W
-full_stays_complete "merged-results cannot tell"
-fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
-printf '{"id":"%s","parent_ids":["%s"]}' "$MERGE_SHA" "$HEAD_SHA" > "$MD/_repository_commits_$MERGE_SHA.1"
-check "full clone: a commit with one parent cannot be told, not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
-fresh_full; reset_mock; put_mr 1 opened "$HEAD_SHA" mergeable false false true; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
-put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
-check "full clone: land through a train pipeline reaches MERGED" 0 "is an ancestor of main" land --iid 7 $W
-full_stays_complete "land train"
+# clone makes it shallow at the commit's parents. Every row runs in a fresh complete clone and again in a
+# fresh depth-1 clone of $SERVER, whose .git/shallow must not move on a watch.
+
+# clone_row KIND: a fresh clone of that kind, the cwd of the next `check`, and an empty mock
+clone_row() { "fresh_$1"; if [ "$1" = full ]; then RUNDIR="$FULL"; else RUNDIR="$SHAL"; fi; reset_mock; }
+# clone_intact KIND NAME: mr.sh left a watch's clone as it was
+clone_intact() { if [ "$1" = full ]; then full_stays_complete "$2"; else shallow_unchanged "$2"; fi; }
+# merged_results_row KIND HEAD [PARENT2]: an opened MR at HEAD whose newest pipeline runs on $MERGE_SHA, and
+# (with PARENT2) the API's answer for that merge commit
+merged_results_row() {
+  clone_row "$1"; put_mr 1 opened "$2"; put_pl 1 601 success "$MERGE_SHA" refs/merge-requests/7/merge
+  [ -z "${3:-}" ] || put_commit "$MERGE_SHA" "$MERGE_P1" "$3"
+}
+# train_row KIND: an armed MR whose train pipeline runs on a merge commit with $HEAD_SHA as 2nd parent
+train_row() {
+  clone_row "$1"; put_mr 1 opened "$HEAD_SHA" mergeable false false true
+  put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train; put_commit "$MERGE_SHA" "$MERGE_P1" "$HEAD_SHA"
+}
+
+for kind in full shallow; do
+  merged_results_row "$kind" "$HEAD_SHA" "$HEAD_SHA"
+  check "$kind clone: merged-results pipeline whose 2nd parent is the head is GREEN" 0 "verdict: GREEN" watch --iid 7 $W
+  clone_intact "$kind" "$kind merged-results GREEN"
+  merged_results_row "$kind" "$HEAD_SHA" "$STRAY_SHA"
+  check "$kind clone: merged-results pipeline whose 2nd parent differs is not green" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+  clone_intact "$kind" "$kind merged-results other head"
+  merged_results_row "$kind" "$HEAD_SHA"
+  check "$kind clone: an unreadable merge commit is not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+  check "$kind clone: an unreadable merge commit is green on the same pipeline twice" 0 "verdict: GREEN" watch --iid 7 $W
+  clone_intact "$kind" "$kind merged-results cannot tell"
+  merged_results_row "$kind" "$HEAD_SHA"
+  printf '{"id":"%s","parent_ids":["%s"]}' "$MERGE_SHA" "$HEAD_SHA" > "$MD/_repository_commits_$MERGE_SHA.1"
+  check "$kind clone: a commit with one parent cannot be told, not green on one read" 7 "verdict: TIMEOUT" watch --iid 7 --timeout 0
+  train_row "$kind"
+  check "$kind clone: a train pipeline for the head is GREEN" 0 "verdict: GREEN" watch --iid 7 $W
+  clone_intact "$kind" "$kind train watch"
+  clone_row "$kind"
+  check "$kind clone: a whole-API outage is ERROR" 9 "verdict: ERROR" watch --iid 7 $W
+  clone_intact "$kind" "$kind API outage"
+  train_row "$kind"; put_mr 2 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"
+  check "$kind clone: land through a train pipeline reaches MERGED" 0 "is an ancestor of main" land --iid 7 $W
+  if [ "$kind" = full ]; then full_stays_complete "land train"; else shallow_deepened "land train"; fi
+done
+# a head that never reached main is still NOT_ON_MAIN from a depth-1 clone
+clone_row shallow; put_mr 1 merged "$STRAY_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
+check "shallow clone: land NOT_ON_MAIN when the head did not land" 8 "verdict: NOT_ON_MAIN" land --iid 7 $W
 RUNDIR="$CLONE"
+
+# ============================================================ arch_ratchet.sh: have/ensure
+# ensure() makes a commit present before the ratchet reads it; a depth fetch into a complete clone would
+# make it shallow. The two functions are extracted by text, so a change there moves these rows.
+ARCH_SH="${ARCH_SH:-$ROOT/test/arch_ratchet.sh}"
+ENS="$WORK/ensure"; mkdir -p "$ENS/shim"
+sed -n '/^have() /p; /^ensure() {/,/^}/p' "$ARCH_SH" > "$ENS/fns.sh"
+REAL_GIT="$(command -v git)"
+printf '#!/bin/sh\necho "git $*" >> %s/git.log\nexec %s "$@"\n' "$ENS" "$REAL_GIT" > "$ENS/shim/git"; chmod +x "$ENS/shim/git"
+git_quiet init -q "$ENS/origin"
+git_quiet -C "$ENS/origin" commit -q --allow-empty -m c1
+git_quiet -C "$ENS/origin" commit -q --allow-empty -m c2
+git -C "$ENS/origin" config uploadpack.allowAnySHA1InWant true
+git_quiet clone -q "file://$ENS/origin" "$ENS/full" 2>/dev/null
+git_quiet clone -q --depth=1 "file://$ENS/origin" "$ENS/shallow" 2>/dev/null
+git -C "$ENS/origin" checkout -q -b side
+git_quiet -C "$ENS/origin" commit -q --allow-empty -m side1
+ABSENT="$(git -C "$ENS/origin" rev-parse HEAD)"
+# ensure_in KIND: run ensure $ABSENT in that clone with git logged; the fetch argv lands in $ENS/fetch.log
+ensure_in() {
+  : > "$ENS/git.log"
+  (cd "$ENS/$1" && PATH="$ENS/shim:$PATH" && . "$ENS/fns.sh" && ensure "$ABSENT"); ens_rc=$?
+  grep ' fetch ' "$ENS/git.log" > "$ENS/fetch.log"
+}
+ensure_in full
+[ "$ens_rc" -eq 0 ] && grep -qxF "git fetch --no-tags origin $ABSENT" "$ENS/fetch.log" && ! grep -qF -- --depth "$ENS/fetch.log" \
+  && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: ensure in a complete clone must fetch with no --depth: $(cat "$ENS/fetch.log")" >&2; }
+[ "$(git -C "$ENS/full" rev-parse --is-shallow-repository)" = false ] && pass=$((pass + 1)) \
+  || { fail=$((fail + 1)); echo "FAIL: ensure made a complete clone shallow" >&2; }
+ensure_in shallow
+[ "$ens_rc" -eq 0 ] && grep -qxF "git fetch --no-tags --depth=1 origin $ABSENT" "$ENS/fetch.log" \
+  && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: ensure in a depth-1 clone must fetch --depth=1: $(cat "$ENS/fetch.log")" >&2; }
+[ "$(git -C "$ENS/shallow" rev-parse --is-shallow-repository)" = true ] && pass=$((pass + 1)) \
+  || { fail=$((fail + 1)); echo "FAIL: ensure on a depth-1 clone must leave it shallow" >&2; }
+ensure_in shallow
+[ "$ens_rc" -eq 0 ] && [ ! -s "$ENS/fetch.log" ] && pass=$((pass + 1)) \
+  || { fail=$((fail + 1)); echo "FAIL: ensure fetched a commit the clone already has: $(cat "$ENS/fetch.log")" >&2; }
 
 # ============================================================ land
 reset_mock; put_mr 1 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train

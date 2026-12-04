@@ -183,6 +183,17 @@ on_main_or_verdict() {
   if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
     verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
   fi
+  # A shallow clone may not reach the head from main's tip. Deepen main only as far as the head: a depth
+  # fetch into a complete clone would make it shallow, so a complete clone never reaches this loop.
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    for depth in 2 8 64 512; do
+      git fetch --no-tags -q --depth="$depth" "$GIT_URL" main 2>/dev/null || break
+      if git merge-base --is-ancestor "$head0" FETCH_HEAD 2>/dev/null; then
+        verdict 0 MERGED "merged, and $(short "$head0") is an ancestor of main"
+      fi
+      [ "$(git rev-list --count FETCH_HEAD 2>/dev/null || echo 0)" -ge "$depth" ] || break
+    done
+  fi
   verdict 8 NOT_ON_MAIN "merged, but the head $(short "$head0") is not on main (merge commit ${MR_MERGE_SHA:-unknown})" \
     "a commit pushed after the MR joined the train can miss the merge; re-open the missing commit as a new MR"
 }
