@@ -1,0 +1,11 @@
+case	arm	closed	capturing	closure_bytes	steps
+generic	control	242785	0	9711400	13960135
+generic	candidate	0	0	0	13717350
+typed	control	0	0	0	2427892
+typed	candidate	0	0	0	2427892
+gzip6	control	16942	40598	3542096	4087462
+gzip6	candidate	16942	40598	3542096	4087462
+sql	control	100617	77036	8105000	16818134
+sql	candidate	100617	77036	8105000	16818134
+startup	control	0	0	0	8
+startup	candidate	0	0	0	8

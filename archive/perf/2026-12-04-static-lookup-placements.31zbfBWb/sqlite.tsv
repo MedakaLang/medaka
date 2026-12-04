@@ -1,0 +1,5 @@
+case	arm	instructions	closed	capturing	closure_bytes	steps
+sql-text	base	789153089	33746	29572	3047488	6125467
+sql-text	candidate	785937135	33330	29572	3030848	6125051
+distinct	base	32127295	501	675	63416	103121
+distinct	candidate	32108538	498	675	63296	103118
