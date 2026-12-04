@@ -480,3 +480,20 @@ test "doubling a wide clause doubles reference collection allocation" =
   let small = referenceAllocation 512
   let large = referenceAllocation 1024
   expectAll [expectTrue (small > 0.0), expectTrue (large < small * 3.0)]
+
+test "foreign names exclude owned bindings and include evidence used only by an impl" =
+  let owned =
+    fn
+      "owned"
+      []
+      (CTuple [local "later", local "owned", local "earlier", local "later"])
+  let witness = CDict "onlyInImpl" [RKey "owned" [] []]
+  let implEntry =
+    CImplEntry
+      "method"
+      0
+      1
+      (CImplTagged "Int" "iface|Int" "iface" noImplSym [] [p "a"] witness)
+  expectEqual
+    ["earlier", "later", "onlyInImpl"]
+    (foreignNames (CProgram [owned] [] [] [implEntry] [] noDeclFacts))
