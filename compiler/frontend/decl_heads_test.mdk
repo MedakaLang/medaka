@@ -7,7 +7,7 @@ import list.{take}
 import frontend.ast.{Attr(..), Decl(..), Expr(..), Lit(..)}
 import frontend.ast_codec.{declsSExp}
 import frontend.ast_walk.{DeclBody(..), declBodies, mapDeclBodies}
-import frontend.decl_heads.{declHeads, isHeadBody}
+import frontend.decl_heads.{declHeads, hasHeadBody, isHeadBody}
 import frontend.parser.{parse}
 import support.sexp_value.{renderSExp}
 
@@ -98,6 +98,26 @@ test "a top-level function the predicate keeps stays whole" =
   expectEqual
     (renderSExp (declsSExp (take 1 (parse pinSrc))), [False, True])
     (renderSExp (declsSExp (take 1 heads)), headFlags heads)
+
+test "hasHeadBody holds of each form declHeads blanked, and of no source or kept declaration" =
+  let sources = map parse [clausesSrc, implSrc, testSrc, propSrc, letGroupSrc]
+  let blanked = map (declHeads (_ => False)) sources
+  let attributed =
+    map (ds => declHeads (_ => False) (map (DAttrib [AttrInline]) ds)) sources
+  let kept = declHeads (== "pin") (parse pinSrc)
+  expectEqual
+    (
+      [False, False, False, False, False],
+      [True, True, True, True, True],
+      [True, True, True, True, True],
+      [False, True],
+    )
+    (
+      map (any hasHeadBody) sources,
+      map (any hasHeadBody) blanked,
+      map (any hasHeadBody) attributed,
+      map hasHeadBody kept,
+    )
 
 test "a source body is never a head's" =
   expectFalse

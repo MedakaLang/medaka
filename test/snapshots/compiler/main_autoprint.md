@@ -1,5 +1,5 @@
 # META
-source_lines=456
+source_lines=461
 stages=DESUGAR,MARK
 # SOURCE
 import string.{split}
@@ -378,6 +378,11 @@ export
 asyncMainPinName : String
 asyncMainPinName = "0runasync"
 
+-- Whether [name] is one of the two bindings the driver pins into a program.
+export
+isDriverPin : String -> Bool
+isDriverPin name = name == autoPrintPinName || name == asyncMainPinName
+
 asyncModuleId : String
 asyncModuleId = "async"
 
@@ -546,6 +551,8 @@ asyncPinImport driver =
 (DFunDef false "wrapCall" ((PVar "callee") (PVar "site") (PVar "body")) (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EApp (EVar "EApp") (EVar "callee")) (EVar "body"))))
 (DTypeSig true "asyncMainPinName" (TyCon "String"))
 (DFunDef false "asyncMainPinName" () (ELit (LString "0runasync")))
+(DTypeSig true "isDriverPin" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDriverPin" ((PVar "name")) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "autoPrintPinName")) (EBinOp "==" (EVar "name") (EVar "asyncMainPinName"))))
 (DTypeSig false "asyncModuleId" (TyCon "String"))
 (DFunDef false "asyncModuleId" () (ELit (LString "async")))
 (DTypeSig true "shouldAsyncWrapMain" (TyFun (TyCon "EntryOutcome") (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Bool")))))
@@ -655,6 +662,8 @@ asyncPinImport driver =
 (DFunDef false "wrapCall" ((PVar "callee") (PVar "site") (PVar "body")) (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EApp (EVar "EApp") (EVar "callee")) (EVar "body"))))
 (DTypeSig true "asyncMainPinName" (TyCon "String"))
 (DFunDef false "asyncMainPinName" () (ELit (LString "0runasync")))
+(DTypeSig true "isDriverPin" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isDriverPin" ((PVar "name")) (EBinOp "||" (EBinOp "==" (EVar "name") (EVar "autoPrintPinName")) (EBinOp "==" (EVar "name") (EVar "asyncMainPinName"))))
 (DTypeSig false "asyncModuleId" (TyCon "String"))
 (DFunDef false "asyncModuleId" () (ELit (LString "async")))
 (DTypeSig true "shouldAsyncWrapMain" (TyFun (TyCon "EntryOutcome") (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Bool")))))

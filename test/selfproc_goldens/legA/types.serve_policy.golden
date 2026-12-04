@@ -1,4 +1,3 @@
-declHasHeadBody : Decl -> Bool
 diagsPayload : List Decl -> List (String, PubScheme) -> List TcDiag -> List TcDiag -> Option InvocationView -> DiagsPayload
 diagsServe : ServeState -> ModuleServe DiagsPayload
 fileEligible : ServeState -> ModuleCtx -> String -> Bool

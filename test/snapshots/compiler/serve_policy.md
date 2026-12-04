@@ -1,5 +1,5 @@
 # META
-source_lines=586
+source_lines=567
 stages=DESUGAR,MARK
 # SOURCE
 -- Which modules of a keyed drive are served, checked, recorded, and the per-drive
@@ -45,10 +45,8 @@ import types.tc_types.{
 }
 export import types.tc_types.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
-import frontend.ast.{
-  Decl(..), FunClause(..), ImplMethod(..), LetBind(..), SiblingPair
-}
-import frontend.decl_heads.{isHeadBody}
+import frontend.ast.{Decl, SiblingPair}
+import frontend.decl_heads.{hasHeadBody}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
 -- check left (its findings attached to the rows so far), and the unbound variables
@@ -365,27 +363,10 @@ refuseHeads : String ->
   ServeStep DiagsPayload ->
   ServeStep DiagsPayload
 refuseHeads mid prog step
-  | anyList declHasHeadBody prog =
+  | anyList hasHeadBody prog =
     panic
       "internal error: module `\{mid}` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file"
   | otherwise = step
-
-declHasHeadBody : Decl -> Bool
-declHasHeadBody (DAttrib _ d) = declHasHeadBody d
-declHasHeadBody (DFunDef _ _ _ body _ _) = isHeadBody body
-declHasHeadBody (DImpl { methods, ... }) =
-  anyList ((ImplMethod _ _ body) => isHeadBody body) methods
-declHasHeadBody (DTest _ _ body) = isHeadBody body
-declHasHeadBody (DProp _ _ _ body) = isHeadBody body
-declHasHeadBody (DLetGroup _ binds) =
-  anyList
-    ((LetBind _ clauses _ _) =>
-      anyList ((FunClause _ body) => isHeadBody body) clauses)
-    binds
--- No other declaration holds a body a head replaces (an interface default stays
--- whole), and naming the import form would make this module an import reader.
--- lint-disable-next-line rule-walker-wildcard
-declHasHeadBody _ = False
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.
@@ -603,8 +584,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" true) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
 (DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false) (mem "thawScheme" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "decl_heads") ((mem "isHeadBody" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))
+(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
 (DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
 (DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
@@ -638,15 +619,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DTypeSig true "headedModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "headedModules" ((PVar "eligible") (PVar "order")) (EBlock (DoLet false false (PVar "loaded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "order"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "done") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EVar "allList") (ELam ((PVar "m")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "loaded"))) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "done"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "done")) (EVar "done")))) (EVar "omEmpty")) (EApp (EVar "initList") (EVar "order"))))))
 (DTypeSig false "refuseHeads" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")) (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload"))))))
-(DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "declHasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "declHasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "declHasHeadBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declHasHeadBody") (EVar "d")))
-(DFunDef false "declHasHeadBody" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "anyList") (ELam ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "methods")))
-(DFunDef false "declHasHeadBody" ((PCon "DTest" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "anyList") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "clauses")))) (EVar "binds")))
-(DFunDef false "declHasHeadBody" (PWild) (EVar "False"))
+(DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "hasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))
@@ -698,8 +671,8 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" true) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
 (DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false) (mem "thawScheme" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "FunClause" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "decl_heads") ((mem "isHeadBody" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))
+(DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
 (DData Public "ServeOps" () ((variant "ServeOps" (ConNamed (field "soDrain" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags"))))) (field "soUnboundIds" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))))) ())
 (DData Public "ServedLibraries" () ((variant "ServedLibraries" (ConNamed (field "slIds" (TyApp (TyCon "List") (TyCon "String"))) (field "slDiags" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "TcDiag"))))))) ())
 (DTypeSig true "noServedLibraries" (TyCon "ServedLibraries"))
@@ -733,15 +706,7 @@ withMarked ((mid, p), (_, (schemes, errs, warns))) =
 (DTypeSig true "headedModules" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "headedModules" ((PVar "eligible") (PVar "order")) (EBlock (DoLet false false (PVar "loaded") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "order"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "done") (PTuple (PVar "mid") (PVar "imports"))) (EIf (EBinOp "&&" (EApp (EVar "eligible") (EVar "mid")) (EApp (EApp (EVar "allList") (ELam ((PVar "m")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "loaded"))) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "done"))))) (EVar "imports"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "done")) (EVar "done")))) (EVar "omEmpty")) (EApp (EVar "initList") (EVar "order"))))))
 (DTypeSig false "refuseHeads" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload")) (TyApp (TyCon "ServeStep") (TyCon "DiagsPayload"))))))
-(DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "declHasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "declHasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "declHasHeadBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declHasHeadBody") (EVar "d")))
-(DFunDef false "declHasHeadBody" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "anyList") (ELam ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "methods")))
-(DFunDef false "declHasHeadBody" ((PCon "DTest" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
-(DFunDef false "declHasHeadBody" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "anyList") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "clauses")))) (EVar "binds")))
-(DFunDef false "declHasHeadBody" (PWild) (EVar "False"))
+(DFunDef false "refuseHeads" ((PVar "mid") (PVar "prog") (PVar "step")) (EIf (EApp (EApp (EVar "anyList") (EVar "hasHeadBody")) (EVar "prog")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: module `")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file")))) (EIf (EVar "otherwise") (EVar "step") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "isSubject" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isSubject" ((PVar "prev") (PVar "mid")) (EApp (EApp (EVar "isSubjectIn") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")))
 (DTypeSig false "graphPart" (TyFun (TyCon "ServeState") (TyFun (TyCon "ModuleCtx") (TyCon "String"))))

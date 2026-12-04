@@ -1189,7 +1189,7 @@ carriedOfFile mi text = do
 -- after the index.
 carriedBlockOf : String -> String
 carriedBlockOf text =
-  let after = S.drop (S.length (indexText text)) (bodyText text)
+  let after = sectionsText text
   S.take (optionOr 0 (S.indexOf "\n" after) + 1) after
 
 test "a carried block is read back as written, with the section it is stored beside" =
@@ -1216,10 +1216,7 @@ test "a carried block that does not match its index is refused" =
       let block = carriedBlockOf text
       let held =
         S.byteLength block
-          + S.byteLength
-            (S.drop
-              (S.length block)
-              (S.drop (S.length (indexText text)) (bodyText text)))
+          + S.byteLength (S.drop (S.length block) (sectionsText text))
       let lying =
         withIndexText
           text

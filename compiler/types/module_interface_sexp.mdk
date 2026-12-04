@@ -565,21 +565,33 @@ data IndexEntry = IndexEntry {
   ieOffset : Int,
 }
 
+-- The byte length and digest of a section line, the nodes [n] and [d] at slots
+-- [i] and [i + 1] of the entry [head], whose length may not be negative.
+decLengthDigest : String ->
+  String ->
+  Int ->
+  SExp ->
+  SExp ->
+  Result SexpError (Int, String)
+decLengthDigest path head i n d = do
+  len <- atomInt (at path head i) n
+  digest <- expectAtom (at path head (i + 1)) d
+  if len < 0 then
+    refuse (at path head i) n "a negative length"
+  else
+    Ok (len, digest)
+
 decEntry : Reader IndexEntry
 decEntry path (SList [SAtom "entry", js, n, d]) = do
   joins <- decJoins (at path "entry" 1) js
-  len <- atomInt (at path "entry" 2) n
-  digest <- expectAtom (at path "entry" 3) d
-  if len < 0 then
-    refuse (at path "entry" 2) n "a negative length"
-  else
-    Ok IndexEntry {
-      ieJoins = joins,
-      ieLength = len,
-      ieDigest = digest,
-      ieOrdinal = 0,
-      ieOffset = 0,
-    }
+  (len, digest) <- decLengthDigest path "entry" 2 n d
+  Ok IndexEntry {
+    ieJoins = joins,
+    ieLength = len,
+    ieDigest = digest,
+    ieOrdinal = 0,
+    ieOffset = 0,
+  }
 decEntry path node = misfit path [("entry", 3)] node
 
 -- The carried block's byte length and digest, as the index lists them.
@@ -587,12 +599,8 @@ data CarriedEntry = CarriedEntry { ceLength : Int, ceDigest : String }
 
 decCarried : Reader CarriedEntry
 decCarried path (SList [SAtom "carried", n, d]) = do
-  len <- atomInt (at path "carried" 1) n
-  digest <- expectAtom (at path "carried" 2) d
-  if len < 0 then
-    refuse (at path "carried" 1) n "a negative length"
-  else
-    Ok CarriedEntry { ceLength = len, ceDigest = digest }
+  (len, digest) <- decLengthDigest path "carried" 1 n d
+  Ok CarriedEntry { ceLength = len, ceDigest = digest }
 decCarried path node = misfit path [("carried", 2)] node
 
 -- The carried entry and the entries of the index line [prefix], whose count and

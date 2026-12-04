@@ -38,11 +38,11 @@ import frontend.desugar_cache.{
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocatedResult}
-import types.tc_types.{DriveInputs(..), manifestDriverFor}
-import types.invocation_basis.{requestedWrapperViewModules}
+import types.tc_types.{DriveInputs(..)}
+import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads}
-import driver.main_autoprint.{autoPrintPinName, asyncMainPinName}
+import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
@@ -811,10 +811,7 @@ servedHeads : DriveInputs ->
   List LoadedDecls
 servedHeads inputs served loaded =
   let seeded = omFromNames served.slIds omEmpty
-  let capture =
-    requestedWrapperViewModules
-      inputs.diManifestRequests
-      (manifestDriverFor inputs None)
+  let capture = captureModulesOf inputs None
   let headed =
     headedModules
       (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
@@ -839,9 +836,6 @@ headsBefore _ [entry] = [entry]
 headsBefore heads ((mid, path, decls) :: rest) =
   let kept = if heads mid then declHeads isDriverPin decls else decls
   (mid, path, kept) :: headsBefore heads rest
-
-isDriverPin : String -> Bool
-isDriverPin name = name == autoPrintPinName || name == asyncMainPinName
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
 -- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),

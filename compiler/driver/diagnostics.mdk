@@ -1151,123 +1151,132 @@ frontEnd : (List String -> <e> List (String, List String)) ->
   (FrontDriveIn -> <e> (a, TcReport, DriveOutputs)) ->
   FrontInput ->
   <e> FrontOutput a
--- The one self-call re-enters with another policy and program, from inside the
--- graph arm's closures; a where-local `go` would indent the whole function.
--- lint-disable-next-line rule-threaded-invariant
-frontEnd exportsFor drive fi = match fi.fiProgram
-  FrontFile file =>
-    frontSingle
-      exportsFor
-      drive
-      fi
-      FrontNaming { fnDriveName = userModuleId, fnStampedUnder = "" }
-      file
-  FrontNamedFile naming file => frontSingle exportsFor drive fi naming file
-  FrontGraph mods pairs =>
-    let walk =
-      guardedFrontWalk
-        fi.fiAllowInternal
-        fi.fiTrusted
-        fi.fiClasses
-        fi.fiInputs.diSibling
-        fi.fiRuntimeSrc
-        fi.fiCoreSrc
-    let driveIn =
-      resolved => FrontDriveIn {
-        fdInputs = fi.fiInputs,
-        fdResolved = resolved,
-        fdMods = mods,
-      }
-    let driveWith warnings resolved =
-      drivenGraph
-        drive
-        warnings
-        (driveIn resolved)
-        (seedAll (map midPath mods) [])
-    let unblocked =
-      chainKey steps served (buckets, resolved) =>
-        match bucketsResolveRejected buckets
-          True =>
-            let (r, outputs, results) =
-              typecheckPassReport
-                steps
-                fi.fiInputs
-                served.slDiags
-                chainKey
-                mods
-                resolved
-                buckets
-            FrontOutput {
-              foDiags = results,
-              foReport = r,
-              foOutputs = outputs,
-              foDriven = None,
-            }
-          False =>
-            drivenGraph
-              drive
-              (ServedWarnings
-                (option
-                  CompleteWarnings
-                  CachedWarnings
-                  (foldServeKey steps (resolvedPreludeKey resolved) chainKey))
-                served.slDiags)
-              (driveIn resolved)
-              buckets
-    let accepted warnings resolved =
-      let byFile =
-        hintResErrorPairs
+frontEnd exportsFor drive = go
+  where
+    go fi = match fi.fiProgram
+      FrontFile file =>
+        frontSingle
           exportsFor
-          (resolvedErrorsByFile (map modIdToPath mods) resolved)
-      match anyList (p => not (isEmpty (snd p))) byFile
-        True => undrivenOutput (map resolveBucket byFile)
-        False => driveWith warnings resolved
-    match fi.fiPolicy
-      NeverDriveRejected => accepted CompleteWarnings (resolveGraph walk pairs)
-      PlainRunLibraries served =>
-        accepted
-          (ServedWarnings projectRunWarnings served.slDiags)
-          (resolveGraphWithCheckedLibraries served.slIds walk pairs)
-      CheckServedLibraries served =>
-        accepted
-          (ServedWarnings CompleteWarnings served.slDiags)
-          (resolveGraphWithCheckedLibraries served.slIds walk pairs)
-      DriveUnblocked chainKey steps =>
-        unblocked
-          chainKey
-          steps
-          noServedLibraries
-          (resolvedBuckets exportsFor walk chainKey noLibraryTrees mods pairs)
-      DriveUnblockedServed chainKey steps front =>
-        let served = front.sfServed
-        let resolvedPair =
-          resolvedBuckets
-            exportsFor
-            walk
-            chainKey
-            LibraryTrees {
-              ltChecked = omFromNames served.slIds omEmpty,
-              ltHeaded = front.sfHeaded,
-            }
-            mods
-            pairs
-        if bucketsResolveRejected (fst resolvedPair)
-          && not (isEmpty served.slIds) then
-          frontEnd exportsFor drive { fi |
-            fiPolicy = DriveUnblocked chainKey steps,
-            fiProgram = front.sfFull (),
+          drive
+          fi
+          FrontNaming { fnDriveName = userModuleId, fnStampedUnder = "" }
+          file
+      FrontNamedFile naming file => frontSingle exportsFor drive fi naming file
+      FrontGraph mods pairs =>
+        let walk =
+          guardedFrontWalk
+            fi.fiAllowInternal
+            fi.fiTrusted
+            fi.fiClasses
+            fi.fiInputs.diSibling
+            fi.fiRuntimeSrc
+            fi.fiCoreSrc
+        let driveIn =
+          resolved => FrontDriveIn {
+            fdInputs = fi.fiInputs,
+            fdResolved = resolved,
+            fdMods = mods,
           }
-        else
-          unblocked chainKey steps served resolvedPair
-      DriveUnblockedOf chainKey steps resolved => unblocked
-        chainKey
-        steps
-        noServedLibraries
-        (
-          resolvedBucketsOf exportsFor mods resolved,
-          resolved,
-        )
-      ResolvedByGate resolved => driveWith CompleteWarnings resolved
+        let driveWith warnings resolved =
+          drivenGraph
+            drive
+            warnings
+            (driveIn resolved)
+            (seedAll (map midPath mods) [])
+        let unblocked =
+          chainKey steps served (buckets, resolved) =>
+            match bucketsResolveRejected buckets
+              True =>
+                let (r, outputs, results) =
+                  typecheckPassReport
+                    steps
+                    fi.fiInputs
+                    served.slDiags
+                    chainKey
+                    mods
+                    resolved
+                    buckets
+                FrontOutput {
+                  foDiags = results,
+                  foReport = r,
+                  foOutputs = outputs,
+                  foDriven = None,
+                }
+              False =>
+                drivenGraph
+                  drive
+                  (ServedWarnings
+                    (option
+                      CompleteWarnings
+                      CachedWarnings
+                      (foldServeKey
+                        steps
+                        (resolvedPreludeKey resolved)
+                        chainKey))
+                    served.slDiags)
+                  (driveIn resolved)
+                  buckets
+        let accepted warnings resolved =
+          let byFile =
+            hintResErrorPairs
+              exportsFor
+              (resolvedErrorsByFile (map modIdToPath mods) resolved)
+          match anyList (p => not (isEmpty (snd p))) byFile
+            True => undrivenOutput (map resolveBucket byFile)
+            False => driveWith warnings resolved
+        match fi.fiPolicy
+          NeverDriveRejected =>
+            accepted CompleteWarnings (resolveGraph walk pairs)
+          PlainRunLibraries served =>
+            accepted
+              (ServedWarnings projectRunWarnings served.slDiags)
+              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+          CheckServedLibraries served =>
+            accepted
+              (ServedWarnings CompleteWarnings served.slDiags)
+              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
+          DriveUnblocked chainKey steps =>
+            unblocked
+              chainKey
+              steps
+              noServedLibraries
+              (resolvedBuckets
+                exportsFor
+                walk
+                chainKey
+                noLibraryTrees
+                mods
+                pairs)
+          DriveUnblockedServed chainKey steps front =>
+            let served = front.sfServed
+            let resolvedPair =
+              resolvedBuckets
+                exportsFor
+                walk
+                chainKey
+                LibraryTrees {
+                  ltChecked = omFromNames served.slIds omEmpty,
+                  ltHeaded = front.sfHeaded,
+                }
+                mods
+                pairs
+            if bucketsResolveRejected (fst resolvedPair)
+              && not (isEmpty served.slIds) then
+              go { fi |
+                fiPolicy = DriveUnblocked chainKey steps,
+                fiProgram = front.sfFull (),
+              }
+            else
+              unblocked chainKey steps served resolvedPair
+          DriveUnblockedOf chainKey steps resolved => unblocked
+            chainKey
+            steps
+            noServedLibraries
+            (
+              resolvedBucketsOf exportsFor mods resolved,
+              resolved,
+            )
+          ResolvedByGate resolved => driveWith CompleteWarnings resolved
 
 -- A single file's front end: the raw-tree passes, resolve, then [drive] over the
 -- file as the module [naming] gives when resolve accepted it.
@@ -2714,15 +2723,21 @@ carriedSeverity : Severity -> Int
 carriedSeverity SevError = 1
 carriedSeverity SevWarning = 2
 
+-- The inverse of `carriedSeverity`: `TcDiag`'s encoding, 1 for an error.
+severityOfCarried : Int -> Severity
+severityOfCarried 1 = SevError
+severityOfCarried _ = SevWarning
+
 carriedFix : Option Fix -> Option (Loc, String)
 carriedFix (Some (Fix l r)) = Some (l, r)
 carriedFix _ = None
 
--- The `Diag` a carried row stands for, unlike `diagOfTypeError` keeping its severity.
+-- The `Diag` a carried row stands for.  Unlike `diagOfTypeError`, which always
+-- gives an error, it keeps the row's severity.
 diagOfCarried : TcDiag -> Diag
 diagOfCarried (TcDiag code severity loc msg help fix) =
   Diag
-    (if severity == 1 then SevError else SevWarning)
+    (severityOfCarried severity)
     (Coded code)
     msg
     loc

@@ -535,15 +535,16 @@ cleanSections mods runs m =
     runs
 
 -- The raw-tree diagnostics of [m]'s own body: they do not depend on the IO join,
--- so the first run [m] checked cleanly in gives them.
+-- so the first run [m] checked cleanly in gives them.  A module `writeModule`
+-- reaches has a clean section, so a clean run exists; none means no rows.
 cleanCarried : List LoadedModule ->
   List ProfileRun ->
   LoadedModule ->
   List TcDiag
 cleanCarried mods runs m =
-  match filter (run => not (omHasKey m.lmId (taintedIds mods run))) runs
-    run :: _ => optionOr [] (lookupAssoc m.lmPath run.prCarried)
-    [] => []
+  match find (run => not (omHasKey m.lmId (taintedIds mods run))) runs
+    Some run => optionOr [] (lookupAssoc m.lmPath run.prCarried)
+    None => []
 
 -- [sections] with those that encode alike made one, listing every
 -- join of them: a section is addressed by its content, so equal sections share
