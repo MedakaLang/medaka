@@ -14,11 +14,11 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Seventeen sprints landed since 2026-11-26. Their tracking issues hold the
+Eighteen sprints landed since 2026-11-26. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
 `MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
-`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, `MedakaLang/medaka#5582`, and the
+`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, `MedakaLang/medaka#5582`, `MedakaLang/medaka#5605`, and the
 two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Built
@@ -28,11 +28,11 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | New modules | `deque`, `heap`, `random`, `crypto.sha1` |
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
-| Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates |
+| Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
 | Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
-| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap` and `HashSet`; `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
+| Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap`, `HashSet` and `Deque`, and every `Deque` operation returns at 100,000 elements under `medaka run` (`MedakaLang/medaka#5533`); `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
 | Instances | `Traversable Array`; `Semigroup` and `Monoid (Option a)`; `Arbitrary` for `Result`, tuples of arity 2 to 5 and `Array`; `Ord` and `Hashable (Vector a)`. The instance matrix of `MedakaLang/medaka#425` is closed |
 | Lazy sequences and `Map`/`Set` equality | `seq` has 22 names (10 before): the instances `Foldable`, `Semigroup` and `Monoid` on `Seq`; `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat` and `cycle`; the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom` and `string.toSeq`. `Eq` and `Ord` on `Map` and `Set` walk the two trees in lockstep (`MedakaLang/medaka#5534`). The `seq` surface is `MedakaLang/medaka#5535` |
 | JSON | A nesting ceiling of 2048 that holds at any width on every engine |
@@ -112,6 +112,7 @@ add when a caller appears.
   name ambiguous. A program that imports `map`, `set` or `string` loads `seq` as well.
 - `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0: `toUpper "straße"` is `"STRASSE"`, `toLower` gives a final `ς` at the end of a Greek word, and `capitalize "ǆungla"` is `"ǅungla"`. Code that wants only the ASCII letters changed calls `toUpperAscii` or `toLowerAscii`; `isUpperAscii` and `isLowerAscii` test ASCII letters only.
 - `string.isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`. The first four behave as before; `isPunctAscii` is now true for all 32 ASCII punctuation characters, where `isPunct` was false for ``$ + < = > ^ ` | ~``. The old names are gone, so a program that uses one no longer compiles; the error does not name the new one. `isDigit` and `isSpace` are unchanged.
+- `time` exports `Weekday`, its constructors `Monday` to `Sunday`, `weekday` and `dayOfYear`. A program's own definition of one of those names still wins over `import time.*`, but beside another wildcard import that brings one of those names (a `Monday` constructor, a `weekday` or `dayOfYear` function, a `Weekday` type) the bare name is ambiguous and the program no longer compiles.
 
 ## 1. Summary
 
@@ -258,7 +259,7 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Environment and OS | `getEnv`, `args`, `executablePath`, `exit` | Go `os`, Rust `env` | thin: no listing or setting variables, working directory, process id, host name, platform, home directory |
 | Signals | one extern named for one application (`pdsSignalStart`, SIGTERM only) | Go `os/signal`, Python `signal` | missing as a general surface |
 | Command line | `args` parser | Go `flag`, Python `argparse` | solid; no terminal queries (is a terminal, width) or ANSI styling |
-| Time | `Duration`, a UTC `DateTime` with milliseconds, date arithmetic, ISO 8601, wall and monotonic clocks as `Float`, integer clocks | Go `time`, Elixir calendar types, Rust `Duration`/`Instant` | thin: no weekday, no date-only or time-only type, no UTC offsets, one format |
+| Time | `Duration`, a UTC `DateTime` with milliseconds, date arithmetic, the weekday and the day of the year, ISO 8601, wall and monotonic clocks as `Float`, integer clocks | Go `time`, Elixir calendar types, Rust `Duration`/`Instant` | thin: no date-only or time-only type, no UTC offsets, one format |
 | Time zones | none | Go embeds or reads the system database; Elixir and Rust leave it to packages | ring 2 |
 | TCP and DNS | blocking and async, timeouts | Go `net` | solid; `MedakaLang/medaka#2928` (resolve blocks the scheduler) |
 | UDP, Unix sockets, address types | none; addresses are strings | Go `net`, Rust `net` (`IpAddr`, `SocketAddr`) | missing |
@@ -309,7 +310,7 @@ Approved or already filed. No placement question remains; only signatures. State
 
 State as of 2026-11-29: B1 to B4 went through the surface review. What the tree has
 callers for is built or being built; the rest of each row is held (section 0). B5 has
-steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii` predicates); B6 is untouched, B7 has its JSON depth ceiling built, and B8 is built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`).
+steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii` predicates); B6 has step 1 built (`Weekday`, `weekday`, `dayOfYear`, `MedakaLang/medaka#5594`) and the rest not, B7 has its JSON depth ceiling built, and B8 is built (sprint `stdlib-seq`, `MedakaLang/medaka#5551`).
 
 | # | Unit | Reference | Notes |
 |---|---|---|---|
@@ -318,7 +319,7 @@ steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii`
 | B3 | `nonempty`: `last`, `tail`, `cons`, `reverse`, `reduce`, `sortBy`, `zip`, `groupBy` returning non-empty groups | Haskell `Data.List.NonEmpty` | **Built:** `last`, `tail`, `reduce`. Held: the rest. Total peers are licensed by convention 1 |
 | B4 | `array` and `vector`: `binarySearch`, `binarySearchBy`, `indexOf`, `chunks`, `partition`, `reverseInPlace`, `mapInPlace` (array), `truncate`, `retain` (vector). `list`: `windows`, `zipLongest`, `isSorted`, `maximumOn`, `minimumOn`, `unsnoc` | Rust slices, Python `bisect` | Built: `array.partitionPoint` (in place of a found-or-not `binarySearch`, which none of the five searches in the tree wants), `list.unsnoc`, `isSorted`, `isSortedBy`. Held: the rest |
 | B5 | Unicode: full case mapping behind `toUpper`/`toLower`, ASCII forms named `toUpperAscii`/`toLowerAscii`, general categories, caseless comparison, NFC and NFD in a `unicode` module | Elixir `String`, Rust `char`, Go `unicode` | Step 1 is **built**: `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`). Step 2 is **built**: full Unicode case mapping behind `toUpper`/`toLower` and a titlecasing `capitalize` (`MedakaLang/medaka#417`). Step 3 is **built** (`MedakaLang/medaka#5582`; approved by Val on 2026-12-02 on `MedakaLang/medaka#417`): the `string` predicates `isAlpha`, `isAlphaNum`, `isUpper`, `isLower` and `isPunct` are now `isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii`, with the old names removed; `isPunctAscii` is true for all 32 ASCII punctuation characters. No Unicode predicate is added, so the plain names stay free for one. `isDigit` and `isSpace` are unchanged, and the runtime's `charToUpper`, `charToLower` and `charIs*` keep their names. Left on `toUpper`/`toLower` on purpose, because they test or document them: `test/visitor_battery/`, `test/check_policy_fixtures/policy_stdlib_import.mdk`, `test/diff_compiler_run_entry_subdir_test.mdk`, `test/doc_fixtures/library/gadget.mdk`. Tables generated from UCD 17.0.0 by `test/case_fixtures/generate.py` into a private region of `string.mdk`. `string` is pinned. See decision U below |
-| B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Named zones are ring 2 |
+| B6 | Time: a sub-second field, `weekday`, `dayOfYear`, `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format, an `Instant` type for the monotonic clock | Elixir calendar types, Rust `Instant` | Step 1 is **built** (approved by Val on 2026-12-03, `MedakaLang/medaka#5594`): `Weekday` (`Monday` first, deriving `Eq`, `Ord` and `Debug`), `weekday` and `dayOfYear` (January 1st is 1). The sub-second field was built earlier, as `DateTime`'s `millisecond`. Not built: `Date` and `TimeOfDay`, fixed UTC offsets, RFC 3339 with offset, the HTTP date format and `Instant`; each needs its own review. Named zones are ring 2 |
 | B7 | JSON encoders (`json_encode`), a parse depth ceiling, then the codec interfaces of D4 | Elm `Json.Encode` | The depth ceiling is **built** (2048) |
 | B8 | `seq`: instances (`Foldable`, `Semigroup`, `Monoid`), `drop`, `takeWhile`, `dropWhile`, `zip`, `indexed`, `scanLeft`, `chunks`, `flatMap`, `range`, `iterate`, `repeat`, `cycle`, and the adapters `map.toSeq`, `map.toSeqFrom`, `set.toSeq`, `set.toSeqFrom`, `string.toSeq` | OCaml `Seq`, Elixir `Stream` | **Built** (approved by Val on 2026-12-01; section 0; the tables are on `MedakaLang/medaka#5535`). `append` became the `Semigroup` instance and `scan` became `scanLeft`. `seq` is edited after B5 step 2, which also edits `string` |
 
@@ -330,7 +331,7 @@ untouched.
 | # | Module | What it holds | Reference | Ring 1 test |
 |---|---|---|---|---|
 | C1 | `random` (**built** without the generator value) | A generator as a value (seed in, value and seed out) over the existing SplitMix64; `shuffle`, `sample`, `choice`, `intBetween`, `floatBetween`, `bytes`; effectful conveniences in `<Rand>`; a separate entropy-backed `secureBytes` and `secureToken` | Elm `Random`, Python `random` and `secrets`, Go `math/rand/v2` | host floor, vocabulary |
-| C2 | `deque`, `heap` (**built** without the keyed variant; the heap is a leftist heap, so `merge` is cheap) | FIFO and double-ended queue (A1); a binary heap with `push`, `pop`, `peek`, `fromList`, and a keyed variant | Rust `VecDeque`/`BinaryHeap`, Python `heapq` | vocabulary |
+| C2 | `deque`, `heap` (**built** without the keyed variant; the heap is a leftist heap, so `merge` is cheap; every walk of both is chunked and returns at 100,000 elements under `medaka run`) | FIFO and double-ended queue (A1); a binary heap with `push`, `pop`, `peek`, `fromList`, and a keyed variant | Rust `VecDeque`/`BinaryHeap`, Python `heapq` | vocabulary |
 | C3 | `parser` | The character-level combinators from the `parsec` project, tests first; then `toml` rebuilt on it, with a writer | Elm `Parser`; `MedakaLang/medaka#2240` | toolchain |
 | C4 | `log` | Levels, structured key and value fields, a handler that is a function, a default handler to stderr | Go `log/slog`, Elixir `Logger` | vocabulary: libraries must share it |
 | C5 | `env`, `signal` | List and set variables, working directory, process id, host name, platform, home directory; a general signal wait that replaces `pdsSignalStart` | Go `os` and `os/signal`, Rust `env` | host floor |

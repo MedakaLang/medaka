@@ -1,5 +1,5 @@
 # META
-source_lines=1179
+source_lines=1176
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText}
@@ -8,7 +8,7 @@ import backend.native_call_plan.{nativeCall}
 import map as M
 import driver.main_autoprint.{
   mainEntryKey, executedMainRequirement, factsForExecutedTrees,
-  autoPrintPinName, asyncMainPinName
+  autoPrintPinName, asyncMainPinName, isDriverPin
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
 import types.tc_types.{DriveOutputs}
@@ -224,10 +224,7 @@ bodilessIn libs mid decls = if elem mid libs then map bodiless decls else decls
 bodiless : Decl -> Decl
 bodiless (DAttrib attrs inner) = DAttrib attrs (bodiless inner)
 bodiless (d@(DFunDef pub name pats _ loc binder)) =
-  if elem name [autoPrintPinName, asyncMainPinName] then
-    d
-  else
-    DFunDef pub name pats droppedBody loc binder
+  if isDriverPin name then d else DFunDef pub name pats droppedBody loc binder
 bodiless (d@(DImpl {})) = DImpl { d | methods = [] }
 bodiless (DTest pub name _) = DTest pub name droppedBody
 bodiless (DProp pub name params _) = DProp pub name params droppedBody
@@ -1187,7 +1184,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false))))
+(DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false) (mem "isDriverPin" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withCheckedExternSources" false))))
@@ -1250,7 +1247,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodilessIn" ((PVar "libs") (PVar "mid") (PVar "decls")) (EIf (EApp (EApp (EVar "elem") (EVar "mid")) (EVar "libs")) (EApp (EApp (EVar "map") (EVar "bodiless")) (EVar "decls")) (EVar "decls")))
 (DTypeSig false "bodiless" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
-(DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EApp (EVar "elem") (EVar "name")) (EListLit (EVar "autoPrintPinName") (EVar "asyncMainPinName"))) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
+(DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
 (DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))
@@ -1388,7 +1385,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "nativeCall" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false))))
+(DUse false (UseGroup ("driver" "main_autoprint") ((mem "mainEntryKey" false) (mem "executedMainRequirement" false) (mem "factsForExecutedTrees" false) (mem "autoPrintPinName" false) (mem "asyncMainPinName" false) (mem "isDriverPin" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "withCheckedExternSources" false))))
@@ -1451,7 +1448,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodilessIn" ((PVar "libs") (PVar "mid") (PVar "decls")) (EIf (EApp (EApp (EDictApp "elem") (EVar "mid")) (EVar "libs")) (EApp (EApp (EMethodRef "map") (EVar "bodiless")) (EVar "decls")) (EVar "decls")))
 (DTypeSig false "bodiless" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
-(DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EApp (EDictApp "elem") (EVar "name")) (EListLit (EVar "autoPrintPinName") (EVar "asyncMainPinName"))) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
+(DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
 (DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))

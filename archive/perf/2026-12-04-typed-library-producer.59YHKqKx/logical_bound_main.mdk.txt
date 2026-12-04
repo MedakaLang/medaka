@@ -1,0 +1,72 @@
+import support.util.{lookupAssoc}
+import entries.logical_schema.{buildSchema}
+import eval.eval.{Value(..), evalModulesRootEvalEnvFacts, envFrameCells, ioExternBindings, apply, progArgsRef}
+import entries.entry_support.{driveModules, failWith}
+import types.program_facts.{factsOfElab}
+import types.typecheck.{elaborateModules}
+import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
+import string as S
+
+row : String -> List SExp -> SExp
+row tag values = SList (SAtom tag :: values)
+
+num : Int -> SExp
+num n = SAtom (intToString n)
+
+type Cells = Ref (List (Ref (Value <IO>), Value <IO>))
+
+tree : Ref Int -> Cells -> Value <IO> -> SExp
+tree count saved v =
+  let child = tree count saved
+  match v
+    VInt n => row "int" [num n]
+    VFloat x => row "float" [SAtom (floatToString x)]
+    VString s => row "string" [SAtom s]
+    VChar s => row "char" [SAtom s]
+    VBool b => row "bool" [SAtom (if b then "true" else "false")]
+    VUnit => row "unit" []
+    VU64 hi lo => row "u64" [num hi, num lo]
+    VI64 hi lo => row "i64" [num hi, num lo]
+    VCon name fields => row "ctor" (SAtom name :: map child fields)
+    VRecord name fields => row "record" (SAtom name :: map ((k,x) => SList [SAtom k, child x]) fields)
+    VTuple fields => row "tuple" (map child fields)
+    VList xs => row "list" (map child xs)
+    VRef cell => match !cell
+      VCon "$imageRef" [VInt i] => row "use" [num i]
+      old =>
+        let id = !count
+        count := id + 1
+        saved := (cell, old) :: !saved
+        cell := VCon "$imageRef" [VInt id]
+        row "ref" [num id, child old]
+    _ => panic "value outside the installed library data schema"
+
+record : Value <IO> -> String
+record v =
+  let saved = Ref []
+  let encoded = tree (Ref 0) saved v
+  let _ = map ((cell, old) => cell := old) !saved
+  renderSExp encoded
+
+syntaxValue : SExp -> Value e
+syntaxValue (SAtom s) = VCon "SAtom" [VString s]
+syntaxValue (SList xs) = VCon "SList" [VList (map syntaxValue xs)]
+
+parseValue : Value e -> Value e
+parseValue (VString s) = match parseSExp s
+  Ok syntax => VCon "Ok" [syntaxValue syntax]
+  Err e => VCon "Err" [VCon "SexpError" [VInt e.seOffset, VString e.sePath, VString e.seWhat]]
+parseValue _ = panic "the build parser expects a string"
+
+logicalRecords () = driveModules (inputs resolved =>
+  let elab = elaborateModules inputs resolved
+  let _ = progArgsRef := optionOr [] (map (s => S.split "|" s) (getEnv "PREPARE_INPUTS"))
+  let env = evalModulesRootEvalEnvFacts (factsOfElab elab) (ioExternBindings ()) elab.erCore elab.erModules
+  let cells = flatMap (frame => frame) (envFrameCells env)
+  match (lookupAssoc "parseSExp" cells, lookupAssoc "prepare" cells)
+    (Some parser, Some prepare) =>
+      parser := VPrim parseValue
+      putStrLn (record (apply !prepare VUnit))
+    _ => failWith "the producer must import the parser and define prepare")
+
+main = if getEnv "PREPARE_SCHEMA" == Some "1" then buildSchema () else logicalRecords ()

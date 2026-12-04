@@ -1,0 +1,44 @@
+import driver.prepared_module_facts.{preparedFileCodec, preparedHits}
+import types.module_interface.{ModuleKey(..), moduleKeyText}
+import types.module_interface_sexp.{ModuleSection, decodeModuleFileGatedWith}
+import types.repr.{Scheme(..), Mono(..)}
+import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_rows.{EffRow(..), Atom(..)}
+import support.util.{lookupAssoc}
+
+key label = ModuleKey { mkModule = "file_mode", mkSource = label, mkImports = [], mkGraph = label }
+load label bytes = match decodeModuleFileGatedWith preparedFileCodec (_ => None) (key label) bytes
+  Ok (_, first :: _) => first.msInterface
+  _ => panic "expected both file_mode sections"
+
+cells mi =
+  let binding = optionOrPanic "missing writeFilePrivate" (lookupAssoc "writeFilePrivate" mi.miExports)
+  match binding.feScheme.psScheme
+    Forall _ _ _ _ _ (TFun (TQual _ (AVar a)) _ (TFun _ (EffRow [Atom _ (AVar b)] _) _)) => (a, b)
+    _ => panic "unexpected authority scheme"
+
+idOf (AUnbound i _ _ _ _) = i
+idOf _ = panic "expected open authority"
+
+main = match args ()
+  [path] => match readFile path
+    Err reason => panic reason
+    Ok bytes =>
+      let a = load "one" bytes
+      let b = load "two" bytes
+      let (x, y) = cells a
+      let (p, q) = cells b
+      let prev = !x
+      let old = idOf prev
+      match prev
+        AUnbound _ level ceiling sticky name =>
+          x := AUnbound (-79891) level ceiling sticky name
+          let shared = idOf !y == (-79891)
+          let fresh = idOf !p == old && idOf !q == old
+          x := prev
+          if !preparedHits == 4 && shared && fresh && a.miSerial /= b.miSerial && a.miKeyText == moduleKeyText (key "one") && b.miKeyText == moduleKeyText (key "two") then
+            println "two profiles, distinct receivers, fresh graphs, shared authority"
+          else
+            panic "prepared interface identity failure"
+        _ => panic "expected unbound authority"
+  _ => panic "expected interface path"

@@ -1,5 +1,5 @@
 # META
-source_lines=1315
+source_lines=1318
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1179,7 +1179,10 @@ extern charIsUpper : Char -> Bool
 -- | Whether a character is an ASCII lowercase letter.
 extern charIsLower : Char -> Bool
 
--- | Whether a character is ASCII punctuation.
+{- | Whether a character is ASCII and in a Unicode punctuation category. The
+   ASCII symbols `$`, `+`, `<`, `=`, `>`, `^`, `|`, `~` and the backtick
+   are not, and no non-ASCII character is; `string.isPunctAscii` accepts all
+   32 ASCII punctuation characters. -}
 extern charIsPunct : Char -> Bool
 
 -- | An ASCII letter in uppercase. Any other character is unchanged.

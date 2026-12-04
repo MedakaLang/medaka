@@ -3,11 +3,20 @@
 -- Every operation is checked against a plain list, which is the reference
 -- reading of a deque: the front is the head and the back is the last
 -- element. A generated list of integers drives both through the same
--- pushes and pops, so the deque reaches many internal splits.
+-- pushes and pops, so the deque reaches many internal splits. The rows at
+-- the end run every operation on 100,000 elements.
 
 import list.{drop, head, init, last, reverse}
 import math.{floorMod}
-import test.{expectAll, expectEqual, expectNone, expectTrue}
+import seq as S
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+}
 import deque.{
   Deque,
   fromList,
@@ -262,3 +271,153 @@ prop "draining a deque from either end reads the list in either direction" (xs :
     && drainAll True atBack == reverse xs
     && drainAll False (fromList xs) == xs
     && drainAll True (fromList xs) == reverse xs
+
+-- # One hundred thousand elements
+
+-- These rows run every operation on 100,000 elements, four times the 25,000
+-- frames at which a call chain stops under `medaka run`. The inputs come
+-- from the list literal `[1..=big]` and from `seq` folds, and the results
+-- are read with `fold`, `size`, `==` and `debug`, which are chunked, rather
+-- than with list walks over the whole result.
+
+big : Int
+big = 100000
+
+-- The sum of 1..=big.
+bigSum : Int
+bigSum = big * (big + 1) / 2
+
+-- The same elements 1..=big three ways: almost all in the back list, half in
+-- each list, almost all in the front list.
+byPushBack : Deque Int
+byPushBack = S.fold (acc x => pushBack x acc) empty (S.range 1 (big + 1))
+
+byFromList : Deque Int
+byFromList = fromList [1..=big]
+
+byPushFront : Deque Int
+byPushFront =
+  S.fold (acc x => pushFront (big + 1 - x) acc) empty (S.range 1 (big + 1))
+
+builds : List (Deque Int)
+builds = [byPushBack, byFromList, byPushFront]
+
+-- One step of a fold that checks the order: the previous element, and the
+-- first element that was not one more than the one before it.
+orderStep : (Int, Option Int) -> Int -> (Int, Option Int)
+orderStep (prev, bad) x = match bad
+  Some _ => (x, bad)
+  None => (x, if x == prev + 1 then None else Some x)
+
+-- `expectTrue (a == b)` is rejected by `rule-test-equal-in-true`, and
+-- `expectEqual a b` would render two 100000-element deques on a failure, so
+-- these report whether two deques are equal as a word.
+sameness : Deque Int -> Deque Int -> String
+sameness a b = if a == b then "equal" else "different"
+
+-- Pops `n` elements with `pop` and checks each against `next`, which gives
+-- the expected element from the previous one. A failure names the first
+-- (expected, popped) pair that differ, the number popped and the size left.
+drainChecked : (Deque Int -> Option (Int, Deque Int)) ->
+  (Int -> Int) ->
+  Int ->
+  Int ->
+  Deque Int ->
+  Expectation
+drainChecked pop next first n d0 =
+  match (S.fold
+    (st _ => drainStep pop next st)
+    (d0, None, first, 0)
+    (S.range 0 n))
+    (d, bad, _, popped) => expectAll [
+      expectEqual None bad,
+      expectEqual n popped,
+      expectEqual 0 (size d),
+      expectNone (map fst (pop d)),
+    ]
+
+-- One pop of `drainChecked`: the deque left, the first (expected, popped)
+-- pair that differ, the element expected next and the number popped.
+drainStep : (Deque Int -> Option (Int, Deque Int)) ->
+  (Int -> Int) ->
+  (Deque Int, Option (Int, Int), Int, Int) ->
+  (Deque Int, Option (Int, Int), Int, Int)
+drainStep pop next (d, bad, want, popped) = match pop d
+  Some (x, rest) =>
+    let miss = match bad
+      Some _ => bad
+      None => if x == want then None else Some (want, x)
+    (rest, miss, next want, popped + 1)
+  None => (d, bad, want, popped)
+
+test "fold, foldRight, sum and length over 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual bigSum (fold (+) 0 d),
+        expectEqual 1 (foldRight (x _ => x) 0 d),
+        expectEqual big (fold (_ x => x) 0 d),
+        expectEqual bigSum (sum d),
+        expectEqual big (length d),
+        expectFalse (isEmpty d),
+        expectEqual (big, None) (fold orderStep (0, None) d),
+      ])
+      builds)
+
+test "find, any, all and elem stop early over 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual (Some 1) (find (== 1) d),
+        expectEqual (Some (big / 2 + 1)) (find (== big / 2 + 1) d),
+        expectEqual (Some big) (find (== big) d),
+        expectEqual None (find (> big) d),
+        expectTrue (any (== big) d),
+        expectTrue (all (> 0) d),
+        expectFalse (all (< big) d),
+        expectTrue (elem big d),
+      ])
+      builds)
+
+test "toList, foldMap and fromList round-trip 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual "equal" (sameness d (fromList (toList d))),
+        expectEqual "equal" (sameness d (fromList (foldMap (x => [x]) d))),
+        expectEqual big (size (fromList (toList d))),
+      ])
+      builds)
+
+test "equality of deques of 100000 elements split differently" = expectAll [
+  expectEqual "equal" (sameness byPushBack byFromList),
+  expectEqual "equal" (sameness byFromList byPushFront),
+  expectEqual
+    "different"
+    (sameness byPushBack (pushFront 0 (fromList [2..=big]))),
+  expectEqual
+    "different"
+    (sameness byPushBack (pushBack 0 (fromList [1..=big - 1]))),
+  expectEqual "different" (sameness byPushBack (fromList [1..=big - 1])),
+]
+
+test "map, append, debug and display of 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual (bigSum + big) (sum (map (+ 1) d)),
+        expectEqual (2 * big) (size (d ++ d)),
+        expectEqual (2 * bigSum) (sum (d ++ d)),
+        expectEqual 688904 (stringLength (debug d)),
+        expectEqual 688904 (stringLength (display d)),
+      ])
+      builds)
+
+test "draining 100000 elements from either end" =
+  expectAll
+    (flatMap
+      (d => [
+        drainChecked popFront (+ 1) 1 big d,
+        drainChecked popBack (x => x - 1) big big d,
+      ])
+      builds)

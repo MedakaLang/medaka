@@ -1,0 +1,13 @@
+case	profile	arm	code	hits
+fresh	default	off	0	-
+fresh	default	trace	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8
+fresh	wasmgc/browser-worker	off	0	-
+fresh	wasmgc/browser-worker	trace	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8
+unrelated	default	off	0	-
+unrelated	default	trace	0	-
+different-valid-bytes	default	off	0	-
+different-valid-bytes	default	trace	0	array,bytes,file_mode,fs,json,list,map,regex,seq,string,u8
+damaged	default	off	0	-
+damaged	default	trace	0	array,bytes,file_mode,json,list,map,regex,seq,string,u8
+restored	default	off	0	-
+restored	default	trace	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8

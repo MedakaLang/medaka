@@ -1466,7 +1466,10 @@ Whether a character is an ASCII lowercase letter.
 charIsPunct : Char -> Bool
 ```
 
-Whether a character is ASCII punctuation.
+Whether a character is ASCII and in a Unicode punctuation category. The
+ASCII symbols `$`, `+`, `<`, `=`, `>`, `^`, `|`, `~` and the backtick
+are not, and no non-ASCII character is; `string.isPunctAscii` accepts all
+32 ASCII punctuation characters.
 
 ### `charToUpper`
 

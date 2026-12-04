@@ -5,8 +5,9 @@
    and time in UTC, to the millisecond; `fromEpochSeconds` and
    `toEpochSeconds` convert to and from Unix time, `formatIso` and
    `parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
-   `durationBetween` do exact arithmetic with durations. There is no time
-   zone support: every `DateTime` is UTC.
+   `durationBetween` do exact arithmetic with durations, and `weekday` and
+   `dayOfYear` read the calendar. There is no time zone support: every
+   `DateTime` is UTC.
 
    `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
    and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
@@ -269,6 +270,48 @@ shiftDateTime d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
 export
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end = Duration (toEpochMillis end - toEpochMillis start)
+
+-- | A day of the week, in ISO 8601 order: Monday first, Sunday last.
+public export data Weekday =
+  | Monday
+  | Tuesday
+  | Wednesday
+  | Thursday
+  | Friday
+  | Saturday
+  | Sunday
+  deriving (Eq, Ord, Debug)
+
+{- | The day of the week of the date, by the proleptic Gregorian calendar.
+
+   The time of day does not matter.
+
+   > weekday (fromEpochSeconds 0)
+   Thursday
+   > weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
+   Tuesday -}
+export
+weekday : DateTime -> Weekday
+weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
+  0 => Thursday
+  1 => Friday
+  2 => Saturday
+  3 => Sunday
+  4 => Monday
+  5 => Tuesday
+  _ => Wednesday
+
+{- | The day of the year of the date, from 1 for January 1st to 365, or 366
+   on December 31st of a leap year.
+
+   > dayOfYear (fromEpochSeconds 0)
+   1
+   > dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
+   366 -}
+export
+dayOfYear : DateTime -> Int
+dayOfYear dt =
+  daysFromCivil dt.year dt.month dt.day - daysFromCivil dt.year 1 1 + 1
 
 -- Zero-pad a non-negative Int to two digits.
 pad2 : Int -> String
