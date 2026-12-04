@@ -1,5 +1,5 @@
 # META
-source_lines=777
+source_lines=785
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -569,21 +569,33 @@ data IndexEntry = IndexEntry {
   ieOffset : Int,
 }
 
+-- The byte length and digest of a section line, the nodes [n] and [d] at slots
+-- [i] and [i + 1] of the entry [head], whose length may not be negative.
+decLengthDigest : String ->
+  String ->
+  Int ->
+  SExp ->
+  SExp ->
+  Result SexpError (Int, String)
+decLengthDigest path head i n d = do
+  len <- atomInt (at path head i) n
+  digest <- expectAtom (at path head (i + 1)) d
+  if len < 0 then
+    refuse (at path head i) n "a negative length"
+  else
+    Ok (len, digest)
+
 decEntry : Reader IndexEntry
 decEntry path (SList [SAtom "entry", js, n, d]) = do
   joins <- decJoins (at path "entry" 1) js
-  len <- atomInt (at path "entry" 2) n
-  digest <- expectAtom (at path "entry" 3) d
-  if len < 0 then
-    refuse (at path "entry" 2) n "a negative length"
-  else
-    Ok IndexEntry {
-      ieJoins = joins,
-      ieLength = len,
-      ieDigest = digest,
-      ieOrdinal = 0,
-      ieOffset = 0,
-    }
+  (len, digest) <- decLengthDigest path "entry" 2 n d
+  Ok IndexEntry {
+    ieJoins = joins,
+    ieLength = len,
+    ieDigest = digest,
+    ieOrdinal = 0,
+    ieOffset = 0,
+  }
 decEntry path node = misfit path [("entry", 3)] node
 
 -- The carried block's byte length and digest, as the index lists them.
@@ -591,12 +603,8 @@ data CarriedEntry = CarriedEntry { ceLength : Int, ceDigest : String }
 
 decCarried : Reader CarriedEntry
 decCarried path (SList [SAtom "carried", n, d]) = do
-  len <- atomInt (at path "carried" 1) n
-  digest <- expectAtom (at path "carried" 2) d
-  if len < 0 then
-    refuse (at path "carried" 1) n "a negative length"
-  else
-    Ok CarriedEntry { ceLength = len, ceDigest = digest }
+  (len, digest) <- decLengthDigest path "carried" 1 n d
+  Ok CarriedEntry { ceLength = len, ceDigest = digest }
 decCarried path node = misfit path [("carried", 2)] node
 
 -- The carried entry and the entries of the index line [prefix], whose count and
@@ -880,12 +888,14 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
+(DTypeSig false "decLengthDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "Int") (TyCon "String")))))))))
+(DFunDef false "decLengthDigest" ((PVar "path") (PVar "head") (PVar "i") (PVar "n") (PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ETuple (EVar "len") (EVar "digest")))))))))
 (DTypeSig false "decEntry" (TyApp (TyCon "Reader") (TyCon "IndexEntry")))
-(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 3)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0))))))))))))))
+(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0)))))))))))))
 (DFunDef false "decEntry" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "entry")) (ELit (LInt 3))))) (EVar "node")))
 (DData Private "CarriedEntry" () ((variant "CarriedEntry" (ConNamed (field "ceLength" (TyCon "Int")) (field "ceDigest" (TyCon "String"))))) ())
 (DTypeSig false "decCarried" (TyApp (TyCon "Reader") (TyCon "CarriedEntry")))
-(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 2)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest")))))))))))
+(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest"))))))))))
 (DFunDef false "decCarried" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry"))))))))
 (DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PCons (PVar "c") (PVar "entries")))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCarried") (ELit (LString "index/index.3"))) (EVar "c"))) (ELam ((PVar "carried")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EVar "count")) (EBinOp "/=" (EApp (EVar "length") (EVar "rows")) (EVar "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EVar "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (ETuple (EVar "carried") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "carried") "ceLength"))) (EVar "rows")))))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 3))))) (EVar "node")))))))
@@ -1013,12 +1023,14 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
+(DTypeSig false "decLengthDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "Int") (TyCon "String")))))))))
+(DFunDef false "decLengthDigest" ((PVar "path") (PVar "head") (PVar "i") (PVar "n") (PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ETuple (EVar "len") (EVar "digest")))))))))
 (DTypeSig false "decEntry" (TyApp (TyCon "Reader") (TyCon "IndexEntry")))
-(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 3)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0))))))))))))))
+(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0)))))))))))))
 (DFunDef false "decEntry" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "entry")) (ELit (LInt 3))))) (EVar "node")))
 (DData Private "CarriedEntry" () ((variant "CarriedEntry" (ConNamed (field "ceLength" (TyCon "Int")) (field "ceDigest" (TyCon "String"))))) ())
 (DTypeSig false "decCarried" (TyApp (TyCon "Reader") (TyCon "CarriedEntry")))
-(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 2)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest")))))))))))
+(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest"))))))))))
 (DFunDef false "decCarried" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry"))))))))
 (DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PCons (PVar "c") (PVar "entries")))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCarried") (ELit (LString "index/index.3"))) (EVar "c"))) (ELam ((PVar "carried")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EDictApp "count")) (EBinOp "/=" (EApp (EMethodRef "length") (EVar "rows")) (EDictApp "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EDictApp "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (ETuple (EVar "carried") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "carried") "ceLength"))) (EVar "rows")))))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 3))))) (EVar "node")))))))

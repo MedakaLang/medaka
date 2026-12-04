@@ -3,7 +3,7 @@ import frontend.ast.{
 }
 import types.tc_types.{
   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), Polarity(..), Kind(..)
+  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -78,6 +78,16 @@ requestedWrapperViewModules selectors driver =
     option modules (key => omInsert (key : EntryKey).moduleId () modules) driver
   else
     modules
+
+-- The modules whose invocation views a drive of [inputs] captures, [executes]
+-- naming the driver of an executed `main`: the one answer the typechecker's
+-- drive and the interface files' choice of served modules must share.
+export
+captureModulesOf : DriveInputs -> Option String -> OrdMap Unit
+captureModulesOf inputs executes =
+  requestedWrapperViewModules
+    inputs.diManifestRequests
+    (manifestDriverFor inputs executes)
 
 export
 invocationResolver : (InvocationView -> InvocationOps) ->

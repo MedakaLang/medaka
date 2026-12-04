@@ -1733,6 +1733,17 @@ loadedGraph dir entry =
     (Ok mods, _) => Some mods
     _ => None
 
+-- [check] over the warm-cache pair written under [dir] and loaded, or the
+-- failure that says which of the two did not happen.
+withWarmGraph : String ->
+  (List (String, String, List Decl) -> <IO, FileWrite> Expectation) ->
+  <IO, FileWrite> Expectation
+withWarmGraph dir check = match writeWarmPair dir
+  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
+    Some mods => check mods
+    None => fail "could not load the warm-cache pair"
+  Err _ => fail "could not write the warm-cache pair"
+
 -- Each file's diagnostics, by file stem, from a front end over [mods] read as
 -- [pairs] under [policy].
 gateTexts : String ->
@@ -1755,11 +1766,7 @@ gateTexts rsrc csrc policy mods pairs =
   bucketTexts front.foDiags
 
 warmEntryCheck : String -> String -> String -> <IO, FileWrite> Expectation
-warmEntryCheck rsrc csrc dir = match writeWarmPair dir
-  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
-    Some mods => warmEntryExpect rsrc csrc mods
-    None => fail "could not load the warm-cache pair"
-  Err _ => fail "could not write the warm-cache pair"
+warmEntryCheck rsrc csrc dir = withWarmGraph dir (warmEntryExpect rsrc csrc)
 
 -- The loaded pair [mods] goes through the pass cache as written first, so the
 -- entry resolved again afterwards is read against a warm cache; then an example
@@ -1826,37 +1833,39 @@ treeIdentity rsrc csrc mods trees =
   resolveCachedIdentity "wclib"
 
 treeRowsCheck : String -> String -> String -> <IO, FileWrite> Expectation
-treeRowsCheck rsrc csrc dir = match writeWarmPair dir
-  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
-    Some mods =>
-      let checked = omFromNames ["wclib"] omEmpty
-      let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
-      let file = LibraryTrees { ltChecked = checked, ltHeaded = False }
-      let first = treeIdentity rsrc csrc mods heads
-      let again = treeIdentity rsrc csrc mods heads
-      let full = treeIdentity rsrc csrc mods noLibraryTrees
-      let asFile = treeIdentity rsrc csrc mods file
-      let headsAgain = treeIdentity rsrc csrc mods heads
-      expectEach [
-        (
-          "a pass that resolves the module the same way serves it",
-          expectEqual first again,
-        ),
-        (
-          "a module resolved in full is not served the entry of its heads",
-          expectNotEqual first full,
-        ),
-        (
-          "nor the entry of the module resolved in full to one resolved as a checked library",
-          expectNotEqual full asFile,
-        ),
-        (
-          "nor the entry of its checked-library tree to one given as its heads",
-          expectNotEqual asFile headsAgain,
-        ),
-      ]
-    None => fail "could not load the warm-cache pair"
-  Err _ => fail "could not write the warm-cache pair"
+treeRowsCheck rsrc csrc dir = withWarmGraph dir (treeRowsExpect rsrc csrc)
+
+treeRowsExpect : String ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> Expectation
+treeRowsExpect rsrc csrc mods =
+  let checked = omFromNames ["wclib"] omEmpty
+  let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
+  let file = LibraryTrees { ltChecked = checked, ltHeaded = False }
+  let first = treeIdentity rsrc csrc mods heads
+  let again = treeIdentity rsrc csrc mods heads
+  let full = treeIdentity rsrc csrc mods noLibraryTrees
+  let asFile = treeIdentity rsrc csrc mods file
+  let headsAgain = treeIdentity rsrc csrc mods heads
+  expectEach [
+    (
+      "a pass that resolves the module the same way serves it",
+      expectEqual first again,
+    ),
+    (
+      "a module resolved in full is not served the entry of its heads",
+      expectNotEqual first full,
+    ),
+    (
+      "nor the entry of the module resolved in full to one resolved as a checked library",
+      expectNotEqual full asFile,
+    ),
+    (
+      "nor the entry of its checked-library tree to one given as its heads",
+      expectNotEqual asFile headsAgain,
+    ),
+  ]
 
 test "a module's resolve entry is served only to a pass that gives it the same way" =
   withPreludeInScratch treeRowsCheck
@@ -1868,41 +1877,40 @@ wclibView pairs =
     (optionOr [] (head (map snd (filter ((m, _) => m == "wclib") pairs))))
 
 memoRowsCheck : String -> <IO, FileWrite> Expectation
-memoRowsCheck dir = match writeWarmPair dir
-  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
-    Some mods =>
-      moduleDesugarCacheRef := omEmpty
-      let given =
-        map
-          ((mid, path, decls) => (
-            mid,
-            path,
-            if mid == "wclib" then declHeads (_ => False) decls else decls,
-          ))
-          mods
-      let viaHeads = desugarGraphSkipping ["wclib"] given
-      let recorded = omSize !moduleDesugarCacheRef
-      let later = desugarGraph mods
-      let raw =
-        map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
-      expectEach [
-        (
-          "the module given as its heads is not recorded",
-          expectEqual 1 recorded,
-        ),
-        (
-          "it is desugared from the decls it was given",
-          expectNotEqual (wclibView viaHeads) (wclibView later),
-        ),
-        (
-          "a later request for the module in full gets its full tree",
-          expectEqual
-            (programToSexp (desugar (optionOr [] (head raw))))
-            (wclibView later),
-        ),
-      ]
-    None => fail "could not load the warm-cache pair"
-  Err _ => fail "could not write the warm-cache pair"
+memoRowsCheck dir = withWarmGraph dir memoRowsExpect
+
+memoRowsExpect : List (String, String, List Decl) -> <IO> Expectation
+memoRowsExpect mods =
+  moduleDesugarCacheRef := omEmpty
+  let given =
+    map
+      ((mid, path, decls) => (
+        mid,
+        path,
+        if mid == "wclib" then declHeads (_ => False) decls else decls,
+      ))
+      mods
+  let viaHeads = desugarGraphSkipping ["wclib"] given
+  let recorded = omSize !moduleDesugarCacheRef
+  let later = desugarGraph mods
+  let raw =
+    map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
+  expectEach [
+    (
+      "the module given as its heads is not recorded",
+      expectEqual 1 recorded,
+    ),
+    (
+      "it is desugared from the decls it was given",
+      expectNotEqual (wclibView viaHeads) (wclibView later),
+    ),
+    (
+      "a later request for the module in full gets its full tree",
+      expectEqual
+        (programToSexp (desugar (optionOr [] (head raw))))
+        (wclibView later),
+    ),
+  ]
 
 test "a module given as its heads never reaches the desugar memo" =
   withPreludeInScratch (_ _ dir => memoRowsCheck dir)

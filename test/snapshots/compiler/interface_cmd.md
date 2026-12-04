@@ -1,5 +1,5 @@
 # META
-source_lines=1134
+source_lines=1135
 stages=DESUGAR,MARK
 # SOURCE
 {- interface_cmd.mdk: `medaka interface write|show|verify`, the driver for the
@@ -539,15 +539,16 @@ cleanSections mods runs m =
     runs
 
 -- The raw-tree diagnostics of [m]'s own body: they do not depend on the IO join,
--- so the first run [m] checked cleanly in gives them.
+-- so the first run [m] checked cleanly in gives them.  A module `writeModule`
+-- reaches has a clean section, so a clean run exists; none means no rows.
 cleanCarried : List LoadedModule ->
   List ProfileRun ->
   LoadedModule ->
   List TcDiag
 cleanCarried mods runs m =
-  match filter (run => not (omHasKey m.lmId (taintedIds mods run))) runs
-    run :: _ => optionOr [] (lookupAssoc m.lmPath run.prCarried)
-    [] => []
+  match find (run => not (omHasKey m.lmId (taintedIds mods run))) runs
+    Some run => optionOr [] (lookupAssoc m.lmPath run.prCarried)
+    None => []
 
 -- [sections] with those that encode alike made one, listing every
 -- join of them: a section is addressed by its content, so equal sections share
@@ -1248,7 +1249,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "cleanSections" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")))))))
 (DFunDef false "cleanSections" ((PVar "mods") (PVar "runs") (PVar "m")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "run")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run"))) (EListLit) (EApp (EApp (EVar "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EVar "run") "prJoins") (EVar "mi")))) (EApp (EApp (EVar "filter") (ELam ((PVar "mi")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EFieldAccess (EVar "m") "lmId")))) (EFieldAccess (EVar "run") "prInterfaces")))))) (EVar "runs")))
 (DTypeSig false "cleanCarried" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "cleanCarried" ((PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "run")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run")))))) (EVar "runs")) (arm (PCons (PVar "run") PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmPath")) (EFieldAccess (EVar "run") "prCarried")))) (arm (PList) () (EListLit))))
+(DFunDef false "cleanCarried" ((PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "run")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run")))))) (EVar "runs")) (arm (PCon "Some" (PVar "run")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmPath")) (EFieldAccess (EVar "run") "prCarried")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "mergedSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection"))))
 (DFunDef false "mergedSections" () (EApp (EVar "mergedSectionsWith") (ELam ((PVar "section")) (EApp (EVar "sha256Hex") (EApp (EFieldAccess (EVar "factsFileCodec") "mfEncode") (EVar "section"))))))
 (DTypeSig false "mergedSectionsWith" (TyFun (TyFun (TyCon "ModuleSection") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection")))))
@@ -1458,7 +1459,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "cleanSections" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface")))))))
 (DFunDef false "cleanSections" ((PVar "mods") (PVar "runs") (PVar "m")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "run")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run"))) (EListLit) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mi")) (ETuple (EFieldAccess (EVar "run") "prJoins") (EVar "mi")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mi")) (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "mi") "miKey") "mkModule") (EFieldAccess (EVar "m") "lmId")))) (EFieldAccess (EVar "run") "prInterfaces")))))) (EVar "runs")))
 (DTypeSig false "cleanCarried" (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyFun (TyApp (TyCon "List") (TyCon "ProfileRun")) (TyFun (TyCon "LoadedModule") (TyApp (TyCon "List") (TyCon "TcDiag"))))))
-(DFunDef false "cleanCarried" ((PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "run")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run")))))) (EVar "runs")) (arm (PCons (PVar "run") PWild) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmPath")) (EFieldAccess (EVar "run") "prCarried")))) (arm (PList) () (EListLit))))
+(DFunDef false "cleanCarried" ((PVar "mods") (PVar "runs") (PVar "m")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "run")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "m") "lmId")) (EApp (EApp (EVar "taintedIds") (EVar "mods")) (EVar "run")))))) (EVar "runs")) (arm (PCon "Some" (PVar "run")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EVar "m") "lmPath")) (EFieldAccess (EVar "run") "prCarried")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "mergedSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection"))))
 (DFunDef false "mergedSections" () (EApp (EVar "mergedSectionsWith") (ELam ((PVar "section")) (EApp (EVar "sha256Hex") (EApp (EFieldAccess (EVar "factsFileCodec") "mfEncode") (EVar "section"))))))
 (DTypeSig false "mergedSectionsWith" (TyFun (TyFun (TyCon "ModuleSection") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "ModuleInterface"))) (TyApp (TyCon "List") (TyCon "ModuleSection")))))

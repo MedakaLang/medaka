@@ -49,6 +49,23 @@ isHeadBody : Expr -> Bool
 isHeadBody (ELoc site inner) = site == headSite || isHeadBody inner
 isHeadBody _ = False
 
+-- Whether [decl] holds a body that `declHead` replaced, over the same forms.
+export
+hasHeadBody : Decl -> Bool
+hasHeadBody (DAttrib _ inner) = hasHeadBody inner
+hasHeadBody (DFunDef _ _ _ body _ _) = isHeadBody body
+hasHeadBody (DImpl { methods, ... }) =
+  any ((ImplMethod _ _ body) => isHeadBody body) methods
+hasHeadBody (DTest _ _ body) = isHeadBody body
+hasHeadBody (DProp _ _ _ body) = isHeadBody body
+hasHeadBody (DLetGroup _ binds) =
+  any
+    ((LetBind _ clauses _ _) =>
+      any ((FunClause _ body) => isHeadBody body) clauses)
+    binds
+hasHeadBody (DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {}) =
+  False
+
 -- The replacement body: a unit under a span no parser gives (line 0), so it
 -- names no binder and no source body can equal it.
 headBody : Expr

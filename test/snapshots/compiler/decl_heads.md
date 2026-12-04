@@ -1,5 +1,5 @@
 # META
-source_lines=58
+source_lines=75
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's declarations as an importer sees them: every body replaced.
@@ -53,6 +53,23 @@ isHeadBody : Expr -> Bool
 isHeadBody (ELoc site inner) = site == headSite || isHeadBody inner
 isHeadBody _ = False
 
+-- Whether [decl] holds a body that `declHead` replaced, over the same forms.
+export
+hasHeadBody : Decl -> Bool
+hasHeadBody (DAttrib _ inner) = hasHeadBody inner
+hasHeadBody (DFunDef _ _ _ body _ _) = isHeadBody body
+hasHeadBody (DImpl { methods, ... }) =
+  any ((ImplMethod _ _ body) => isHeadBody body) methods
+hasHeadBody (DTest _ _ body) = isHeadBody body
+hasHeadBody (DProp _ _ _ body) = isHeadBody body
+hasHeadBody (DLetGroup _ binds) =
+  any
+    ((LetBind _ clauses _ _) =>
+      any ((FunClause _ body) => isHeadBody body) clauses)
+    binds
+hasHeadBody (DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {}) =
+  False
+
 -- The replacement body: a unit under a span no parser gives (line 0), so it
 -- names no binder and no source body can equal it.
 headBody : Expr
@@ -81,6 +98,14 @@ headSite = Loc "<declaration head>" 0 0 0 0
 (DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "headSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
 (DFunDef false "isHeadBody" (PWild) (EVar "False"))
+(DTypeSig true "hasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "hasHeadBody" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "hasHeadBody") (EVar "inner")))
+(DFunDef false "hasHeadBody" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "any") (ELam ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "methods")))
+(DFunDef false "hasHeadBody" ((PCon "DTest" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "any") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "any") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "clauses")))) (EVar "binds")))
+(DFunDef false "hasHeadBody" ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false))) (EVar "False"))
 (DTypeSig false "headBody" (TyCon "Expr"))
 (DFunDef false "headBody" () (EApp (EApp (EVar "ELoc") (EVar "headSite")) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "headSite" (TyCon "Loc"))
@@ -106,6 +131,14 @@ headSite = Loc "<declaration head>" 0 0 0 0
 (DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "headSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
 (DFunDef false "isHeadBody" (PWild) (EVar "False"))
+(DTypeSig true "hasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "hasHeadBody" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "hasHeadBody") (EVar "inner")))
+(DFunDef false "hasHeadBody" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "any") (ELam ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "methods")))
+(DFunDef false "hasHeadBody" ((PCon "DTest" PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))
+(DFunDef false "hasHeadBody" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "any") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "any") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "isHeadBody") (EVar "body")))) (EVar "clauses")))) (EVar "binds")))
+(DFunDef false "hasHeadBody" ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false))) (EVar "False"))
 (DTypeSig false "headBody" (TyCon "Expr"))
 (DFunDef false "headBody" () (EApp (EApp (EVar "ELoc") (EVar "headSite")) (EApp (EVar "ELit") (EVar "LUnit"))))
 (DTypeSig false "headSite" (TyCon "Loc"))
