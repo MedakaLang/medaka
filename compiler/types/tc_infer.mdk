@@ -111,8 +111,8 @@ import types.tc_env.{
   funClausePair,
   lookupCtor,
   lookupLocalFlag,
+  lookupHeadRecord,
   lookupMethodRow,
-  lookupRecordByName,
   lookupVar,
   seedAlphaLets,
 }
@@ -281,6 +281,7 @@ import frontend.ast.{
   Route(..),
   TabKey(..),
   Ty(..),
+  TyConOrigin,
   intMinLiteralHelp,
   intMinLiteralMsg,
   isI64Head,
@@ -393,12 +394,13 @@ infer env (EUnOp op e ev) =
     e
     (siteRouteCell env.teDyn.dcModule.mcGraph ev)
 infer env (EInfix op l r) = inferInfix env op l r
-infer env (ERecordCreate name _ fields) = inferRecordCreate env name fields
+infer env (ERecordCreate name org fields) =
+  inferRecordCreate env name org fields
 infer env (EFieldAccess e fname ev) =
   inferFieldAccess (envAtIfSome (exprSpanLoc e) env) e fname ev
 infer env (ERecordUpdate base fields ev) = inferRecordUpdate env base fields ev
-infer env (EVariantUpdate cname _ base fields) =
-  inferVariantUpdate env cname base fields
+infer env (EVariantUpdate cname org base fields) =
+  inferVariantUpdate env cname org base fields
 infer env (EBlock stmts) = inferBlock env stmts
 infer env (EMethodAt name _ ev) =
   inferMethodAtCell env name (methodCellOf env.teDyn.dcModule.mcGraph ev)
@@ -807,9 +809,9 @@ blockLet env pat e =
   checkBinderPat env (fst pr) pat
   extendLocalVars env (snd pr)
 
-inferRecordCreate : TcEnv -> String -> List FieldAssign -> Mono
-inferRecordCreate env name fields =
-  match lookupRecordByName env.teDyn.dcModule name
+inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono
+inferRecordCreate env name org fields =
+  match lookupHeadRecord env.teDyn.dcModule name org
     None => unknownRecordFresh env.teDyn.dcModule name
     Some ri => inferRecordCreateWith env name ri fields
 
@@ -915,9 +917,14 @@ inferRecordUpdate env base fields ev = match firstFieldName fields
 -- `DInterface { d | methods = … }`).  Resolve the variant's field layout by the
 -- CONSTRUCTOR name (registered via registerNamedFieldVariants); both `base` and
 -- the result have the variant's DATA type, only the provided fields are typed.
-inferVariantUpdate : TcEnv -> String -> Expr -> List FieldAssign -> Mono
-inferVariantUpdate env cname base fields =
-  match lookupRecordByName env.teDyn.dcModule cname
+inferVariantUpdate : TcEnv ->
+  String ->
+  TyConOrigin ->
+  Expr ->
+  List FieldAssign ->
+  Mono
+inferVariantUpdate env cname org base fields =
+  match lookupHeadRecord env.teDyn.dcModule cname org
     None => unknownRecordFresh env.teDyn.dcModule cname
     Some ri => inferRecordUpdateWith env cname base fields ri
 

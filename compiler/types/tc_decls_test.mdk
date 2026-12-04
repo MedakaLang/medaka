@@ -23,7 +23,6 @@ import test.{
   expectEqual,
 }
 import frontend.parser.{parse}
-import frontend.resolve.{stampGraphTyOrigins}
 import frontend.ast.{Decl(..), Ty(..), tabKeyName}
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import types.repr.{ppMono, ppScheme}
@@ -47,7 +46,7 @@ import types.tc_env.{
 }
 import types.tc_state.{probeGraphCtx}
 import types.typecheck.{defaultDriveInputs}
-import types.tc_mark_test.{answersOf}
+import types.tc_mark_test.{answersOf, stampedUnits}
 import types.tc_test_support.{
   codesOf, declsOf, firstSig, fresh, sizeable, withFirstSig
 }
@@ -92,7 +91,7 @@ import frontend.ast.{
   TyConOrigin(..),
 }
 import frontend.name_scope_test.{declRef, refsOf}
-import types.tc_types.{DeclEnvSeedAcc(..), GraphCtx, Kind(..)}
+import types.tc_types.{DeclEnvSeedAcc(..), DriveInputs, GraphCtx, Kind(..)}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin
@@ -127,12 +126,7 @@ test "visibility seeds the prelude without traversing its synthetic import edges
 -- are.  Ordinals count from 1; the core row is empty.
 envsOf : List (String, String) -> DeclEnvs
 envsOf mods =
-  let (_, stamped) =
-    stampGraphTyOrigins
-      []
-      (_ _ => None)
-      []
-      (map (m => (fst m, parse (snd m))) mods)
+  let stamped = stampedUnits (map (m => (fst m, parse (snd m))) mods)
   let g = probeGraphCtx ()
   let rows =
     map
@@ -531,8 +525,19 @@ headName : Ty -> Option String
 headName (TyCon { tyConName = c, ... }) = Some c
 headName _ = None
 
+-- A drive's inputs carrying what the scopes of [graph], resolved after an empty
+-- prelude, answer.
+inputsFor : List (String, List Decl) -> DriveInputs
+inputsFor graph = { defaultDriveInputs |
+  diScopeAnswers = Some (answersOf [] graph),
+}
+
+-- [graph] stamped as a drive of it stamps it.
+stampedGraph : List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampedGraph graph = stampGraphDecls (inputsFor graph) [] graph
+
 test "an impl head that names an alias is rewritten to the type the alias stands for" =
-  let (_, mods) = stampGraphDecls defaultDriveInputs [] [
+  let (_, mods) = stampedGraph [
     (
       "m",
       declsOf
@@ -563,24 +568,13 @@ useAlias = L.Node 5
 ]
 
 test "an alias-qualified constructor is stamped with what the drive's scope answers for its written spelling" =
-  let inputs = { defaultDriveInputs |
-    diScopeAnswers = Some (answersOf [] aliasCtorGraph),
-  }
   let mainOf mods = optionOr [] (lookupAssoc "main" mods)
-  expectAll [
-    expectEqual
-      [declRef NsCtor "lib" "Node"]
-      (refsOf "Node" (mainOf (snd (stampGraphDecls inputs [] aliasCtorGraph)))),
-    expectEqual
-      []
-      (refsOf
-        "Node"
-        (mainOf (snd (stampGraphDecls defaultDriveInputs [] aliasCtorGraph)))),
-  ]
+  expectEqual
+    [declRef NsCtor "lib" "Node"]
+    (refsOf "Node" (mainOf (snd (stampedGraph aliasCtorGraph))))
 
 test "a graph with no alias keeps the heads it came with" =
-  let (core, mods) =
-    stampGraphDecls defaultDriveInputs [] [("m", declsOf "m" sizeable)]
+  let (core, mods) = stampedGraph [("m", declsOf "m" sizeable)]
   expectEqual ([], [Some "Int"]) (implHeads core, implHeads (flatMap snd mods))
 
 -- ── tests ─────────────────────────────────────────────────────────────

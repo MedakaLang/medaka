@@ -1,0 +1,40 @@
+from pathlib import Path
+import subprocess as sp,sys,os
+r,d,install,raw=map(Path,sys.argv[1:]);s=d.parent;rt=r/'runtime'
+c=d/'package-control.c';c.write_text('''
+#include "medaka_runtime.h"
+#include <stdlib.h>
+#include <string.h>
+extern long long __real_mdk_vm_package_interface(long long);
+long long __wrap_mdk_vm_package_interface(long long unit){
+  long long ordinary=__real_mdk_vm_package_interface(unit);
+  const char *mode=getenv("VM_TEST_PACKAGE_TEXT");
+  if(!mode)return ordinary;
+  if(!strcmp(mode,"missing"))return mdk_none();
+  if(!strcmp(mode,"malformed"))return mdk_some(mdk_runtime_string("(foo"));
+  const long long *o=(void*)ordinary; const char *orig=(char*)o[1]+24;
+  size_t n=strlen(orig);char *text=malloc(n+2);if(!text)abort();
+  if(!strcmp(mode,"spaced")){text[0]=' ';memcpy(text+1,orig,n+1);}
+  else {size_t head=strlen("(medaka-package-interface ");memcpy(text,orig,n+1);
+    if(strncmp(text,"(medaka-package-interface ",head))abort();
+    text[head]=text[head]=='a'?'b':'a';}
+  long long result=mdk_some(mdk_runtime_string(text));free(text);return result;
+}
+''')
+exe=d/'test-package'
+sp.run(['clang-21','-O2','-g','-pthread','-I'+str(rt),d/'cli.o',raw/'package.o',raw/'provenance.c',*sorted(raw.glob('rt-*.o')),d/'load.c',d/'library-offsets.o',c,'-Wl,--wrap=mdk_vm_package_interface,-u,mdk_pkg','-lgc','-lm','-ldl','-o',exe],check=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY','VM_IMAGE','VM_TEST'))}
+for mode,status,needle in [(None,0,b''),('spaced',0,b''),('corrupt',1,b'integrity failure'),('malformed',1,b'does not decode'),('missing',1,b'package')]:
+    outcomes=[]
+    for arm in ['off','on']:
+        report=d/('verify-pkg-'+str(mode)+'-'+arm+'.report')
+        env=dict(base,MEDAKA_ROOT=str(install),VM_IMAGE_TRACE='1',MEDAKA_VM_LINK='require',MEDAKA_VM_LINK_REPORT=str(report))
+        if mode:env['VM_TEST_PACKAGE_TEXT']=mode
+        if arm=='off':env['VM_IMAGE_OFF']='1'
+        x=sp.run([exe,'run',r/'test/stage_count_fixtures/startup4.mdk'],cwd=d,env=env,capture_output=True,timeout=60)
+        ls=x.stderr.splitlines(True);traces=[l for l in ls if b'-image ' in l]
+        assert (b'package-image @linked-package\n' in traces)==(mode==None and arm=='on'),(mode,arm,traces)
+        assert (b'link-rows-image @link-rows\n' in traces)==(mode==None and arm=='on'),(mode,arm,traces)
+        outcomes.append((x.returncode,x.stdout,b''.join(l for l in ls if l not in traces),report.read_bytes() if report.exists() else None))
+    assert outcomes[0]==outcomes[1] and outcomes[0][0]==status and needle in outcomes[0][2],(mode,outcomes)
+    print(mode,status,'match',flush=True)

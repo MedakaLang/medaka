@@ -120,10 +120,10 @@ import lib.schemadef.{
   commaSep1,
 }
 import lib.select.{
-  Select,
+  Select(..),
   SqlExpr(..),
   Literal(..),
-  Join,
+  Join(..),
   JoinKind(..),
   SetOp(..),
   Compound(..),

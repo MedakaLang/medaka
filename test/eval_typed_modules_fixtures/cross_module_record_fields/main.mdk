@@ -1,4 +1,4 @@
-import geom.{Point, mkPoint, sumXY}
+import geom.{Point(..), mkPoint, sumXY}
 
 getX : Point -> Int
 getX p = p.x

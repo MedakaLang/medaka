@@ -1,0 +1,16 @@
+from pathlib import Path
+import os,subprocess as sp,sys
+repo,d,raw=map(Path,sys.argv[1:]);report=Path(__file__).resolve().parent.parent/'2026-12-03-installed-library-environment.0jteqh2r'
+# Exercise every installed scope graph and every fresh mutable field.
+t=(raw/'audit.c').read_text().replace('e->roots[0]==e->roots[1] || !strcmp(name,"@prelude-facts")','!strncmp(name,"@scope:",7)').replace('return tests && variables && shared?0:1;','return tests==59 && variables>=59 && shared?0:1;')
+(d/'audit.c').write_text(t)
+sp.run(['clang-21','-O2','-g','-pthread','-I'+str(repo/'runtime'),d/'audit.c',d/'library-offsets.o',*sorted(raw.glob('rt-*.o')),'-lgc','-lm','-ldl','-o',d/'audit'],check=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('GC_','MEDAKA_'))};base.update(GC_MARKERS='1')
+for interior in ('0','1'):
+    env={**base,'EXPECT_INTERIOR':interior}
+    if interior=='1':env['GC_ALL_INTERIOR_POINTERS']='1'
+    sp.run([d/'audit'],cwd=d,env=env,check=True)
+p=sp.run([d/'audit','alias'],cwd=d,env=base,capture_output=True)
+assert p.returncode and b'c.b[1]==other' in p.stderr,p
+print('single shared mutable graph rejected',flush=True)
+sp.run(['valgrind','--tool=memcheck','--undef-value-errors=no','--error-exitcode=98','--suppressions='+str(report/'bdw-stack.supp.txt'),d/'audit'],cwd=d,env=base,check=True)

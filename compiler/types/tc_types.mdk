@@ -8,6 +8,7 @@
 import frontend.ast.{
   BinderId(..),
   NameRef(..),
+  Ns,
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -805,9 +806,9 @@ public export data ClassEnv = ClassEnv {
 
 -- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
 -- Which interface declaration does the method spelling `n` mean in module M?  One
--- table answers it for every driver: `deMethods`, folded with the rest of `DeclEnvs`
--- from the stamped graph (so the emitter child, which never runs resolve, builds the
--- same one), and read at M's ordinal through `declEnvVisibleAt`.
+-- table answers it for every driver: `deMethods`, folded with the rest of
+-- `DeclEnvs` from the stamped graph (so every driver builds the same one), and
+-- read at M's ordinal through `declEnvVisibleAt`.
 --
 -- The answer is per (module, spelling) and is computed on first read and memoized in
 -- `ModuleCtx` (`methodScopeHere`).  Never rebuild a per-module projection of the whole
@@ -967,15 +968,49 @@ public export data DriveInputs = DriveInputs {
 -- What the program's module scopes answer, by module id: a bare name's class at
 -- rungs 2 to 5, an alias key's binding, and the declaration a spelling names,
 -- typed as `MarkSets` holds them, since this module cannot name
--- `frontend.name_scope.NameScope`.  [saRuntime] is the runtime catalog the
--- prelude rung answers its externs from.
+-- `frontend.name_scope.NameScope`.  [saNamespace] is the declaration a spelling
+-- names in one namespace, which resolve's origin stamp writes, a constructor or
+-- record head at `NsCtor`; [saPrelude] is
+-- the same answer from the prelude rung alone over the prelude a drive checks
+-- the program after, for the runtime catalog, which no module's scope holds.
+-- [saRuntime] is the runtime catalog the prelude rung answers its externs from.
 public export data ScopeAnswers = ScopeAnswers {
   saScopeClass : String -> String -> ScopeClass,
   saAliasKey : String -> String -> AliasKeyBinding,
   saReference : String -> String -> Option NameRef,
-  saHeadReference : String -> String -> Option NameRef,
+  saNamespace : String -> Ns -> String -> Option NameRef,
+  saPrelude : List Decl -> PreludeAnswer,
   saRuntime : List Decl,
 }
+
+-- What the prelude rung binds a spelling to in a namespace.  The same alias as
+-- `frontend.resolve.ScopeAnswer`: `frontend` may not import `types`, so each side
+-- declares its own.
+export type PreludeAnswer = Ns -> String -> Option NameRef
+
+-- The drive's scope answers, or the gap that left a drive without them: a
+-- function of its own so a test can read the text, since a `test` cannot catch
+-- the panic `driveScopeAnswers` raises on the gap.
+export
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
+scopeAnswersIn =
+  toResult
+    "drive entered with no scope answers (no `withRejected` filled its inputs)"
+
+-- The drive's scope answers; a drive that never filled them is refused, since
+-- marking and stamping without them would answer every name with none.
+export
+driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
+driveScopeAnswers answers = match scopeAnswersIn answers
+  Ok found => found
+  Err gap => panic gap
+
+-- What the prelude rung of the drive [inputs] over its prelude [core] answers,
+-- which the runtime catalog's signatures are stamped from.
+export
+drivePrelude : DriveInputs -> List Decl -> PreludeAnswer
+drivePrelude inputs core =
+  (driveScopeAnswers inputs.diScopeAnswers).saPrelude core
 
 -- The source keys of a keyed drive, one per module, and whether it records the
 -- interfaces of the modules it checks.  A `ReadOnly` drive serves what the process
@@ -3678,10 +3713,11 @@ public export data MarkSets = MarkSets {
   -- module id and spelling: the stamp's answer for an occurrence no local or own
   -- top-level binder holds.  Nothing when the scope binds none or two.
   msReference : String -> String -> Option NameRef,
-  -- The declaration a module's scope binds a constructor or record head to, by
-  -- module id and spelling: `msReference`'s constructor answer, else, for a
-  -- spelling no constructor binds, the type (`recordHeadBinding`).
-  msHeadReference : String -> String -> Option NameRef,
+  -- The declaration a module's scope binds a spelling to in one namespace, by
+  -- module id: the stamp's answer for a constructor or record head, at `NsCtor`.
+  -- Nothing when the scope binds none or two; a head no constructor binds is
+  -- rejected by resolve.
+  msNamespace : String -> Ns -> String -> Option NameRef,
   -- Whether the module graph declares the identity: a value, interface method
   -- or constructor of the module it names, private declarations included.
   msDeclared : Ident -> Bool,

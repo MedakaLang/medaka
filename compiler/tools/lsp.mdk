@@ -94,10 +94,11 @@ import driver.loader.{
   parseCachedLocated, retainParsed, clearLoadedSourceRecords, GraphJudged,
   judgeGraphFrom, overrideNotesOf, targetSearchRootsOf, loadErrorMessage,
   EntryTrust(..), entryTrustFrom, DerivedProject(..), deriveProject,
-  projectDirOf, projectRootFrom
+  projectDirOf, projectRootFrom, textEntry
 }
 import driver.package_graph.{
-  PackageError, faultSites, faultManifests, rootDependent
+  PackageError, faultSites, faultManifests, rootDependent, graphPackages,
+  rootPackageDir
 }
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
@@ -107,7 +108,7 @@ import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  fileUri, uriPath, uriSpellings, projectOwners
+  readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -129,10 +130,10 @@ import frontend.parser.{
   declPosChildLocs,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{userModuleId, resolveFile}
+import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.util.{utf8Len, startsWith, allList}
-import string.{stripCR, toInt}
+import string.{stripCR, toInt, indexOf}
 import regex.{Regex, Match, mustCompile, escape, findAll, find}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..)}
@@ -150,7 +151,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, zipWith}
+import list.{sortBy, take, zipWith, maximumBy, partition}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -190,9 +191,10 @@ export data Kept =
   | KeptOne String HoverEnv
   | KeptGraph String GraphId PartialAnalysis
 
--- Exported alongside `Docs`/`uriOfPath` so medaka_references (mcp.mdk) can
--- build a single-buffer table and reuse `referencesResult` verbatim — the
--- SAME code path the LSP handler runs, per #254's "one code path" design.
+-- Exported alongside `Docs`, `docsPut` and `mcpDocumentKey` so medaka_references
+-- (mcp.mdk) can build a single-buffer table and reuse `referencesResult`
+-- verbatim — the SAME code path the LSP handler runs, per #254's "one code
+-- path" design.
 export
 emptyDocs : Docs
 emptyDocs = docsWithFiles None
@@ -213,6 +215,21 @@ docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
   :: docsRemove uri generations) (next + 1) { cache |
   ecSyntax = invalidateSyntax uri cache.ecSyntax,
 }
+
+-- The key an MCP door gives a caller's `file` path as a document's uri.  The
+-- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
+-- its first `/` holds a `:` would name a scheme, and a path with no `/` would
+-- name no directory.  Those two get `./` in front; an absolute path, a path
+-- already starting `./` or `../`, and any other relative path keep their text.
+export
+mcpDocumentKey : String -> String
+mcpDocumentKey path
+  | startsWith "/" path || startsWith "./" path || startsWith "../" path = path
+  | otherwise = match indexOf "/" path
+    None => "./" ++ path
+    Some slash => match indexOf ":" path
+      Some colon => if colon < slash then "./" ++ path else path
+      None => path
 
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
@@ -326,16 +343,6 @@ docsLookup _ [] = None
 docsLookup uri ((k, v) :: rest)
   | k == uri = Some v
   | otherwise = docsLookup uri rest
-
--- The key an open document at [path] is held under, else [path]'s own URI.
--- A client may spell a URI raw or encoded, so a key matches under either.
-docsKeyOf : String -> Docs -> String
-docsKeyOf path (Docs xs _ _ _ _ _ _) = go xs
-  where
-    go [] = uriOfPath path
-    go ((uri, _) :: rest)
-      | elem path (uriSpellings uri) = uri
-      | otherwise = go rest
 
 docsLedger : Docs -> Ledger
 docsLedger (Docs _ ledger _ _ _ _ _) = ledger
@@ -777,9 +784,11 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
   if allList isNone names then
     map (_ => None) cols
   else
-    let uri = uriOfPath filePath
-    let docs = docsPut uri src emptyDocs
-    match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+    -- A scheme-less key names the caller's path, where `file://` before a
+    -- relative one names a host.
+    let key = mcpDocumentKey filePath
+    let docs = docsPut key src emptyDocs
+    match hoverEnvFor runtimeSrc coreSrc stdlibDir key src docs
       None => map (_ => None) cols
       Some env =>
         let parsed = map snd (parseWithPositionsOpt src)
@@ -829,12 +838,11 @@ projectEntryEnv : String ->
   Docs ->
   <IO> Option HoverEnv
 projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
-  let rootFile = pathOfUri uri
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      (deriveProject stdlibDir rootFile)
-      rootFile
+      (placementOf stdlibDir uri)
+      uri
       docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) pa)
@@ -843,16 +851,17 @@ projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
       (keptGraph uri src docs)
       load)
 
--- Unsaved buffers supply their own text. The loader checks its content memo
--- first, then asks for verified syntax for the exact dependency it read.
+-- Unsaved buffers supply their own text, found by the file of the document
+-- open under [uri] first. The loader checks its content memo first, then asks
+-- for verified syntax for the exact dependency it read.
 editorProjectLoad : PreludeInputs ->
-  DerivedProject ->
+  Placement ->
   String ->
   Docs ->
   <IO> ProjectLoad
-editorProjectLoad prelude derived rootFile docs =
-  let projectDir = projectDirOf derived
-  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir derived rootFile
+editorProjectLoad prelude placement uri docs =
+  let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
+  let read = readIn (openNamesOf uri docs) docs
   let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
@@ -860,7 +869,11 @@ editorProjectLoad prelude derived rootFile docs =
         (notificationMsg
           "window/logMessage"
           (jObject [("type", JInt 2), ("message", JString msg)]))
-  let roots = [projectDir, prelude.pnStdlibDir]
+  -- Never `[]` for a document with no file: a load with no root would read
+  -- `./medaka.toml`.
+  let roots = match placement
+    OnDisk _ derived => [projectDirOf derived, prelude.pnStdlibDir]
+    NoFile _ => [prelude.pnStdlibDir]
   let prepare =
     receipts mods =>
       let (flat, owned) =
@@ -876,7 +889,7 @@ editorProjectLoad prelude derived rootFile docs =
     plParseCache = projectParseCache,
     plParse = stdlibModuleParser True notice prelude,
     plFacts = map prepare cache.ecFiles,
-    plRead = readIn docs,
+    plRead = read,
     plEntry = entryFile,
     plRoots = roots,
     plRuntimeSrc = prelude.pnRuntimeSrc,
@@ -1709,20 +1722,17 @@ initializeResultFor serverVersion = jObject [
   ),
 ]
 
--- Single-document diagnostics over the buffer's located decls of [file],
--- through `frontEnd`, with the typecheck drive's report: `None` when resolve
--- rejected the buffer and nothing was driven.  The internal-extern guard is
--- lifted only for a file `entryTrust` trusts: one under the stdlib, or in a
--- project that grants `allow-internal`.
+-- Single-document diagnostics over the buffer's located decls, through
+-- `frontEnd`, with the typecheck drive's report: `None` when resolve rejected
+-- the buffer and nothing was driven.  The internal-extern guard is lifted only
+-- for a document `placedTrust` trusts.
 singleDocumentDiagnostics : String ->
   String ->
   String ->
-  DerivedProject ->
-  String ->
+  EntryTrust ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir project file decls =
-  let trust = entryTrustFrom (projectRootFrom project) file stdlibDir
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir trust decls =
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
@@ -1766,24 +1776,53 @@ projectCache = Ref []
 projectParseCache : Ref (OrdMap (List Decl))
 projectParseCache = Ref omEmpty
 
+-- Keep the last-good source of each file a document is open for.  The load
+-- names a file by its own path, which may spell it other than the URI does,
+-- so both sides are compared by ledger key.
 retainOpenProjectSources : Docs -> <FileRead> Unit
 retainOpenProjectSources (Docs xs _ _ _ _ _ _) =
-  let openPaths = omFromNames (map ((uri, _) => pathOfUri uri) xs) omEmpty
-  projectCache := filter ((path, _) => omHasKey path openPaths) !projectCache
+  let openKeys = omFromNames (map ((uri, _) => documentKey uri) xs) omEmpty
+  projectCache :=
+    filter ((path, _) => omHasKey (ledgerKey path) openKeys) !projectCache
 
 clearSessionSourceOwners : Unit -> Unit
 clearSessionSourceOwners () =
   clearLoadedSourceRecords ()
   clearProjectPassEntries ()
 
--- file:// URI ↔ filesystem path, percent-decoded and percent-encoded
--- (`tools.lsp_publish`); the loader works in plain paths. A raw `%` in a
--- client's spelling is ambiguous, so the decoded path wins when it exists on
--- disk, else the text after `file://` when that exists, else the decoded path.
-pathOfUri : String -> <FileRead> String
+-- The local file a URI names (`tools.lsp_publish`), or `None` when it names
+-- none; the loader works in plain paths. A raw `%` in a client's spelling is
+-- ambiguous, so the decoded path wins when it exists on disk, else the text as
+-- spelled when that exists, else the decoded path.
+pathOfUri : String -> <FileRead> Option String
 pathOfUri uri = match filter fileExists (uriSpellings uri)
-  path :: _ => path
-  [] => uriPath uri
+  path :: _ => Some path
+  [] => uriLocalPath uri
+
+-- Where the document open under a URI is analysed: as the file at a local
+-- path, in the project derived from it; or, when its URI names no local file,
+-- as a text of no project whose imports resolve over the stdlib alone.
+data Placement = OnDisk String DerivedProject | NoFile String
+
+placementOf : String -> String -> <IO> Placement
+placementOf stdlibDir uri = match pathOfUri uri
+  Some path => OnDisk path (deriveProject stdlibDir path)
+  None => NoFile uri
+
+-- The name the document's own diagnostics are stated under: its file's path,
+-- or the URI that names no file.
+placedName : Placement -> String
+placedName (OnDisk path _) = path
+placedName (NoFile uri) = uri
+
+-- What the internal-extern guard trusts the document for: one under the
+-- stdlib, or in a project that grants `allow-internal`; a document in no
+-- project is trusted for nothing.
+placedTrust : String -> Placement -> <IO> EntryTrust
+placedTrust stdlibDir (OnDisk file derived) =
+  entryTrustFrom (projectRootFrom derived) file stdlibDir
+placedTrust _ (NoFile _) =
+  EntryTrust { etTrusted = False, etClass = TrustNoProject }
 
 export
 uriOfPath : String -> String
@@ -1835,19 +1874,18 @@ data Analysis =
 projectAnalysis : String ->
   String ->
   String ->
-  DerivedProject ->
+  Placement ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
-  let rootFile = pathOfUri uri
-  let projectDir = projectDirOf derived
+projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs =
+  let rootFile = placedName placement
   let load =
     editorProjectLoad
       (shippedInputs stdlibDir runtimeSrc coreSrc)
-      derived
-      rootFile
+      placement
+      uri
       docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
   -- stdlib's modules, and the entry project's own when its manifest grants
@@ -1857,14 +1895,19 @@ projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
-  let files =
-    withEntryFault
-      rootFile
-      projectDir
-      (map
-        (b => if fst b == load.plEntry then (rootFile, snd b) else b)
-        analysed.saDiags)
-  let project = graphStatements (canonicalOrSelf projectDir) analysed.saJudged
+  let named =
+    map
+      (b => if fst b == load.plEntry then (rootFile, snd b) else b)
+      analysed.saDiags
+  let (project, files) = match placement
+    OnDisk _ derived =>
+      let projectDir = projectDirOf derived
+      let dependency = dependencyPlacement analysed.saJudged
+      (
+        graphStatements (canonicalOrSelf projectDir) analysed.saJudged,
+        withEntryFault rootFile dependency named,
+      )
+    NoFile _ => ([], named)
   -- A resolve-blocked entry is not the last module the drive checked, so its
   -- report holds another module's locals and seed: nothing is kept.
   let kept = do
@@ -1890,24 +1933,27 @@ notStatedBy project files =
 -- A package fault, and an import fault raised in a module of a dependency, are
 -- published on the file they belong to; the document whose load they failed
 -- gets them too, at the start of its first line, because that is the buffer an
--- editor shows.  A dependency's module is a file outside [projectDir].
+-- editor shows.  [dependency] says whether a file is a dependency's module.
 withEntryFault : String ->
-  String ->
+  (String -> <IO> Bool) ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
-withEntryFault entry projectDir results =
-  match packageFaults entry projectDir results
+withEntryFault entry dependency results =
+  match packageFaults entry dependency results
     [] => results
     faults => results ++ [(entry, faults)]
 
-packageFaults : String -> String -> List (String, List Diag) -> <IO> List Diag
-packageFaults entry projectDir results =
+packageFaults : String ->
+  (String -> <IO> Bool) ->
+  List (String, List Diag) ->
+  <IO> List Diag
+packageFaults entry dependency results =
   flatMap
     (b =>
       if fst b == entry then
         []
       else
-        flatMap (atEntry entry (outsideProject projectDir (fst b))) (snd b))
+        flatMap (atEntry entry (dependency (fst b))) (snd b))
     results
 
 atEntry : String -> Bool -> Diag -> List Diag
@@ -1917,32 +1963,51 @@ atEntry entry True (Diag _ (Coded RModuleLoad) msg _ _ _) =
   [mkDiag SevError RModuleLoad msg (Some (Loc entry 1 0 1 0))]
 atEntry _ _ _ = []
 
--- Whether [file] lies outside the project directory [projectDir].
-outsideProject : String -> String -> <IO> Bool
-outsideProject projectDir file =
-  not (startsWith "\{canonicalOrSelf projectDir}/" (canonicalOrSelf file))
+-- Whether a file is a module of a dependency of the load [judged] made: the
+-- deepest package directory of its graph holding the file is not the root
+-- package's.  A graph that failed has no packages and walked no module; a
+-- file no package directory holds (a stdlib module) is no dependency's.
+dependencyPlacement : GraphJudged -> <IO> (String -> <IO> Bool)
+dependencyPlacement judged = match judged.gjResult
+  Err _ => _ => False
+  Ok (_, graph) =>
+    let root = canonicalOrSelf (rootPackageDir graph)
+    let dirs = map canonicalOrSelf (graphPackages graph)
+    file =>
+      let canon = canonicalOrSelf file
+      let holding = filter (dir => startsWith "\{dir}/" canon) dirs
+      match maximumBy (a b => compare (stringLength a) (stringLength b)) holding
+        Some dir => dir /= root
+        None => False
 
 -- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
 -- a nested module's imports (rooted at the project dir) resolve.  Falls back to
 -- the file's dir when there's no medaka.toml.
 
--- The path the project load reads the open file [rootFile] at, and the reader
--- that answers a path the load names from the open documents of a `Docs`.  An
--- index or a diagnostic names the file at that path, and its text is the open
--- buffer of [rootFile].  [derived] is the project of [rootFile], derived once
--- for the request.
+-- The path the project load reads the open document [placement] places at,
+-- and the reader that answers a path the load names from the open documents of
+-- a `Docs`, named as `openNames` names them.  An index or a diagnostic names
+-- the document at that path, and its text is the document's open buffer.  A
+-- document with no file is the load's `textEntry`.  The reader is built once
+-- per table and asked once per file the load reads.
 lspEntryReadIn : String ->
-  DerivedProject ->
-  String ->
-  <IO> (String, Docs -> String -> Option String)
-lspEntryReadIn stdlibDir derived rootFile =
+  Placement ->
+  <IO> (String, List (String, String) -> Docs -> <FileRead> (String -> <FileRead> Option String))
+lspEntryReadIn stdlibDir (OnDisk rootFile derived) =
   let entryFile =
     entryFileFrom derived.dpHome [projectDirOf derived, stdlibDir] rootFile
   (
     entryFile,
-    docs path =>
-      docsGet (docsKeyOf (bufferPath rootFile entryFile path) docs) docs,
+    opens docs =>
+      let read = openReader stdlibDir opens docs
+      path => read (bufferPath rootFile entryFile path),
   )
+lspEntryReadIn stdlibDir (NoFile uri) = (
+  textEntry,
+  opens docs =>
+    let read = openReader stdlibDir opens docs
+    path => if path == textEntry then docsGet uri docs else read path,
+)
 
 -- [path] as the open documents are keyed: a file the load reads at the real
 -- path of the open file [rootFile] ([entryFile]) is that file's buffer.
@@ -1954,15 +2019,19 @@ bufferPath rootFile entryFile path =
 -- what changed.  The profile is the one of the project holding the file,
 -- chosen afresh per analysis because one server serves many projects.  A
 -- manifest whose `[target]` cannot be read leaves the file under no profile;
--- the fault is the package graph's, which the analysis states.
+-- the fault is the package graph's, which the analysis states.  A document in
+-- no project is under no profile.
 publishFor : String -> String -> String -> String -> String -> Docs -> <IO> Docs
 publishFor runtimeSrc coreSrc stdlibDir uri text docs =
-  let derived = deriveProject stdlibDir (pathOfUri uri)
-  bestEffort
-    "the package graph states the fault the profile could not be read for"
-    (carryManifestProfileIn derived)
+  let placement = placementOf stdlibDir uri
+  match placement
+    OnDisk _ derived =>
+      bestEffort
+        "the package graph states the fault the profile could not be read for"
+        (carryManifestProfileIn derived)
+    NoFile _ => selectedProfile := None
   let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs
+    analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text docs
   publishJudged (docsKeep uri kept docs) uri sources judged
 
 -- The statements of the package graph judgement [judged] of the project whose
@@ -2028,16 +2097,16 @@ diagsByManifest = map ((manifest, p) => (manifest, [p]))
 analyzeDocument : String ->
   String ->
   String ->
-  DerivedProject ->
+  Placement ->
   String ->
   String ->
   Docs ->
   <IO> Analysis
-analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
-  let own = ds => [(OwnerDoc uri, [(pathOfUri uri, ds)])]
+analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text docs =
+  let own = ds => [(OwnerDoc uri, [(placedName placement, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
-      let (project, atDoc) = graphJudgement stdlibDir derived uri text
+      let (project, atDoc) = graphJudgement stdlibDir placement text
       Analysis
         (project
           ++ own (parseDiagnosticToDiag "" (parseErrorDiagnostic e) :: atDoc))
@@ -2045,7 +2114,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
         None
     Ok decls =>
       if anyImport decls then
-        projectAnalysis runtimeSrc coreSrc stdlibDir derived uri text docs
+        projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
@@ -2054,8 +2123,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
             runtimeSrc
             coreSrc
             stdlibDir
-            derived
-            (pathOfUri uri)
+            (placedTrust stdlibDir placement)
             decls
         let kept = do
           report <- driven
@@ -2063,20 +2131,19 @@ analyzeDocument runtimeSrc coreSrc stdlibDir derived uri text docs =
             Some (KeptOne text (reportEnv report))
           else
             None
-        let (project, atDoc) = graphJudgement stdlibDir derived uri text
+        let (project, atDoc) = graphJudgement stdlibDir placement text
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
 -- The judgement of the package graph of the project holding a document the
 -- project path does not analyse, stated as the project path states the one its
 -- load made (`graphStatements`), and the faults the document is given at the
--- start of its first line.
+-- start of its first line.  A document in no project has neither.
 graphJudgement : String ->
-  DerivedProject ->
-  String ->
+  Placement ->
   String ->
   <IO> (List (Owner, List (String, List Diag)), List Diag)
-graphJudgement stdlibDir derived uri text =
-  let rootFile = pathOfUri uri
+graphJudgement _ (NoFile _) _ = ([], [])
+graphJudgement stdlibDir (OnDisk rootFile derived) text =
   let dir = canonicalOrSelf (projectDirOf derived)
   let judged =
     judgeGraphFrom
@@ -2125,9 +2192,76 @@ ledgerKey path = match canonicalizePath path
   Ok real => real
   Err _ => joinPath (canonicalOrSelf (dirOf path)) (baseName path)
 
+-- The ledger's key for the document open under [uri]: its file's, or, when
+-- [uri] names no local file, [uri] itself.
+documentKey : String -> <FileRead> String
+documentKey uri = match pathOfUri uri
+  Some path => ledgerKey path
+  None => uri
+
+-- The ledger key and URI of each open document, the one open under [own] first:
+-- a file open under two URIs is named by the first.
+openNames : String -> List (String, a) -> <FileRead> List (String, String)
+openNames own xs =
+  let names = map ((uri, _) => (documentKey uri, uri)) xs
+  let (ownNames, rest) = partition ((_, uri) => uri == own) names
+  ownNames ++ rest
+
+openNamesOf : String -> Docs -> <FileRead> List (String, String)
+openNamesOf own (Docs xs _ _ _ _ _ _) = openNames own xs
+
+-- Whether [key] is a path the MCP doors pass as a document key, not a URI.
+isSchemeLessKey : String -> Bool
+isSchemeLessKey key = uriLocalPath key == Some key
+
+-- The URI [path] is named by: that of the open document whose file it is, as
+-- its client spelled it, else its ledger key's `file:` URI. A path that is not
+-- absolute, and a document keyed by a scheme-less string, belong to
+-- medaka_references, whose goldens pin `uriOfPath`: no publication names them.
+nameOfPath : List (String, String) -> String -> <FileRead> String
+nameOfPath opens path
+  | not (startsWith "/" path) = uriOfPath path
+  | otherwise = match openDocumentAt opens path
+    (_, Some uri) => if isSchemeLessKey uri then uriOfPath uri else uri
+    (key, None) => fileUri key
+
+-- The ledger key of the file at [path], and the URI of the open document of
+-- that file [opens] lists first, if one is open.
+openDocumentAt : List (String, String) ->
+  String ->
+  <FileRead> (String, Option String)
+openDocumentAt opens path =
+  let key = ledgerKey path
+  (key, docsLookup key opens)
+
+-- The URI of the open document of the file at [path] that [opens] lists first,
+-- else the `file:` URI of [path] itself.
+openUriOrPath : List (String, String) -> String -> <FileRead> String
+openUriOrPath opens path = match snd (openDocumentAt opens path)
+  Some uri => uri
+  None => uriOfPath path
+
+-- The open buffer of the file at [path], by the open document [opens] names it
+-- by.  A path under [stdlibDir] is read from disk without a lookup when no
+-- open document's file is under it.
+openReader : String ->
+  List (String, String) ->
+  Docs ->
+  <FileRead> (String -> <FileRead> Option String)
+openReader stdlibDir opens docs =
+  let stdlibRoot = "\{canonicalOrSelf stdlibDir}/"
+  let stdlibOpen = any ((key, _) => startsWith stdlibRoot key) opens
+  path =>
+    if not stdlibOpen && startsWith "\{stdlibDir}/" path then
+      None
+    else match openDocumentAt opens path
+      (_, Some uri) => docsGet uri docs
+      (_, None) => None
+
 -- Record each owner's judgement at the real paths of its files and publish
 -- what the ledger says changed.  [sources] are the texts the load read, by the
--- path it named each file at; [uri] is the document analysed.
+-- path it named each file at; [uri] is the document analysed, whose own
+-- diagnostics are stated under its URI when it names no file.
 publishJudged : Docs ->
   String ->
   OrdMap String ->
@@ -2135,10 +2269,11 @@ publishJudged : Docs ->
   <IO> Docs
 publishJudged docs uri sources judged =
   let (gone, before) = leftProject uri (docsLedger docs) judged
+  let keyOf = path => if path == uri then documentKey uri else ledgerKey path
   let located =
     map
       ((owner, files) =>
-        (owner, map ((path, ds) => (path, ledgerKey path, ds)) files))
+        (owner, map ((path, ds) => (path, keyOf path, ds)) files))
       (gone ++ judged)
   let texts =
     fold
@@ -2158,17 +2293,44 @@ publishJudged docs uri sources judged =
       before
       located
   let (Docs xs _ _ _ _ _ _) = docs
-  let opens = map ((uri, _) => (ledgerKey (pathOfUri uri), uri)) xs
+  let opens = openNames uri xs
   let (shown, published) = publications before after opens
   publishShown docs texts shown
   docsSetLedger published docs
 
 -- Forget the document open under [uri], and publish each other URI of a file
--- it stated whose diagnostics the remaining analyses change.
-handleDidClose : String -> Docs -> <IO> Docs
-handleDidClose uri (Docs xs ledger kept versions generations next cache) =
+-- it stated whose diagnostics the remaining analyses change.  When its buffer
+-- is not its file's text on disk, each other open document whose last
+-- analysis read the file is then analysed again as an edit analyses it, the
+-- most recently edited first, so what it states is read from disk.
+handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
+handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
+  fold
+    (acc reader => match docsGet reader acc
+      Some text => publishFor runtimeSrc coreSrc stdlibDir reader text acc
+      None => acc)
+    (closedDocs uri docs)
+    (closeReaders uri docs)
+
+-- The open documents whose last analysis read the file of the document open
+-- under [uri], when its buffer is not that file's text on disk (or the file
+-- is not on disk); none when it is, as what they read does not change.
+closeReaders : String -> Docs -> <IO> List String
+closeReaders uri (Docs xs ledger _ _ _ _ _) =
+  let disk = do
+    path <- pathOfUri uri
+    sourceForPath (_ => None) path
+  if disk == docsLookup uri xs then
+    []
+  else
+    readersOf uri (documentKey uri) (map fst xs) ledger
+
+-- [docs] without the document open under [uri], each URI the close changes
+-- published.
+closedDocs : String -> Docs -> <IO> Docs
+closedDocs uri (Docs xs ledger kept versions generations next cache) =
   let open = docsRemove uri xs
-  let opens = map ((u, _) => (ledgerKey (pathOfUri u), u)) open
+  let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
   let docs = Docs open closed (docsRemove uri kept) (docsRemove
     uri
@@ -2201,8 +2363,8 @@ shownText docs texts uri ds = match docsGet uri docs
   None =>
     if isEmpty ds then
       None
-    else
-      let path = pathOfUri uri
+    else do
+      path <- pathOfUri uri
       match omLookup path texts
         Some text => Some text
         None => sourceForPath (_ => None) path
@@ -2324,14 +2486,12 @@ handleFormatting idJson params docs = match requestUri params
         Some refusal => writeMessage (errorMsg idJson (-32803) refusal)
         None => writeMessage (responseMsg idJson (jArray edits))
 
--- The refusal for a `file://` document whose path is byte-pinned.  A path that
--- is not on disk yet cannot be listed, so it is not consulted.
+-- The refusal for a document whose local file is byte-pinned.  A path that is
+-- not on disk yet cannot be listed, so it is not consulted.
 pinnedFormatRefusal : String -> <IO> Option String
-pinnedFormatRefusal uri =
-  if startsWith "file://" uri && fileExists (pathOfUri uri) then
-    pinnedRefusal (pathOfUri uri)
-  else
-    None
+pinnedFormatRefusal uri = match pathOfUri uri
+  Some path if fileExists path => pinnedRefusal path
+  _ => None
 
 -- textDocument/documentSymbol → DocumentSymbol[].
 handleDocumentSymbol : Json -> Json -> Docs -> <IO> Unit
@@ -2352,17 +2512,20 @@ cursorIdentifier src params = do
   name <- identifierAt src line col
   Some (line, col, name)
 
+-- The index of the project [rootFile] is in, read through the open documents
+-- [opens] names (`openNames`).
 projectRefIndexPrepared : String ->
   String ->
   String ->
   DerivedProject ->
   String ->
+  List (String, String) ->
   Docs ->
   <IO> (RefIndex, Docs, Option PreparedSyntax)
-projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
+projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile opens docs =
   let projectDir = projectDirOf derived
-  let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
-  let rootUri = docsKeyOf rootFile docs
+  let (entryFile, readIn) = lspEntryReadIn stdlibDir (OnDisk rootFile derived)
+  let rootUri = openUriOrPath opens rootFile
   let (initial, rootPrepared) = docsPrepareResult rootUri docs
   let current = Ref initial
   let (Docs _ _ _ _ _ _ cache) = docs
@@ -2375,11 +2538,11 @@ projectRefIndexPrepared runtimeSrc coreSrc stdlibDir derived rootFile docs =
             None => 1
             Some _ => 0)))
   let root = Ref rootPrepared
-  let read = path => readIn !current path
+  let read = readIn opens docs
   let parse =
     path0 src =>
       let path = bufferPath rootFile entryFile path0
-      let uri = docsKeyOf path !current
+      let uri = openUriOrPath opens path
       match docsGet uri !current
         Some text if text == src =>
           let before =
@@ -2439,30 +2602,37 @@ projectDefinitionPrepared : String ->
 projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
   match cursorIdentifier src params
     None => (JNull, docs)
-    Some (line, col, _) =>
-      let rootFile = pathOfUri uri
-      let derived = deriveProject stdlibDir rootFile
-      let (idx, updated, root) =
-        projectRefIndexPrepared
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          derived
-          rootFile
-          docs
-      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
-      let result = match binderAt idx entryFile (line + 1) col
-        None => definitionResultParsed uri src params (match root
-          None => parseWithPositionsOpt src
-          Some prepared => match snapshotSyntaxSource prepared
+    Some (line, col, _) => match placementOf stdlibDir uri
+      -- A document in no project has no index: only its own binders answer.
+      NoFile _ => (
+        definitionResultParsed uri src params (parseWithPositionsOpt src),
+        docs,
+      )
+      placement@(OnDisk rootFile derived) =>
+        let opens = openNamesOf uri docs
+        let (idx, updated, root) =
+          projectRefIndexPrepared
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            derived
+            rootFile
+            opens
+            docs
+        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
+        let result = match binderAt idx entryFile (line + 1) col
+          None => definitionResultParsed uri src params (match root
             None => parseWithPositionsOpt src
-            Some _ => structuralParsed prepared)
-        Some key =>
-          jArray
-            (locationsJson
-              (readIn updated)
-              (sortBy compareUseLoc (defsOf idx key)))
-      (result, updated)
+            Some prepared => match snapshotSyntaxSource prepared
+              None => parseWithPositionsOpt src
+              Some _ => structuralParsed prepared)
+          Some key =>
+            jArray
+              (locationsJson
+                (readIn opens updated)
+                opens
+                (sortBy compareUseLoc (defsOf idx key)))
+        (result, updated)
 
 -- Exported for medaka_definition (#255) — intra-file only: the lookup
 -- scans decls in the SAME `src` it's given and never resolves an import, so a
@@ -2586,9 +2756,9 @@ handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
 -- Docs-table key for the CLICKED buffer (so unsaved edits there win, exactly
 -- like `projectEntryEnv`); every OTHER project file is read through the same
 -- `docs`-then-disk override the loader already uses elsewhere, so an unsaved
--- sibling buffer's edits are seen too. Each result entry's own `uri` is a
--- `file://` URI built from the index's recorded (loader-)path via
--- `uriOfPath`, independent of the query's own `uri` shape. F1 (locked):
+-- sibling buffer's edits are seen too. Each result entry's own `uri` is the one
+-- the publisher names that file by (`nameOfPath`), independent of the query's
+-- own `uri` shape. F1 (locked):
 -- intra-project only — `buildRefIndexProject` enumerates under the project
 -- root alone, never the separate stdlib root, so it never descends into
 -- stdlib/prelude bodies.
@@ -2617,28 +2787,32 @@ referencesResultPrepared : String ->
 referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
   match cursorIdentifier src params
     None => (jArray [], docs)
-    Some (line, col, _) =>
-      let rootFile = pathOfUri uri
-      let derived = deriveProject stdlibDir rootFile
-      let (idx, updated, _) =
-        projectRefIndexPrepared
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          derived
-          rootFile
-          docs
-      let (entryFile, readIn) = lspEntryReadIn stdlibDir derived rootFile
-      let result = match binderAt idx entryFile (line + 1) col
-        None => jArray []
-        Some key =>
-          jArray
-            (referenceLocations
-              (readIn updated)
-              idx
-              key
-              (includeDeclarationOf params))
-      (result, updated)
+    Some (line, col, _) => match placementOf stdlibDir uri
+      -- A document in no project has no index to search.
+      NoFile _ => (jArray [], docs)
+      placement@(OnDisk rootFile derived) =>
+        let opens = openNamesOf uri docs
+        let (idx, updated, _) =
+          projectRefIndexPrepared
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            derived
+            rootFile
+            opens
+            docs
+        let (entryFile, readIn) = lspEntryReadIn stdlibDir placement
+        let result = match binderAt idx entryFile (line + 1) col
+          None => jArray []
+          Some key =>
+            jArray
+              (referenceLocations
+                (readIn opens updated)
+                opens
+                idx
+                key
+                (includeDeclarationOf params))
+        (result, updated)
 
 -- Every recorded use of `key`, plus its def site(s) when `includeDecl`. `defsOf`
 -- is `[]` for an external/prelude key (F1: intra-project scope), which correctly
@@ -2670,15 +2844,16 @@ referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
 -- index was built). #912 bounced the merge queue on exactly this — one
 -- runner's golden didn't match another's. The def site is sorted IN with the
 -- uses, not pinned to the front — nothing in the spec/F6 requires it first.
-referenceLocations : (String -> Option String) ->
+referenceLocations : (String -> <FileRead> Option String) ->
+  List (String, String) ->
   RefIndex ->
   String ->
   Bool ->
   <IO> List Json
-referenceLocations read idx key includeDecl =
+referenceLocations read opens idx key includeDecl =
   let uses = usesOf idx key
   let all = if includeDecl then defsOf idx key ++ uses else uses
-  locationsJson read (sortBy compareUseLoc all)
+  locationsJson read opens (sortBy compareUseLoc all)
 
 -- (path, then start line, then start char) — see `referenceLocations`.
 compareUseLoc : (String, Loc) -> (String, Loc) -> Ordering
@@ -2692,7 +2867,9 @@ compareUseLoc (p1, Loc _ sl1 sc1 _ _) (p2, Loc _ sl2 sc2 _ _) =
       Eq => compare sc1 sc2
 
 -- The text of [path]: what [read] holds for it, else the file on disk.
-sourceForPath : (String -> Option String) -> String -> <IO> Option String
+sourceForPath : (String -> <FileRead> Option String) ->
+  String ->
+  <IO> Option String
 sourceForPath read path = match read path
   Some src => Some src
   None => match readFile path
@@ -2702,34 +2879,35 @@ sourceForPath read path = match read path
 -- Each location's range is measured against the text the index was built from,
 -- so [read] must answer a path the load names with the open buffer, not with
 -- the file on disk.
-locationsJson : (String -> Option String) ->
+locationsJson : (String -> <FileRead> Option String) ->
+  List (String, String) ->
   List (String, Loc) ->
   <IO> List Json
-locationsJson _ [] = []
-locationsJson read ((path, loc) :: rest) =
+locationsJson _ _ [] = []
+locationsJson read opens ((path, loc) :: rest) =
   let index = map indexSource (sourceForPath read path)
-  locationsForPath read path index ((path, loc) :: rest)
+  locationsForPath read opens path index ((path, loc) :: rest)
 
-locationsForPath : (String -> Option String) ->
+locationsForPath : (String -> <FileRead> Option String) ->
+  List (String, String) ->
   String ->
   Option SourceIndex ->
   List (String, Loc) ->
   <IO> List Json
-locationsForPath read path index rows = go rows
+locationsForPath read opens path index rows = go (nameOfPath opens path) rows
   where
-    go [] = []
-    go ((next, loc) :: rest) =
+    go _ [] = []
+    go uri ((next, loc) :: rest) =
       if next /= path then
-        locationsJson read ((next, loc) :: rest)
+        locationsJson read opens ((next, loc) :: rest)
       else
-        let tail = go rest
+        let tail = go uri rest
         match index
           None => tail
           Some idx => match locToLspRange idx loc
             None => tail
             Some range =>
-              jObject [("uri", JString (uriOfPath path)), ("range", range)]
-                :: tail
+              jObject [("uri", JString uri), ("range", range)] :: tail
 
 -- `params.context.includeDeclaration` (LSP `ReferenceContext`). Missing
 -- `context`/field, or a non-bool value, defaults to `True` (F6, locked).
@@ -2841,7 +3019,7 @@ dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs =
       else if meth == "textDocument/didClose" then
         let uri = fieldStr "uri" (fieldOr "textDocument" (fieldOr "params" msg))
         let docs2 = match uri
-          Some u => handleDidClose u docs
+          Some u => handleDidClose runtimeSrc coreSrc stdlibDir u docs
           None => docs
         let _ = match docs2
           Docs xs _ _ _ _ _ cache =>

@@ -113,8 +113,8 @@ import list.{
 }
 import path.{basename, dirname, stem}
 import probe_runner.{
-  Row, countFloor, diffNote, errorPathFailures, gradeProbeRows, processFailure,
-  report, scaffoldFailures, stderrTail
+  Row(..), countFloor, diffNote, errorPathFailures, gradeProbeRows,
+  processFailure, report, scaffoldFailures, stderrTail
 }
 import string.{
   contains, endsWith, join, lines, replaceAll, split, startsWith, stripPrefix,

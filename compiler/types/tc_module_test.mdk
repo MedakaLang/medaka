@@ -22,7 +22,6 @@ import frontend.ast.{
   TyConOrigin(..), tyConBuiltin, variantName
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
-import frontend.resolve.{stampGraphTyOrigins}
 import types.tc_state.{
   freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
 }
@@ -30,7 +29,7 @@ import types.tc_solve.{
   methodReturnProbeScope, methodReturnProbeSpelling, methodReturnArgs,
   methodReturnProbeRouteKey, methodReturnProbeIface, methodReturnProbeImpl
 }
-import types.tc_mark_test.{installMarkSets}
+import types.tc_mark_test.{installMarkSets, stampedUnits}
 import types.tc_occurrence.{
   methodReturnProbeRequest, firstMethodRow, methodReturnProbeCodes
 }
@@ -53,7 +52,7 @@ import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
 import types.tc_test_support.{codesOf, declsOf, fresh, routeTag, sizeable}
 import types.tc_types.{
-  DeclEnvs(..), DrainFinding(..), GraphCtx, ModuleBindings, ModuleCtx
+  DeclEnvs(..), DrainFinding(..), GraphCtx(..), ModuleBindings, ModuleCtx
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
@@ -81,13 +80,7 @@ prepared : List (String, String) -> (ModuleCtx, List (String, List Decl))
 prepared mods =
   let m = fresh ()
   let g = m.mcGraph
-  let decls =
-    snd
-      (stampGraphTyOrigins
-        []
-        (_ _ => None)
-        []
-        (map (p => (fst p, declsOf (fst p) (snd p))) mods))
+  let decls = stampedUnits (map (p => (fst p, declsOf (fst p) (snd p))) mods)
   g.declEnvsRef :=
     buildDeclEnvs
       g

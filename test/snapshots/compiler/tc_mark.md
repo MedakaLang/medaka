@@ -1,5 +1,5 @@
 # META
-source_lines=1261
+source_lines=1276
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -33,6 +33,7 @@ import types.tc_types.{
   ScopeClass(..),
   ScopeAnswers(..),
   AliasKeyBinding(..),
+  driveScopeAnswers,
 }
 import types.tc_mono.{
   patVarsListTc,
@@ -117,7 +118,9 @@ import map as IdMap
 import frontend.resolve.{
   ResolvedProgram,
   primitiveConstructors,
+  resolvedCore,
   resolvedCoreScope,
+  resolvedPreludeScope,
   resolvedRuntime,
   resolvedScopes,
 }
@@ -129,7 +132,6 @@ import frontend.name_scope.{
   declaredValueSets,
   namespaceBinding,
   occurrenceBinding,
-  recordHeadBinding,
   spellingNs,
 }
 import types.tc_foreign.{
@@ -670,9 +672,7 @@ markSetsOf : GraphCtx ->
   Option ScopeAnswers ->
   MarkSets
 markSetsOf gctx pmf coreDecls modules allDecls answers =
-  let scopes = match scopeAnswersIn answers
-    Ok found => found
-    Err gap => panic gap
+  let scopes = driveScopeAnswers answers
   let units = ("core", coreDecls) :: modules
   let userDecls = flatMap snd modules
   gctx.argDispatchIdxByIdRef :=
@@ -691,7 +691,7 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
     msScopeClass = scopes.saScopeClass,
     msAliasKey = scopes.saAliasKey,
     msReference = scopes.saReference,
-    msHeadReference = scopes.saHeadReference,
+    msNamespace = scopes.saNamespace,
     msDeclared = declaredIn (("runtime", scopes.saRuntime) :: units),
   }
   gctx.markSetsRef := Some ms
@@ -757,70 +757,81 @@ declaredIn units =
 -- prelude rung answers from.  Core marks its own names without a scope class,
 -- whichever module resolve scoped as `core`; its occurrences are stamped from
 -- core's scope under both ids a drive checks core by: `""`, the prelude pass,
--- and `core`, core's text as the program's module.
+-- and `core`, core's text as the program's module.  A type, interface or label
+-- of core's text is answered by the program's own `core` module's scope when the
+-- program has one (core's text under test), else by the program's prelude rung,
+-- which binds core's EXPORTED types, interfaces and labels only
+-- (`preludeNsBindings` over `expTypeOrigins`, `expIfaceOrigins` and
+-- `expEffectOrigins`), not every declaration core's own scope binds.  A private
+-- type, interface or label of core would therefore stamp unresolved on a drive
+-- that builds the prelude from source, so core must declare none.
 export
 scopeAnswersOf : ResolvedProgram -> ScopeAnswers
 scopeAnswersOf rp =
   let scopes = resolvedScopes rp
   let userScopes = omDelete "core" scopes
   let built = Ref None
+  let rung = Ref None
+  let coreScope = _ => coreScopeIn built scopes (_ => resolvedCoreScope rp)
+  let coreSpaces =
+    _ =>
+      coreScopeIn rung scopes (_ => resolvedPreludeScope rp (resolvedCore rp))
   ScopeAnswers {
     saScopeClass = scopeClassFrom userScopes,
     saAliasKey = aliasKeyFrom userScopes,
     saReference =
       mid =>
         if mid == "" || mid == "core" then
-          n => referenceIn (coreScopeIn built scopes rp) n
+          n => referenceIn (coreScope ()) n
         else
           referenceFrom userScopes mid,
-    saHeadReference = headReferenceOf built scopes rp,
+    saNamespace =
+      answerFrom
+        scopes
+        (scopeOf => ns n => referenceInNs (scopeOf ()) ns n)
+        (_ _ => None)
+        coreSpaces,
+    saPrelude = core => referenceInNs (resolvedPreludeScope rp core),
     saRuntime = resolvedRuntime rp,
   }
 
--- What module [mid]'s scope binds a constructor or record head to
--- (`recordHeadBinding`), from the scope `saReference` reads for the same id.
-headReferenceOf : Ref (Option NameScope) ->
-  OrdMap NameScope ->
-  ResolvedProgram ->
+-- The answer [read] gives from module [mid]'s scope, or [none] for a module the
+-- program does not scope; `""` and `core` are answered from [coreOf].  [read]
+-- takes the scope as a thunk, so no scope is built before an answer is asked.
+answerFrom : OrdMap NameScope ->
+  ((Unit -> NameScope) -> a) ->
+  a ->
+  (Unit -> NameScope) ->
   String ->
-  String ->
-  Option NameRef
-headReferenceOf built scopes rp mid =
+  a
+answerFrom scopes read none coreOf mid =
   if mid == "" || mid == "core" then
-    n => referenceOf (recordHeadBinding (coreScopeIn built scopes rp) n)
+    read coreOf
   else match omLookup mid scopes
-    Some scope => n => referenceOf (recordHeadBinding scope n)
-    None => _ => None
+    Some scope => read (_ => scope)
+    None => none
 
--- Core's scope, built on the first question and kept in [built] for the drive:
+-- Core's scope, built on the first question and kept in [memo] for the drive:
 -- the program's own `core` module when it has one (core's text under test,
--- resolved against no prelude), else the scope of the program's prelude, which
--- a prelude-free resolve answers too, with no declaration of core's.  A drive
--- that takes core from its interface stamps none of core's text and never asks.
--- A single file whose text is core's is scoped as `__user__`; that row is never
--- read here, because its own rung names core's constructors and methods as the
--- module's.
+-- resolved against no prelude), else [fallback]'s: the scope of the program's
+-- prelude for a reference, which a prelude-free resolve answers too, with no
+-- declaration of core's, and the prelude rung for a type, interface or label.  A
+-- drive that takes core from its interface stamps none of core's text and never
+-- asks.  A single file whose text is core's is scoped as `__user__`; that row is
+-- never read here, because its own rung names core's constructors and methods as
+-- the module's.
 coreScopeIn : Ref (Option NameScope) ->
   OrdMap NameScope ->
-  ResolvedProgram ->
+  (Unit -> NameScope) ->
   NameScope
-coreScopeIn built scopes rp = match !built
+coreScopeIn memo scopes fallback = match !memo
   Some scope => scope
   None =>
     let scope = match omLookup "core" scopes
       Some own => own
-      None => resolvedCoreScope rp
-    built := Some scope
+      None => fallback ()
+    memo := Some scope
     scope
-
--- The drive's scope answers, or the gap that left a drive without them.  It is
--- `toResult` with the panic's text, a function of its own so a test can read that
--- text: a `test` cannot catch the panic `markSetsOf` raises on the gap.
-scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers
-scopeAnswersIn (Some found) = Ok found
-scopeAnswersIn None =
-  Err
-    "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"
 
 -- What module [mid]'s scope binds bare [n] to at rungs 2 to 5.
 scopeClassFrom : OrdMap NameScope -> String -> String -> ScopeClass
@@ -846,7 +857,11 @@ referenceFrom scopes mid n = do
 
 -- The declaration [scope] binds [n] to, as `referenceFrom` reads it.
 referenceIn : NameScope -> String -> Option NameRef
-referenceIn scope n = referenceOf (namespaceBinding scope (spellingNs n) n)
+referenceIn scope n = referenceInNs scope (spellingNs n) n
+
+-- The declaration [scope] binds [n] to in namespace [ns].
+referenceInNs : NameScope -> Ns -> String -> Option NameRef
+referenceInNs scope ns n = referenceOf (namespaceBinding scope ns n)
 
 referenceOf : Option NameBinding -> Option NameRef
 referenceOf (Some (Bound _ i)) = Some (Global i)
@@ -1265,7 +1280,7 @@ finishModuleMarking mm env grouped prog =
     (rebuildGroupDecls grouped prog)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false) (mem "withAliasMethodNames" false))))
@@ -1278,8 +1293,8 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCoreScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "recordHeadBinding" false) (mem "spellingNs" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1426,7 +1441,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "markClauseWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArgRw") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "markClauseWith" ((PVar "mctx") (PVar "rw") (PTuple (PVar "ps") (PVar "e"))) (ETuple (EVar "ps") (EApp (EApp (EApp (EApp (EVar "rewriteArgScoped") (EVar "mctx")) (EVar "rw")) (EApp (EVar "boundOfList") (EApp (EVar "patVarsListTc") (EVar "ps")))) (EVar "e"))))
 (DTypeSig true "markSetsOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PreludeMarkFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "MarkSets"))))))))
-(DFunDef false "markSetsOf" ((PVar "gctx") (PVar "pmf") (PVar "coreDecls") (PVar "modules") (PVar "allDecls") (PVar "answers")) (EBlock (DoLet false false (PVar "scopes") (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap"))))) (DoLet false false (PVar "units") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "userDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "argDispatchIdxByIdRef")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatchById") (EApp (EVar "argDispatchIndicesById") (EVar "userDecls"))))) (DoLet false false (PVar "rpNames") (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfReturnPos") (EApp (EVar "returnPosMethodNames") (EVar "userDecls")))) (DoLet false false (PVar "markSharedNames") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EVar "rpNames") (EFieldAccess (EVar "pmf") "pmfMethodConstraints")) (EApp (EVar "methodConstraintNames") (EVar "userDecls"))))) (DoLet false false (PVar "graphShadowNames") (EApp (EApp (EVar "buildStandaloneShadowsGraph") (EVar "allDecls")) (EVar "userDecls"))) (DoLet false false (PVar "ms") (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EApp (EVar "dedup") (EBinOp "++" (EVar "markSharedNames") (EVar "graphShadowNames")))) (fa "msMarkSharedNames" (EVar "markSharedNames")) (fa "msGraphShadowNames" (EVar "graphShadowNames")) (fa "msArgNames" (EApp (EApp (EVar "map") (EVar "fst")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatch") (EApp (EVar "argDispatchIndices") (EVar "userDecls"))))) (fa "msPreludeDictNames" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "pmf") "pmfConstrainedNames")) (EVar "omEmpty"))) (fa "msScopeClass" (EFieldAccess (EVar "scopes") "saScopeClass")) (fa "msAliasKey" (EFieldAccess (EVar "scopes") "saAliasKey")) (fa "msReference" (EFieldAccess (EVar "scopes") "saReference")) (fa "msHeadReference" (EFieldAccess (EVar "scopes") "saHeadReference")) (fa "msDeclared" (EApp (EVar "declaredIn") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EFieldAccess (EVar "scopes") "saRuntime")) (EVar "units"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "markSetsRef")) (EApp (EVar "Some") (EVar "ms")))) (DoExpr (EVar "ms"))))
+(DFunDef false "markSetsOf" ((PVar "gctx") (PVar "pmf") (PVar "coreDecls") (PVar "modules") (PVar "allDecls") (PVar "answers")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "driveScopeAnswers") (EVar "answers"))) (DoLet false false (PVar "units") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "userDecls") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "argDispatchIdxByIdRef")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatchById") (EApp (EVar "argDispatchIndicesById") (EVar "userDecls"))))) (DoLet false false (PVar "rpNames") (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfReturnPos") (EApp (EVar "returnPosMethodNames") (EVar "userDecls")))) (DoLet false false (PVar "markSharedNames") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EVar "rpNames") (EFieldAccess (EVar "pmf") "pmfMethodConstraints")) (EApp (EVar "methodConstraintNames") (EVar "userDecls"))))) (DoLet false false (PVar "graphShadowNames") (EApp (EApp (EVar "buildStandaloneShadowsGraph") (EVar "allDecls")) (EVar "userDecls"))) (DoLet false false (PVar "ms") (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EApp (EVar "dedup") (EBinOp "++" (EVar "markSharedNames") (EVar "graphShadowNames")))) (fa "msMarkSharedNames" (EVar "markSharedNames")) (fa "msGraphShadowNames" (EVar "graphShadowNames")) (fa "msArgNames" (EApp (EApp (EVar "map") (EVar "fst")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatch") (EApp (EVar "argDispatchIndices") (EVar "userDecls"))))) (fa "msPreludeDictNames" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "pmf") "pmfConstrainedNames")) (EVar "omEmpty"))) (fa "msScopeClass" (EFieldAccess (EVar "scopes") "saScopeClass")) (fa "msAliasKey" (EFieldAccess (EVar "scopes") "saAliasKey")) (fa "msReference" (EFieldAccess (EVar "scopes") "saReference")) (fa "msNamespace" (EFieldAccess (EVar "scopes") "saNamespace")) (fa "msDeclared" (EApp (EVar "declaredIn") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EFieldAccess (EVar "scopes") "saRuntime")) (EVar "units"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "markSetsRef")) (EApp (EVar "Some") (EVar "ms")))) (DoExpr (EVar "ms"))))
 (DData Private "UnitDecls" () ((variant "UnitDecls" (ConNamed (field "udValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "udMethods" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "udCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig false "unitDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "UnitDecls")))
 (DFunDef false "unitDeclsOf" ((PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "prog"))) (DoExpr (ERecordCreate "UnitDecls" ((fa "udValues" (EVar "values")) (fa "udMethods" (EVar "methods")) (fa "udCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "declaredNames") (EVar "NsCtor")) (EVar "prog"))) (EVar "omEmpty"))))))))
@@ -1438,14 +1453,11 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Ident") (TyCon "Bool"))))
 (DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (ELam ((PVar "ds")) (EApp (EVar "Ref") (EApp (EVar "Unindexed") (EVar "ds"))))) (EApp (EApp (EApp (EVar "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cell")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udCtors"))) (arm PWild () (EVar "False"))))))))))
 (DTypeSig true "scopeAnswersOf" (TyFun (TyCon "ResolvedProgram") (TyCon "ScopeAnswers")))
-(DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saHeadReference" (EApp (EApp (EApp (EVar "headReferenceOf") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
-(DTypeSig false "headReferenceOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))))
-(DFunDef false "headReferenceOf" ((PVar "built") (PVar "scopes") (PVar "rp") (PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "recordHeadBinding") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (ELam ((PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "recordHeadBinding") (EVar "scope")) (EVar "n"))))) (arm (PCon "None") () (ELam (PWild) (EVar "None"))))))
-(DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyCon "NameScope")))))
-(DFunDef false "coreScopeIn" ((PVar "built") (PVar "scopes") (PVar "rp")) (EMatch (EUnOp "!" (EVar "built")) (arm (PCon "Some" (PVar "scope")) () (EVar "scope")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "scope") (EMatch (EApp (EApp (EVar "omLookup") (ELit (LString "core"))) (EVar "scopes")) (arm (PCon "Some" (PVar "own")) () (EVar "own")) (arm (PCon "None") () (EApp (EVar "resolvedCoreScope") (EVar "rp"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "built")) (EApp (EVar "Some") (EVar "scope")))) (DoExpr (EVar "scope"))))))
-(DTypeSig false "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
-(DFunDef false "scopeAnswersIn" ((PCon "Some" (PVar "found"))) (EApp (EVar "Ok") (EVar "found")))
-(DFunDef false "scopeAnswersIn" ((PCon "None")) (EApp (EVar "Err") (ELit (LString "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "rung") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "coreScope") (ELam (PWild) (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (ELam (PWild) (EApp (EVar "resolvedCoreScope") (EVar "rp")))))) (DoLet false false (PVar "coreSpaces") (ELam (PWild) (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "rung")) (EVar "scopes")) (ELam (PWild) (EApp (EApp (EVar "resolvedPreludeScope") (EVar "rp")) (EApp (EVar "resolvedCore") (EVar "rp"))))))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EVar "coreScope") (ELit LUnit))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saNamespace" (EApp (EApp (EApp (EApp (EVar "answerFrom") (EVar "scopes")) (ELam ((PVar "scopeOf")) (ELam ((PVar "ns") (PVar "n")) (EApp (EApp (EApp (EVar "referenceInNs") (EApp (EVar "scopeOf") (ELit LUnit))) (EVar "ns")) (EVar "n"))))) (ELam (PWild PWild) (EVar "None"))) (EVar "coreSpaces"))) (fa "saPrelude" (ELam ((PVar "core")) (EApp (EVar "referenceInNs") (EApp (EApp (EVar "resolvedPreludeScope") (EVar "rp")) (EVar "core"))))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
+(DTypeSig false "answerFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyVar "a")) (TyFun (TyVar "a") (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyFun (TyCon "String") (TyVar "a")))))))
+(DFunDef false "answerFrom" ((PVar "scopes") (PVar "read") (PVar "none") (PVar "coreOf") (PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EApp (EVar "read") (EVar "coreOf")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "read") (ELam (PWild) (EVar "scope")))) (arm (PCon "None") () (EVar "none")))))
+(DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyCon "NameScope")))))
+(DFunDef false "coreScopeIn" ((PVar "memo") (PVar "scopes") (PVar "fallback")) (EMatch (EUnOp "!" (EVar "memo")) (arm (PCon "Some" (PVar "scope")) () (EVar "scope")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "scope") (EMatch (EApp (EApp (EVar "omLookup") (ELit (LString "core"))) (EVar "scopes")) (arm (PCon "Some" (PVar "own")) () (EVar "own")) (arm (PCon "None") () (EApp (EVar "fallback") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "memo")) (EApp (EVar "Some") (EVar "scope")))) (DoExpr (EVar "scope"))))))
 (DTypeSig false "scopeClassFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "scopeClassOf") (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "n")))) (arm (PCon "None") () (EVar "ScopeOther"))))
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
@@ -1453,7 +1465,9 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "referenceFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
 (DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EApp (EVar "referenceIn") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "referenceIn" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
-(DFunDef false "referenceIn" ((PVar "scope") (PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n"))))
+(DFunDef false "referenceIn" ((PVar "scope") (PVar "n")) (EApp (EApp (EApp (EVar "referenceInNs") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n")))
+(DTypeSig false "referenceInNs" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
+(DFunDef false "referenceInNs" ((PVar "scope") (PVar "ns") (PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EVar "ns")) (EVar "n"))))
 (DTypeSig false "referenceOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "referenceOf" ((PCon "Some" (PCon "Bound" PWild (PVar "i")))) (EApp (EVar "Some") (EApp (EVar "Global") (EVar "i"))))
 (DFunDef false "referenceOf" (PWild) (EVar "None"))
@@ -1517,7 +1531,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "finishModuleMarking" ((PVar "mm") (PVar "env") (PVar "grouped") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "markTailDecls") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EFieldAccess (EVar "mm") "mmCtx")) (EFieldAccess (EFieldAccess (EVar "mm") "mmDictSet") "value")) (EApp (EVar "grantNameIn") (EVar "env"))) (EApp (EApp (EVar "rebuildGroupDecls") (EVar "grouped")) (EVar "prog"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false) (mem "withAliasMethodNames" false))))
@@ -1530,8 +1544,8 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCoreScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
-(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "recordHeadBinding" false) (mem "spellingNs" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
+(DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
@@ -1678,7 +1692,7 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "markClauseWith" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ArgRw") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")) (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
 (DFunDef false "markClauseWith" ((PVar "mctx") (PVar "rw") (PTuple (PVar "ps") (PVar "e"))) (ETuple (EVar "ps") (EApp (EApp (EApp (EApp (EVar "rewriteArgScoped") (EVar "mctx")) (EVar "rw")) (EApp (EVar "boundOfList") (EApp (EVar "patVarsListTc") (EVar "ps")))) (EVar "e"))))
 (DTypeSig true "markSetsOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PreludeMarkFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyCon "MarkSets"))))))))
-(DFunDef false "markSetsOf" ((PVar "gctx") (PVar "pmf") (PVar "coreDecls") (PVar "modules") (PVar "allDecls") (PVar "answers")) (EBlock (DoLet false false (PVar "scopes") (EMatch (EApp (EVar "scopeAnswersIn") (EVar "answers")) (arm (PCon "Ok" (PVar "found")) () (EVar "found")) (arm (PCon "Err" (PVar "gap")) () (EApp (EVar "panic") (EVar "gap"))))) (DoLet false false (PVar "units") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "userDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "argDispatchIdxByIdRef")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatchById") (EApp (EVar "argDispatchIndicesById") (EVar "userDecls"))))) (DoLet false false (PVar "rpNames") (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfReturnPos") (EApp (EVar "returnPosMethodNames") (EVar "userDecls")))) (DoLet false false (PVar "markSharedNames") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EVar "rpNames") (EFieldAccess (EVar "pmf") "pmfMethodConstraints")) (EApp (EVar "methodConstraintNames") (EVar "userDecls"))))) (DoLet false false (PVar "graphShadowNames") (EApp (EApp (EVar "buildStandaloneShadowsGraph") (EVar "allDecls")) (EVar "userDecls"))) (DoLet false false (PVar "ms") (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EApp (EVar "dedup") (EBinOp "++" (EVar "markSharedNames") (EVar "graphShadowNames")))) (fa "msMarkSharedNames" (EVar "markSharedNames")) (fa "msGraphShadowNames" (EVar "graphShadowNames")) (fa "msArgNames" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatch") (EApp (EVar "argDispatchIndices") (EVar "userDecls"))))) (fa "msPreludeDictNames" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "pmf") "pmfConstrainedNames")) (EVar "omEmpty"))) (fa "msScopeClass" (EFieldAccess (EVar "scopes") "saScopeClass")) (fa "msAliasKey" (EFieldAccess (EVar "scopes") "saAliasKey")) (fa "msReference" (EFieldAccess (EVar "scopes") "saReference")) (fa "msHeadReference" (EFieldAccess (EVar "scopes") "saHeadReference")) (fa "msDeclared" (EApp (EVar "declaredIn") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EFieldAccess (EVar "scopes") "saRuntime")) (EVar "units"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "markSetsRef")) (EApp (EVar "Some") (EVar "ms")))) (DoExpr (EVar "ms"))))
+(DFunDef false "markSetsOf" ((PVar "gctx") (PVar "pmf") (PVar "coreDecls") (PVar "modules") (PVar "allDecls") (PVar "answers")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "driveScopeAnswers") (EVar "answers"))) (DoLet false false (PVar "units") (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreDecls")) (EVar "modules"))) (DoLet false false (PVar "userDecls") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "argDispatchIdxByIdRef")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatchById") (EApp (EVar "argDispatchIndicesById") (EVar "userDecls"))))) (DoLet false false (PVar "rpNames") (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfReturnPos") (EApp (EVar "returnPosMethodNames") (EVar "userDecls")))) (DoLet false false (PVar "markSharedNames") (EApp (EVar "dedup") (EBinOp "++" (EBinOp "++" (EVar "rpNames") (EFieldAccess (EVar "pmf") "pmfMethodConstraints")) (EApp (EVar "methodConstraintNames") (EVar "userDecls"))))) (DoLet false false (PVar "graphShadowNames") (EApp (EApp (EVar "buildStandaloneShadowsGraph") (EVar "allDecls")) (EVar "userDecls"))) (DoLet false false (PVar "ms") (ERecordCreate "MarkSets" ((fa "msMarkRpNames" (EApp (EVar "dedup") (EBinOp "++" (EVar "markSharedNames") (EVar "graphShadowNames")))) (fa "msMarkSharedNames" (EVar "markSharedNames")) (fa "msGraphShadowNames" (EVar "graphShadowNames")) (fa "msArgNames" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EBinOp "++" (EFieldAccess (EVar "pmf") "pmfArgDispatch") (EApp (EVar "argDispatchIndices") (EVar "userDecls"))))) (fa "msPreludeDictNames" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "pmf") "pmfConstrainedNames")) (EVar "omEmpty"))) (fa "msScopeClass" (EFieldAccess (EVar "scopes") "saScopeClass")) (fa "msAliasKey" (EFieldAccess (EVar "scopes") "saAliasKey")) (fa "msReference" (EFieldAccess (EVar "scopes") "saReference")) (fa "msNamespace" (EFieldAccess (EVar "scopes") "saNamespace")) (fa "msDeclared" (EApp (EVar "declaredIn") (EBinOp "::" (ETuple (ELit (LString "runtime")) (EFieldAccess (EVar "scopes") "saRuntime")) (EVar "units"))))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "gctx") "markSetsRef")) (EApp (EVar "Some") (EVar "ms")))) (DoExpr (EVar "ms"))))
 (DData Private "UnitDecls" () ((variant "UnitDecls" (ConNamed (field "udValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "udMethods" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "udCtors" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig false "unitDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "UnitDecls")))
 (DFunDef false "unitDeclsOf" ((PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "prog"))) (DoExpr (ERecordCreate "UnitDecls" ((fa "udValues" (EVar "values")) (fa "udMethods" (EVar "methods")) (fa "udCtors" (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "declaredNames") (EVar "NsCtor")) (EVar "prog"))) (EVar "omEmpty"))))))))
@@ -1690,14 +1704,11 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "declaredIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Ident") (TyCon "Bool"))))
 (DFunDef false "declaredIn" ((PVar "units")) (EBlock (DoLet false false (PVar "tables") (EApp (EApp (EVar "omMapValues") (ELam ((PVar "ds")) (EApp (EVar "Ref") (EApp (EVar "Unindexed") (EVar "ds"))))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "unitInto")) (EVar "omEmpty")) (EVar "units")))) (DoExpr (ELam ((PAs "i" (PCon "Ident" (PVar "ns") (PVar "o") (PVar "n")))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "NsCtor")) (EBinOp "==" (EVar "o") (EVar "identOriginBuiltin"))) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "primitiveConstructors")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "identModule") (EVar "i"))) (EVar "tables")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cell")) () (EMatch (EVar "ns") (arm (PCon "NsValue") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udValues"))) (arm (PCon "NsMethod") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udMethods"))) (arm (PCon "NsCtor") () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EApp (EVar "indexedUnit") (EVar "cell")) "udCtors"))) (arm PWild () (EVar "False"))))))))))
 (DTypeSig true "scopeAnswersOf" (TyFun (TyCon "ResolvedProgram") (TyCon "ScopeAnswers")))
-(DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saHeadReference" (EApp (EApp (EApp (EVar "headReferenceOf") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
-(DTypeSig false "headReferenceOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))))
-(DFunDef false "headReferenceOf" ((PVar "built") (PVar "scopes") (PVar "rp") (PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "recordHeadBinding") (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (EVar "rp"))) (EVar "n")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (ELam ((PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EVar "recordHeadBinding") (EVar "scope")) (EVar "n"))))) (arm (PCon "None") () (ELam (PWild) (EVar "None"))))))
-(DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "ResolvedProgram") (TyCon "NameScope")))))
-(DFunDef false "coreScopeIn" ((PVar "built") (PVar "scopes") (PVar "rp")) (EMatch (EUnOp "!" (EVar "built")) (arm (PCon "Some" (PVar "scope")) () (EVar "scope")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "scope") (EMatch (EApp (EApp (EVar "omLookup") (ELit (LString "core"))) (EVar "scopes")) (arm (PCon "Some" (PVar "own")) () (EVar "own")) (arm (PCon "None") () (EApp (EVar "resolvedCoreScope") (EVar "rp"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "built")) (EApp (EVar "Some") (EVar "scope")))) (DoExpr (EVar "scope"))))))
-(DTypeSig false "scopeAnswersIn" (TyFun (TyApp (TyCon "Option") (TyCon "ScopeAnswers")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ScopeAnswers"))))
-(DFunDef false "scopeAnswersIn" ((PCon "Some" (PVar "found"))) (EApp (EVar "Ok") (EVar "found")))
-(DFunDef false "scopeAnswersIn" ((PCon "None")) (EApp (EVar "Err") (ELit (LString "markSetsOf: drive entered with no scope answers (no `withRejected` filled its inputs)"))))
+(DFunDef false "scopeAnswersOf" ((PVar "rp")) (EBlock (DoLet false false (PVar "scopes") (EApp (EVar "resolvedScopes") (EVar "rp"))) (DoLet false false (PVar "userScopes") (EApp (EApp (EVar "omDelete") (ELit (LString "core"))) (EVar "scopes"))) (DoLet false false (PVar "built") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "rung") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "coreScope") (ELam (PWild) (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "built")) (EVar "scopes")) (ELam (PWild) (EApp (EVar "resolvedCoreScope") (EVar "rp")))))) (DoLet false false (PVar "coreSpaces") (ELam (PWild) (EApp (EApp (EApp (EVar "coreScopeIn") (EVar "rung")) (EVar "scopes")) (ELam (PWild) (EApp (EApp (EVar "resolvedPreludeScope") (EVar "rp")) (EApp (EVar "resolvedCore") (EVar "rp"))))))) (DoExpr (ERecordCreate "ScopeAnswers" ((fa "saScopeClass" (EApp (EVar "scopeClassFrom") (EVar "userScopes"))) (fa "saAliasKey" (EApp (EVar "aliasKeyFrom") (EVar "userScopes"))) (fa "saReference" (ELam ((PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (ELam ((PVar "n")) (EApp (EApp (EVar "referenceIn") (EApp (EVar "coreScope") (ELit LUnit))) (EVar "n"))) (EApp (EApp (EVar "referenceFrom") (EVar "userScopes")) (EVar "mid"))))) (fa "saNamespace" (EApp (EApp (EApp (EApp (EVar "answerFrom") (EVar "scopes")) (ELam ((PVar "scopeOf")) (ELam ((PVar "ns") (PVar "n")) (EApp (EApp (EApp (EVar "referenceInNs") (EApp (EVar "scopeOf") (ELit LUnit))) (EVar "ns")) (EVar "n"))))) (ELam (PWild PWild) (EVar "None"))) (EVar "coreSpaces"))) (fa "saPrelude" (ELam ((PVar "core")) (EApp (EVar "referenceInNs") (EApp (EApp (EVar "resolvedPreludeScope") (EVar "rp")) (EVar "core"))))) (fa "saRuntime" (EApp (EVar "resolvedRuntime") (EVar "rp"))))))))
+(DTypeSig false "answerFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyVar "a")) (TyFun (TyVar "a") (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyFun (TyCon "String") (TyVar "a")))))))
+(DFunDef false "answerFrom" ((PVar "scopes") (PVar "read") (PVar "none") (PVar "coreOf") (PVar "mid")) (EIf (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EApp (EVar "read") (EVar "coreOf")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "read") (ELam (PWild) (EVar "scope")))) (arm (PCon "None") () (EVar "none")))))
+(DTypeSig false "coreScopeIn" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "NameScope"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyFun (TyCon "Unit") (TyCon "NameScope")) (TyCon "NameScope")))))
+(DFunDef false "coreScopeIn" ((PVar "memo") (PVar "scopes") (PVar "fallback")) (EMatch (EUnOp "!" (EVar "memo")) (arm (PCon "Some" (PVar "scope")) () (EVar "scope")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "scope") (EMatch (EApp (EApp (EVar "omLookup") (ELit (LString "core"))) (EVar "scopes")) (arm (PCon "Some" (PVar "own")) () (EVar "own")) (arm (PCon "None") () (EApp (EVar "fallback") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "memo")) (EApp (EVar "Some") (EVar "scope")))) (DoExpr (EVar "scope"))))))
 (DTypeSig false "scopeClassFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ScopeClass")))))
 (DFunDef false "scopeClassFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes")) (arm (PCon "Some" (PVar "scope")) () (EApp (EVar "scopeClassOf") (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "n")))) (arm (PCon "None") () (EVar "ScopeOther"))))
 (DTypeSig false "aliasKeyFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "AliasKeyBinding")))))
@@ -1705,7 +1716,9 @@ finishModuleMarking mm env grouped prog =
 (DTypeSig false "referenceFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameScope")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
 (DFunDef false "referenceFrom" ((PVar "scopes") (PVar "mid") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "scopes"))) (ELam ((PVar "scope")) (EApp (EApp (EVar "referenceIn") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "referenceIn" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef")))))
-(DFunDef false "referenceIn" ((PVar "scope") (PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n"))))
+(DFunDef false "referenceIn" ((PVar "scope") (PVar "n")) (EApp (EApp (EApp (EVar "referenceInNs") (EVar "scope")) (EApp (EVar "spellingNs") (EVar "n"))) (EVar "n")))
+(DTypeSig false "referenceInNs" (TyFun (TyCon "NameScope") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameRef"))))))
+(DFunDef false "referenceInNs" ((PVar "scope") (PVar "ns") (PVar "n")) (EApp (EVar "referenceOf") (EApp (EApp (EApp (EVar "namespaceBinding") (EVar "scope")) (EVar "ns")) (EVar "n"))))
 (DTypeSig false "referenceOf" (TyFun (TyApp (TyCon "Option") (TyCon "NameBinding")) (TyApp (TyCon "Option") (TyCon "NameRef"))))
 (DFunDef false "referenceOf" ((PCon "Some" (PCon "Bound" PWild (PVar "i")))) (EApp (EVar "Some") (EApp (EVar "Global") (EVar "i"))))
 (DFunDef false "referenceOf" (PWild) (EVar "None"))

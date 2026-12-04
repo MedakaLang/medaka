@@ -117,7 +117,7 @@ import lib.huffman.{
   decodeSym,
 }
 import lib.crc32.{crc32}
-import lib.container.{GzipHeader, emitGzipHeader, emitGzipTrailer}
+import lib.container.{GzipHeader(..), emitGzipHeader, emitGzipTrailer}
 import lib.inflate.{inflate, gunzipMember}
 import test.{expectEqual, expectTrue}
 

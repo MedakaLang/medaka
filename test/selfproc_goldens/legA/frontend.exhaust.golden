@@ -17,7 +17,7 @@ checkGroup : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String
 checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGroupCovered : Oracle -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGuardExhaustiveness : List Decl -> List String
-checkGuardExhaustivenessWith : (Unit -> Bool) -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
+checkGuardExhaustivenessWith : (Unit -> Bool) -> (String -> Bool) -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
 checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
 checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List (DiagCode, String, Option Loc)
 clauseBodyLoc : Expr -> Option Loc
@@ -67,6 +67,7 @@ hasConstructors : Decl -> Bool
 headBucketRow : List Pat -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headBuckets : List (List Pat) -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headCtors : List (List Pat) -> List String
+holdsRejectedCtor : Oracle -> Pat -> Bool
 ifaceDefaultClauses : List IfaceMethod -> List (String, (List Pat, Expr))
 ifaceMethodWarnings : Oracle -> IfaceMethod -> List (DiagCode, String, Option Loc)
 implClauses : List ImplMethod -> List (String, (List Pat, Expr))
@@ -107,6 +108,7 @@ patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
 plainCatchAll : (List Pat, Expr) -> Bool
 plainParameter : Pat -> Bool
 recFieldHasRange : RecPatField -> Bool
+recFieldHoldsRejected : Oracle -> RecPatField -> Bool
 recFieldIrrefutable : RecPatField -> Bool
 renderClauseWitness : Int -> Pat -> String
 renderConWit : Bool -> String -> List Pat -> String

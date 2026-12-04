@@ -6,7 +6,7 @@
 -- (docs/spec/SHADOW-SEMANTICS.md, L2 to L5), the qualified clause L10 and the
 -- classes of its decision table, section 3.
 
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 import list.{take}
 import frontend.ast.{
   Decl(..),
@@ -22,11 +22,13 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.name_scope.{
+  BuiltinNames(..),
   ImportedSurface(..),
   NameBinding(..),
   NameCollision(..),
   NameRung(..),
   NameScope,
+  PreludeNames,
   ambiguousSpaceImporters,
   bareBinding,
   bindingImporters,
@@ -35,12 +37,12 @@ import frontend.name_scope.{
   nameScopeOf,
   namespaceBinding,
   nameScopeWith,
+  noBuiltinNames,
   ownCollisions,
   preludeNamesOf,
   qualifiedBinding,
-  recordHeadBinding,
-  recordHeadContest,
   scopeCollisions,
+  scopePreludeNames,
   spellingNs,
 }
 import frontend.parser.{parseLocated}
@@ -200,20 +202,20 @@ export interface Sized a where
   sz : a -> Int
 """
 
--- The scope of [src] whose prelude rung also answers the catalog externs
--- `intToString` and `Ref`, and `True` as a builtin constructor, beside the
--- modules [mods].
-catalogScopeOf : List (String, String) -> String -> NameScope
-catalogScopeOf mods src =
+-- The scope of [src] against the prelude rung [names], beside the modules [mods].
+scopeUnder : PreludeNames -> List (String, String) -> String -> NameScope
+scopeUnder names mods src =
   let prog = declsOf src
-  nameScopeWith
-    mainKey
-    (preludeNamesOf
-      (omFromNames ["intToString", "Ref"] omEmpty)
-      ["True"]
-      prelude)
-    prog
-    (surfacesOf (knownOf mods) prog)
+  nameScopeWith mainKey names prog (surfacesOf (knownOf mods) prog)
+
+-- A prelude rung that also answers the catalog externs `intToString` and `Ref`,
+-- and `True` as a builtin constructor.
+catalogNames : PreludeNames
+catalogNames =
+  preludeNamesOf
+    (omFromNames ["intToString", "Ref"] omEmpty)
+    BuiltinNames { bnCtors = ["True"], bnTypes = [], bnLabels = [] }
+    prelude
 
 -- The catalog's identity of [n]: a value of the module `runtime`.
 catalogId : String -> Ident
@@ -227,17 +229,17 @@ intToString _ = "m"
 """
 
 test "L2: a catalog extern answers at the prelude rung, below every rung the module binds" =
-  let bare = catalogScopeOf [] "main = intToString\n"
-  let own = catalogScopeOf [] """
+  let bare = scopeUnder catalogNames [] "main = intToString\n"
+  let own = scopeUnder catalogNames [] """
 intToString _ = 1
 main = 0
 """
   let explicit =
-    catalogScopeOf [("m", valueM)] """
+    scopeUnder catalogNames [("m", valueM)] """
 import m.{intToString}
 main = 0
 """
-  let wild = catalogScopeOf [("m", valueM)] """
+  let wild = scopeUnder catalogNames [("m", valueM)] """
 import m.*
 main = 0
 """
@@ -277,15 +279,46 @@ test "L2: a core declaration answers over a catalog extern of its spelling" =
   let scope =
     nameScopeWith
       mainKey
-      (preludeNamesOf (omFromNames ["optionOr"] omEmpty) [] prelude)
+      (preludeNamesOf (omFromNames ["optionOr"] omEmpty) noBuiltinNames prelude)
       (declsOf "main = optionOr\n")
       []
   expectEqual
     (Some (Bound RungPrelude (valueId "core" "optionOr")))
     (bareBinding scope "optionOr")
 
+test "a built scope gives back the prelude tables it was built over" =
+  let names =
+    preludeNamesOf
+      (omFromNames ["intToString", "Ref"] omEmpty)
+      BuiltinNames { bnCtors = ["True"], bnTypes = ["Int"], bnLabels = ["IO"] }
+      prelude
+  let rebuilt =
+    scopePreludeNames
+      (nameScopeWith mainKey names (declsOf "data T = MkT\nmain = 0\n") [])
+  -- One spelling per table: a core value, a catalog extern, a builtin
+  -- constructor, a builtin type, a core interface and a builtin label.
+  let asked = [
+    (NsValue, "optionOr"),
+    (NsValue, "intToString"),
+    (NsCtor, "True"),
+    (NsType, "Int"),
+    (NsIface, "Foldable"),
+    (NsEffect, "IO"),
+  ]
+  let answersOver =
+    tables =>
+      let scope = nameScopeWith mainKey tables (declsOf "main = 0\n") []
+      map ((ns, n) => namespaceBinding scope ns n) asked
+  expectEach [
+    (
+      "every table answers",
+      expectEqual (length asked) (count isSome (answersOver names)),
+    ),
+    ("the same answers", expectEqual (answersOver names) (answersOver rebuilt)),
+  ]
+
 test "a builtin constructor answers at the prelude rung of the constructor namespace" =
-  let scope = catalogScopeOf [] "main = True\n"
+  let scope = scopeUnder catalogNames [] "main = True\n"
   expectEach [
     (
       "True",
@@ -301,7 +334,7 @@ test "a builtin constructor answers at the prelude rung of the constructor names
   ]
 
 test "a catalog extern spelled as a constructor answers with the constructors, as the value it is" =
-  let scope = catalogScopeOf [] "main = Ref 1\n"
+  let scope = scopeUnder catalogNames [] "main = Ref 1\n"
   expectEach [
     (
       "Ref",
@@ -861,7 +894,11 @@ test "a scope against prebuilt prelude tables is the scope nameScopeOf builds" =
   let surfaces = surfacesOf (knownOf [("a", valueA)]) prog
   let direct = nameScopeOf mainKey prog surfaces prelude
   let shared =
-    nameScopeWith mainKey (preludeNamesOf omEmpty [] prelude) prog surfaces
+    nameScopeWith
+      mainKey
+      (preludeNamesOf omEmpty noBuiltinNames prelude)
+      prog
+      surfaces
   expectEach [
     ("collisions", expectEqual (collisionRows direct) (collisionRows shared)),
     (
@@ -1041,8 +1078,8 @@ main = 0
 -- Expected answers are the namespace ladder: `importRung` states the import
 -- rungs and the label rule (every unaliased import is one rung, every import
 -- of a module installs its labels); the module's own declaration answering over
--- every import without a collision, and the prelude being a rung of the
--- constructor namespace alone, are the scope's own.
+-- every import without a collision, and the prelude being the last rung of each
+-- of the four namespaces, are the scope's own.
 
 -- One spelling of each of the four namespaces, declared differently by `a`
 -- and by `b`; `resolve_test.mdk`'s `spaceModules` declares the same two.
@@ -1488,68 +1525,29 @@ main = 0
 """))
   expectEqual [Some (1, 13)] starts
 
--- A record head names a type; a plain member brings the type `R` alone, so a
--- constructor `R` another import binds contests the head (MedakaLang/medaka#1319).
-test "a record head naming a member's type beside another import's constructor of its spelling is contested" =
+-- A record head is a constructor occurrence: a plain member or a dotted name
+-- brings the type `R` alone and binds no constructor, so beside another import's
+-- constructor `R` the head names that one.
+test "a record head's constructor is bound by a (..) member or a wildcard, never by a plain member" =
   let mods = [
     ("a", "public export data R = R { v : Int }\n"),
     ("b", "public export data S = Z | R Int\n"),
   ]
-  let contest src = recordHeadContest (scopeOf mods src) "R"
+  let head src = namespaceBinding (scopeOf mods src) NsCtor "R"
   expectEach [
     (
-      "a member beside a wildcard",
-      expectEqual
-        (Some ["a", "b"])
-        (contest """
+      "the member alone binds none",
+      expectNone (head """
 import a.{R}
-import b.*
 main = 0
 """),
     ),
-    ("the member alone", expectEqual None (contest """
-import a.{R}
+    ("the dotted name binds none", expectNone (head """
+import a.R
 main = 0
 """)),
     (
-      "a (..) member, whose constructor is ambiguous instead",
-      expectEqual None (contest """
-import a.{R(..)}
-import b.*
-main = 0
-"""),
-    ),
-  ]
-
--- A record head answers the constructor its spelling binds, and the type a plain
--- member or a dotted name brings only when no constructor binds the spelling.
-test "a record head answers its constructor first, then the type a member names" =
-  let mods = [
-    ("a", "public export data R = R { v : Int }\n"),
-    ("b", "public export data S = Z | R Int\n"),
-  ]
-  let head src = recordHeadBinding (scopeOf mods src) "R"
-  expectEach [
-    (
-      "the member alone answers the type",
-      expectEqual
-        (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head """
-import a.{R}
-main = 0
-"""),
-    ),
-    (
-      "the dotted name answers the type",
-      expectEqual
-        (Some (Bound RungExplicit (declId NsType "a" "R")))
-        (head """
-import a.R
-main = 0
-"""),
-    ),
-    (
-      "a (..) member answers the constructor",
+      "a (..) member binds the constructor",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "a" "R")))
         (head """
@@ -1558,7 +1556,7 @@ main = 0
 """),
     ),
     (
-      "another import's constructor answers over the member's type",
+      "beside a member, another import's constructor is the one bound",
       expectEqual
         (Some (Bound RungImport (declId NsCtor "b" "R")))
         (head """
@@ -1568,8 +1566,8 @@ main = 0
 """),
     ),
     (
-      "a spelling neither namespace binds answers nothing",
-      expectEqual None (head "main = 0\n"),
+      "a spelling no import binds answers nothing",
+      expectNone (head "main = 0\n"),
     ),
   ]
 
@@ -1609,7 +1607,7 @@ export interface Foldable t where
 ctorPreludeScope : List (String, String) -> String -> NameScope
 ctorPreludeScope = scopeOfWith ctorPrelude
 
-test "the prelude is a rung of the constructor namespace only, below every own declaration and import" =
+test "the prelude is the last rung of the constructor, type and interface namespaces, below every own declaration and import" =
   let foldable = """
 export interface Foldable t where
   len : t -> Int
@@ -1617,9 +1615,13 @@ export interface Foldable t where
   let alone = ctorPreludeScope [] "main = 0\n"
   expectEach [
     (
-      "a prelude constructor alone",
+      "a prelude constructor, type and interface alone",
       expectEqual
-        [Some (Bound RungPrelude (declId NsCtor "core" "Has")), None, None]
+        [
+          Some (Bound RungPrelude (declId NsCtor "core" "Has")),
+          Some (Bound RungPrelude (declId NsType "core" "Opt")),
+          Some (Bound RungPrelude (declId NsIface "core" "Foldable")),
+        ]
         [
           namespaceBinding alone NsCtor "Has",
           namespaceBinding alone NsType "Opt",
@@ -1659,8 +1661,17 @@ main = 0
     (
       "a prelude interface alone",
       expectEqual
-        None
+        (Some (Bound RungPrelude (declId NsIface "core" "Foldable")))
         (namespaceBinding (scopeOf [] "main = 0\n") NsIface "Foldable"),
+    ),
+    (
+      "an empty prelude answers no interface",
+      expectEqual
+        None
+        (namespaceBinding
+          (scopeOfWith (coreExports []) [] "main = 0\n")
+          NsIface
+          "Foldable"),
     ),
     (
       "an import beside the prelude, `import core.*` written",
@@ -1674,6 +1685,246 @@ main = 0
 """)
           NsIface
           "Foldable"),
+    ),
+  ]
+
+-- A prelude declaring a type, an interface and an effect label beside the
+-- builtin heads `Int` and `__tuple2__` and the builtin label `IO`.
+rungPrelude : ModuleExports
+rungPrelude =
+  coreExports
+    (declsOf
+      """
+public export data Opt a = Has a | Nix
+export interface Ordish t where
+  cmp : t -> Int
+export effect Fx
+""")
+
+rungBuiltins : BuiltinNames
+rungBuiltins = BuiltinNames {
+  bnCtors = [],
+  bnTypes = ["Int", "__tuple2__"],
+  bnLabels = ["IO"],
+}
+
+-- The prelude rung over `rungPrelude` and `rungBuiltins`.
+rungNames : PreludeNames
+rungNames = preludeNamesOf omEmpty rungBuiltins rungPrelude
+
+-- The binding of the type `Opt`, the interface `Ordish` and the label `Fx`.
+rungAnswers : NameScope -> List (Option NameBinding)
+rungAnswers scope = [
+  namespaceBinding scope NsType "Opt",
+  namespaceBinding scope NsIface "Ordish",
+  namespaceBinding scope NsEffect "Fx",
+]
+
+test "NS5: an own type or label answers over the prelude's, whatever its origin" =
+  let scope =
+    scopeUnder rungNames [] """
+data Opt = Mine
+effect Fx
+effect IO
+main = 0
+"""
+  expectEach [
+    (
+      "an own type over a core type",
+      expectEqual
+        (Some (Bound RungOwn (declId NsType mainKey "Opt")))
+        (namespaceBinding scope NsType "Opt"),
+    ),
+    (
+      "an own label over a core label",
+      expectEqual
+        (Some (Bound RungOwn (declId NsEffect mainKey "Fx")))
+        (namespaceBinding scope NsEffect "Fx"),
+    ),
+    (
+      "an own label over a builtin label",
+      expectEqual
+        (Some (Bound RungOwn (declId NsEffect mainKey "IO")))
+        (namespaceBinding scope NsEffect "IO"),
+    ),
+  ]
+
+test "NS5: an import answers over the prelude's type, interface and label" =
+  let theirs =
+    """
+public export data Opt = Theirs
+export interface Ordish t where
+  cmp2 : t -> Int
+export effect Fx
+"""
+  let explicit =
+    scopeUnder
+      rungNames
+      [("m", theirs)]
+      """
+import m.{Opt, Ordish, Fx}
+main = 0
+"""
+  let wild = scopeUnder rungNames [("m", theirs)] """
+import m.*
+main = 0
+"""
+  expectEach [
+    (
+      "explicit",
+      expectEqual
+        [
+          Some (Bound RungExplicit (declId NsType "m" "Opt")),
+          Some (Bound RungExplicit (declId NsIface "m" "Ordish")),
+          Some (Bound RungExplicit (declId NsEffect "m" "Fx")),
+        ]
+        (rungAnswers explicit),
+    ),
+    (
+      "wildcard",
+      expectEqual
+        [
+          Some (Bound RungWild (declId NsType "m" "Opt")),
+          Some (Bound RungWild (declId NsIface "m" "Ordish")),
+          Some (Bound RungWild (declId NsEffect "m" "Fx")),
+        ]
+        (rungAnswers wild),
+    ),
+  ]
+
+test "the prelude rung answers core's type, interface and label by declaring module, then the builtins" =
+  let scope = scopeUnder rungNames [] "main = 0\n"
+  let coreInt =
+    nameScopeWith
+      mainKey
+      (preludeNamesOf
+        omEmpty
+        rungBuiltins
+        (coreExports (declsOf "public export data Int = IntBox\n")))
+      (declsOf "main = 0\n")
+      []
+  expectEach [
+    (
+      "core's declarations",
+      expectEqual
+        [
+          Some (Bound RungPrelude (declId NsType "core" "Opt")),
+          Some (Bound RungPrelude (declId NsIface "core" "Ordish")),
+          Some (Bound RungPrelude (declId NsEffect "core" "Fx")),
+        ]
+        (rungAnswers scope),
+    ),
+    (
+      "a builtin head",
+      expectEqual
+        [
+          Some (Bound RungPrelude (Ident NsType identOriginBuiltin "Int")),
+          Some
+            (Bound RungPrelude (Ident NsType identOriginBuiltin "__tuple2__")),
+        ]
+        [
+          namespaceBinding scope NsType "Int",
+          namespaceBinding scope NsType "__tuple2__",
+        ],
+    ),
+    (
+      "a builtin label",
+      expectEqual
+        (Some (Bound RungPrelude (Ident NsEffect identOriginBuiltin "IO")))
+        (namespaceBinding scope NsEffect "IO"),
+    ),
+    (
+      "a core declaration answers over a builtin of its spelling",
+      expectEqual
+        (Some (Bound RungPrelude (declId NsType "core" "Int")))
+        (namespaceBinding coreInt NsType "Int"),
+    ),
+    (
+      "no name, no answer",
+      expectEqual
+        [None, None, None]
+        [
+          namespaceBinding scope NsType "Nope",
+          namespaceBinding scope NsIface "Opt",
+          namespaceBinding scope NsEffect "Opt",
+        ],
+    ),
+    (
+      "a dotted spelling with no import under its alias",
+      expectEqual
+        [None, None, None]
+        [
+          namespaceBinding scope NsType "A.Opt",
+          namespaceBinding scope NsIface "A.Ordish",
+          namespaceBinding scope NsEffect "A.Fx",
+        ],
+    ),
+  ]
+
+test "the prelude rung is no ambiguity and names no importer" =
+  let mods = [
+    ("a", "public export data Opt = A\n"),
+    ("b", "public export data Opt = B\n"),
+  ]
+  let both = scopeUnder rungNames mods """
+import a.{Opt}
+import b.*
+main = 0
+"""
+  let clash = scopeUnder rungNames mods """
+import a.*
+import b.*
+main = 0
+"""
+  let alone = scopeUnder rungNames [] "main = 0\n"
+  expectEach [
+    (
+      "an explicit and a wildcard import of one name answer at the explicit rung",
+      expectEqual
+        (Some (Bound RungExplicit (declId NsType "a" "Opt")))
+        (namespaceBinding both NsType "Opt"),
+    ),
+    (
+      "two wildcard imports are ambiguous between themselves alone",
+      expectEqual
+        (Some
+          (Ambiguous RungWild [
+            declId NsType "a" "Opt",
+            declId NsType "b" "Opt",
+          ]))
+        (namespaceBinding clash NsType "Opt"),
+    ),
+    (
+      "a prelude-answered name has no importer",
+      expectEqual
+        [[], [], []]
+        [
+          bindingImporters alone NsType "Opt",
+          bindingImporters alone NsIface "Ordish",
+          bindingImporters alone NsEffect "Fx",
+        ],
+    ),
+    (
+      "a prelude-answered name is no ambiguity",
+      expectEqual
+        [None, None, None]
+        [
+          ambiguousSpaceImporters alone NsType "Opt",
+          ambiguousSpaceImporters alone NsIface "Ordish",
+          ambiguousSpaceImporters alone NsEffect "Fx",
+        ],
+    ),
+  ]
+
+test "a record head spelled as a prelude type with no such constructor binds no constructor" =
+  let scope = scopeUnder rungNames [] "main = 0\n"
+  expectEach [
+    ("the type's spelling", expectNone (namespaceBinding scope NsCtor "Opt")),
+    (
+      "a prelude constructor",
+      expectEqual
+        (Some (Bound RungPrelude (declId NsCtor "core" "Has")))
+        (namespaceBinding scope NsCtor "Has"),
     ),
   ]
 
@@ -1874,7 +2125,7 @@ public export data Box = Box Int
 
 test "an alias-qualified catalog spelling answers from the surfaces aliased, whether or not it reads as a constructor" =
   let scope =
-    catalogScopeOf [("rt", runtimeModule)] """
+    scopeUnder catalogNames [("rt", runtimeModule)] """
 import rt as R
 main = 0
 """
@@ -1908,12 +2159,15 @@ main = 0
   ]
 
 test "a capitalised extern the module declares or imports answers as the value it is, over the catalog's" =
-  let own = catalogScopeOf [] """
+  let own = scopeUnder catalogNames [] """
 extern Ref : a -> Ref a
 main = 0
 """
   let explicit =
-    catalogScopeOf [("rt", runtimeModule)] """
+    scopeUnder
+      catalogNames
+      [("rt", runtimeModule)]
+      """
 import rt.{Ref}
 main = 0
 """

@@ -218,6 +218,34 @@ Unchanged when the set is empty.
 [1, 2]
 ```
 
+### `toSeq`
+
+```
+toSeq : Set a -> Seq a
+toSeq s
+```
+
+The elements in ascending order, produced on demand.
+
+```medaka
+> toList (toSeq (fromList [3, 1, 2]))
+[1, 2, 3]
+```
+
+### `toSeqFrom`
+
+```
+toSeqFrom : Ord a => a -> Set a -> Seq a
+toSeqFrom from s
+```
+
+The elements that are at least `from`, in ascending order.
+
+```medaka
+> toList (toSeqFrom 2 (fromList [3, 1, 2]))
+[2, 3]
+```
+
 ## Filtering
 
 ### `filter`

@@ -54,6 +54,7 @@ import frontend.resolve.{
   resolveFile,
   resolveGraph,
   stampDeclWith,
+  stampGraphTyOrigins,
   userModuleId,
 }
 import support.ordmap.{
@@ -77,7 +78,6 @@ import types.tc_mark.{
   buildStandaloneShadowsGraph,
   methodMarkCtx,
   moduleMarkCtx,
-  scopeAnswersIn,
   scopeAnswersOf,
 }
 import types.tc_occurrence.{
@@ -106,6 +106,7 @@ import types.tc_types.{
   ScopeClass(..),
   ScopeAnswers(..),
   AliasKeyBinding(..),
+  scopeAnswersIn,
 }
 import types.tc_grants.{clausesOf}
 import support.util.{
@@ -766,6 +767,14 @@ answersWithRuntime : List Decl ->
   ScopeAnswers
 answersWithRuntime runtime prelude units =
   scopeAnswersOf (resolveGraph (openWalk runtime prelude) units)
+
+-- The graph [units] with type, interface and label identity stamped as a drive of
+-- them stamps it, over no prelude: each module from what its scope answers.
+export
+stampedUnits : List (String, List Decl) -> List (String, List Decl)
+stampedUnits units =
+  let answers = answersOf [] units
+  snd (stampGraphTyOrigins answers.saNamespace [] units)
 
 -- The mark sets a drive's preamble publishes to [g] for the graph [units], over no
 -- prelude: the sets `markSetsOf` computes from `units` and what their scopes answer.

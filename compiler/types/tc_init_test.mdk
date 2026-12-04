@@ -19,7 +19,6 @@ import frontend.ast.{Decl, Loc(..), Route(..)}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
-import frontend.resolve.{stampGraphTyOrigins}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEqual, expectTrue}
@@ -44,7 +43,7 @@ import types.tc_init.{
   narrowSolvedSites,
   orderOver,
 }
-import types.tc_mark_test.{installMarkSets}
+import types.tc_mark_test.{installMarkSets, stampedUnits}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
 import types.tc_occurrence.{binopDispatchMethod, unopMethod}
@@ -72,7 +71,7 @@ subjectOf : (String -> List Decl) ->
   (InitInputs, InitGraph)
 subjectOf parser mods imported =
   let parsed = map (m => (fst m, desugar (parser (snd m)))) mods
-  let stamped = snd (stampGraphTyOrigins [] (_ _ => None) [] parsed)
+  let stamped = stampedUnits parsed
   let g = (fresh ()).mcGraph
   g.declEnvsRef :=
     buildDeclEnvs

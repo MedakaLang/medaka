@@ -19,6 +19,7 @@ import frontend.ast.{
   stripLocE,
   noBinderId,
   mapFunClause,
+  mapFieldAssign,
   unminted,
   EvId,
   BinderId(..),
@@ -189,9 +190,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 -- lint-disable-next-line rule-duplicate-body
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
-
-mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
 
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)

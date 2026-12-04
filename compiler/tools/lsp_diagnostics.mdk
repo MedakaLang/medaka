@@ -3,7 +3,7 @@ import driver.diagnostic_value.{
   Diag(..), Fix(..), DiagId(..), diagIdText, Severity(..)
 }
 import support.source_index.{SourceIndex, sourcePositionToOffset}
-import tools.lsp_positions.{locToLspRange}
+import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
 import tools.source_snapshot.{SourceSnapshot(..), SnapshotId(..), snapshotId}
 import tools.source_edits.{SourceEdit(..), validateSourceEdits}
 import frontend.syntax_source.{SourceSpan(..)}
@@ -35,36 +35,35 @@ export
 diagnosticWithRange : Json -> Diag -> Json
 diagnosticWithRange range d = jObject (fields range d)
 
+fixLocs : Fix -> List Loc
+fixLocs (Fix loc _) = [loc]
+fixLocs (FixEdits _ edits) = map fst edits
+
+-- A fix with any location outside its text is omitted whole: a replacement at
+-- a range the text never had edits the wrong text, and half a multi-edit fix
+-- applies half a change. The diagnostic itself stays published.
 fixField : SourceIndex -> Option Fix -> List (String, Json)
-fixField index (Some (Fix loc replacement)) = [
-  (
-    "fix",
-    jObject [
-      ("range", optionOr JNull (locToLspRange index loc)),
-      ("replacement", JString replacement),
-    ],
-  ),
-]
-fixField index (Some (FixEdits applicability edits)) = [
-  (
-    "fix",
-    fixEditsJson
-      (loc => optionOr JNull (locToLspRange index loc))
-      applicability
-      edits,
-  ),
-]
+fixField index (Some fix) =
+  if all (loc => isSome (locToLspRange index loc)) (fixLocs fix) then
+    [("fix", fixJson index fix)]
+  else
+    []
 fixField _ None = []
 
-export
-diagnosticJson : SourceIndex -> Diag -> Json
-diagnosticJson index d = diagnosticJsonOr index JNull d
+-- Total only for a fix whose locations all fit: `fixField` checks first.
+fixJson : SourceIndex -> Fix -> Json
+fixJson index (Fix loc replacement) = jObject [
+  ("range", jRangeOfLoc index loc),
+  ("replacement", JString replacement),
+]
+fixJson index (FixEdits applicability edits) =
+  fixEditsJson (jRangeOfLoc index) applicability edits
 
 export
 diagnosticJsonOr : SourceIndex -> Json -> Diag -> Json
 diagnosticJsonOr index fallback (Diag sev code msg loc help fix) =
   let range = match loc
-    Some l => optionOr JNull (locToLspRange index l)
+    Some l => optionOr fallback (locToLspRange index l)
     None => fallback
   let d = Diag sev code msg loc help fix
   jObject (fields range d ++ fixField index fix)

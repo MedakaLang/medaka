@@ -1,5 +1,5 @@
--- A record head names a type, so through a hub that re-exports `R` without
--- `(..)` the record pattern and construction both name a's record: 104
+-- A hub that re-exports `R` without `(..)` carries no constructor, so the
+-- record pattern and construction are each unbound, remedy `import a.{R(..)}`
 import h.{R}
 
 getV : R -> Int

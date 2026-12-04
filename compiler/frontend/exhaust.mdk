@@ -175,6 +175,10 @@ public export data Oracle = Oracle {
   -- for the scope walks that answer it.  Every oracle but the guard pass's says
   -- `otherwiseUnbound`.
   otherwiseBound : Unit -> Bool,
+  -- Whether resolve rejected the constructor spelling: a clause group with such
+  -- a head gets no coverage claim, only resolve's error.  Every oracle but the
+  -- guard pass's knows of none.
+  rejectedCtor : String -> Bool,
 }
 
 -- The answer for a module known not to bind `otherwise`: a guard spelled
@@ -234,6 +238,7 @@ buildOracle decls =
           ++ flatMap rowSiblings builtinTypeCtors),
     scanOr = True,
     otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
 
 hasConstructors : Decl -> Bool
@@ -319,6 +324,7 @@ buildOracleOver acc front =
         (addAbsent acc.oaSiblings (flatMap rowSiblings builtinTypeCtors)),
     scanOr = True,
     otherwiseBound = otherwiseUnbound,
+    rejectedCtor = _ => False,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -1036,6 +1042,10 @@ checkGroup oracle name clauses
   -- A ragged group is rejected by resolve (`ClauseArityMismatch`); its rows
   -- cannot form a matrix, so no coverage claim is made about it.
   | anyList (c => listLen (clausePats c) /= groupArity clauses) clauses = []
+  -- Nor about a group one of whose constructor heads resolve rejected: that
+  -- error is the one the group gets.
+  | anyList (c => anyList (holdsRejectedCtor oracle) (clausePats c)) clauses =
+    []
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
@@ -1147,6 +1157,25 @@ guardCondsLoc ((GBool e) :: rest) = match clauseBodyLoc e
 guardCondsLoc ((GBind _ e) :: rest) = match clauseBodyLoc e
   Some l => Some l
   None => guardCondsLoc rest
+
+holdsRejectedCtor : Oracle -> Pat -> Bool
+holdsRejectedCtor oracle (PCon c _ ps) =
+  oracle.rejectedCtor c || anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PRec c _ fields _) =
+  oracle.rejectedCtor c || anyList (recFieldHoldsRejected oracle) fields
+holdsRejectedCtor oracle (PCons h t) =
+  holdsRejectedCtor oracle h || holdsRejectedCtor oracle t
+holdsRejectedCtor oracle (PTuple ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PList ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (POr ps) = anyList (holdsRejectedCtor oracle) ps
+holdsRejectedCtor oracle (PAs _ _ _ p) = holdsRejectedCtor oracle p
+holdsRejectedCtor oracle (PAnn p _) = holdsRejectedCtor oracle p
+holdsRejectedCtor _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
+
+recFieldHoldsRejected : Oracle -> RecPatField -> Bool
+recFieldHoldsRejected oracle (RecPatField _ _ _ (Some p)) =
+  holdsRejectedCtor oracle p
+recFieldHoldsRejected _ _ = False
 
 groupArity : List (List Pat, Expr) -> Int
 groupArity [] = 0
@@ -1297,7 +1326,8 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- `bound` asks whether the checked module binds `otherwise`, so a guard spelled
 -- `otherwise` is not the prelude's `True`; the pass has no scope to decide it
 -- itself, and importing the scope walkers here would widen every typechecker
--- module's import closure.
+-- module's import closure.  `rejected` asks whether resolve rejected a
+-- constructor spelling in the checked module, for the same reason.
 -- The superset lets the multi-clause path see IMPORTED ADTs
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
@@ -1315,13 +1345,15 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- the checkDecls⊆oracleDecls overlap is harmless.)
 export
 checkGuardExhaustivenessWith : (Unit -> Bool) ->
+  (String -> Bool) ->
   List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkGuardExhaustivenessWith bound oracleDecls checkDecls =
+checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
   let oracle = { buildOracle (checkDecls ++ oracleDecls) |
     otherwiseBound = bound,
+    rejectedCtor = rejected,
   }
   flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
@@ -1336,7 +1368,9 @@ checkNamedGroup oracle (name, clauses) = checkGroup oracle name clauses
 export
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustiveness prog =
-  map warningMessage (checkGuardExhaustivenessWith otherwiseUnbound prog prog)
+  map
+    warningMessage
+    (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) prog prog)
 
 warningMessage : (DiagCode, String, Option Loc) -> String
 warningMessage (_, msg, _) = msg
@@ -1392,7 +1426,7 @@ exhaustToLinesWith bound oracleDecls checkDecls =
   joinNl
     (map
       warningMessage
-      (checkGuardExhaustivenessWith bound oracleDecls checkDecls))
+      (checkGuardExhaustivenessWith bound (_ => False) oracleDecls checkDecls))
 
 -- entry-only oracle (self-contained single file: no imports available)
 export

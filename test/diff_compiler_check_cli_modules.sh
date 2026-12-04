@@ -2144,8 +2144,8 @@ fi
 # `externSchemes` (compiler/types/typecheck.mdk) used to turn each `DExtern`'s
 # declared `Ty` into a `Scheme` OUTSIDE `stampTyOrigins`' walk, so every `Mono`
 # flowing out of an extern's declared type reached its consumers `OriginUnresolved`
-# on BOTH driver arms.  It now stamps under `externTyOriginScope`
-# (compiler/frontend/resolve.mdk).
+# on BOTH driver arms.  It now stamps the extern signatures from the prelude rung
+# of the drive's scope answers (compiler/types/tc_types.mdk).
 #
 # 🔬 WHAT WAS MEASURED, first-hand, on this tree, rather than inferred.  The
 # goal-side dispatch head for a user-declared interface at `Float`, dumped by a
@@ -2162,12 +2162,12 @@ fi
 # hundreds, so the probe was able to fail.  Neither probe is in the tree; the legs
 # below are the observable consequences that are.
 #
-# ⚠️ SUPPLY IS TOTAL ON THE USER-FACING ARMS ONLY, and that is stated because it is
-# a real bound on the claim, not a caveat about it.  The prelude-FLATTENED internal
-# passes (`elaborateDict`, `discoverPromoted`, `discoverPromotedJoint`,
-# `checkMatchToLines`) have no prelude boundary to attribute `Option`/`Ordering`/
-# `Result` to, so they pass `externTyOriginScope []` and those three heads stay
-# absent there.  That is symmetric rather than partial: on those paths the
+# ⚠️ SUPPLY IS TOTAL ON THE USER-FACING ARMS ONLY, and that is stated because it is a
+# real bound on the claim, not a caveat about it.  The prelude-FLATTENED internal passes
+# (`elaborateDict`, `discoverPromoted`, `discoverPromotedJoint`, `checkMatchToLines`)
+# have no prelude boundary to attribute `Option`/`Ordering`/`Result` to, so they run on
+# a drive of an empty core, which has a rung of builtins only, and those three heads
+# stay absent there.  That is symmetric rather than partial: on those paths the
 # prelude's OWN declarations are unstamped too (`checkProgramSeededSplit` with
 # `coreProg0 = []`), so both sides of every comparison are equally identity-less.
 #

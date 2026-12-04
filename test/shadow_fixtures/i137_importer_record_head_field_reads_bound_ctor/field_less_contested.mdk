@@ -1,0 +1,11 @@
+-- A head with no written field is judged by the typechecker: the head is p's
+-- positional `R`, never a's record, so `R { .. }` is an unknown record
+import a.{R, mk}
+import p.*
+
+isR : R -> Int
+isR r = match r
+  R { ... } => 1
+  _ => 2
+
+main = println (debug (isR (mk 5)))

@@ -25,7 +25,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Super(..)}
 import list.{reverse}
-import types.repr.{IfaceRef}
+import types.repr.{IfaceRef(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 
 -- One predicate in a closure.  `superPath` is empty for nothing: a seed's path
@@ -150,7 +150,7 @@ keepFresh key (n :: rest) seen =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Super" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DData Public "SuperNode" ("p") ((variant "SuperNode" (ConNamed (field "superPath" (TyApp (TyCon "List") (TyCon "Int"))) (field "superIface" (TyCon "IfaceRef")) (field "superPayload" (TyVar "p"))))) ())
 (DTypeSig true "superClosure" (TyFun (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyVar "p") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyVar "p"))))) (TyFun (TyFun (TyCon "IfaceRef") (TyFun (TyVar "p") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))))
@@ -183,7 +183,7 @@ keepFresh key (n :: rest) seen =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Super" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DData Public "SuperNode" ("p") ((variant "SuperNode" (ConNamed (field "superPath" (TyApp (TyCon "List") (TyCon "Int"))) (field "superIface" (TyCon "IfaceRef")) (field "superPayload" (TyVar "p"))))) ())
 (DTypeSig true "superClosure" (TyFun (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super"))))) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyVar "p") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyVar "p"))))) (TyFun (TyFun (TyCon "IfaceRef") (TyFun (TyVar "p") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyVar "p"))) (TyApp (TyCon "List") (TyApp (TyCon "SuperNode") (TyVar "p"))))))))

@@ -1,0 +1,54 @@
+from pathlib import Path
+import tempfile,subprocess as sp,sys,os,shutil,time
+repo,install,worker,s=map(Path,sys.argv[1:]);d=Path(tempfile.mkdtemp(dir=s,prefix='vm-prepared-library-controls-'));print(d,flush=True)
+dist=d/'install';lib=dist/'stdlib';shutil.copytree(install/'stdlib',lib)
+app=d/'app';app.mkdir();prime=d/'prep.mdk';ready=d/'ready'
+base={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_STUDY'))}
+base.update(MEDAKA_ROOT=str(dist),GC_MARKERS='1',MEDAKA_VM_LINK='require',GC_INITIAL_HEAP_SIZE='268435456')
+def test(label,entry,imports,expected,*,change=None,flags=(),extra=None,contains=b'',out=None):
+    ready.unlink(missing_ok=True)
+    prime.write_text(''.join('import '+m+'\n' for m in imports)+'main =\n  let _ = writeFile "'+str(ready)+'" "ready"\n  let _ = readLine ()\n  ()\n')
+    wr=d/(label+'.worker-route');cr=d/(label+'.cli-route')
+    env={**base,**(extra or {})};proc=sp.Popen([worker,*flags,entry],cwd=app,env={**env,'VM_STUDY_ENV':'prepared','VM_STUDY_PRIME':str(prime),'MEDAKA_VM_LINK_REPORT':str(wr)},stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE)
+    previous=None
+    try:
+        until=time.monotonic()+15
+        while not ready.exists() and proc.poll() is None and time.monotonic()<until:time.sleep(.02)
+        assert ready.exists(),(label,proc.poll(),proc.communicate(timeout=2))
+        wr.unlink(missing_ok=True)
+        if change:
+            side,contents=change;previous=side.read_bytes() if side.exists() else None
+            if contents is None:side.unlink()
+            else:side.write_bytes(contents)
+        stdout,err=proc.communicate(input=b'go\n',timeout=40)
+        study=[l for l in err.splitlines(keepends=True) if l.startswith(b'study ')]
+        if proc.returncode==0:assert len(study)==1,(label,err)
+        err=b''.join(l for l in err.splitlines(keepends=True) if not l.startswith(b'study '))
+        gold=sp.run([install/'medaka','run',*flags,entry],cwd=app,env={**env,'MEDAKA_VM_LINK_REPORT':str(cr)},stdin=sp.DEVNULL,capture_output=True,timeout=40)
+        result=(proc.returncode,stdout,err,wr.read_bytes() if wr.exists() else None)
+        control=(gold.returncode,gold.stdout,gold.stderr,cr.read_bytes() if cr.exists() else None)
+        assert control==result,(label,control,result)
+        assert gold.returncode==expected and contains in gold.stderr and (out is None or gold.stdout==out),(label,control)
+        print(label,gold.returncode,' '.join(study[-1].decode().split()[-3:]) if study else '-',repr(err[:90]),flush=True)
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait()
+        if change:
+            if previous is None:side.unlink(missing_ok=True)
+            else:side.write_bytes(previous)
+startup=repo/'test/stage_count_fixtures/startup4.mdk';imports=['fs','regex','json','map']
+test('four-import',startup,imports,0,out=b'hi\n')
+test('async',repo/'test/engine_fixtures/async_main_dispatch.mdk',['async'],0,out=b'start\n[1, 2, 3]\n46\n')
+entry=lib/'list_test.mdk';entry.write_text('import list.{head}\nmain = head [4]\n')
+test('sibling',entry,['list'],0,out=b'Some 4\n')
+entry=app/'use_io.mdk';entry.write_text('import io.{runCommandOk}\nmain = println (runCommandOk "true" [])\n')
+test('library-target-refusal',entry,['io'],1,contains=b'runCommand')
+for label,change in [('missing-syntax',(lib/'string.mdkd',None)),('damaged-syntax',(lib/'string.mdkd',b'torn\n')),('missing-facts',(lib/'string.mdki',None)),('damaged-facts',(lib/'string.mdki',b'torn\n')),('source-bytes',(lib/'string.mdk',(lib/'string.mdk').read_bytes()+b'\n'))]:
+    if label=='source-bytes':test(label,startup,imports,1,change=change,contains=b'package was built from other stdlib sources')
+    else:test(label,startup,imports,0,change=change,out=b'hi\n')
+test('strict-damaged-facts',startup,imports,1,change=(lib/'string.mdki',b'torn\n'),extra={'MEDAKA_STRICT':'1'},contains=b'stale')
+test('no-interface',startup,imports,0,extra={'MEDAKA_NO_INTERFACE':'1'},out=b'hi\n')
+test('closed',startup,imports,0,extra={'MEDAKA_VM_LINK':'closed'},out=b'hi\n')
+test('json',startup,imports,0,flags=['--json'],out=b'hi\n')
+entry=app/'chosen.mdk';entry.write_text('import helper.{x}\nmain = println x\n');side=app/'helper.mdk';side.write_text('export\nx = 8\n')
+test('fresh-user-dependency',entry,[],0,change=(side,b'export\nx = 13\n'),out=b'13\n')
+print('PASS',flush=True)

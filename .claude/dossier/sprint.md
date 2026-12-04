@@ -61,6 +61,8 @@ found the LSP percent-decode miss (#5044) that review and slice checks had misse
 added in the fix round (a summary-run helper in the fmt write-safety test) reached PR CI violating the gate registry's
 stdout-only grading because `medaka gate verify` was not re-run after the round.
 
+**A report line saying a runnable thing was not probed is run or struck.** `packages-every-uri`'s S0 (a colon in a relative MCP `file`) sat in S-uri-local-2's report as "I did not probe it" (line 108); the end review ran it. MedakaLang/medaka#5554 would list such sentences.
+
 ## sprint-packet
 
 **The slice branch name is unique per slice and per re-dispatch.** Worktrees share one `.git`,

@@ -9,7 +9,7 @@
 -- never all zero), so every other fraction is pinned as `None`.
 
 import time.{
-  DateTime,
+  DateTime(..),
   addDuration,
   durationBetween,
   formatIso,

@@ -445,6 +445,24 @@ export
 stdinEntry : String
 stdinEntry = "<stdin>"
 
+-- The name a load gives a program text with no file and no directory behind
+-- it, whose text the caller's `read` override serves.  Nothing of it is found
+-- relative to the working directory, as `stdinEntry`'s is: `entryDirectory`
+-- says what it has instead.
+export
+textEntry : String
+textEntry = "<source>"
+
+-- The directory the entry [entry] is found from, or `None` for `textEntry`,
+-- which has none.  An entry with no directory is admitted under the stdlib
+-- root, the last root of its load, and its imports resolve there; it reads no
+-- `medaka.toml` and declares no dependency; its home is no root, so trust
+-- grants it nothing; and it is judged as a file of no project.
+export
+entryDirectory : String -> Option String
+entryDirectory entry =
+  if entry == textEntry then None else Some (parentDir entry)
+
 -- The whole program text from standard input, or why there is none.  `readAll`
 -- decodes lossily and cannot tell a read failure from an empty stream, so an
 -- empty result is refused as unreadable, and a U+FFFD in the text is refused
@@ -472,15 +490,22 @@ stdinReadOverride text path = if path == stdinEntry then Some text else None
 -- interior dot (`probe.perm.mdk`) carries the id `probe.perm`, which as an import
 -- would read as the nested path `probe/perm.mdk`.  The entry is a file the user
 -- named, so that file wins when it lies under a root; an import never gets this,
--- so `import probe.perm` still means `probe/perm.mdk`.
+-- so `import probe.perm` still means `probe/perm.mdk`.  An entry with no
+-- directory (`entryDirectory`) lies under the stdlib root, with no file.
 entryUnderRoots : List String -> String -> <IO> Option (String, String)
-entryUnderRoots [] _ = None
-entryUnderRoots (r :: rs) entry =
+entryUnderRoots roots entry = match entryDirectory entry
+  Some _ => fileUnderRoots roots entry
+  None => map (r => (entry, r)) (last roots)
+
+-- `entryUnderRoots` for an entry with a directory.
+fileUnderRoots : List String -> String -> <IO> Option (String, String)
+fileUnderRoots [] _ = None
+fileUnderRoots (r :: rs) entry =
   let under = entryUnder r entry
   if entry /= "" && under && (entry == stdinEntry || fileExists entry) then
     Some (entry, r)
   else
-    entryUnderRoots rs entry
+    fileUnderRoots rs entry
 
 -- Whether the root `r` holds the entry path `entry` as the user typed it:
 -- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
@@ -959,7 +984,7 @@ export type ModuleParser = String -> String -> <IO> Result ParseError (List Decl
 -- placeholder-loc parseResult).  A parse failure becomes a `LoadParseFailed`
 -- tagged with this module's path and the exact source `parseFn` saw.
 readModuleAt : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   <IO> Result LoadError (List Decl)
 readModuleAt parseFn read path = match read path
@@ -1291,11 +1316,12 @@ innerPackageOf cPath best (name, cRoot) =
 
 -- The entry's id: its path below the first root containing it, as the entry
 -- has always been keyed (MedakaLang/medaka#1223 keeps that convention).
--- `path` is the file the load reads for it.
+-- `path` is the file the load reads for it.  An entry with no file behind it
+-- keeps the id it is spelled by.
 mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
 mintEntry scope roots entry path =
   let id = ModuleAt (entryHome scope roots entry) (segmentsBelow roots entry)
-  if entry == stdinEntry then
+  if entry == stdinEntry || isNone (entryDirectory entry) then
     id
   else
     spelledOrFile scope (canonicalOrSelf path) id
@@ -1675,15 +1701,22 @@ importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
 -- resolved to nothing.  [edges] are `importEdges` of [prog], so they pair with
 -- its `DUse`s in order.
 rewriteDecls : List ImportEdge -> List Decl -> List Decl
-rewriteDecls _ [] = []
-rewriteDecls edges ((DUse exported path loc) :: ds) =
+rewriteDecls edges prog =
+  if any importKeyChanged edges then rewriteImports edges prog else prog
+
+importKeyChanged : ImportEdge -> Bool
+importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
+importKeyChanged (EdgeMissing _ _ _) = False
+
+rewriteImports : List ImportEdge -> List Decl -> List Decl
+rewriteImports [] prog = prog
+rewriteImports _ [] = []
+rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
   if useModId path == "core" then
-    DUse exported path loc :: rewriteDecls edges ds
-  else match edges
-    e :: rest =>
-      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
-    [] => DUse exported path loc :: rewriteDecls [] ds
-rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
+    d :: rewriteImports edges ds
+  else
+    DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
+rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
 
 rewrittenPath : ImportEdge -> UsePath -> UsePath
 rewrittenPath (EdgeTo { written, id }) path =
@@ -1769,24 +1802,26 @@ projectTrust : String ->
   String ->
   List (String, List Decl) ->
   <IO> (List String, TrustClasses)
-projectTrust entry roots stdlibRoot mods =
-  match findProjectRoot (parentDir (entryFileOf roots entry))
-    Some projectRoot =>
-      let trustedRoots =
-        internalTrustedRoots
-          (manifestAllowsInternal projectRoot)
-          roots
-          stdlibRoot
-      trustAndClasses
-        TrustOwnProject
-        (judgedModsGo
-          (readDeps projectRoot)
-          roots
-          stdlibRoot
-          trustedRoots
-          (map fst mods))
-    None =>
-      trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
+projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
+  Some projectRoot =>
+    let trustedRoots =
+      internalTrustedRoots (manifestAllowsInternal projectRoot) roots stdlibRoot
+    trustAndClasses
+      TrustOwnProject
+      (judgedModsGo
+        (readDeps projectRoot)
+        roots
+        stdlibRoot
+        trustedRoots
+        (map fst mods))
+  None => trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
+
+-- The project root of the entry [entry] of a load over [roots], found from its
+-- file (`entryFileOf`); none for an entry with no directory.
+entryProjectRoot : List String -> String -> <IO> Option String
+entryProjectRoot roots entry = do
+  _ <- entryDirectory entry
+  findProjectRoot (parentDir (entryFileOf roots entry))
 
 trustAndClasses : TrustClass ->
   List ModuleJudgement ->
@@ -1879,11 +1914,10 @@ stdlibOwnedMods : String ->
   String ->
   List (String, List Decl) ->
   <IO> List String
-stdlibOwnedMods entry roots stdlibRoot mods =
-  match findProjectRoot (parentDir (entryFileOf roots entry))
-    Some projectRoot =>
-      stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
-    None => stdlibTrustedMods [] roots stdlibRoot mods
+stdlibOwnedMods entry roots stdlibRoot mods = match entryProjectRoot roots entry
+  Some projectRoot =>
+    stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
+  None => stdlibTrustedMods [] roots stdlibRoot mods
 
 -- The names `stdlibJudged` trusts.
 stdlibTrustedMods : List (String, String) ->
@@ -1975,7 +2009,8 @@ data ModuleJudgement = ModuleJudgement {
 -- `stdlib/crypto`, which is not itself a trusted root.  Each module's home is
 -- judged against the entry's own `roots` as well, in the same pass; `trustedNames`
 -- filters the result.  A module whose home is none of `roots`,
--- `stdlibRoot` or under it belongs to another package.
+-- `stdlibRoot` or under it belongs to another package, unless it is an entry
+-- with no directory, which belongs to none.
 judgedModsGo : List (String, String) ->
   List String ->
   String ->
@@ -1996,7 +2031,9 @@ judgedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
           ModuleJudgement {
               mjMod = m,
               mjTrusted = contains home trustedRoots || inStdlib,
-              mjForeign = not (contains home ownRoots || inStdlib),
+              mjForeign =
+                isSome (entryDirectory path)
+                  && not (contains home ownRoots || inStdlib),
             }
             :: rest
         None => rest
@@ -2094,7 +2131,7 @@ isTestFile path = endsWith testFileSuffix (canonicalOrSelf path)
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
 visitModF : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2353,7 +2390,7 @@ overrideNote (replaced, chosen) = OverrideNote {
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
 visitModChecked : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2470,7 +2507,7 @@ notImportableMessage m file =
   "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
 visitModsF : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   MintScope ->
   PackageGraph ->
   List String ->
@@ -2505,7 +2542,7 @@ visitModsF parseFn read scope graph roots stack seen0 a0 importer xs0 = go seen0
 -- another file (`probe.perm.mdk` is not `probe/perm.mdk`); otherwise its id is
 -- resolved like an import from the entry's package.
 walkFromEntry : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
@@ -2515,7 +2552,7 @@ walkFromEntry parseFn read typed roots =
 -- `walkFromEntry` beside the judgement of the load's package graph: the walk's
 -- result has no graph when the walk fails after a valid one.
 walkJudged : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> JudgedWalk
@@ -2529,13 +2566,15 @@ walkJudged parseFn read typed roots =
     }
 
 walkGraph : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   List String ->
   String ->
   PackageGraph ->
   <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkGraph parseFn read roots entry graph =
-  let deps = readDeps (findProjectRootOrSelf (parentDir entry))
+  let deps = match entryDirectory entry
+    Some dir => readDeps (findProjectRootOrSelf dir)
+    None => []
   let scope = mintScopeOf deps roots
   let spelled = moduleIdOfPath roots entry
   let target = match entryUnderRoots roots entry
@@ -2549,7 +2588,9 @@ walkGraph parseFn read roots entry graph =
       id = mintEntry scope roots entry path,
       file = path,
       contextRoot = root,
-      homeRoot = root,
+      homeRoot = match entryDirectory entry
+        Some _ => root
+        None => "",
     }
     _ => EdgeMissing spelled "" target
   map
@@ -2596,11 +2637,15 @@ public export data JudgedLoad = JudgedLoad {
   jlJudged : GraphJudged,
 }
 
--- `packageGraphOfTyped` beside what the judgement read, on either outcome.
+-- `packageGraphOfTyped` beside what the judgement read, on either outcome.  The
+-- package of an entry with no directory is the stdlib root, which holds no
+-- manifest.
 export
 judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
-judgeGraphOfTyped roots typed =
-  judgeGraphFrom (entryDirOfRoots roots typed) findProjectRoot roots typed
+judgeGraphOfTyped roots typed = match entryDirectory typed
+  Some _ =>
+    judgeGraphFrom (entryDirOfRoots roots typed) findProjectRoot roots typed
+  None => judgeGraphFrom (dirOf typed) (_ => last roots) roots typed
 
 -- `judgeGraphOfTyped` for the directory [home] the package of [typed] is found
 -- from, finding a project root with [findRoot].
@@ -2640,7 +2685,7 @@ withoutNotes = map fst
 -- A `read` of `(_ => None)` is exactly `loadProgram` (disk-only) plus paths.
 -- Uses placeholder-loc `parseResult`.
 export
-loadProgramFilesE : (String -> Option String) ->
+loadProgramFilesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2655,7 +2700,7 @@ loadProgramFilesE read entry roots =
 -- this so type-error diagnostics get expr-level ranges, mirroring the single-doc
 -- `analyzeFrom` over `parseLocated`.
 export
-loadProgramFilesLocatedE : (String -> Option String) ->
+loadProgramFilesLocatedE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2665,7 +2710,7 @@ loadProgramFilesLocatedE read entry roots =
 -- `loadProgramFilesLocatedE` also handing back the requirements the root
 -- manifest replaced, for a surface that prints them.
 export
-loadProgramFilesLocatedNotesE : (String -> Option String) ->
+loadProgramFilesLocatedNotesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2674,7 +2719,7 @@ loadProgramFilesLocatedNotesE read entry roots =
 
 export
 loadProgramFilesUsing : ModuleParser ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2752,7 +2797,7 @@ finishCachedLoad _ (Err e) = Err e
 
 export
 loadProgramFilesLocatedCached : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result String (List (String, String, List Decl))
@@ -2763,7 +2808,7 @@ loadProgramFilesLocatedCached parseCacheRef read entry roots =
 
 export
 loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl))
@@ -2781,7 +2826,7 @@ loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
 export
 loadProgramFilesLocatedCachedNotesE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
@@ -2797,7 +2842,7 @@ loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
 
 export
 loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
@@ -2816,7 +2861,7 @@ loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
 export
 loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
@@ -2835,7 +2880,7 @@ loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots
 export
 loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
   List String ->
   <IO> JudgedLoad

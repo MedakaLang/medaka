@@ -43,7 +43,7 @@ import frontend.parser.{
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugar, desugarIn, checkDerives}
 import frontend.resolve.{
-  ResError,
+  ResError(..),
   ResolvedModule,
   ResolvedProgram,
   TrustClass(..),
@@ -66,6 +66,7 @@ import frontend.resolve.{
   resolvedCore,
   resolvedErrorsByFile,
   resolvedErrors,
+  resolvedErrorsByModule,
   resolvedExports,
   resolvedExportTable,
   resolvedModules,
@@ -147,6 +148,7 @@ import driver.loader.{
   loadProgramFilesLocatedCachedSourcesJudgedE,
   loadedSourceOf,
   stdinEntry,
+  textEntry,
   parseCachedLocated,
   loadProgramFilesUsing,
   dropPathTriple,
@@ -883,14 +885,32 @@ memoBindsOtherwise memo decls = match !memo
     bound
 
 -- The guard-exhaustiveness warnings of `checked`, with the module's own answer
--- to whether it binds `otherwise`.  Every caller that checks a module's guards
--- goes through this pair, so none can forget the answer.
+-- to whether it binds `otherwise`, and its resolve errors [resErrs]: a clause
+-- group holding a constructor head resolve rejected gets that error alone, no
+-- coverage warning.  Every caller that checks a module's guards goes through
+-- this pair, so none can forget the answer.
 export
-checkedGuardWarnings : List Decl ->
+checkedGuardWarnings : List ResError ->
+  List Decl ->
   List Decl ->
   List (DiagCode, String, Option Loc)
-checkedGuardWarnings oracleDecls checked =
-  checkGuardExhaustivenessWith (otherwiseBoundIn checked) oracleDecls checked
+checkedGuardWarnings resErrs oracleDecls checked =
+  let rejected = omFromNames (flatMap rejectedCtorSpelling resErrs) omEmpty
+  checkGuardExhaustivenessWith
+    (otherwiseBoundIn checked)
+    (n => omHasKey n rejected)
+    oracleDecls
+    checked
+
+-- The spelling of the constructor occurrence [e] rejects.
+rejectedCtorSpelling : ResError -> List String
+rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
+rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
+rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
+rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
+rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
+rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
+rejectedCtorSpelling _ = []
 
 export
 checkedGuardLines : List Decl -> List Decl -> String
@@ -915,9 +935,14 @@ analyzeSurface : (List String -> <e> List (String, List String)) ->
 analyzeSurface exportsFor modName driveName walk raw desugared =
   let runtimeP = walk.rwRuntime
   let coreP = walk.rwPrelude
+  let resolved = resolveFile walk driveName desugared
   -- Oracle superset = target + prelude (runtime + core) so exhaustiveness of a
   -- multi-clause function over a prelude ADT (Result/Option/…) isn't false-flagged.
-  let guardWarns = checkedGuardWarnings (raw ++ runtimeP ++ coreP) raw
+  let guardWarns =
+    checkedGuardWarnings
+      (resolvedErrors resolved)
+      (raw ++ runtimeP ++ coreP)
+      raw
   -- #1375 clause (b) / #1499: an interface method of THIS module whose name is a
   -- prelude standalone.  Unlike the guard-exhaustiveness pass above, this predicate
   -- has no surface-sugar dependency, so it reads the DESUGARED decls — a defaulted
@@ -928,7 +953,6 @@ analyzeSurface exportsFor modName driveName walk raw desugared =
   -- Derives live only on the RAW tree (`desugar` clears the field), so this reads
   -- `raw`, not `desugared`.
   let deriveDiags = map deriveErrToDiag (checkDerives raw)
-  let resolved = resolveFile walk driveName desugared
   let resErrs = hintResErrors exportsFor (resolvedErrors resolved)
   let resDiags = map diagOfResError resErrs
   let guardDiags = map guardWarnToDiag guardWarns
@@ -1475,9 +1499,9 @@ cacheRemove f ((k, v) :: rest)
 wrappedRead : Ref (List (String, String)) ->
   Ref (List (String, Diag)) ->
   Ref (OrdMap (List Decl)) ->
-  (String -> Option String) ->
+  (String -> <FileRead> Option String) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedRead cacheRef staleRef parseCacheRef read path = do
   src <- read path
   match parseCachedLocated parseCacheRef src
@@ -1495,7 +1519,7 @@ wrappedRead cacheRef staleRef parseCacheRef read path = do
 wrappedReadFor : ProjectLoad ->
   Ref (List (String, Diag)) ->
   String ->
-  Option String
+  <FileRead> Option String
 wrappedReadFor load staleRef path =
   wrappedRead load.plCache staleRef load.plParseCache load.plRead path
 
@@ -1579,7 +1603,7 @@ public export data ProjectLoad = ProjectLoad {
   plParseCache : Ref (OrdMap (List Decl)),
   plParse : ModuleParser,
   plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
-  plRead : String -> Option String,
+  plRead : String -> <FileRead> Option String,
   plEntry : String,
   plRoots : List String,
   plRuntimeSrc : String,
@@ -1598,7 +1622,7 @@ public export data ProjectQuery = ProjectQuery {
 -- A load with fresh, call-private caches.  A caller whose caches must outlive the
 -- call (the LSP's session caches) builds its own `ProjectLoad`.
 export
-freshLoad : (String -> Option String) ->
+freshLoad : (String -> <FileRead> Option String) ->
   String ->
   List String ->
   String ->
@@ -1756,6 +1780,19 @@ analyzeProjectKeyedSources : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
   <IO | e> SourcesAnalysis
 analyzeProjectKeyedSources exportsFor query =
+  let (loaded, analysis) = keyedLoad exportsFor query
+  SourcesAnalysis {
+    saKeyed = analysis.paKeyed,
+    saDiags = analysis.paDiags,
+    saSources = loaded.jlSources,
+    saJudged = loaded.jlJudged,
+  }
+
+-- The load of [query] beside the analysis of what it read.
+keyedLoad : (List String -> <e> List (String, List String)) ->
+  ProjectQuery ->
+  <IO | e> (JudgedLoad, ProjectAnalysis)
+keyedLoad exportsFor query =
   let load = query.pqLoad
   let staleRef = newStale ()
   let wread = wrappedReadFor load staleRef
@@ -1766,13 +1803,7 @@ analyzeProjectKeyedSources exportsFor query =
       wread
       load.plEntry
       load.plRoots
-  let analysis = projectKeyedFromLoad exportsFor query staleRef loaded.jlResult
-  SourcesAnalysis {
-    saKeyed = analysis.paKeyed,
-    saDiags = analysis.paDiags,
-    saSources = loaded.jlSources,
-    saJudged = loaded.jlJudged,
-  }
+  (loaded, projectKeyedFromLoad exportsFor query staleRef loaded.jlResult)
 
 projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
   ProjectQuery ->
@@ -2280,6 +2311,7 @@ typecheckDiagsFold outputs sibling warnings resolved mods modPairs tcByMid bucke
     rpOutputs = outputs,
     rpDesugared = desugaredPool,
     rpTc = omFromPairs (reverseL tcByMid) omEmpty,
+    rpResErrors = omFromPairs (resolvedErrorsByModule resolved) omEmpty,
   }
   foldModuleTc
     passes
@@ -2310,6 +2342,7 @@ data RawPasses = RawPasses {
   rpOutputs : DriveOutputs,
   rpDesugared : OrdMap (List Decl),
   rpTc : OrdMap (List TcDiag, List TcDiag),
+  rpResErrors : OrdMap (List ResError),
 }
 
 -- The chain key under which a caller's analyze serves the bucketing fold's
@@ -2539,7 +2572,13 @@ rawTreeDiags passes known (mid, _, prog) =
         subject
         known
         (mid, desugared)
-      (checkedGuardWarnings (imported ++ passes.rpPrelude) prog, exports)
+      (
+        checkedGuardWarnings
+          (optionOr [] (omLookup mid passes.rpResErrors))
+          (imported ++ passes.rpPrelude)
+          prog,
+        exports,
+      )
   -- #1375 clause (b) / #1499, per module: this module's own interface methods
   -- against the prelude standalones, named by its own module id.  Reads the
   -- DESUGARED decls, not raw — see the FLAT-half comment in `analyzeSurface`
@@ -3483,13 +3522,6 @@ cjParseErrJson : String -> String -> ParseError -> String
 cjParseErrJson target src e =
   cjAllToJson [(target, src, [parseErrDiag target e])]
 
--- Single-module check → JSON.  Parse errors are detected FIRST; otherwise the
--- single-file located pipeline runs and its diags serialize via cjAllToJson.
--- Pure — NO import resolution — so it is exactly right for inline `source` (no
--- file on disk to resolve imports against) and for a no-import file.  `target` is
--- the value that lands in each diagnostic's `file` field (cjRangeOfLoc ignores the
--- filename inside each Loc), so an inline check can pass a stable synthetic name.
---
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
 -- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
 -- `CjParts` also carries the ENTRY's path key — the value a caller needs to
@@ -3506,63 +3538,9 @@ ppCheckJson : CheckJson -> String
 ppCheckJson (CjRendered json) = json
 ppCheckJson (CjParts _ triples) = cjAllToJson triples
 
-export
-checkJsonSingle : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (String, Bool)
-checkJsonSingle exportsFor modName allowInternal rsrc csrc target src =
-  let (cj, hasErr) =
-    checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src
-  (ppCheckJson cj, hasErr)
-
-export
-checkJsonSingleParts : (List String -> <e> List (String, List String)) ->
-  String ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <e> (CheckJson, Bool)
-checkJsonSingleParts exportsFor modName allowInternal rsrc csrc target src =
-  match parseResult src
-    Err e => (CjRendered (cjParseErrJson target src e), True)
-    Ok _ =>
-      let front =
-        fileFront
-          exportsFor
-          modName
-          allowInternal
-          TrustNoProject
-          rsrc
-          csrc
-          (parseLocated src)
-      let diags = flatMap snd front.foDiags
-      let hasErr = anyList diagIsError diags
-      -- #1236: fold the main-shape warning (`main () = …` / `main = 1 + 2`) into
-      -- the SAME envelope `check --json` already builds, instead of leaving it
-      -- entirely absent from this channel. Only on a clean program (no type
-      -- error already reported) — mirrors `checkRoute`'s human-CLI gating, and keeps
-      -- the warning from contradicting the errors already reported for an ill-typed
-      -- program.  (`mainShapeWarnings` itself is now free: it reads the `mainSchemeRef`
-      -- the drive above already populated, rather than re-elaborating.)
-      let mainWarns =
-        if hasErr then
-          []
-        else
-          let entryRaw = parseLocated src
-          mainShapeWarnings [] [] [] entryRaw
-      (CjParts target [(target, src, diags ++ mainWarns)], hasErr)
-
 -- The single-module envelope over a module's whole diagnostic list: the
--- main-shape warning joins it only on a clean program, as in
--- `checkJsonSingleParts`.  `decls` are the entry's located decls, read after
--- the drive that judged `main`.
+-- main-shape warning joins it only on a clean program.  `decls` are the
+-- entry's located decls, read after the drive that judged `main`.
 export
 cjSingleParts : String -> String -> List Decl -> List Diag -> (CheckJson, Bool)
 cjSingleParts target src decls diags =
@@ -3655,6 +3633,35 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ => cjGraphParts target stdlibDir mods front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
+
+-- A text with no file checked as `check` checks a file whose imports resolve
+-- over the stdlib alone: the load has no directory (`textEntry`), so a module of
+-- the working directory is unknown and no manifest is read.  The answer keeps
+-- `textEntry` as its `file`.
+export
+checkJsonText : String -> String -> String -> String -> <IO> (CheckJson, Bool)
+checkJsonText stdlibDir rsrc csrc src =
+  let load =
+    freshLoad
+      (path => if path == textEntry then Some src else None)
+      textEntry
+      -- Never `[]`: a load with no root would read `./medaka.toml`.
+      [stdlibDir]
+      rsrc
+      csrc
+  let (loaded, analysis) =
+    keyedLoad (stdlibExportsReader stdlibDir) (checkQuery load stdlibDir)
+  match loaded.jlResult
+    Err le => (cjLoadFailure textEntry src stdlibDir le, True)
+    Ok (modsWithPath, _) => match modsWithPath
+      [(_, _, decls)] =>
+        cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
+      _ =>
+        cjGraphParts
+          textEntry
+          stdlibDir
+          (map dropPathTriple modsWithPath)
+          analysis.paDiags
 
 -- The graph's test sibling pairs: every module, wherever it
 -- sits in the graph, whose file is the test sibling of a module the graph loaded

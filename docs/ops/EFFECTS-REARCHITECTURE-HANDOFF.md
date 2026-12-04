@@ -670,9 +670,9 @@ landed is itemised in [Effects architecture](../../compiler/EFFECTS-ARCHITECTURE
   what they are.
 - #3304 had a second half: the label's NAME crossed a member-list hop once
   `nsEffects` carried it, but its declaring identity did not
-  (`typeOriginExports` carried `effect:` origin rows for wildcard hops only),
+  (the old origin export table carried `effect:` origin rows for wildcard hops only),
   so `<Logging>` from the facade and `<Logging>` from `doLog` were two labels
-  (`T-EFFECT-LEAK`). `reexportedEffectOrigins` applies the same binding rule.
+  (`T-EFFECT-LEAK`). The scope's effect-label rung applies the same binding rule.
 
 **The whole-diff review (on `1c431448e`), reproduced first and answered:**
 

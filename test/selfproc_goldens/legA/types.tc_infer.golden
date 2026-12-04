@@ -85,7 +85,7 @@ inferMatch : TcEnv -> Mono -> List Arm -> Mono
 inferMemberClauses : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> List Atom
 inferProduced : TcEnv -> List Expr -> List (Option Loc, Mono)
 inferRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> Expr -> Mono
-inferRecordCreate : TcEnv -> String -> List FieldAssign -> Mono
+inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono
 inferRecordCreateWith : TcEnv -> String -> RecordInfo -> List FieldAssign -> Mono
 inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdateField : TcEnv -> Expr -> List FieldAssign -> String -> EvId -> Mono
@@ -102,7 +102,7 @@ inferVar : TcEnv -> String -> Mono
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
-inferVariantUpdate : TcEnv -> String -> Expr -> List FieldAssign -> Mono
+inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
 isBinderArms : List Arm -> Bool
 isConPat : Pat -> Bool
 isDoBindMethod : String -> Bool

@@ -1,0 +1,54 @@
+from pathlib import Path
+import sys,struct,hashlib,functools,os,subprocess as sp,tempfile
+repo,work,raw,installation=map(Path,sys.argv[1:]);s=work.parent
+sys.setrecursionlimit(50000)
+def scope_graph(path):
+    data=path.read_bytes()
+    roots=struct.unpack_from('<5Q',data,0);p=40; nodes=[None]
+    def u64():
+        nonlocal p
+        n=struct.unpack_from('<Q',data,p)[0];p+=8;return n
+    while p<len(data):
+        tag=data[p:p+1];p+=1;n=u64()
+        if tag==b'b':
+            cell=data[p:p+n];p+=n;nodes.append((tag,cell,[]))
+            if len(nodes)==2 and not cell[24:].startswith((b'@scope:',b'@link-rows\0')):return None
+        else:
+            assert tag==b'v' and n%8==0 and n>=8
+            header=data[p:p+8];p+=8;children=[]
+            for _ in range(n//8-1):
+                k=data[p:p+1];p+=1;children.append((k,u64()))
+            nodes.append((tag,header,children))
+    @functools.lru_cache(maxsize=None)
+    def digest(idx):
+        tag,body,children=nodes[idx]
+        h=hashlib.sha256(tag+struct.pack('<Q',len(body))+body)
+        for k,arg in children:
+            h.update(k)
+            h.update(struct.pack('<Q',arg) if k==b'i' else digest(arg))
+        return h.digest()
+    label=nodes[roots[0]][1][24:-1].decode()
+    return label,digest(roots[4]).hex()
+def scopes(where):
+    vals=[r for p in sorted(where.glob('*.tree')) if (r:=scope_graph(p))]
+    out=dict(vals);assert len(out)==len(vals)
+    return out
+full=scopes(work/'captures');print('reference',len(full),flush=True);assert len(full)==60 and "@link-rows" in full
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_IMAGE','VM_SCOPE'))}
+env.update(MEDAKA_ROOT=str(installation),MEDAKA_VM_LINK='require',GC_MARKERS='1')
+home=Path(tempfile.mkdtemp(dir=s,prefix='vm-import-scope-equivalence-'))
+p=home/'reversed.mdk'
+lines=(raw/'imports.mdk').read_text().splitlines();p.write_text('\n'.join([*reversed([x for x in lines if x.startswith('import ')]),*[x for x in lines if not x.startswith('import ')]])+'\n')
+for name,entry,expect,count in [('startup',repo/'test/stage_count_fixtures/startup4.mdk',b'hi\n',12),('reversed',p,b'ok\n',len(full))]:
+    store=home/(name+'-capture');store.mkdir()
+    cmd=[work/'producer','run',entry]
+    proc=sp.run(cmd,env={**env,'VM_IMAGE_OUT':str(store)},cwd=home,capture_output=True,timeout=240)
+    assert (proc.returncode,proc.stdout,proc.stderr)==(0,expect,b''),proc
+    observed=scopes(store);assert len(observed)==count,(len(observed),count)
+    for label,actual in observed.items():assert full[label]==actual,(name,label,full[label],actual)
+    # Negative control for the same comparator: alter one byte in a captured binding.
+    sample=next(p for p in store.glob('*.tree') if (v:=scope_graph(p)) and v[0]=='@scope:string')
+    b=bytearray(sample.read_bytes());needle=b'nextChar\0';n=b.rfind(needle);assert n>=0
+    b[n]=ord('z');fault=home/(name+'-fault.tree');fault.write_bytes(b)
+    key,wrong=scope_graph(fault);assert wrong!=full[key],(name,key)
+    print(name,len(observed),'equal; changed string binding rejected',flush=True)

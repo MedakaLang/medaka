@@ -1,5 +1,5 @@
 -- The hub carries a's record type without its constructor, and this module
--- declares a constructor `R` of its own; the head `H.R` names a's record: 7
+-- declares a constructor `R` of its own; the alias binds no `H.R`: unbound
 import h as H
 
 data Q = R Int

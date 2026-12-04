@@ -89,7 +89,7 @@ entryReport : DriveInputs -> Bool -> Option (Int, Int) -> ResolvedProgram -> TcR
 entryReportFromDiags : List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> String
 entryReportOut : DriveInputs -> Bool -> Option (Int, Int) -> ResolvedProgram -> (TcReport, DriveOutputs)
 entrySplit : TcReport -> (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
-externSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)
+externSchemes : ModuleCtx -> (Ns -> String -> Option NameRef) -> List Decl -> List (String, Scheme)
 findingsOnto : List DrainFinding -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 foldModules : FoldPlan a b -> Option (ModuleServe a) -> b -> OracleAcc -> List Decl -> ModuleCtx -> List (String, List Decl) -> (b, Option (ModuleServe a), ModuleCtx)
 freezeFrom : Int -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))

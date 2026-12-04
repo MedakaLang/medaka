@@ -27,6 +27,7 @@ import frontend.ast.{
   MethodDefault(..),
   Pat,
   mapFunClause,
+  mapFieldAssign,
   PropParam,
   Section(..),
 }
@@ -282,9 +283,6 @@ mapSection : (Expr -> Expr) -> Section -> Section
 mapSection _ (SecBare op) = SecBare op
 mapSection g (SecRight op e) = SecRight op (g e)
 mapSection g (SecLeft e op) = SecLeft (g e) op
-
-mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
-mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
 
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)

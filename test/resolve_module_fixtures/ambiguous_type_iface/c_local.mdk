@@ -1,7 +1,7 @@
 -- CONTROL 1 — THE LOCAL-DECLARATION EXCLUSION, both namespaces.  Imports BOTH
 -- declarers AND declares its own `Widget` and its own `Speak`.  A name this module
 -- declares is not a participant in the ambiguity, it SETTLES it — the same rule
--- `tyOriginScope`'s precedence argument states for identity, and the same one
+-- `name_scope`'s own-over-import rung states for identity, and the same one
 -- `namespaceBinding` already applies to every namespace.
 --
 -- Contributes ZERO rows.  Drop the local-declaration exclusion from either namespace and

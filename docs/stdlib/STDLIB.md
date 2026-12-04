@@ -342,6 +342,12 @@ implementations here — use the dispatch path instead:
 Use `import seq as S` to generate values on demand. For example,
 `S.unfold (n => Some (n, n + 1)) 0 |> S.take 3 |> S.toList` produces
 `[0, 1, 2]`. A finite prefix can be taken from an unbounded source.
+A sequence is `Foldable`, so the prelude's `sum`, `length`, `find`, `any` and `all` work
+on it, and `++` appends two sequences. The generators are `S.range`, `S.iterate`,
+`S.repeat` and `S.cycle`; `iterate`, `repeat` and `cycle` never end (`cycle` of an empty
+sequence is empty), so take a prefix or stop at a `find`. The adapters `map.toSeq` and
+`map.toSeqFrom`, `set.toSeq` and `set.toSeqFrom`, and `string.toSeq` turn a container
+into a sequence; `string.toSeq` yields its characters.
 `grapheme.lazySplit` lets callers read a prefix of a string's grapheme clusters.
 [Sequence reference](seq.md) · [Grapheme reference](grapheme.md)
 
