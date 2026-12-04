@@ -23,6 +23,9 @@ them). It turns argv and a root file into a dependency-ordered module list, runs
 | `vm_probe.mdk` | Internal typed scalar value probes: elaborate located source graphs with checked entry manifests and scalar result proofs, then compile, execute or write an Int object for runtime profiling | `compileVmInt`, `compileVmScalar`, `runVmSource`, `runVmModules`, `writeVmIntObject` |
 | `main_autoprint.mdk` | Wraps the elaborated trees of a bare non-Unit value `main` in the prelude's own elaborated `println` under an unspellable name, applied with the drive's auto-print evidence; the `Async` main driver wrap; the async-main shape check | `executedTrees`, `executedFromReport`, `mainIsWrapped`, `shouldAutoPrintMain` |
 
+## The served path
+A stdlib module that `check`, `check --json` and MCP serve from a fresh `.mdki` is not re-read from source. `interface_files.mdk` seeds its name into `ServedLibraries` (the record lives in `types/serve_policy.mdk`), and `diagnostics.mdk` (`servedOrRawDiags`) takes its exports from resolve and replays its raw-tree diagnostics from the file's carried block rather than recomputing them. With no profile selected, `servedHeads`, reached through `servedHeadsUnlessProfile`, hands each served module on to desugar as its declaration heads (`frontend.decl_heads`); the entry module stays whole. A selected profile and `run --engine vm` get no heads, because a target gate reads bodies. The guard `serve_policy.refuseHeads` turns a headed module that the drive would check into an internal error, so heads are never checked as source.
+
 ## Laws that bind it
 - **A1** — nothing below `driver/` imports it. The one `eval -> driver` edge (`eval.mdk` importing `diagnostics`) is a counted violation.
 - **A5** — `diagnostics.mdk` is the accumulator: errors are data and nothing exits early.

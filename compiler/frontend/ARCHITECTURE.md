@@ -33,6 +33,7 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `visibility.mdk` | A module's export surface, built from its declarations and the surfaces of the modules it re-exports; imports no resolver state | `ModuleExports`, `buildExportsWith`, `coreExports` |
 | `marker.mdk` | Rewrites interface-method and constrained-function occurrences to marked nodes; not on `check`/`run`/`build` (typecheck marks per binding group) | `markWithPrelude` |
 | `exhaust.mdk` | Guard-fall-through check on the raw pre-desugar AST via the pattern-matrix `useful` recursion; match exhaustiveness is in `types/` | `checkGuardExhaustiveness` |
+| `decl_heads.mdk` | A module's declarations as an importer sees them: every function clause, impl method, `test`, `prop` and top-level `let rec` clause keeps its name, patterns, signature and location and loses its body, which becomes a head body `isHeadBody` recognises; a top-level function the `kept` predicate names and an interface's default methods stay whole; imports `frontend.ast` only | `declHeads`, `isHeadBody` |
 
 Match-arm commitment belongs to the parser. Optional continuation advice belongs
 to `parse_hints`: `matchContinuationHint` receives tokens, offset pairs, line
