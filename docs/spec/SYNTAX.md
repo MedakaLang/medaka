@@ -523,6 +523,8 @@ p7 =
     None => 0
 ```
 
+A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`), never a wildcard.
+
 ## Operators
 
 ```medaka

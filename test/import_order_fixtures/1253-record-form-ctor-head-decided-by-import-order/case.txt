@@ -22,9 +22,9 @@ disagreement at exit 0 on top of the order dependence. Both are graded here; bot
 covered by the same ledger row, because both are the same unkeyed lookup.
 
 DRAINED 2026-08-05 by #1319 unit 1 (#1111 A-2.11). The fix is in `resolve.mdk`, not
-in the keying: `recPatHead` and `recCreateHead` now consult the CONSTRUCTOR ambiguity
-peer (`ambiguousCtorErrors`) as well as the type one, so the record-form head reaches
-the same `R-AMBIGUOUS-CTOR` its positional twin always did. The provenance-based
+in the keying: a record-form head is a constructor occurrence, read from the scope's
+constructor namespace (`headCtorErrs` and `fieldVerdict` in `compiler/frontend/resolve.mdk`),
+so the head's ambiguity is the constructor namespace's alone. The provenance-based
 ambiguity TRIGGER itself is untouched — it is deliberately one rule across all four
 namespaces — this only stops two occurrence positions from silently skipping it.
 
