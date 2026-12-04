@@ -868,15 +868,17 @@ test "a directory above the importer is only steps up" =
 -- ── the step a fault of a file of another package names ─────────────────────
 
 -- The message of an import of `inner.y` from the package `app` that reaches a
--- file of the package `inner`, whose step is [remedy].
-otherPackageText : OtherRemedy -> String
-otherPackageText remedy =
+-- file of the package `inner`, whose step is [remedy] and whose name is no key
+-- for [rename] to say so.
+otherPackageText : OtherRemedy -> Option String -> String
+otherPackageText remedy rename =
   let notes = { noImportNotes |
     inImporter = Some "app",
     inOwner = Some "inner",
     inManifest = Some "./medaka.toml",
     inPath = Some "../c/pkg/j5/abc/inner",
     inRemedy = remedy,
+    inRename = rename,
   }
   let target = OtherPackage "/c/pkg/j5/abc/inner/y.mdk" "/c/pkg/j5/abc/inner"
   loadErrorMessage (LoadImport "j5.inner.y" "app/viaj5.mdk" target None notes)
@@ -884,21 +886,45 @@ otherPackageText remedy =
 test "a package inside a fetched copy that no manifest names is not offered as a path" =
   expectEqual
     "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `inner` from its own source."
-    (otherPackageText (FetchedBoundary None))
+    (otherPackageText (FetchedBoundary None) None)
 
-test "a package whose name is a key is added under that key, and any other under a key of the importer's choice" = expectEach
+test "a package whose name is a key is added under that key, and any other is renamed" = expectEach
   [
     (
       "a key",
       expectEqual
         "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml."
-        (otherPackageText AddLine),
+        (otherPackageText AddLine None),
     ),
     (
       "no key",
       expectEqual
-        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Declare it under a key of your choice: `<key> = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import <key>.y`."
-        (otherPackageText ChooseKey),
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name."
+        (otherPackageText
+          RenamePackage
+          (Some
+            "`inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name.")),
+    ),
+  ]
+
+-- A line the root manifest replaces says the same as no declaration: the
+-- package's own name as the key when a manifest takes it, else a rename.
+test "a replaced line offers the package's own name as the key, or a rename" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import inner.y`."
+        (otherPackageText (Overridden "k" "root" "../other") None),
+    ),
+    (
+      "a rename",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml."
+        (otherPackageText
+          (Overridden "k" "root" "../other")
+          (Some
+            "Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml.")),
     ),
   ]
 
@@ -946,7 +972,7 @@ writeTree dir files =
 
 remedyKind : OtherRemedy -> String
 remedyKind AddLine = "add a line"
-remedyKind ChooseKey = "choose a key"
+remedyKind RenamePackage = "rename the package"
 remedyKind _ = "other"
 
 -- The step offered for the package at [boundary], named by its last segment,
@@ -971,9 +997,9 @@ needs (Err e) _ = Fail e "a written tree" "none"
 needs (Ok a) k = k a
 
 -- An importer in the dependency `d`, whose nested package `foo` is named as a
--- top-level directory of the root package `app`, is offered a key of its
--- choice; the nested package `bar` is offered a line.
-test "a dependency's nested package named like a directory of the root package is offered a key of the importer's choice" = withScratchDir
+-- top-level directory of the root package `app`, is renamed; the nested package
+-- `bar` is offered a line.
+test "a dependency's nested package named like a directory of the root package is offered a rename" = withScratchDir
   (dir => needs (writeTree dir [
     ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
     ("app/foo/z.mdk", ""),
@@ -986,7 +1012,7 @@ test "a dependency's nested package named like a directory of the root package i
     expectEach [
       (
         "named like a directory of the root package",
-        expectEqual "choose a key" (remedyFor dir d d "\{d}/foo"),
+        expectEqual "rename the package" (remedyFor dir d d "\{d}/foo"),
       ),
       (
         "named like nothing there",
@@ -996,7 +1022,7 @@ test "a dependency's nested package named like a directory of the root package i
 
 -- A key the importer's manifest declares already, for another directory, is
 -- no key for a nested package: the line would be declared twice.
-test "a nested package named like a key the importer declares is offered a key of the importer's choice" = withScratchDir
+test "a nested package named like a key the importer declares is offered a rename" = withScratchDir
   (dir => needs (writeTree dir [
     (
       "app/medaka.toml",
@@ -1011,7 +1037,9 @@ test "a nested package named like a key the importer declares is offered a key o
     expectEach [
       (
         "named like a declared key",
-        expectEqual "choose a key" (remedyFor dir app app "\{app}/sub/foo"),
+        expectEqual
+          "rename the package"
+          (remedyFor dir app app "\{app}/sub/foo"),
       ),
       (
         "named like no declared key",
@@ -1145,13 +1173,13 @@ test "a fault prints no control byte: the key a multi-line opener opens and a de
     (
       "a dependency name that is not one segment",
       expectEqual
-        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest."
         (faultText (badLine "d\nFAKE" NotAName)),
     ),
     (
       "a name without a control byte prints as it is",
       expectEqual
-        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest."
         (faultText (badLine "d.e" DottedName)),
     ),
   ]
