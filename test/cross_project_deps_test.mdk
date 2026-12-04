@@ -1488,6 +1488,140 @@ test "extent: the importer's own package reached through a dependency on its par
             "APP-helper",
         ]))
 
+-- `app` declares `d = "./vendor/d"`, whose manifest names it and declares
+-- nothing; `d/api.mdk` imports `inner.y`, a package nested in `d`.  The line is
+-- added to `d`'s manifest.
+test "extent: an importer in a dependency whose manifest declares nothing gets the line added there" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"./vendor/d\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/vendor/d" [
+          ("medaka.toml", "[package]\nname = \"d\"\n"),
+          (
+            "api.mdk",
+            """
+            import inner.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/d/inner" [
+          ("medaka.toml", "[package]\nname = \"inner\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "INNER-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `inner.y` in \{importer}: \{dir}/app/./vendor/d/inner/y.mdk belongs to package `inner` (\{dir}/app/./vendor/d/inner), not to `d`. Add `inner = \"./inner\"` under `[dependencies]` in \{dir}/app/./vendor/d/medaka.toml.",
+          appliedRuns
+            dir
+            [
+              (
+                "app/vendor/d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\ninner = \"./inner\"\n",
+              ),
+            ]
+            "app/main.mdk"
+            "INNER-y",
+        ]))
+
+-- The same importer imports `b.y`, a dependency of `app` that `d` does not
+-- declare: `d`, not `app`, is the package that lacks the line, and it is added
+-- to `d`'s manifest.  The control, an importer with a manifest declaring other
+-- lines, is "graph message: the line to add is written from the importer's own
+-- directory".
+test "extent: a dependency of the root that an importer does not declare is added to the importer's manifest" = withScratchDir
+  (dir =>
+    needs
+      (do
+        _ <- putFiles "\{dir}/app" [
+          (
+            "medaka.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nd = \"./vendor/d\"\nb = \"./vendor/b\"\n",
+          ),
+          (
+            "main.mdk",
+            """
+            import d.api as A
+
+            main = println A.val
+            """,
+          ),
+        ]
+        _ <- putFiles "\{dir}/app/vendor/d" [
+          ("medaka.toml", "[package]\nname = \"d\"\n"),
+          (
+            "api.mdk",
+            """
+            import b.y as Y
+
+            export
+            val : String
+            val = Y.val
+            """,
+          ),
+        ]
+        putFiles "\{dir}/app/vendor/b" [
+          ("medaka.toml", "[package]\nname = \"b\"\n"),
+          (
+            "y.mdk",
+            """
+            export
+            val : String
+            val = "B-y"
+            """,
+          ),
+        ])
+      (_ =>
+        let entry = "\{dir}/app/main.mdk"
+        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        expectAll [
+          rejectedWith
+            []
+            importer
+            entry
+            "import `b.y` in \{importer}: `b` is a dependency of `app` (declared at \{dir}/app/medaka.toml:6); `d` does not declare it. Add `b = \"../b\"` under `[dependencies]` in \{dir}/app/./vendor/d/medaka.toml.",
+          appliedRuns
+            dir
+            [
+              (
+                "app/vendor/d/medaka.toml",
+                "[package]\nname = \"d\"\n\n[dependencies]\nb = \"../b\"\n",
+              ),
+            ]
+            "app/main.mdk"
+            "B-y",
+        ]))
+
 -- A fetched copy `j5` of the package cache holds a package `inner`; `j5/api.mdk`
 -- imports `inner.y`, and `app/viaj5.mdk` imports `j5.inner.y`.
 fetchedTree : String -> <Exec, IO> Result String (List String)
