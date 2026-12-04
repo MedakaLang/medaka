@@ -1,5 +1,5 @@
 # META
-source_lines=1139
+source_lines=1164
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -797,9 +797,23 @@ seedCheckedLibraries : (String -> <IO> Unit) ->
   List LoadedDecls ->
   <IO> ServedLibraries
 seedCheckedLibraries stop inputs owned loaded =
+  let (served, notice) = seedCheckedNotice inputs owned loaded
+  reportStaleLine stop None notice
+  served
+
+-- `seedCheckedLibraries`, handing the stale line back to the caller: the MCP file
+-- check delivers it on the individual request.
+export
+seedCheckedNotice : PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> (ServedLibraries, Option String)
+seedCheckedNotice inputs owned loaded =
   let done = seedModuleFiles inputs owned loaded
-  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
-  ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried }
+  (
+    ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
+    moduleStaleLine (reverse done.sdVerdicts),
+  )
 
 -- [loaded] (the loader's triples, entry last) with each module the drive will
 -- serve from its file handed on as its heads (`frontend.decl_heads`): one
@@ -822,6 +836,17 @@ servedHeads inputs served loaded =
   headsBefore
     (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
     loaded
+
+-- `servedHeads` for a door that reads no served body: none when a profile is
+-- selected, whose target gate walks every module's bodies.
+export
+servedHeadsUnlessProfile : DriveInputs ->
+  ServedLibraries ->
+  List LoadedDecls ->
+  Option (List LoadedDecls)
+servedHeadsUnlessProfile inputs served loaded = match !selectedProfile
+  None => Some (servedHeads inputs served loaded)
+  Some _ => None
 
 -- [loaded] with each module but the last that [heads] names given as its heads.
 headsBefore : (String -> Bool) -> List LoadedDecls -> List LoadedDecls
@@ -1304,9 +1329,13 @@ staleModule _ = None
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EApp (EApp (EVar "seedStdlibNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
-(DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))))))
+(DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PTuple (PVar "served") (PVar "notice")) (EApp (EApp (EApp (EVar "seedCheckedNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EVar "notice"))) (DoExpr (EVar "served"))))
+(DTypeSig true "seedCheckedNotice" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "seedCheckedNotice" ((PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (ETuple (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts")))))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
 (DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "None")))) (DoExpr (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EVar "loaded")))))
+(DTypeSig true "servedHeadsUnlessProfile" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls")))))))
+(DFunDef false "servedHeadsUnlessProfile" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "servedHeads") (EVar "inputs")) (EVar "served")) (EVar "loaded")))) (arm (PCon "Some" PWild) () (EVar "None"))))
 (DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls")))))
 (DFunDef false "headsBefore" (PWild (PList)) (EListLit))
 (DFunDef false "headsBefore" (PWild (PList (PVar "entry"))) (EListLit (EVar "entry")))
@@ -1518,9 +1547,13 @@ staleModule _ = None
 (DTypeSig true "seedStdlibFiles" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "seedStdlibFiles" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EApp (EApp (EVar "seedStdlibNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
-(DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts"))))) (DoExpr (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))))))
+(DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PTuple (PVar "served") (PVar "notice")) (EApp (EApp (EApp (EVar "seedCheckedNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EVar "notice"))) (DoExpr (EVar "served"))))
+(DTypeSig true "seedCheckedNotice" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "seedCheckedNotice" ((PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PVar "done") (EApp (EApp (EApp (EVar "seedModuleFiles") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (ETuple (ERecordCreate "ServedLibraries" ((fa "slIds" (EApp (EVar "omKeys") (EFieldAccess (EVar "done") "sdSeeded"))) (fa "slDiags" (EFieldAccess (EVar "done") "sdCarried")))) (EApp (EVar "moduleStaleLine") (EApp (EVar "reverse") (EFieldAccess (EVar "done") "sdVerdicts")))))))
 (DTypeSig true "servedHeads" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls"))))))
 (DFunDef false "servedHeads" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EBlock (DoLet false false (PVar "seeded") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "served") "slIds")) (EVar "omEmpty"))) (DoLet false false (PVar "capture") (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "None")))) (DoExpr (EApp (EApp (EVar "headsBefore") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "seeded")) (EApp (EApp (EApp (EVar "fileServable") (EFieldAccess (EVar "inputs") "diSibling")) (EVar "capture")) (EVar "mid"))))) (EVar "loaded")))))
+(DTypeSig true "servedHeadsUnlessProfile" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ServedLibraries") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "LoadedDecls")))))))
+(DFunDef false "servedHeadsUnlessProfile" ((PVar "inputs") (PVar "served") (PVar "loaded")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "servedHeads") (EVar "inputs")) (EVar "served")) (EVar "loaded")))) (arm (PCon "Some" PWild) () (EVar "None"))))
 (DTypeSig false "headsBefore" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "List") (TyCon "LoadedDecls")))))
 (DFunDef false "headsBefore" (PWild (PList)) (EListLit))
 (DFunDef false "headsBefore" (PWild (PList (PVar "entry"))) (EListLit (EVar "entry")))

@@ -793,9 +793,23 @@ seedCheckedLibraries : (String -> <IO> Unit) ->
   List LoadedDecls ->
   <IO> ServedLibraries
 seedCheckedLibraries stop inputs owned loaded =
+  let (served, notice) = seedCheckedNotice inputs owned loaded
+  reportStaleLine stop None notice
+  served
+
+-- `seedCheckedLibraries`, handing the stale line back to the caller: the MCP file
+-- check delivers it on the individual request.
+export
+seedCheckedNotice : PreludeInputs ->
+  List String ->
+  List LoadedDecls ->
+  <IO> (ServedLibraries, Option String)
+seedCheckedNotice inputs owned loaded =
   let done = seedModuleFiles inputs owned loaded
-  reportStaleLine stop None (moduleStaleLine (reverse done.sdVerdicts))
-  ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried }
+  (
+    ServedLibraries { slIds = omKeys done.sdSeeded, slDiags = done.sdCarried },
+    moduleStaleLine (reverse done.sdVerdicts),
+  )
 
 -- [loaded] (the loader's triples, entry last) with each module the drive will
 -- serve from its file handed on as its heads (`frontend.decl_heads`): one
@@ -818,6 +832,17 @@ servedHeads inputs served loaded =
   headsBefore
     (mid => omHasKey mid seeded && fileServable inputs.diSibling capture mid)
     loaded
+
+-- `servedHeads` for a door that reads no served body: none when a profile is
+-- selected, whose target gate walks every module's bodies.
+export
+servedHeadsUnlessProfile : DriveInputs ->
+  ServedLibraries ->
+  List LoadedDecls ->
+  Option (List LoadedDecls)
+servedHeadsUnlessProfile inputs served loaded = match !selectedProfile
+  None => Some (servedHeads inputs served loaded)
+  Some _ => None
 
 -- [loaded] with each module but the last that [heads] names given as its heads.
 headsBefore : (String -> Bool) -> List LoadedDecls -> List LoadedDecls

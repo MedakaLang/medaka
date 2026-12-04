@@ -13,7 +13,7 @@
    publishes no link and no unsolved effect summary, and a value-restricted
    binding publishes its weak variable. -}
 
-import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
@@ -27,7 +27,8 @@ import driver.diagnostics.{
   DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
   internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
   GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
-  diagOfTypeError
+  diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
+  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef
 }
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.resolve.{
@@ -36,6 +37,7 @@ import frontend.resolve.{
   resolveGraph, resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
 }
 import frontend.desugar.{desugar}
+import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
@@ -1807,6 +1809,103 @@ warmEntryExpect rsrc csrc mods =
 
 test "an entry resolved again after its graph warmed the pass cache is the injected one" =
   withPreludeInScratch warmEntryCheck
+
+-- ── a served module's pass entry and desugared tree are keyed by how it was given ──
+
+-- The identity the resolve pass's cache holds for `wclib` after [mods] resolved
+-- with [trees]: the same across passes that serve it, new whenever one resolves it.
+treeIdentity : String ->
+  String ->
+  List (String, String, List Decl) ->
+  LibraryTrees ->
+  Option Int
+treeIdentity rsrc csrc mods trees =
+  let walk = internalFrontWalk [] rsrc csrc
+  let _ =
+    servedResolve noStdlibExports walk "k" trees mods (desugaredModPairs mods)
+  resolveCachedIdentity "wclib"
+
+treeRowsCheck : String -> String -> String -> <IO, FileWrite> Expectation
+treeRowsCheck rsrc csrc dir = match writeWarmPair dir
+  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
+    Some mods =>
+      let checked = omFromNames ["wclib"] omEmpty
+      let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
+      let file = LibraryTrees { ltChecked = checked, ltHeaded = False }
+      let first = treeIdentity rsrc csrc mods heads
+      let again = treeIdentity rsrc csrc mods heads
+      let full = treeIdentity rsrc csrc mods noLibraryTrees
+      let asFile = treeIdentity rsrc csrc mods file
+      let headsAgain = treeIdentity rsrc csrc mods heads
+      expectEach [
+        (
+          "a pass that resolves the module the same way serves it",
+          expectEqual first again,
+        ),
+        (
+          "a module resolved in full is not served the entry of its heads",
+          expectNotEqual first full,
+        ),
+        (
+          "nor the entry of the module resolved in full to one resolved as a checked library",
+          expectNotEqual full asFile,
+        ),
+        (
+          "nor the entry of its checked-library tree to one given as its heads",
+          expectNotEqual asFile headsAgain,
+        ),
+      ]
+    None => fail "could not load the warm-cache pair"
+  Err _ => fail "could not write the warm-cache pair"
+
+test "a module's resolve entry is served only to a pass that gives it the same way" =
+  withPreludeInScratch treeRowsCheck
+
+-- The decls of `wclib` among [pairs], rendered.
+wclibView : List (String, List Decl) -> String
+wclibView pairs =
+  programToSexp
+    (optionOr [] (head (map snd (filter ((m, _) => m == "wclib") pairs))))
+
+memoRowsCheck : String -> <IO, FileWrite> Expectation
+memoRowsCheck dir = match writeWarmPair dir
+  Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
+    Some mods =>
+      moduleDesugarCacheRef := omEmpty
+      let given =
+        map
+          ((mid, path, decls) => (
+            mid,
+            path,
+            if mid == "wclib" then declHeads (_ => False) decls else decls,
+          ))
+          mods
+      let viaHeads = desugarGraphSkipping ["wclib"] given
+      let recorded = omSize !moduleDesugarCacheRef
+      let later = desugarGraph mods
+      let raw =
+        map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
+      expectEach [
+        (
+          "the module given as its heads is not recorded",
+          expectEqual 1 recorded,
+        ),
+        (
+          "it is desugared from the decls it was given",
+          expectNotEqual (wclibView viaHeads) (wclibView later),
+        ),
+        (
+          "a later request for the module in full gets its full tree",
+          expectEqual
+            (programToSexp (desugar (optionOr [] (head raw))))
+            (wclibView later),
+        ),
+      ]
+    None => fail "could not load the warm-cache pair"
+  Err _ => fail "could not write the warm-cache pair"
+
+test "a module given as its heads never reaches the desugar memo" =
+  withPreludeInScratch (_ _ dir => memoRowsCheck dir)
 
 -- A walk as the comparison reads it (`ResolveWalk` has no `Eq`): its guard, its
 -- sibling pairs, its prelude key and its two prelude trees (rendered).
