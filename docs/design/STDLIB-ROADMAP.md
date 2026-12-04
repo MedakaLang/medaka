@@ -14,11 +14,11 @@ landed (regex, csv, bytes, lazy sequences, a real async scheduler).
 
 ## 0. State
 
-Eighteen sprints landed since 2026-11-26. Their tracking issues hold the
+Nineteen sprints landed since 2026-11-26. Their tracking issues hold the
 detail: `MedakaLang/medaka#5384`, `MedakaLang/medaka#5396`, `MedakaLang/medaka#5408`,
 `MedakaLang/medaka#5422`, `MedakaLang/medaka#5436`, `MedakaLang/medaka#5442`,
 `MedakaLang/medaka#5450`, `MedakaLang/medaka#5460`, `MedakaLang/medaka#5470`,
-`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, `MedakaLang/medaka#5582`, `MedakaLang/medaka#5605`, and the
+`MedakaLang/medaka#5477`, `MedakaLang/medaka#5516`, `MedakaLang/medaka#5527`, `MedakaLang/medaka#5532`, `MedakaLang/medaka#5551`, `MedakaLang/medaka#5582`, `MedakaLang/medaka#5605`, `MedakaLang/medaka#5615`, and the
 two earliest, which landed as GitLab merge requests 26 and 32.
 
 ### Built
@@ -29,7 +29,7 @@ two earliest, which landed as GitLab merge requests 26 and 32.
 | `random` | Ten effectful functions in `<Rand>`: `intBetween` (exactly uniform), `float`, `floatBetween`, `bool`, `choice`, `shuffle`, `sample`, `bytes`, and the entropy-backed `secureBytes` and `secureToken`. No pure generator value in this version; the `randomInt` and `randomChar` builtins draw exactly uniformly on every engine (`MedakaLang/medaka#5441`) |
 | `heap` | `Heap a` with `fromList`, `push`, `pop`, `peek`, `merge`, `size`; `Foldable` in ascending order, `Eq`, `Debug`, `Display`, `Semigroup`, `Monoid` |
 | Time | `shiftDateTime`, `durationBetween`, `scaleDuration`, `negateDuration`, the integer clocks `nowEpochSeconds` and `nowEpochMillis`, a `millisecond` field on `DateTime`; `parseIso` refuses impossible dates; the `Weekday` type, `weekday` and `dayOfYear` (`MedakaLang/medaka#5594`) |
-| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`, `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
+| Text and bytes | `string.fromIntRadix`, `string.toIntRadix`, `equalsIgnoreCaseAscii` in `string` and `bytes`, `string.asciiLowerCode`, `string.toUpperAscii` and `string.toLowerAscii` (`MedakaLang/medaka#417`), `base64.encodeUrlSafeUnpadded` and `decodeUrlSafeUnpadded`; the `base64` encoders and `base32Encode` build their text without a list and return at 100,000 bytes under `medaka run` (`MedakaLang/medaka#5440`); `bytebuilder.emitUvarint`, `byteparser.uvarint`; `string.toUpper`, `toLower` and `capitalize` follow Unicode 17.0 case mapping (`MedakaLang/medaka#417`); the `Char` predicates are `string.isAlphaAscii`, `isAlphaNumAscii`, `isUpperAscii`, `isLowerAscii` and `isPunctAscii` (`MedakaLang/medaka#5582`) |
 | Files and errors | Every fs and net `Err` string opens with a stable code token on every engine (`"ENOENT: …"`) and `fs.errCode` reads it; `canonicalizePath` returns a `Result`; `fs.copyTree`; `fs.mkdirAll` (now `<FileRead, FileWrite>`) and `mkdirAllDurably` tell a directory from a file; every file builtin refuses a path holding a NUL |
 | Hash containers | `hash_map`: `singleton`, `insertWithInPlace`, `adjustInPlace`, `union`, `unionWith`, `difference`, `intersectionWith`, `filterWithKey`, `mapWithKey`, `getOr`. `hash_set`: `singleton`, `union`, `intersection`, `difference`, `isSubsetOf`. A bare name returns a fresh container; a mutation is named `InPlace` |
 | Ordered containers | `map.unions`, `map.getOr`, `set.filter`; `map`'s effectful walkers call their callback in ascending key order; `nonempty.last`, `tail`, `reduce`; an early-exit `foldUntil` on `Map`, `Set`, `Vector`, `HashMap`, `HashSet` and `Deque`, and every `Deque` operation returns at 100,000 elements under `medaka run` (`MedakaLang/medaka#5533`); `array.partitionPoint`, `list.unsnoc`, `list.isSortedBy`, `list.isSorted` |
@@ -79,7 +79,11 @@ add when a caller appears.
   per element fails near that length under the interpreter while passing on the VM, native
   and Wasm (`MedakaLang/medaka#5439`, `MedakaLang/medaka#5440`; the interpreter epic
   `MedakaLang/medaka#4811` owns it). New walks in the library are written in chunks and
-  carry a 100,000-element test row on every engine.
+  carry a 100,000-element test row on every engine. Most existing walks are not: on a
+  100,000-element list, 105 of 122 `list` and `core` operations stop `medaka run`, as do
+  the `bytes` walks, `hex` and the `base64` and `base32` decoders, while the VM and
+  native return every one. Whether the library goes on answering the limit walk by walk
+  is open (`MedakaLang/medaka#5615`).
 - Every native program carries every prelude instance, used or not
   (`MedakaLang/medaka#5404`), so each instance added to `core` costs every build.
 - A fold given a literal lambda stays a closure call per element
