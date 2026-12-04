@@ -110,6 +110,8 @@ namesDependency : List String -> List String -> Bool
 noImportNotes : ImportNotes
 notImportableFile : String -> List String -> String -> <IO> Option String
 notImportableMessage : String -> String -> String
+notKeyIn : Option String -> String -> PackageError -> <IO> List (String, String)
+notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
 notPlainName : ModuleHome -> Bool
 noteLoadedHome : String -> String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
@@ -168,6 +170,7 @@ segmentsUnder : String -> String -> List String
 settleLoad : List (String, String, List Decl) -> List String
 shadowText : PackageNotes -> String -> Shadowed -> String
 shadowedManifest : String -> String
+shadowedText : Shadowed -> String
 siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String
 siblingSubjectName : String -> Option String
 siteFile : String -> String -> Option (String, Loc) -> String
@@ -203,5 +206,6 @@ visitModsF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String
 walkFromEntry : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkGraph : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> List String -> String -> PackageGraph -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote)
 walkJudged : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> List String -> <IO> JudgedWalk
+withNotKeys : Option String -> String -> List PackageError -> PackageNotes -> <IO> PackageNotes
 withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl))
 writtenRoot : String -> List String -> String -> <IO> String

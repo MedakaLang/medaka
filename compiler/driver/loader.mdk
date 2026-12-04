@@ -65,6 +65,7 @@ import driver.package_graph.{
   faultManifests,
   findManifestDir,
   inDependency,
+  isName,
   judgePackageGraphBy,
   packageCacheRoot,
   readDepLines,
@@ -567,11 +568,14 @@ public export data LoadError =
   | LoadPackages (List PackageError) PackageNotes
   | LoadImport String String ImportTarget (Option (String, Loc)) ImportNotes
 
--- The entry's manifest, and the package name behind each manifest (path, name)
--- that a fault of the load cites.
+-- The entry's manifest, the package name behind each manifest (path, name)
+-- that a fault of the load cites, and for each `KeyNotName` fault whose
+-- package name is no key its manifest accepts, why not, by the manifest and
+-- line it is at (`lineRef`).
 public export data PackageNotes = PackageNotes {
   pnRootManifest : String,
   pnNames : List (String, String),
+  pnNotKeys : List (String, String),
 }
 
 -- For an import that names a package: the modules of that package, and for a
@@ -693,6 +697,17 @@ packageErrorBody _ (UnreadLine u) =
       "\{at}: `\{openedKey opens}` opens a multi-line \{openedWhat opens}, which medaka.toml does not read; write it on one line. The lines after it are not read."
 packageErrorBody _ (ManifestUnread manifest line why) =
   keyFaultText manifest KeyFault { kfLine = line, kfReason = why }
+packageErrorBody notes (KeyNotName l name) =
+  let lead =
+    "\{lineRef l}: dependency `\{l.dlName}` is the package `\{name}` (\{l.dlRoot}), and a dependency is declared under its package's own name"
+  match lookupAssoc (lineRef l) notes.pnNotKeys
+    None =>
+      "\{lead}. Write `\{name} = \"\{l.dlPath}\"`, then import it as `\{name}.<module>`."
+    Some why => match l.dlSource
+      GitSource _ _ =>
+        "\{lead}, which `\{name}` cannot be: \{why}. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name."
+      _ =>
+        "\{lead}, which `\{name}` cannot be: \{why}. Rename the package in \{l.dlRoot}/medaka.toml, then declare it under its new name."
 
 openedKey : Opener -> String
 openedKey (OpensString key) = key
@@ -2352,7 +2367,56 @@ packageNotes entry errs = PackageNotes {
     map
       (m => (m, packageNameIn (dirOf m)))
       (sortUniqS (flatMap citedManifests errs)),
+  pnNotKeys = [],
 }
+
+-- [notes] with the reason each key fault of [errs] has no line to write, read
+-- from the manifests of the load of the root package at [rootDir] over the
+-- stdlib [stdlib].
+withNotKeys : Option String ->
+  String ->
+  List PackageError ->
+  PackageNotes ->
+  <IO> PackageNotes
+withNotKeys stdlib rootDir errs notes =
+  { notes | pnNotKeys = flatMap (notKeyIn stdlib rootDir) errs }
+
+-- Why the package name of the fault [err] cannot be written as the key, when
+-- it cannot: the manifest declares it already, or does not accept it
+-- (`keyAccepted`).
+notKeyIn : Option String -> String -> PackageError -> <IO> List (String, String)
+notKeyIn stdlib rootDir (KeyNotName l name) =
+  let dir = dirOf l.dlManifest
+  let boundary = canonicalOrSelf l.dlRoot
+  let taken = any (d => d.dlName == name) (readDepLines dir)
+  if taken then
+    [(lineRef l, "`\{name}` is a key this manifest declares already")]
+  else if keyAccepted stdlib dir rootDir boundary name then
+    []
+  else
+    [(lineRef l, notKeyWhy stdlib dir rootDir boundary name)]
+notKeyIn _ _ _ = []
+
+-- Why [name] is no key a manifest at [dir] takes for the package at the
+-- canonical directory [boundary], as `keyAccepted` decides.
+notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
+notKeyWhy stdlib dir rootDir boundary name
+  | not (isName name) = "a dependency name is one import segment"
+  | not (isImportSegment name) =
+    "`\{name}` is a reserved word of the language, so `import \{name}.x` cannot be written"
+  | otherwise =
+    match shadowedBy (omFromNames [boundary] omEmpty) dir rootDir stdlib name
+      Some what =>
+        "`\{name}` is also the name of \{shadowedText what}, so `import \{name}.x` could mean either"
+      None => "it is not a name this manifest accepts"
+
+-- A top-level entry a name shadows, worded without the root package's name.
+shadowedText : Shadowed -> String
+shadowedText (Shadowed StdlibPackage ShadowModule _) = "a module of the stdlib"
+shadowedText (Shadowed StdlibPackage ShadowDirectory _) =
+  "a directory of the stdlib"
+shadowedText (Shadowed _ ShadowModule path) = "the module `\{path}`"
+shadowedText (Shadowed _ ShadowDirectory path) = "the directory `\{path}`"
 
 citedManifests : PackageError -> List String
 citedManifests err =
@@ -2661,7 +2725,12 @@ judgeGraphFrom home findRoot roots typed =
   GraphJudged {
     gjReading = reading,
     gjResult = match verdict
-      Err errs => Err (LoadPackages errs (packageNotes entry errs))
+      Err errs =>
+        let rootDir = optionOrElse (_ => dirOf entry) (findRoot (dirOf entry))
+        Err
+          (LoadPackages
+            errs
+            (withNotKeys (last roots) rootDir errs (packageNotes entry errs)))
       Ok graph => Ok (entry, graph),
   }
 
