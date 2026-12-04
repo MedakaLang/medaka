@@ -105,9 +105,38 @@ static int rejected_naming(const void *bytes, size_t length, const mdk_vm_native
   return fault.reason && !strncmp(fault.reason, head, strlen(head)) &&
          !strcmp(fault.reason + strlen(head), row);
 }
+/* More exact entries than filter bits force collisions. Each closure still
+   selects its own adapter, including the slots with no adapter at all. */
+static int distinct_slot_adapters(void) {
+  enum { count = 514 };
+  mdk_vm_word slots[count];
+  mdk_vm_native_fn entries[count];
+  for (size_t i = 0; i < count; ++i) {
+    mdk_vm_word *cell = GC_malloc(MDK_CLOSURE_CAPTURE_START * sizeof(*cell));
+    if (!cell) return 0;
+    cell[0] = 1;
+    cell[MDK_CLOSURE_CODE_SLOT] = (mdk_vm_word)(uintptr_t)ordinary_add;
+    cell[MDK_CLOSURE_VECTOR_SLOT] = (mdk_vm_word)(uintptr_t)ordinary_add;
+    slots[i] = (mdk_vm_word)(uintptr_t)cell;
+    entries[i] = i % 4 ? add : wrong_module;
+    if (i % 2) entries[i] = NULL;
+  }
+  const mdk_vm_native_export row = {
+    .module = "instance", .name = "distinct", .slots = slots,
+    .slot_entries = entries, .slot_count = count
+  };
+  mdk_vm_export_index index;
+  if (mdk_vm_exports_init(&index, &row, 1)) return 0;
+  int ok = 1;
+  for (size_t i = 0; i < count; ++i)
+    if (mdk_vm_export_adapter(index.adapters, slots[i]) != entries[i]) ok = 0;
+  mdk_vm_exports_destroy(&index);
+  return ok;
+}
 #define CHECK(c, name) do { if (!(c)) { fprintf(stderr, "%s\n", name); return 1; } } while (0)
 int mdk_program_main(int argc, char **argv) {
   if (argc != 7) return 64;
+  CHECK(distinct_slot_adapters(), "distinct slot adapters");
   FILE *file = fopen(argv[1], "rb");
   CHECK(file && !fseek(file, 0, SEEK_END), "open");
   long length = ftell(file);
