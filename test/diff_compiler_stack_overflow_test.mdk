@@ -89,10 +89,13 @@ namesFile name at =
             (all (contains "\{name}.mdk:\{at}"))
             ls
 
--- Properties run in the supervised interpreter worker, which returns its
--- error row through stdout. Ordinary unit and doctest paths retain stderr.
+-- Properties and `test` bodies run in the supervised interpreter worker, which
+-- returns the overflow in its errored row on stdout (it also forwards the
+-- panic line to stderr). A doctest runs in the `medaka test` process, which
+-- prints the overflow on stderr.
 stackOverflowLines : String -> String -> String -> List String
 stackOverflowLines "deep_in_prop" out _ = lines out
+stackOverflowLines "deep_in_test_block" out _ = lines out
 stackOverflowLines _ _ err = lines err
 
 test "medaka test under the interpreter names the file at a stack overflow" =

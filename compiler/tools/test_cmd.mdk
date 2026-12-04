@@ -216,6 +216,7 @@ import tools.prop_runner.{
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
   EvalWorkerRequest(..),
+  EvalWorkerRows(..),
   emitEvalPropPrepared,
   emitEvalPropRow,
   emitEvalTestRow,
@@ -322,7 +323,7 @@ import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
 }
 import json.{Json(..), jObject, jArray, stringify}
-import string.{toInt, replaceAll, trimAscii, split, words}
+import string.{toInt, replaceAll, trimAscii, split, words, indexOf}
 import list.{take, drop, nub, indexed}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
@@ -1827,7 +1828,7 @@ driveMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt userDec
             synthResults
         let worker =
           evalWorkerFor
-            True
+            PropsAndTests
             engines
             stdlibDir
             pair
@@ -1942,7 +1943,7 @@ driveSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fil
         None => trees ()
       let worker =
         evalWorkerFor
-          True
+          PropsAndTests
           engines
           stdlibDir
           pair
@@ -2878,6 +2879,9 @@ gradedTestsForEngine engine (row :: rest) =
   let (rowEngine, _, _, _) = gradedTestRaw row
   if rowEngine == engine then row :: next else next
 
+-- Reuses the doctest reporting SHAPE (`ok`/`FAIL <f>:<line>: <name>`, then the
+-- `<f>: P/T passed[ (F failed, E errors)]` summary). Returns True iff every
+-- test passed.
 printGradedTestGroup : String -> List GradedTest -> <IO> Bool
 printGradedTestGroup target rows =
   let passed = printGradedTestLines target rows
@@ -3030,13 +3034,11 @@ joinCommas [] = ""
 joinCommas [n] = "`\{n}`"
 joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 
--- Reuses the doctest reporting SHAPE (`ok`/`FAIL <f>:<line>: <name>`, then the
--- `<f>: P/T passed[ (F failed, E errors)]` summary + exit code, P0-6).  Returns
--- True iff every test passed.
--- The rows print after the whole phase has run, in the interpreter worker or
--- the compiled probe, so this line does not attribute a death.  A panic is
--- uncatchable by design (isolation only, never catchability): the worker or
--- probe names the test that was running in that test's own errored row.
+-- The `running` line is part of the pinned `medaka test` output
+-- (test/diff_compiler_fmt_test.mdk). It does not attribute a death: the rows
+-- print after the whole phase has run, in the interpreter worker or the
+-- compiled probe, and a panic is uncatchable by design, so the worker or probe
+-- names the test that was running in that test's own errored row.
 printTestRunning : String -> Int -> String -> <IO> Unit
 printTestRunning target line name =
   putStrLn "  running \{target}:\{intToString line}: \{name}"
@@ -3372,7 +3374,7 @@ reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includ
           synthResults
       let worker =
         evalWorkerFor
-          includeTestDecls
+          (workerScopeOf includeTestDecls)
           engines
           stdlibDir
           pair
@@ -3485,7 +3487,7 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
       None => trees ()
     let worker =
       evalWorkerFor
-        includeTestDecls
+        (workerScopeOf includeTestDecls)
         engines
         stdlibDir
         pair
@@ -3804,19 +3806,20 @@ propsReportEngines (engine :: rest) worker runtimeM rawCoreM coreM rawM modsM fa
 -- process, so refs and memoized globals stay shared between them. A panic
 -- aborts the process: the rows it finished stand, the first request without one
 -- takes the abort detail, and the rest run in a fresh child with a fresh root
--- environment. Its executable must be the compiler CLI, not whichever native
--- entry called this shared library. The caller's concrete stdlib path
--- identifies that CLI's install root even when a frozen test entry runs with no
--- MEDAKA_ROOT.
+-- environment. The worker is the binary the user ran when this process is the
+-- `medaka test` CLI (the one caller that adopts a run seed, `initTestSeed`), so
+-- its verdicts are that binary's own. A frozen test entry that calls this
+-- shared library is not the CLI: its worker is the CLI beside the caller's
+-- stdlib root. Either way the worker reads that same stdlib root, which
+-- `superviseEvalWorker` hands it as MEDAKA_ROOT; the environment never names
+-- the worker.
 propWorkerCli : String -> <IO> String
-propWorkerCli stdlibDir = envOr "MEDAKA" (joinPath (dirOf stdlibDir) "medaka")
+propWorkerCli stdlibDir = match !testSeedRef
+  Some _ => executablePath ()
+  None => joinPath (dirOf stdlibDir) "medaka"
 
--- What the interpreter worker answered for one file: its property rows and its
--- `test` rows, each in request order. The run asks once, at the first phase it
--- reaches, and every phase reads this value.
-data EvalWorkerRows =
-  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
-
+-- What the interpreter worker answered for one file is an `EvalWorkerRows`. The
+-- run asks once, at the first phase it reaches, and every phase reads it.
 workerPropRows : EvalWorkerRows -> List PropResult
 workerPropRows (EvalWorkerRows props _) = props
 
@@ -3827,10 +3830,17 @@ appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
 appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =
   EvalWorkerRows (props ++ moreProps) (tests ++ moreTests)
 
+-- Whether the worker also runs the file's `test` decls: the reports that carry
+-- no `test` decls ask for the properties alone.
+data WorkerScope = PropsAndTests | PropsOnly
+
+workerScopeOf : Bool -> WorkerScope
+workerScopeOf True = PropsAndTests
+workerScopeOf False = PropsOnly
+
 -- The worker's rows for a file under [engines], or none when no interpreter
 -- engine runs, the trees are unavailable, or nothing was selected.
--- [includeTests] is False for callers that report no `test` decls.
-evalWorkerFor : Bool ->
+evalWorkerFor : WorkerScope ->
   List Engine ->
   String ->
   TestPair ->
@@ -3843,11 +3853,12 @@ evalWorkerFor : Bool ->
   PinIndex ->
   <IO> EvalWorkerRows
 evalWorkerFor _ _ _ (TestPairErr _) _ _ _ _ _ _ _ = EvalWorkerRows [] []
-evalWorkerFor includeTests engines stdlibDir (TestPair _ _ _ _ modsM _) target tsrc userDecls cases filterOpt file index
+evalWorkerFor scope engines stdlibDir (TestPair _ _ _ _ modsM _) target tsrc userDecls cases filterOpt file index
   | not (hasInterpEngine engines) = EvalWorkerRows [] []
   | otherwise =
     superviseEvalWorker
       (propWorkerCli stdlibDir)
+      (dirOf stdlibDir)
       target
       filterOpt
       (evalWorkerRequests (propRequestsFor
@@ -3856,10 +3867,9 @@ evalWorkerFor includeTests engines stdlibDir (TestPair _ _ _ _ modsM _) target t
         "eval"
         userDecls
         cases
-        filterOpt) (if includeTests then
-        rootTestsOf filterOpt tsrc modsM userDecls
-      else
-        []))
+        filterOpt) (match scope
+        PropsAndTests => rootTestsOf filterOpt tsrc modsM userDecls
+        PropsOnly => []))
 
 -- The properties first, then each test by its position among [tests].
 evalWorkerRequests : List PropRequest ->
@@ -3872,18 +3882,24 @@ evalWorkerRequests props tests =
         (index, (name, line, _)) => EvalTestRequest index name line)
       (indexed tests)
 
+-- [root] is the parent's install root: the worker reads its stdlib from there,
+-- whichever binary [medaka] is. When a child's requests hold a `test`, what the
+-- worker wrote to stderr reaches this process's stderr, so a body's own stderr
+-- output is not lost and the panic that killed the worker is on that stream
+-- too. A properties-only worker stays quiet, as the property child always was.
 superviseEvalWorker : String ->
+  String ->
   String ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> EvalWorkerRows
-superviseEvalWorker medaka target filterOpt requests0 = run requests0
+superviseEvalWorker medaka root target filterOpt requests0 = run requests0
   where
     run [] = EvalWorkerRows [] []
     run requests =
       let argv =
         ["test", "--eval-worker"] ++ workerPositionals target filterOpt requests
-      match runUnderSeed ([medaka] ++ argv)
+      match runUnderSeed (["MEDAKA_ROOT=\{root}", medaka] ++ argv)
         Err message =>
           workerRuntimeRequestRows
             requests
@@ -3891,30 +3907,33 @@ superviseEvalWorker medaka target filterOpt requests0 = run requests0
             "could not start interpreter test worker: \{message}"
         Ok (code, stdout, workerErr) =>
           let stderr = forwardStageLines workerErr
+          if any isTestRequest requests then ePutStr stderr
+          let propDetail =
+            workerAbortDetail
+              "interpreter property worker batch aborted"
+              code
+              stderr
+          let testDetail =
+            workerAbortDetail "interpreter test worker aborted" code stderr
           match takeEvalPropBootstrap stdout
             Err message =>
               if code == 0 then
                 workerProtocolRows requests message
               else
-                workerRuntimeRequestRows
-                  requests
-                  (workerAbortDetail code stderr)
-                  (workerTestAbortDetail code stderr)
+                workerRuntimeRequestRows requests propDetail testDetail
             Ok (nonce, transcript) =>
               if code == 0 then
                 let decoded = decodeEvalPropRows nonce requests transcript
                 match decoded
-                  Ok (props, tests) => EvalWorkerRows props tests
+                  Ok rows => rows
                   Err message => workerProtocolRows requests message
               else
                 let (decided, later) =
                   attributeEvalAbort
                     requests
-                    (workerAbortDetail code stderr)
-                    (workerTestAbortDetail code stderr)
-                    (map
-                      (rows => EvalWorkerRows (fst rows) (snd rows))
-                      (decodeEvalPropPrefix nonce requests transcript))
+                    propDetail
+                    testDetail
+                    (decodeEvalPropPrefix nonce requests transcript)
                 appendWorkerRows decided (run later)
 
 -- [finished] is what the aborted child printed before it died, None when it
@@ -3941,17 +3960,19 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
       later,
     )
 
-workerAbortDetail : Int -> String -> String
-workerAbortDetail code stderr =
-  let first = firstNonEmptyLine (splitNl stderr)
-  "interpreter property worker batch aborted (exit \{intToString code})"
-    ++ (if first == "" then "" else " — \{first}")
+-- [summary] says what aborted; the detail quotes the panic's own line from the
+-- worker's stderr, and without one the first non-empty line.
+workerAbortDetail : String -> Int -> String -> String
+workerAbortDetail summary code stderr =
+  let quoted = abortLine (splitNl stderr)
+  "\{summary} (exit \{intToString code})"
+    ++ (if quoted == "" then "" else " — \{quoted}")
 
-workerTestAbortDetail : Int -> String -> String
-workerTestAbortDetail code stderr =
-  let first = firstNonEmptyLine (splitNl stderr)
-  "interpreter test worker aborted (exit \{intToString code})"
-    ++ (if first == "" then "" else " — \{first}")
+abortLine : List String -> String
+abortLine stderrLines =
+  match find (line => isSome (indexOf "runtime error [E-" line)) stderrLines
+    Some line => trimAscii line
+    None => firstNonEmptyLine stderrLines
 
 -- The target, the filter, the property count, then each request's fields: the
 -- properties as name, seed, cases and the tests as index, name, line, each a
@@ -3980,16 +4001,24 @@ workerRequestPositionals ((EvalTestRequest index name line) :: rest) =
     :: workerRequestPositionals rest
 
 workerPropRequests : List EvalWorkerRequest -> List PropRequest
-workerPropRequests [] = []
-workerPropRequests ((EvalPropRequest request) :: rest) =
-  request :: workerPropRequests rest
-workerPropRequests (_ :: rest) = workerPropRequests rest
+workerPropRequests = filterMap (request => match request
+  EvalPropRequest propRequest => Some propRequest
+  _ => None)
 
-workerTestRequests : List EvalWorkerRequest -> List (Int, String, Int)
-workerTestRequests [] = []
-workerTestRequests ((EvalTestRequest index name line) :: rest) =
-  (index, name, line) :: workerTestRequests rest
-workerTestRequests (_ :: rest) = workerTestRequests rest
+isTestRequest : EvalWorkerRequest -> Bool
+isTestRequest (EvalTestRequest _ _ _) = True
+isTestRequest _ = False
+
+-- Each requested test as an errored row carrying [message].
+erroredTestRows : List EvalWorkerRequest ->
+  String ->
+  List (String, Int, ExResult)
+erroredTestRows requests message =
+  filterMap
+    (request => match request
+      EvalTestRequest _ name line => Some (name, line, Errored message)
+      _ => None)
+    requests
 
 -- A property worker's runtime-error rows.
 workerRuntimeRows : List PropRequest -> String -> List PropResult
@@ -4014,31 +4043,14 @@ workerRuntimeRequestRows : List EvalWorkerRequest ->
 workerRuntimeRequestRows requests propDetail testDetail =
   EvalWorkerRows
     (workerRuntimeRows (workerPropRequests requests) propDetail)
-    (map
-      (request => match request
-        (_, name, line) => (name, line, Errored testDetail))
-      (workerTestRequests requests))
+    (erroredTestRows requests testDetail)
 
 -- Every request errored with [message] as a protocol error.
 workerProtocolRows : List EvalWorkerRequest -> String -> EvalWorkerRows
 workerProtocolRows requests message =
   EvalWorkerRows
-    (map
-      (request => match request
-        PropRequest name seed cases =>
-          PropResult
-            "eval"
-            name
-            PropErroredResult
-            (Some PropProtocolError)
-            message
-            seed
-            cases)
-      (workerPropRequests requests))
-    (map
-      (request => match request
-        (_, name, line) => (name, line, Errored message))
-      (workerTestRequests requests))
+    (map (helperProtocolResult "eval" message) (workerPropRequests requests))
+    (erroredTestRows requests message)
 
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
@@ -4053,9 +4065,9 @@ runEvalWorker target filterOpt requests =
   match readPreludeSources stdlibDir
     Err message => evalWorkerDie "could not read the prelude: \{message}"
     Ok prelude => match readSource target
-      Err message => evalWorkerDie "could not read property target: \{message}"
+      Err message => evalWorkerDie "could not read worker target: \{message}"
       Ok tsrc => match parseTargetResult tsrc
-        Err _ => evalWorkerDie "could not parse property target"
+        Err _ => evalWorkerDie "could not parse worker target"
         Ok _ =>
           runEvalWorkerSource
             target
@@ -4150,20 +4162,18 @@ runEvalRequestRows : String ->
   <IO> Unit
 runEvalRequestRows nonce pair held runtimeDecls target tsrc userDecls filterOpt requests =
   let props = workerPropRequests requests
-  let hasPropRequests = isNonEmptyL props
-  if hasPropRequests then
+  if isNonEmptyL props then
     runEvalPropRows nonce pair held target tsrc userDecls props
-  runEvalTestRows
-    nonce
-    (length props)
-    hasPropRequests
-    pair
-    runtimeDecls
-    target
-    tsrc
-    userDecls
-    filterOpt
-    (workerTestRequests requests)
+  if any isTestRequest requests then
+    runEvalTestRows
+      nonce
+      pair
+      runtimeDecls
+      target
+      tsrc
+      userDecls
+      filterOpt
+      requests
 
 runEvalPropRows : String ->
   TestPair ->
@@ -4310,37 +4320,41 @@ withRootEvalEnv facts coreM modsM consume =
   consume
     (evalModulesRootEvalEnvFacts facts (testCapableExterns ()) coreM modsM)
 
--- The `test` requests, after the property requests: [offset] is how many
--- requests come before them, and [marked] says the marker is already out. The
--- capability refusal is the parent's own (`uncapableExternsEnv`), decided over
--- the whole file's selected tests before any body runs. Each row goes out the
--- moment its body finishes. A request whose index, name or line disagrees with
--- the worker's own selection gets an error row and runs nothing.
+-- The `test` requests of the mixed [requests] list, which also holds the
+-- properties before them; a row's tag is its request's position in the list.
+-- The marker is already out when a property request ran first. The capability
+-- refusal is the parent's own (`uncapableExternsEnv`), decided over the whole
+-- file's selected tests before any body runs. Each row goes out the moment its
+-- body finishes. A request whose index, name or line disagrees with the
+-- worker's own selection gets an error row and runs nothing.
+--
+-- The program's random stream restarts from the run's seed before the first
+-- body, so a test draws what it draws in a run without properties or a filter
+-- (`seedTestDraws`). A worker started after a culprit restarts it too: the
+-- compiler cannot read the stream's state, so the tests after a culprit draw
+-- from the seed again, not from where the culprit left it.
 runEvalTestRows : String ->
-  Int ->
-  Bool ->
   TestPair ->
   List Decl ->
   String ->
   String ->
   List Decl ->
   Option String ->
-  List (Int, String, Int) ->
+  List EvalWorkerRequest ->
   <IO> Unit
-runEvalTestRows _ _ _ _ _ _ _ _ _ [] = ()
-runEvalTestRows nonce offset marked (TestPairErr message) _ _ _ _ _ requests =
-  if marked then () else emitEvalPropPrepared nonce
+runEvalTestRows nonce (TestPairErr message) _ _ _ _ _ requests =
+  if markerOut requests then () else emitEvalPropPrepared nonce
   emitTestRequestErrors
     nonce
-    offset
     "interpreter test worker could not prepare tests: \{message}"
     requests
-runEvalTestRows nonce offset marked (TestPair _ _ coreM _ modsM factsM) runtimeDecls target tsrc userDecls filterOpt requests = withRootEvalEnv
+runEvalTestRows nonce (TestPair _ _ coreM _ modsM factsM) runtimeDecls target tsrc userDecls filterOpt requests = withRootEvalEnv
   factsM
   coreM
   modsM
   (evalEnv =>
-    if marked then () else emitEvalPropPrepared nonce
+    if markerOut requests then () else emitEvalPropPrepared nonce
+    seedTestDraws ()
     let tests = rootTestsOf filterOpt tsrc modsM userDecls
     let refused =
       uncapableExternsEnv
@@ -4348,24 +4362,30 @@ runEvalTestRows nonce offset marked (TestPair _ _ coreM _ modsM factsM) runtimeD
         evalEnv
         tests
     match refused
-      [] => runRequestedTests nonce offset evalEnv tests requests
+      [] => runRequestedTests nonce evalEnv tests requests
       names =>
-        emitTestRequestErrors
-          nonce
-          offset
-          (uncapableExternsMsg target names)
-          requests)
+        emitTestRequestErrors nonce (uncapableExternsMsg target names) requests)
+
+-- True when a property request ran first, so the `prepared` marker is out.
+markerOut : List EvalWorkerRequest -> Bool
+markerOut requests = isNonEmptyL (workerPropRequests requests)
+
+-- The run's seed is the worker's MEDAKA_SEED (`runUnderSeed`).
+seedTestDraws : Unit -> <IO> Unit
+seedTestDraws _ = match flatMap toInt (getEnv "MEDAKA_SEED")
+  Some seed => seedRunRng seed
+  None => ()
 
 runRequestedTests : String ->
-  Int ->
   EvalEnv (Value <IO>) ->
   List (String, Int, Expr) ->
-  List (Int, String, Int) ->
+  List EvalWorkerRequest ->
   <IO> Unit
-runRequestedTests nonce offset env tests requests0 = go offset requests0
+runRequestedTests nonce env tests requests0 = go 0 requests0
   where
     go _ [] = ()
-    go tag ((index, name, line) :: rest) =
+    go tag ((EvalPropRequest _) :: rest) = go (tag + 1) rest
+    go tag ((EvalTestRequest index name line) :: rest) =
       match drop index tests
         (selectedName, selectedLine, body) :: _ if selectedName == name
           && selectedLine == line =>
@@ -4380,15 +4400,12 @@ runRequestedTests nonce offset env tests requests0 = go offset requests0
               "interpreter test worker selected different tests than its parent: no test \{debug name} at index \{intToString index}, line \{intToString line}")
       go (tag + 1) rest
 
-emitTestRequestErrors : String ->
-  Int ->
-  String ->
-  List (Int, String, Int) ->
-  <IO> Unit
-emitTestRequestErrors nonce offset message requests0 = go offset requests0
+emitTestRequestErrors : String -> String -> List EvalWorkerRequest -> <IO> Unit
+emitTestRequestErrors nonce message requests0 = go 0 requests0
   where
     go _ [] = ()
-    go tag ((_, name, line) :: rest) =
+    go tag ((EvalPropRequest _) :: rest) = go (tag + 1) rest
+    go tag ((EvalTestRequest _ name line) :: rest) =
       emitEvalTestRow nonce tag name line (Errored message)
       go (tag + 1) rest
 
