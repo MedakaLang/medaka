@@ -1,0 +1,16 @@
+import backend.bc_native_exports.{foreignNames}
+import frontend.ast.{Addr(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CProgram(..), noDeclFacts}
+
+main = match args ()
+  [count] =>
+    let n = optionOr 0 (stringToInt count)
+    let names = map (i => CVar (if i % 2 == 0 then "even" else "odd") AGlobal) [0..n]
+    let body = CTuple names
+    let program = CProgram [CBind "main" [CClause [] body] noDeclLoc noBinderId] [] [] [] [] noDeclFacts
+    let before = allocBytes ()
+    let actual = foreignNames program
+    let delta = allocBytes () - before
+    println (debug actual)
+    println (floatToString delta)
+  _ => panic "expected number of references"
