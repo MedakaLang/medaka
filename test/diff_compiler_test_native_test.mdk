@@ -960,16 +960,19 @@ test "eval worker: a body's stderr reaches stderr and the culprit detail quotes 
   let ran = runVerbEnv 120 [] ["test", "--engines", "eval", path]
   match ran
     Err e => fail "stderr rows: could not spawn: \{e}"
-    Ok (code, out, err) => expectAll [
-      expectEqual 1 code,
-      requireText "stderr" err "stderr from a",
-      requireText "stderr" err "stderr from b",
-      forbidText "stdout" out "stderr from",
-      requireText
-        "stdout"
-        out
-        "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
-    ]
+    Ok (code, out, err) =>
+      if code /= 1 then
+        fail "stderr rows: exited \{intToString code}: \{out ++ err}"
+      else
+        expectAll [
+          requireText "stderr" err "stderr from a",
+          requireText "stderr" err "stderr from b",
+          forbidText "stdout" out "stderr from",
+          requireText
+            "stdout"
+            out
+            "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
+        ]
 
 test "eval worker: a passing file's body stderr reaches stderr" =
   let path = fixture "eval_worker_stderr_panic.mdk"
@@ -978,12 +981,15 @@ test "eval worker: a passing file's body stderr reaches stderr" =
   ]
   match ran
     Err e => fail "passing stderr row: could not spawn: \{e}"
-    Ok (code, out, err) => expectAll [
-      expectEqual 0 code,
-      requireText "stderr" err "stderr from a",
-      forbidText "stderr" err "stderr from b",
-      requireText "stdout" out "ok   \{path}:4: a writes to stderr [eval]",
-    ]
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "passing stderr row: exited \{intToString code}: \{out ++ err}"
+      else
+        expectAll [
+          requireText "stderr" err "stderr from a",
+          forbidText "stderr" err "stderr from b",
+          requireText "stdout" out "ok   \{path}:4: a writes to stderr [eval]",
+        ]
 
 -- An eval `test` draws what the base draws on the seed, whether or not the file
 -- has properties or a filter, and what `--engines native` draws.
@@ -1014,26 +1020,28 @@ test "eval worker: --json carries the three test rows, the panicking one an erro
   let path = fixture "eval_worker_test_panic.mdk"
   match runVerb 120 ["test", "--json", "--engines", "eval", path]
     Err e => fail "--json: could not spawn: \{e}"
-    Ok (code, out, _) => match J.parse out
-      Err e => fail "--json: the report did not parse: \{e}"
-      Ok report => expectAll [
-        expectEqual 1 code,
-        expectEqual
-          [
-            "doctest 5 pass",
-            "test fine first pass",
-            "test panics error",
-            "test never reached pass",
-          ]
-          (reportRows report),
-        expectEqual
-          ["3", "1"]
-          (map
-            (key => match J.get "summary" report
-              Some summary => jsonText key summary
-              None => "<missing summary>")
-            ["passed", "failed"]),
-      ]
+    Ok (code, out, err) =>
+      if code /= 1 then
+        fail "--json: exited \{intToString code}: \{out ++ err}"
+      else match J.parse out
+        Err e => fail "--json: the report did not parse: \{e}"
+        Ok report => expectAll [
+          expectEqual
+            [
+              "doctest 5 pass",
+              "test fine first pass",
+              "test panics error",
+              "test never reached pass",
+            ]
+            (reportRows report),
+          expectEqual
+            ["3", "1"]
+            (map
+              (key => match J.get "summary" report
+                Some summary => jsonText key summary
+                None => "<missing summary>")
+              ["passed", "failed"]),
+        ]
 
 test "eval worker: --filter selects the tests the worker runs" = expectAll [
   evalWorkerRun
