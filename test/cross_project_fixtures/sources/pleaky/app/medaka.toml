@@ -2,4 +2,4 @@
 name = "app"
 
 [dependencies]
-json5 = "git+https://example.invalid/someone/leaky#3f2a9c1e5b7d00112233445566778899aabbccdd"
+leaky = "git+https://example.invalid/someone/leaky#3f2a9c1e5b7d00112233445566778899aabbccdd"

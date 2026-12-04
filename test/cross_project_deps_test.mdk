@@ -793,7 +793,10 @@ test "extent: a dependency inside the project is imported by its name only" = wi
             """,
           ),
         ]
-        putFiles "\{dir}/app/vendor/gamma" [("core.mdk", helloCore "gamma")])
+        putFiles "\{dir}/app/vendor/gamma" [
+          ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+          ("core.mdk", helloCore "gamma"),
+        ])
       (_ =>
         extentRejected
           "\{dir}/app/main.mdk"
@@ -1282,7 +1285,7 @@ test "extent: a nested package named like a key the root's manifest declares is 
           ),
         ]
         _ <- putFiles "\{dir}/other" [
-          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
           ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
         ]
         putFiles "\{dir}/app/sub/foo" [
@@ -1354,7 +1357,7 @@ test "extent: a nested package named like a key a dependency's manifest declares
           ),
         ]
         _ <- putFiles "\{dir}/d/other" [
-          ("medaka.toml", "[package]\nname = \"other\"\n"),
+          ("medaka.toml", "[package]\nname = \"foo\"\n"),
           ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
         ]
         putFiles "\{dir}/d/sub/foo" [
@@ -2017,7 +2020,10 @@ formProject dir section local =
 -- The same with [manifest] the whole text of the project's manifest.
 formProjectOf : String -> String -> Bool -> <Exec, IO> Result String String
 formProjectOf dir manifest local = do
-  _ <- putFiles "\{dir}/json5" [("core.mdk", helloCore "json5-dep")]
+  _ <- putFiles "\{dir}/json5" [
+    ("medaka.toml", "[package]\nname = \"json5\"\n"),
+    ("core.mdk", helloCore "json5-dep"),
+  ]
   _ <- localJson5 dir local
   _ <- putFiles "\{dir}/app" [
     ("medaka.toml", manifest),
@@ -5681,9 +5687,13 @@ test "add: a package whose own manifest the graph rejects is taken back from a p
 test "add: a package that requires a name at a second source is taken back" = withScratchDir
   (dir =>
     let env = fetchEnv "\{dir}/cache"
-    let pkg name deps =
-      commitFiles "\{dir}/\{name}" (packageFiles name (helloCore name) deps)
-    needs (pkg "x1" []) (x1 => needs (pkg "x2" []) (x2 => needs (pkg "pa" [
+    let pkgNamed repo name deps =
+      commitFiles "\{dir}/\{repo}" (packageFiles name (helloCore repo) deps)
+    let pkg name deps = pkgNamed name name deps
+    needs (pkgNamed "x1" "x" []) (x1 => needs (pkgNamed
+      "x2"
+      "x"
+      []) (x2 => needs (pkg "pa" [
       gitLine "x" "\{dir}/x1" x1,
     ]) (pa => needs (pkg "pb" [
       gitLine "x" "\{dir}/x2" x2,
