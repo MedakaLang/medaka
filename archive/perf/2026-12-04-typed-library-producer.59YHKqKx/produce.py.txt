@@ -1,0 +1,105 @@
+"""Prepare installed library records using the public readers and two constructor plans."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+
+report = Path(__file__).resolve().parent
+records = runpy.run_path(str(report / "records.py.txt"))
+parse = records["parse"]
+require = records["require"]
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("source", type=Path, help="built source checkout")
+args.add_argument("installation", type=Path, help="distribution for this compiler")
+args.add_argument("package", type=Path, help="the native package's exact .mdkp text")
+args.add_argument("output", type=Path, help="new directory")
+args.add_argument("--target-compiler", type=Path, help="compiler directory for the consuming executable")
+args.add_argument("--built-host", type=Path, help="reuse a host built from these exact sources")
+params = args.parse_args()
+source = params.source.resolve()
+lib = params.installation.resolve() / "stdlib"
+package = params.package.resolve()
+output = params.output.resolve()
+compiler = output / "compiler"
+target = (params.target_compiler or source / "compiler").resolve()
+output.mkdir()
+shutil.copytree(source / "compiler", compiler, ignore=shutil.ignore_patterns("*.o", "*.ll", "*.ll.gz"))
+for module in sorted(report.glob("logical_*.mdk.txt")):
+    shutil.copyfile(module, compiler / "entries" / module.stem)
+raw = output / "records"
+raw.mkdir()
+binary = source / "medaka"
+host = params.built_host.resolve() if params.built_host else output / "producer"
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "PREPARE_"))}
+env.update(MEDAKA_ROOT=str(source), MEDAKA_CODEGEN_JOBS="1", JOBS="1", INNER_JOBS="1")
+
+
+def run(command, *, dest=None, changes=None):
+    child_env = dict(env, **(changes or {}))
+    with (output / "commands.log").open("ab") as log:
+        print(" ".join(map(str, command)), file=sys.stderr, flush=True)
+        if dest is None:
+            subprocess.run(command, env=child_env, stdout=log, stderr=log, check=True)
+        else:
+            with dest.open("xb") as stream:
+                subprocess.run(command, env=child_env, stdout=stream, stderr=log, check=True)
+            require(dest.stat().st_size, f"empty output in {dest}")
+
+
+def prepare(entry, root, dest, inputs=(), *, planning=False):
+    require(all("|" not in str(x) for x in inputs), "input path contains argument separator")
+    changes = {"PREPARE_INPUTS": "|".join(map(str, inputs))}
+    if planning:
+        changes["PREPARE_SCHEMA"] = "1"
+    run([host, lib / "runtime.mdk", lib / "core.mdk", entry, root, lib], dest=dest, changes=changes)
+
+
+run([binary, "interface", "verify", "--stdlib"], changes={"MEDAKA_ROOT": str(lib.parent)})
+if not params.built_host:
+    run([binary, "build", compiler / "entries/logical_bound_main.mdk", "-o", host])
+for kind in ("facts", "syntax", "prelude", "package"):
+    entry = compiler / f"entries/logical_{kind}.mdk"
+    run([binary, "check", entry])
+    prepare(entry, compiler, output / f"{kind}.schema", planning=True)
+prepare(target / "driver/medaka_cli.mdk", target, output / "consumer.schema", planning=True)
+target_plan = records["schema"](output / "consumer.schema")
+layouts = {kind: records["shapes"](records["schema"](output / f"{kind}.schema"), target_plan)
+           for kind in ("facts", "syntax", "prelude", "package")}
+stamp = (source / ".medaka.srcstamp").read_bytes().strip()
+require(len(stamp) == 64, "compiler fingerprint is missing")
+
+
+def modules(extension):
+    return {p.relative_to(lib).with_suffix("").as_posix().replace("/", ".")
+            for p in lib.rglob("*." + extension) if p != lib / ("core." + extension)}
+
+
+modules_with_facts = modules("mdki")
+require(modules_with_facts == modules("mdkd"), "syntax and facts module sets differ")
+jobs = []
+for mid in sorted(modules_with_facts):
+    stem = lib / mid.replace(".", "/")
+    parts = records["module_sections"](lib, mid, stamp)
+    jobs.append(("facts", mid, [stem.with_suffix(".mdki")], {"parts": parts}))
+    jobs.append(("syntax", mid, [lib, stamp.decode(), mid], {}))
+jobs.append(("prelude", "@prelude", [lib / "core.mdk"], {}))
+jobs.append(("package", "@package", [package], {"package": package.read_bytes().decode()}))
+total = 0
+with (output / "production.tsv").open("x", buffering=1) as log:
+    rows = csv.writer(log, delimiter="\t", lineterminator="\n")
+    rows.writerow(("kind", "module", "records", "logical_bytes"))
+    for kind, mid, inputs, options in jobs:
+        values = output / f"{kind}-{mid}.sexp"
+        prepare(compiler / f"entries/logical_{kind}.mdk", compiler, values, inputs)
+        count = records["generate"](kind, mid, parse(values.read_bytes()), layouts[kind], raw, **options)
+        total += count
+        rows.writerow((kind, mid, count, values.stat().st_size))
+require(total == len(list(raw.glob("*.tree"))), "record count mismatch")
+encoder = report.parent / "2026-12-04-compact-library-records.G8IuhyXU/encode.py.txt"
+run([sys.executable, encoder, raw, output / "compact", "--share", "--key-blocks"])
+print(f"{total} records from {len(modules_with_facts)} installed modules", flush=True)

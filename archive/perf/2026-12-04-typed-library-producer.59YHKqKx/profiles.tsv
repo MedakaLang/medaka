@@ -1,0 +1,31 @@
+profile	case	verb	arm	code	fact_hits	route
+default	four	check	off	0	-	-
+default	four	check	captured	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+default	four	check	direct	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+default	four	run	off	0	-	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+default	four	run	captured	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+default	four	run	direct	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+default	poly	check	off	0	-	-
+default	poly	check	captured	0	list	-
+default	poly	check	direct	0	list	-
+default	poly	run	off	0	-	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+default	poly	run	captured	0	list	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+default	poly	run	direct	0	list	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+browser	four	check	off	0	-	-
+browser	four	check	captured	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+browser	four	check	direct	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+browser	four	run	off	0	-	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+browser	four	run	captured	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+browser	four	run	direct	0	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	path=linked linked=1 instances=1 libraryFrames=0 lowered=user
+browser	poly	check	off	0	-	-
+browser	poly	check	captured	0	list	-
+browser	poly	check	direct	0	list	-
+browser	poly	run	off	0	-	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+browser	poly	run	captured	0	list	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+browser	poly	run	direct	0	list	path=linked linked=1 instances=5 libraryFrames=0 lowered=user
+browser	denied	check	off	1	-	-
+browser	denied	check	captured	1	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+browser	denied	check	direct	1	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+browser	denied	run	off	1	-	-
+browser	denied	run	captured	1	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-
+browser	denied	run	direct	1	array,bytes,file_mode,fs,json,list,map,path,regex,seq,string,u8	-

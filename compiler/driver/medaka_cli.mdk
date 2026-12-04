@@ -54,10 +54,11 @@ import driver.build_cmd.{
   defaultMedakaRoot,
   readPreludeSources,
 }
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedStdlibFiles, stdlibModuleParser
+  seedCheckedLibraries, stdlibModuleParser, servedHeadsUnlessProfile
 }
 import support.util.{
   envOr,
@@ -684,7 +685,8 @@ runCheckCmd argv =
             runCheckJsonCmd
               CheckFiles {
                 cfParse = parseModule,
-                cfSeed = seedStdlibFiles dieMsg prelude,
+                cfSeed = seedCheckedLibraries dieMsg prelude,
+                cfHeads = servedHeadsUnlessProfile,
               }
               perfOn
               perfT0
@@ -718,15 +720,21 @@ runCheckCmd argv =
                   -- one is stdlib-root ownership with no `allow-internal` opt-out.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
-                  seedStdlibFiles dieMsg prelude ownedStdlib modsWithPath
+                  let served =
+                    seedCheckedLibraries dieMsg prelude ownedStdlib modsWithPath
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
+                  let loaded =
+                    optionOr
+                      modsWithPath
+                      (servedHeadsUnlessProfile inputs served modsWithPath)
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
                     inputs
+                    served
                     typesMode
                     allowInternal
                     trusted
@@ -736,7 +744,7 @@ runCheckCmd argv =
                     csrc
                     tsrc
                     target
-                    modsWithPath
+                    loaded
                   let perfTCheck = now ()
                   emitPhase perfOn "check" (perfTCheck - perfTLoad) target
                   emitTotal perfOn (perfTCheck - perfT0)
@@ -775,6 +783,7 @@ runCheckCmd argv =
 -- S-3/#164: the single-file arm analyses the loader's parsed, real-span `decls`
 -- for its one module, so the entry is not parsed a second time.
 checkRoute : DriveInputs ->
+  ServedLibraries ->
   Bool ->
   Bool ->
   List String ->
@@ -786,7 +795,7 @@ checkRoute : DriveInputs ->
   String ->
   List (String, String, List Decl) ->
   <IO> Unit
-checkRoute inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
+checkRoute inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
   let program = match modsWithPath
@@ -801,7 +810,7 @@ checkRoute inputs typesMode allowInternal trusted classes roots rsrc csrc tsrc t
     fiClasses = classes,
     fiRuntimeSrc = rsrc,
     fiCoreSrc = csrc,
-    fiPolicy = NeverDriveRejected,
+    fiPolicy = CheckServedLibraries served,
     fiProgram = program,
   }
   match program

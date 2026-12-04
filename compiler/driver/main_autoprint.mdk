@@ -374,6 +374,11 @@ export
 asyncMainPinName : String
 asyncMainPinName = "0runasync"
 
+-- Whether [name] is one of the two bindings the driver pins into a program.
+export
+isDriverPin : String -> Bool
+isDriverPin name = name == autoPrintPinName || name == asyncMainPinName
+
 asyncModuleId : String
 asyncModuleId = "async"
 
