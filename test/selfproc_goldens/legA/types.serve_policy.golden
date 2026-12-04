@@ -1,6 +1,8 @@
+declHasHeadBody : Decl -> Bool
 diagsPayload : List Decl -> List (String, PubScheme) -> List TcDiag -> List TcDiag -> Option InvocationView -> DiagsPayload
 diagsServe : ServeState -> ModuleServe DiagsPayload
 fileEligible : ServeState -> ModuleCtx -> String -> Bool
+fileServable : List SiblingPair -> Map String Unit -> String -> Bool
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
 graphPart : ServeState -> ModuleCtx -> String
@@ -14,6 +16,7 @@ queueNewer : Int -> List a -> List a
 queueOlder : Int -> List a -> List a
 recordChecked : ServeState -> ModuleKey -> ModuleRows -> ModuleCtx -> List (String, ExportBinding) -> List (String, ExportBinding) -> List (String, DiagsPayload) -> (List (String, DiagsPayload), ModuleServe DiagsPayload)
 recordScoped : ServeState -> ModuleKey -> ModuleRows -> ModuleCtx -> List (String, ExportBinding) -> List (String, ExportBinding) -> List (String, DiagsPayload) -> QueueMark -> (List (String, DiagsPayload), ModuleServe DiagsPayload)
+refuseHeads : String -> List Decl -> ServeStep DiagsPayload -> ServeStep DiagsPayload
 rowFrozen : ServeState -> String -> String -> ServeState
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
 serveChecked : ServeState -> String -> List Decl -> ModuleCtx -> ServeState -> ServeStep DiagsPayload

@@ -60,6 +60,7 @@ eval.u64_halves
 frontend.ast
 frontend.ast_codec
 frontend.ast_walk
+frontend.decl_heads
 frontend.desugar
 frontend.desugar_cache
 frontend.exhaust

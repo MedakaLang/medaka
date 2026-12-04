@@ -38,7 +38,10 @@ import types.tc_types.{
 }
 export import types.tc_types.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
-import frontend.ast.{Decl}
+import frontend.ast.{
+  Decl(..), FunClause(..), ImplMethod(..), LetBind(..), SiblingPair
+}
+import frontend.decl_heads.{isHeadBody}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
 -- check left (its findings attached to the rows so far), and the unbound variables
@@ -233,16 +236,19 @@ serveChecked st mid prog prev next =
         None =>
           let before = captureModuleRows prev.mcGraph
           let mark = queueMarkOf prev.mcGraph
-          ServeCheck (mctx own private done =>
-            if not st.ssRecords
-              || anyList
-                (m => omHasKey m st.ssUnrecorded)
-                (map fst key.mkImports)
-              || ownRootsOpen st.ssOps mctx.mcGraph mark then
-              unrecorded done
-            else
-              recordScoped next key before mctx own private done mark)
-    None => ServeCheck (_ _ _ done => unrecorded done)
+          refuseHeads
+            mid
+            prog
+            (ServeCheck (mctx own private done =>
+              if not st.ssRecords
+                || anyList
+                  (m => omHasKey m st.ssUnrecorded)
+                  (map fst key.mkImports)
+                || ownRootsOpen st.ssOps mctx.mcGraph mark then
+                unrecorded done
+              else
+                recordScoped next key before mctx own private done mark))
+    None => refuseHeads mid prog (ServeCheck (_ _ _ done => unrecorded done))
 
 -- Relocated files use their import closure and IO join. Any module the drive
 -- checks is recorded under the full graph key, including a subject or capture
@@ -294,7 +300,49 @@ stepSource st prev mid = match st.ssKeys
   _ => None
 
 fileEligible : ServeState -> ModuleCtx -> String -> Bool
-fileEligible st prev mid = not (isSubject prev mid || omHasKey mid st.ssCapture)
+fileEligible st prev mid =
+  fileServable prev.mcGraph.config.value.tcSibling st.ssCapture mid
+
+-- Whether a read-only drive over a graph whose test sibling pairs are [sibling]
+-- and whose capture set is [capture] serves [mid] from the interface file seeded
+-- for it.  A sibling's subject and a module in the capture set are checked: a
+-- file holds neither private bindings nor an invocation view.  The door that
+-- hands a seeded module on as its heads reads the same answer
+-- (`driver/interface_files.servedHeads`).
+export
+fileServable : List SiblingPair -> OrdMap Unit -> String -> Bool
+fileServable sibling capture mid =
+  not (isSubjectIn sibling mid || omHasKey mid capture)
+
+-- [step], the check of [mid], unless [prog] holds a declaration head
+-- (`frontend.decl_heads`): a module handed on without its bodies is one the
+-- drive was to serve, and a check of it would judge the replacement bodies.
+refuseHeads : String ->
+  List Decl ->
+  ServeStep DiagsPayload ->
+  ServeStep DiagsPayload
+refuseHeads mid prog step
+  | anyList declHasHeadBody prog =
+    panic
+      "internal error: module `\{mid}` was handed on as its declaration heads, but the drive checks it instead of serving it from its interface file"
+  | otherwise = step
+
+declHasHeadBody : Decl -> Bool
+declHasHeadBody (DAttrib _ d) = declHasHeadBody d
+declHasHeadBody (DFunDef _ _ _ body _ _) = isHeadBody body
+declHasHeadBody (DImpl { methods, ... }) =
+  anyList ((ImplMethod _ _ body) => isHeadBody body) methods
+declHasHeadBody (DTest _ _ body) = isHeadBody body
+declHasHeadBody (DProp _ _ _ body) = isHeadBody body
+declHasHeadBody (DLetGroup _ binds) =
+  anyList
+    ((LetBind _ clauses _ _) =>
+      anyList ((FunClause _ body) => isHeadBody body) clauses)
+    binds
+-- No other declaration holds a body a head replaces (an interface default stays
+-- whole), and naming the import form would make this module an import reader.
+-- lint-disable-next-line rule-walker-wildcard
+declHasHeadBody _ = False
 
 -- Whether [mid] is a test subject of the graph [prev] belongs to: a module its
 -- sibling sees in the full view, so one whose private bindings the drive keeps.

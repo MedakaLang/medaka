@@ -57,7 +57,8 @@ import driver.build_cmd.{
 import driver.interface_files.{
   loadPreludeInterface, PreludeInputs(..), SideFile(..), staleLine,
   shippedInputs, checkPreludeElab, preludeDeclsVerdict, reportStaleLine,
-  seedStdlibFiles, seedCheckedLibraries, ServedLibraries(..), stdlibModuleParser
+  seedStdlibFiles, seedCheckedLibraries, ServedLibraries(..),
+  stdlibModuleParser, servedHeads
 }
 import support.util.{
   envOr,
@@ -718,6 +719,12 @@ runCheckCmd argv =
                     diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
+                  -- A selected profile's target gate walks every module's
+                  -- bodies, so only a check with none hands served modules on
+                  -- as their heads.
+                  let loaded = match !selectedProfile
+                    None => servedHeads inputs served modsWithPath
+                    Some _ => modsWithPath
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
@@ -732,7 +739,7 @@ runCheckCmd argv =
                     csrc
                     tsrc
                     target
-                    modsWithPath
+                    loaded
                   let perfTCheck = now ()
                   emitPhase perfOn "check" (perfTCheck - perfTLoad) target
                   emitTotal perfOn (perfTCheck - perfT0)
