@@ -1,5 +1,5 @@
 # META
-source_lines=264
+source_lines=402
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/deque.mdk`.
@@ -7,11 +7,13 @@ stages=DESUGAR,MARK
 -- Every operation is checked against a plain list, which is the reference
 -- reading of a deque: the front is the head and the back is the last
 -- element. A generated list of integers drives both through the same
--- pushes and pops, so the deque reaches many internal splits.
+-- pushes and pops, so the deque reaches many internal splits. The rows at
+-- the end run every operation on 100,000 elements.
 
 import list.{drop, head, init, last, reverse}
 import math.{floorMod}
-import test.{expectAll, expectEqual, expectNone, expectTrue}
+import seq as S
+import test.{expectAll, expectEqual, expectFalse, expectNone, expectTrue}
 import deque.{
   Deque,
   fromList,
@@ -266,11 +268,148 @@ prop "draining a deque from either end reads the list in either direction" (xs :
     && drainAll True atBack == reverse xs
     && drainAll False (fromList xs) == xs
     && drainAll True (fromList xs) == reverse xs
+
+-- # One hundred thousand elements
+
+-- These rows run every operation on 100,000 elements, the size the module
+-- promises under `medaka run`, whose call chains stop at 25,000 frames. The
+-- inputs come from the list literal `[1..=big]` and from `seq` folds, and
+-- the results are read with `fold`, `size`, `==` and `debug`, which are
+-- chunked, rather than with list walks over the whole result.
+
+big : Int
+big = 100000
+
+-- The sum of 1..=big.
+bigSum : Int
+bigSum = big * (big + 1) / 2
+
+-- The same elements 1..=big three ways: almost all in the back list, half in
+-- each list, almost all in the front list.
+byPushBack : Deque Int
+byPushBack = S.fold (acc x => pushBack x acc) empty (S.range 1 (big + 1))
+
+byFromList : Deque Int
+byFromList = fromList [1..=big]
+
+byPushFront : Deque Int
+byPushFront =
+  S.fold (acc x => pushFront (big + 1 - x) acc) empty (S.range 1 (big + 1))
+
+builds : List (Deque Int)
+builds = [byPushBack, byFromList, byPushFront]
+
+-- One step of a fold that checks the order: the previous element, and
+-- whether every element so far was one more than the one before it.
+orderStep : (Int, Bool) -> Int -> (Int, Bool)
+orderStep (prev, ok) x = (x, ok && x == prev + 1)
+
+-- `expectTrue (a == b)` is rejected by `rule-test-equal-in-true`, and
+-- `expectEqual a b` would render two 100000-element deques on a failure, so
+-- these report whether two deques are equal as a word.
+sameness : Deque Int -> Deque Int -> String
+sameness a b = if a == b then "equal" else "different"
+
+-- Pops `n` elements with `pop` and checks each against `next`, which gives
+-- the expected element from the previous one; returns whether all matched
+-- and the size left.
+drainChecked : (Deque Int -> Option (Int, Deque Int)) ->
+  (Int -> Int) ->
+  Int ->
+  Int ->
+  Deque Int ->
+  (Bool, Int)
+drainChecked pop next first n d0 =
+  match S.fold (st _ => drainStep pop next st) (d0, True, first) (S.range 0 n)
+    (d, ok, _) => (ok, size d)
+
+-- One pop of `drainChecked`: the deque left, whether every pop so far gave
+-- the expected element, and the element expected next.
+drainStep : (Deque Int -> Option (Int, Deque Int)) ->
+  (Int -> Int) ->
+  (Deque Int, Bool, Int) ->
+  (Deque Int, Bool, Int)
+drainStep pop next (d, ok, want) = match pop d
+  Some (x, rest) => (rest, ok && x == want, next want)
+  None => (d, False, want)
+
+test "fold, foldRight, sum and length over 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual bigSum (fold (+) 0 d),
+        expectEqual 1 (foldRight (x _ => x) 0 d),
+        expectEqual big (fold (_ x => x) 0 d),
+        expectEqual bigSum (sum d),
+        expectEqual big (length d),
+        expectFalse (isEmpty d),
+        expectEqual (big, True) (fold orderStep (0, True) d),
+      ])
+      builds)
+
+test "find, any, all and elem stop early over 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual (Some 1) (find (== 1) d),
+        expectEqual (Some (big / 2 + 1)) (find (== big / 2 + 1) d),
+        expectEqual (Some big) (find (== big) d),
+        expectEqual None (find (> big) d),
+        expectTrue (any (== big) d),
+        expectTrue (all (> 0) d),
+        expectFalse (all (< big) d),
+        expectTrue (elem big d),
+      ])
+      builds)
+
+test "toList, foldMap and fromList round-trip 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual "equal" (sameness d (fromList (toList d))),
+        expectEqual "equal" (sameness d (fromList (foldMap (x => [x]) d))),
+        expectEqual big (size (fromList (toList d))),
+      ])
+      builds)
+
+test "equality of deques of 100000 elements split differently" = expectAll [
+  expectEqual "equal" (sameness byPushBack byFromList),
+  expectEqual "equal" (sameness byFromList byPushFront),
+  expectEqual
+    "different"
+    (sameness byPushBack (pushFront 0 (fromList [2..=big]))),
+  expectEqual
+    "different"
+    (sameness byPushBack (pushBack 0 (fromList [1..=big - 1]))),
+  expectEqual "different" (sameness byPushBack (fromList [1..=big - 1])),
+]
+
+test "map, append, debug and display of 100000 elements" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual (bigSum + big) (sum (map (+ 1) d)),
+        expectEqual (2 * big) (size (d ++ d)),
+        expectEqual (2 * bigSum) (sum (d ++ d)),
+        expectEqual 688904 (stringLength (debug d)),
+        expectEqual 688904 (stringLength (display d)),
+      ])
+      builds)
+
+test "draining 100000 elements from either end" =
+  expectAll
+    (flatMap
+      (d => [
+        expectEqual (True, 0) (drainChecked popFront (+ 1) 1 big d),
+        expectEqual (True, 0) (drainChecked popBack (x => x - 1) big big d),
+      ])
+      builds)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectTrue" false))))
+(DUse false (UseAlias ("seq") "S"))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("deque") ((mem "Deque" false) (mem "fromList" false) (mem "peekBack" false) (mem "peekFront" false) (mem "popBack" false) (mem "popFront" false) (mem "pushBack" false) (mem "pushFront" false) (mem "size" false))))
 (DTypeSig false "opOf" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "opOf" ((PVar "n")) (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 4))))
@@ -320,11 +459,38 @@ prop "draining a deque from either end reads the list in either direction" (xs :
 (DProp false "empty is an identity for append" ((pp "ops" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PTuple (PVar "d") PWild) (EApp (EVar "build") (EVar "ops"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EVar "empty") (EVar "d")) (EVar "d")) (EBinOp "==" (EBinOp "++" (EVar "d") (EVar "empty")) (EVar "d"))))))
 (DProp false "debug and display render the elements as fromList" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "debug") (EApp (EVar "fromList") (EVar "xs"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "xs")))) (ELit (LString "")))) (EBinOp "==" (EApp (EVar "display") (EApp (EVar "fromList") (EVar "xs"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "xs")))) (ELit (LString ""))))))
 (DProp false "draining a deque from either end reads the list in either direction" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "atBack") (EApp (EVar "pushedBack") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "False")) (EVar "atBack")) (EVar "xs")) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "True")) (EVar "atBack")) (EApp (EVar "reverse") (EVar "xs")))) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "False")) (EApp (EVar "fromList") (EVar "xs"))) (EVar "xs"))) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "True")) (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "reverse") (EVar "xs")))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTypeSig false "bigSum" (TyCon "Int"))
+(DFunDef false "bigSum" () (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2))))
+(DTypeSig false "byPushBack" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byPushBack" () (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushBack") (EVar "x")) (EVar "acc")))) (EVar "empty")) (EApp (EApp (EVar "S.range") (ELit (LInt 1))) (EBinOp "+" (EVar "big") (ELit (LInt 1))))))
+(DTypeSig false "byFromList" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byFromList" () (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EVar "big") true)))
+(DTypeSig false "byPushFront" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byPushFront" () (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushFront") (EBinOp "-" (EBinOp "+" (EVar "big") (ELit (LInt 1))) (EVar "x"))) (EVar "acc")))) (EVar "empty")) (EApp (EApp (EVar "S.range") (ELit (LInt 1))) (EBinOp "+" (EVar "big") (ELit (LInt 1))))))
+(DTypeSig false "builds" (TyApp (TyCon "List") (TyApp (TyCon "Deque") (TyCon "Int"))))
+(DFunDef false "builds" () (EListLit (EVar "byPushBack") (EVar "byFromList") (EVar "byPushFront")))
+(DTypeSig false "orderStep" (TyFun (TyTuple (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "orderStep" ((PTuple (PVar "prev") (PVar "ok")) (PVar "x")) (ETuple (EVar "x") (EBinOp "&&" (EVar "ok") (EBinOp "==" (EVar "x") (EBinOp "+" (EVar "prev") (ELit (LInt 1)))))))
+(DTypeSig false "sameness" (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "String"))))
+(DFunDef false "sameness" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "equal")) (ELit (LString "different"))))
+(DTypeSig false "drainChecked" (TyFun (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Deque") (TyCon "Int"))))) (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyTuple (TyCon "Bool") (TyCon "Int"))))))))
+(DFunDef false "drainChecked" ((PVar "pop") (PVar "next") (PVar "first") (PVar "n") (PVar "d0")) (EMatch (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "st") PWild) (EApp (EApp (EApp (EVar "drainStep") (EVar "pop")) (EVar "next")) (EVar "st")))) (ETuple (EVar "d0") (EVar "True") (EVar "first"))) (EApp (EApp (EVar "S.range") (ELit (LInt 0))) (EVar "n"))) (arm (PTuple (PVar "d") (PVar "ok") PWild) () (ETuple (EVar "ok") (EApp (EVar "size") (EVar "d"))))))
+(DTypeSig false "drainStep" (TyFun (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Deque") (TyCon "Int"))))) (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "Bool") (TyCon "Int")) (TyTuple (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "Bool") (TyCon "Int"))))))
+(DFunDef false "drainStep" ((PVar "pop") (PVar "next") (PTuple (PVar "d") (PVar "ok") (PVar "want"))) (EMatch (EApp (EVar "pop") (EVar "d")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "rest"))) () (ETuple (EVar "rest") (EBinOp "&&" (EVar "ok") (EBinOp "==" (EVar "x") (EVar "want"))) (EApp (EVar "next") (EVar "want")))) (arm (PCon "None") () (ETuple (EVar "d") (EVar "False") (EVar "want")))))
+(DTest false "fold, foldRight, sum and length over 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PVar "x") PWild) (EVar "x"))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "x")) (EVar "x"))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EVar "sum") (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "length") (EVar "d"))) (EApp (EVar "expectFalse") (EApp (EVar "isEmpty") (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EVar "True"))) (EApp (EApp (EApp (EVar "fold") (EVar "orderStep")) (ETuple (ELit (LInt 0)) (EVar "True"))) (EVar "d")))))) (EVar "builds"))))
+(DTest false "find, any, all and elem stop early over 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1))))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "big"))) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "d"))) (EApp (EVar "expectFalse") (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "elem") (EVar "big")) (EVar "d")))))) (EVar "builds"))))
+(DTest false "toList, foldMap and fromList round-trip 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "d")) (EApp (EVar "fromList") (EApp (EVar "toList") (EVar "d"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "d")) (EApp (EVar "fromList") (EApp (EApp (EVar "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EVar "d"))))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EApp (EVar "fromList") (EApp (EVar "toList") (EVar "d")))))))) (EVar "builds"))))
+(DTest false "equality of deques of 100000 elements split differently" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EVar "byFromList"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "byFromList")) (EVar "byPushFront"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EApp (EVar "pushFront") (ELit (LInt 0))) (EApp (EVar "fromList") (ERangeList (ELit (LInt 2)) (EVar "big") true))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EApp (EVar "pushBack") (ELit (LInt 0))) (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EBinOp "-" (EVar "big") (ELit (LInt 1))) true))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EBinOp "-" (EVar "big") (ELit (LInt 1))) true)))))))
+(DTest false "map, append, debug and display of 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "+" (EVar "bigSum") (EVar "big"))) (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "d")))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EBinOp "++" (EVar "d") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "bigSum"))) (EApp (EVar "sum") (EBinOp "++" (EVar "d") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 688904))) (EApp (EVar "stringLength") (EApp (EVar "debug") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 688904))) (EApp (EVar "stringLength") (EApp (EVar "display") (EVar "d"))))))) (EVar "builds"))))
+(DTest false "draining 100000 elements from either end" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "drainChecked") (EVar "popFront")) (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 1))) (EVar "big")) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "drainChecked") (EVar "popBack")) (ELam ((PVar "x")) (EBinOp "-" (EVar "x") (ELit (LInt 1))))) (EVar "big")) (EVar "big")) (EVar "d")))))) (EVar "builds"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false))))
 (DUse false (UseGroup ("math") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectTrue" false))))
+(DUse false (UseAlias ("seq") "S"))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("deque") ((mem "Deque" false) (mem "fromList" false) (mem "peekBack" false) (mem "peekFront" false) (mem "popBack" false) (mem "popFront" false) (mem "pushBack" false) (mem "pushFront" false) (mem "size" false))))
 (DTypeSig false "opOf" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "opOf" ((PVar "n")) (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 4))))
@@ -374,3 +540,29 @@ prop "draining a deque from either end reads the list in either direction" (xs :
 (DProp false "empty is an identity for append" ((pp "ops" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PTuple (PVar "d") PWild) (EApp (EVar "build") (EVar "ops"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EMethodRef "empty") (EVar "d")) (EVar "d")) (EBinOp "==" (EBinOp "++" (EVar "d") (EMethodRef "empty")) (EVar "d"))))))
 (DProp false "debug and display render the elements as fromList" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "debug") (EApp (EVar "fromList") (EVar "xs"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "xs")))) (ELit (LString "")))) (EBinOp "==" (EApp (EMethodRef "display") (EApp (EVar "fromList") (EVar "xs"))) (EBinOp "++" (EBinOp "++" (ELit (LString "fromList ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "xs")))) (ELit (LString ""))))))
 (DProp false "draining a deque from either end reads the list in either direction" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "atBack") (EApp (EVar "pushedBack") (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "False")) (EVar "atBack")) (EVar "xs")) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "True")) (EVar "atBack")) (EApp (EVar "reverse") (EVar "xs")))) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "False")) (EApp (EVar "fromList") (EVar "xs"))) (EVar "xs"))) (EBinOp "==" (EApp (EApp (EVar "drainAll") (EVar "True")) (EApp (EVar "fromList") (EVar "xs"))) (EApp (EVar "reverse") (EVar "xs")))))))
+(DTypeSig false "big" (TyCon "Int"))
+(DFunDef false "big" () (ELit (LInt 100000)))
+(DTypeSig false "bigSum" (TyCon "Int"))
+(DFunDef false "bigSum" () (EBinOp "/" (EBinOp "*" (EVar "big") (EBinOp "+" (EVar "big") (ELit (LInt 1)))) (ELit (LInt 2))))
+(DTypeSig false "byPushBack" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byPushBack" () (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushBack") (EVar "x")) (EVar "acc")))) (EMethodRef "empty")) (EApp (EApp (EVar "S.range") (ELit (LInt 1))) (EBinOp "+" (EVar "big") (ELit (LInt 1))))))
+(DTypeSig false "byFromList" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byFromList" () (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EVar "big") true)))
+(DTypeSig false "byPushFront" (TyApp (TyCon "Deque") (TyCon "Int")))
+(DFunDef false "byPushFront" () (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "pushFront") (EBinOp "-" (EBinOp "+" (EVar "big") (ELit (LInt 1))) (EVar "x"))) (EVar "acc")))) (EMethodRef "empty")) (EApp (EApp (EVar "S.range") (ELit (LInt 1))) (EBinOp "+" (EVar "big") (ELit (LInt 1))))))
+(DTypeSig false "builds" (TyApp (TyCon "List") (TyApp (TyCon "Deque") (TyCon "Int"))))
+(DFunDef false "builds" () (EListLit (EVar "byPushBack") (EVar "byFromList") (EVar "byPushFront")))
+(DTypeSig false "orderStep" (TyFun (TyTuple (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "orderStep" ((PTuple (PVar "prev") (PVar "ok")) (PVar "x")) (ETuple (EVar "x") (EBinOp "&&" (EVar "ok") (EBinOp "==" (EVar "x") (EBinOp "+" (EVar "prev") (ELit (LInt 1)))))))
+(DTypeSig false "sameness" (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "String"))))
+(DFunDef false "sameness" ((PVar "a") (PVar "b")) (EIf (EBinOp "==" (EVar "a") (EVar "b")) (ELit (LString "equal")) (ELit (LString "different"))))
+(DTypeSig false "drainChecked" (TyFun (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Deque") (TyCon "Int"))))) (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyTuple (TyCon "Bool") (TyCon "Int"))))))))
+(DFunDef false "drainChecked" ((PVar "pop") (PVar "next") (PVar "first") (PVar "n") (PVar "d0")) (EMatch (EApp (EApp (EApp (EVar "S.fold") (ELam ((PVar "st") PWild) (EApp (EApp (EApp (EVar "drainStep") (EVar "pop")) (EVar "next")) (EVar "st")))) (ETuple (EVar "d0") (EVar "True") (EVar "first"))) (EApp (EApp (EVar "S.range") (ELit (LInt 0))) (EVar "n"))) (arm (PTuple (PVar "d") (PVar "ok") PWild) () (ETuple (EVar "ok") (EApp (EVar "size") (EVar "d"))))))
+(DTypeSig false "drainStep" (TyFun (TyFun (TyApp (TyCon "Deque") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Deque") (TyCon "Int"))))) (TyFun (TyFun (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "Bool") (TyCon "Int")) (TyTuple (TyApp (TyCon "Deque") (TyCon "Int")) (TyCon "Bool") (TyCon "Int"))))))
+(DFunDef false "drainStep" ((PVar "pop") (PVar "next") (PTuple (PVar "d") (PVar "ok") (PVar "want"))) (EMatch (EApp (EVar "pop") (EVar "d")) (arm (PCon "Some" (PTuple (PVar "x") (PVar "rest"))) () (ETuple (EVar "rest") (EBinOp "&&" (EVar "ok") (EBinOp "==" (EVar "x") (EVar "want"))) (EApp (EVar "next") (EVar "want")))) (arm (PCon "None") () (ETuple (EVar "d") (EVar "False") (EVar "want")))))
+(DTest false "fold, foldRight, sum and length over 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PVar "x") PWild) (EVar "x"))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "x")) (EVar "x"))) (ELit (LInt 0))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "bigSum")) (EApp (EDictApp "sum") (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EMethodRef "length") (EVar "d"))) (EApp (EVar "expectFalse") (EApp (EMethodRef "isEmpty") (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "big") (EVar "True"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "orderStep")) (ETuple (ELit (LInt 0)) (EVar "True"))) (EVar "d")))))) (EVar "builds"))))
+(DTest false "find, any, all and elem stop early over 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1)))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1))))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EBinOp "+" (EBinOp "/" (EVar "big") (ELit (LInt 2))) (ELit (LInt 1)))))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EVar "big"))) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EDictApp "find") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (ELit (LInt 0))))) (EVar "d"))) (EApp (EVar "expectFalse") (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (EVar "big")))) (EVar "d"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "elem") (EVar "big")) (EVar "d")))))) (EVar "builds"))))
+(DTest false "toList, foldMap and fromList round-trip 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "d")) (EApp (EVar "fromList") (EApp (EMethodRef "toList") (EVar "d"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "d")) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "x")) (EListLit (EVar "x")))) (EVar "d"))))) (EApp (EApp (EVar "expectEqual") (EVar "big")) (EApp (EVar "size") (EApp (EVar "fromList") (EApp (EMethodRef "toList") (EVar "d")))))))) (EVar "builds"))))
+(DTest false "equality of deques of 100000 elements split differently" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EVar "byFromList"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "equal"))) (EApp (EApp (EVar "sameness") (EVar "byFromList")) (EVar "byPushFront"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EApp (EVar "pushFront") (ELit (LInt 0))) (EApp (EVar "fromList") (ERangeList (ELit (LInt 2)) (EVar "big") true))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EApp (EVar "pushBack") (ELit (LInt 0))) (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EBinOp "-" (EVar "big") (ELit (LInt 1))) true))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "different"))) (EApp (EApp (EVar "sameness") (EVar "byPushBack")) (EApp (EVar "fromList") (ERangeList (ELit (LInt 1)) (EBinOp "-" (EVar "big") (ELit (LInt 1))) true)))))))
+(DTest false "map, append, debug and display of 100000 elements" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "+" (EVar "bigSum") (EVar "big"))) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EVar "d")))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "big"))) (EApp (EVar "size") (EBinOp "++" (EVar "d") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (ELit (LInt 2)) (EVar "bigSum"))) (EApp (EDictApp "sum") (EBinOp "++" (EVar "d") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 688904))) (EApp (EVar "stringLength") (EApp (EMethodRef "debug") (EVar "d")))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 688904))) (EApp (EVar "stringLength") (EApp (EMethodRef "display") (EVar "d"))))))) (EVar "builds"))))
+(DTest false "draining 100000 elements from either end" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "drainChecked") (EVar "popFront")) (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (ELit (LInt 1))) (EVar "big")) (EVar "d"))) (EApp (EApp (EVar "expectEqual") (ETuple (EVar "True") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EApp (EVar "drainChecked") (EVar "popBack")) (ELam ((PVar "x")) (EBinOp "-" (EVar "x") (ELit (LInt 1))))) (EVar "big")) (EVar "big")) (EVar "d")))))) (EVar "builds"))))
