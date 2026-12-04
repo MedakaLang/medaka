@@ -1,5 +1,5 @@
 # META
-source_lines=2893
+source_lines=2900
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -1705,15 +1705,22 @@ importEdges scope graph roots ownRoot ctx prog = map edgeOf (directImports prog)
 -- resolved to nothing.  [edges] are `importEdges` of [prog], so they pair with
 -- its `DUse`s in order.
 rewriteDecls : List ImportEdge -> List Decl -> List Decl
-rewriteDecls _ [] = []
-rewriteDecls edges ((DUse exported path loc) :: ds) =
+rewriteDecls edges prog =
+  if any importKeyChanged edges then rewriteImports edges prog else prog
+
+importKeyChanged : ImportEdge -> Bool
+importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
+importKeyChanged (EdgeMissing _ _ _) = False
+
+rewriteImports : List ImportEdge -> List Decl -> List Decl
+rewriteImports [] prog = prog
+rewriteImports _ [] = []
+rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
   if useModId path == "core" then
-    DUse exported path loc :: rewriteDecls edges ds
-  else match edges
-    e :: rest =>
-      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
-    [] => DUse exported path loc :: rewriteDecls [] ds
-rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
+    d :: rewriteImports edges ds
+  else
+    DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
+rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
 
 rewrittenPath : ImportEdge -> UsePath -> UsePath
 rewrittenPath (EdgeTo { written, id }) path =
@@ -3258,9 +3265,15 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "importEdges" (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ImportEdge"))))))))))
 (DFunDef false "importEdges" ((PVar "scope") (PVar "graph") (PVar "roots") (PVar "ownRoot") (PVar "ctx") (PVar "prog")) (ELetGroup ((lgb "edgeOf" (clause ((PVar "m")) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m")) (arm (PCon "Found" (PVar "file") (PVar "found")) () (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "found"))) (DoExpr (ERecordCreate "EdgeTo" ((fa "written" (EVar "m")) (fa "id" (EVar "id")) (fa "file" (EVar "file")) (fa "contextRoot" (EApp (EApp (EApp (EApp (EApp (EVar "contextRootOf") (EVar "graph")) (EVar "roots")) (EVar "file")) (EVar "found")) (EVar "homeRoot"))) (fa "homeRoot" (EVar "homeRoot"))))))) (arm (PVar "target") () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "m")) (EVar "ownRoot")) (EVar "target"))))))) (EApp (EApp (EVar "map") (EVar "edgeOf")) (EApp (EVar "directImports") (EVar "prog")))))
 (DTypeSig false "rewriteDecls" (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "rewriteDecls" (PWild (PList)) (EListLit))
-(DFunDef false "rewriteDecls" ((PVar "edges") (PCons (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc")) (PVar "ds"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EVar "edges")) (EVar "ds"))) (EMatch (EVar "edges") (arm (PCons (PVar "e") (PVar "rest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewrittenPath") (EVar "e")) (EVar "path"))) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EVar "rest")) (EVar "ds")))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EListLit)) (EVar "ds")))))))
-(DFunDef false "rewriteDecls" ((PVar "edges") (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteDecls") (EVar "edges")) (EVar "ds"))))
+(DFunDef false "rewriteDecls" ((PVar "edges") (PVar "prog")) (EIf (EApp (EApp (EVar "any") (EVar "importKeyChanged")) (EVar "edges")) (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "prog")) (EVar "prog")))
+(DTypeSig false "importKeyChanged" (TyFun (TyCon "ImportEdge") (TyCon "Bool")))
+(DFunDef false "importKeyChanged" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false)) (EBinOp "/=" (EApp (EVar "moduleKey") (EVar "id")) (EVar "written")))
+(DFunDef false "importKeyChanged" ((PCon "EdgeMissing" PWild PWild PWild)) (EVar "False"))
+(DTypeSig false "rewriteImports" (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "rewriteImports" ((PList) (PVar "prog")) (EVar "prog"))
+(DFunDef false "rewriteImports" (PWild (PList)) (EListLit))
+(DFunDef false "rewriteImports" ((PAs "edges" (PCons (PVar "e") (PVar "rest"))) (PCons (PAs "d" (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (PVar "ds"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "ds"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewrittenPath") (EVar "e")) (EVar "path"))) (EVar "loc")) (EApp (EApp (EVar "rewriteImports") (EVar "rest")) (EVar "ds")))))
+(DFunDef false "rewriteImports" ((PVar "edges") (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "ds"))))
 (DTypeSig false "rewrittenPath" (TyFun (TyCon "ImportEdge") (TyFun (TyCon "UsePath") (TyCon "UsePath"))))
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false) (PVar "path")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (EVar "written")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))))))
 (DFunDef false "rewrittenPath" ((PCon "EdgeMissing" PWild PWild PWild) (PVar "path")) (EVar "path"))
@@ -3804,9 +3817,15 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "importEdges" (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ImportEdge"))))))))))
 (DFunDef false "importEdges" ((PVar "scope") (PVar "graph") (PVar "roots") (PVar "ownRoot") (PVar "ctx") (PVar "prog")) (ELetGroup ((lgb "edgeOf" (clause ((PVar "m")) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m")) (arm (PCon "Found" (PVar "file") (PVar "found")) () (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "found"))) (DoExpr (ERecordCreate "EdgeTo" ((fa "written" (EVar "m")) (fa "id" (EVar "id")) (fa "file" (EVar "file")) (fa "contextRoot" (EApp (EApp (EApp (EApp (EApp (EVar "contextRootOf") (EVar "graph")) (EVar "roots")) (EVar "file")) (EVar "found")) (EVar "homeRoot"))) (fa "homeRoot" (EVar "homeRoot"))))))) (arm (PVar "target") () (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "m")) (EVar "ownRoot")) (EVar "target"))))))) (EApp (EApp (EMethodRef "map") (EVar "edgeOf")) (EApp (EVar "directImports") (EVar "prog")))))
 (DTypeSig false "rewriteDecls" (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "rewriteDecls" (PWild (PList)) (EListLit))
-(DFunDef false "rewriteDecls" ((PVar "edges") (PCons (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc")) (PVar "ds"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EVar "edges")) (EVar "ds"))) (EMatch (EVar "edges") (arm (PCons (PVar "e") (PVar "rest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewrittenPath") (EVar "e")) (EVar "path"))) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EVar "rest")) (EVar "ds")))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "rewriteDecls") (EListLit)) (EVar "ds")))))))
-(DFunDef false "rewriteDecls" ((PVar "edges") (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteDecls") (EVar "edges")) (EVar "ds"))))
+(DFunDef false "rewriteDecls" ((PVar "edges") (PVar "prog")) (EIf (EApp (EApp (EDictApp "any") (EVar "importKeyChanged")) (EVar "edges")) (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "prog")) (EVar "prog")))
+(DTypeSig false "importKeyChanged" (TyFun (TyCon "ImportEdge") (TyCon "Bool")))
+(DFunDef false "importKeyChanged" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false)) (EBinOp "/=" (EApp (EVar "moduleKey") (EVar "id")) (EVar "written")))
+(DFunDef false "importKeyChanged" ((PCon "EdgeMissing" PWild PWild PWild)) (EVar "False"))
+(DTypeSig false "rewriteImports" (TyFun (TyApp (TyCon "List") (TyCon "ImportEdge")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DFunDef false "rewriteImports" ((PList) (PVar "prog")) (EVar "prog"))
+(DFunDef false "rewriteImports" (PWild (PList)) (EListLit))
+(DFunDef false "rewriteImports" ((PAs "edges" (PCons (PVar "e") (PVar "rest"))) (PCons (PAs "d" (PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (PVar "ds"))) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "ds"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rewrittenPath") (EVar "e")) (EVar "path"))) (EVar "loc")) (EApp (EApp (EVar "rewriteImports") (EVar "rest")) (EVar "ds")))))
+(DFunDef false "rewriteImports" ((PVar "edges") (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (EVar "d") (EApp (EApp (EVar "rewriteImports") (EVar "edges")) (EVar "ds"))))
 (DTypeSig false "rewrittenPath" (TyFun (TyCon "ImportEdge") (TyFun (TyCon "UsePath") (TyCon "UsePath"))))
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false) (PVar "path")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (EVar "written")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))))))
 (DFunDef false "rewrittenPath" ((PCon "EdgeMissing" PWild PWild PWild) (PVar "path")) (EVar "path"))

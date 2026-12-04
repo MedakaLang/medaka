@@ -1,0 +1,75 @@
+"""Check the directly prepared sections on both shipped target profiles."""
+import csv
+import os
+from pathlib import Path
+import random
+import statistics
+import subprocess as sp
+import sys
+import time
+
+src, installation, candidate, root, *captured = [Path(p).resolve() for p in sys.argv[1:]]
+root.mkdir()
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "VM_IMAGE", "GC_"))}
+env.update(MEDAKA_ROOT=str(installation), MEDAKA_VM_LINK="require", MEDAKA_STRICT="1")
+arms = {"off": candidate}
+if captured:
+    (reference,) = captured
+    arms["captured"] = reference
+arms["direct"] = candidate
+four = root/"four.mdk"
+imports = (src/"test/stage_count_fixtures/startup4.mdk").read_text().split("main =")[0]
+four.write_text(imports+'main = println "hi"\n')
+denied = root/"denied.mdk"
+denied.write_text(imports+(src/"test/target_fixtures/env_stdout.mdk").read_text())
+poly = root/"poly.mdk"
+poly.write_text('import list.{head}\nmain = (head [1], head ["s"], head [False])\n')
+expected = {"four":b"hi\n", "poly":b"(Some 1, Some s, Some False)\n", "denied":b""}
+fields=("profile","case","verb","arm","code","fact_hits","route")
+obs = {}
+with (root/"profiles.tsv").open("w") as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n");writer.writerow(fields)
+    for profile,flags in [("default",[]),("browser",["--target","wasmgc/browser-worker"])]:
+        for name,path in [("four",four),("poly",poly),("denied",denied)]:
+            if name=="denied" and not flags:continue
+            for verb in ["check","run"]:
+                for arm,exe in arms.items():
+                    label="-".join((profile,name,verb,arm))
+                    route=root/(label+".route")
+                    variant=dict(env,MEDAKA_VM_LINK_REPORT=str(route),VM_IMAGE_TRACE="1")
+                    if arm=="off":variant["VM_IMAGE_OFF"]="1"
+                    args=[verb,*(["--engine","vm"] if verb=="run" else []),*flags,path]
+                    p=sp.run([exe,*args],cwd=root,env=variant,capture_output=True,timeout=60)
+                    messages=p.stderr.splitlines(keepends=True)
+                    facts={line.decode().strip().split(" ",1)[1] for line in messages if line.startswith(b"facts-image ")}
+                    diag=b"".join(l for l in messages if not l.startswith((b"syntax-image ",b"facts-image ",b"package-image ",b"prelude-image ")))
+                    receipt=route.read_text() if route.exists() else ""
+                    sig=(p.returncode,p.stdout,diag,receipt)
+                    key=(profile,name,verb)
+                    assert obs.setdefault(key,sig)==sig,(label,sig,obs[key])
+                    if name=="denied":
+                        assert p.returncode==1 and not p.stdout and b"does not grant Env" in diag and not receipt,(label,sig)
+                    else:
+                        assert p.returncode==0 and not diag,(label,sig)
+                        if verb=="run":
+                            assert p.stdout==expected[name] and all(x in receipt for x in ("path=linked ","libraryFrames=0","lowered=user")),(label,sig)
+                    if name=="four":
+                        assert len(facts)==(0 if arm=="off" else 12),(label,facts)
+                    writer.writerow([profile,name,verb,arm,p.returncode,",".join(sorted(facts)),receipt.strip()])
+rng=random.Random(741)
+with (root/"profile-times.tsv").open("w",buffering=1) as stream:
+    writer=csv.writer(stream,delimiter="\t",lineterminator="\n");writer.writerow(("round","profile","arm","ms"))
+    cells={}
+    for i in range(10):
+        jobs=[(profile,arm) for profile in ["default","browser"] for arm in arms]
+        rng.shuffle(jobs)
+        for profile,arm in jobs:
+            variant=env if arm!="off" else dict(env,VM_IMAGE_OFF="1")
+            args=["--target","wasmgc/browser-worker"] if profile=="browser" else []
+            start=time.monotonic_ns()
+            p=sp.run([arms[arm],"run","--engine","vm",*args,four],cwd=root,env=variant,capture_output=True,timeout=60)
+            elapsed=(time.monotonic_ns()-start)/1e6
+            assert (p.returncode,p.stdout,p.stderr)==(0,b"hi\n",b"")
+            if i:
+                writer.writerow((i,profile,arm,round(elapsed,3)));cells.setdefault((profile,arm),[]).append(elapsed)
+for key,times in sorted(cells.items()):print(*key,round(statistics.median(times),2))

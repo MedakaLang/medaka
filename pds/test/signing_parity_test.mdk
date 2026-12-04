@@ -6,7 +6,7 @@
    the sampled driver's native and Wasm bytes must be identical and carry
    all four witnesses, and the whole 322-row corpus must pass natively. The
    deep half, run when `SIGNING_DEEP=1`, adds the two interpreted arms:
-   the sampled driver under `medaka run`, and the full corpus under WasmGC,
+   the sampled driver under `medaka run --engine=eval`, and the full corpus under WasmGC,
    each byte-identical to native. Those two engines are nearly all of the
    deep half's cost; the corpus itself is seconds natively. The nightly
    `pds-signing-parity` job in `.github/workflows/nightly.yml` sets it.
@@ -57,7 +57,7 @@ deep () = getEnvOr "SIGNING_DEEP" "0" == "1"
 
 -- # Spawning
 
--- An interpreted arm: the sampled driver under `medaka run`, or the full
+-- An interpreted arm: the sampled driver under `medaka run --engine=eval`, or the full
 -- corpus under WasmGC. The nightly job's own timeout is 40 minutes.
 interpretedSeconds : Int
 interpretedSeconds = 2400
@@ -155,7 +155,7 @@ wasmSample scratch native =
 evalSample : String -> <Exec, IO> List String
 evalSample native =
   let label = "\{gate} (eval sample)"
-  let args = ["run", under sampleDriver]
+  let args = ["run", "--engine=eval", under sampleDriver]
   sameAs
     label
     native
@@ -164,7 +164,7 @@ evalSample native =
       witnessArm
       (spawnFindings
         label
-        "medaka run"
+        "medaka run --engine=eval"
         (spawn interpretedSeconds (medakaEnv ()) (medakaBin ()) args)))
 
 -- # The full corpus

@@ -1,0 +1,62 @@
+"""Verify logical payloads and mutable aliasing against independently observed native records."""
+import argparse
+from pathlib import Path
+import runpy
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("generated", type=Path)
+parser.add_argument("reference", nargs="+", type=Path, help="directories of native .tree files")
+args = parser.parse_args()
+wire = Path(__file__).resolve().parent.parent / "2026-12-04-compact-library-records.G8IuhyXU/encode.py.txt"
+tree = runpy.run_path(str(wire))["tree"]
+
+
+def keys(path):
+    roots, nodes = tree(path)
+    return tuple(nodes[i][1] for i in roots[:4])
+
+
+def compare(original, candidate):
+    old_roots, old = tree(original)
+    new_roots, new = tree(candidate)
+    pending = list(zip([(True, i) for i in old_roots], [(True, i) for i in new_roots], strict=True))
+    visited = set()
+    forward = {}
+    reverse = {}
+    while pending:
+        (left_ref, left), (right_ref, right) = pending.pop()
+        if left_ref != right_ref or (not left_ref and left != right):
+            raise ValueError(f"{candidate}: field representation")
+        if not left_ref or (left, right) in visited:
+            continue
+        visited.add((left, right))
+        a, b = old[left], new[right]
+        if a[:2] != b[:2]:
+            raise ValueError(f"{candidate}: literal or constructor")
+        if a[0] == "literal":
+            continue
+        if a[1] == 6382862214:
+            if forward.setdefault(left, right) != right or reverse.setdefault(right, left) != left:
+                raise ValueError(f"{candidate}: mutable aliasing")
+        pending.extend(zip(a[2], b[2], strict=True))
+    return len(visited), len(forward)
+
+
+reference = {}
+for directory in args.reference:
+    for path in sorted(directory.glob("*.tree")):
+        key = keys(path)
+        if key in reference:
+            compare(reference[key], path)
+        else:
+            reference[key] = path
+checked = set()
+print("record\tnode_pairs\treference_cells")
+for path in sorted(args.generated.glob("*.tree")):
+    key = keys(path)
+    if key in checked:
+        raise ValueError(f"{path}: repeated inputs")
+    checked.add(key)
+    print(path.stem, *compare(reference[key], path), sep="\t")
+if not checked or checked != reference.keys():
+    raise ValueError("record coverage differs")

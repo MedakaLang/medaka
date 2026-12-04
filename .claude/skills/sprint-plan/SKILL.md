@@ -88,8 +88,11 @@ deeper than this measured ~75% rework.
    Z reads it"): it cites the design section or the grep it came from, or it
    is deleted.
    **A deletion names its victim.** A slice that deletes a check, a drive or a
-   re-check names, in §4, one program that only the deleted check rejects,
-   with base and head exit codes, or states that none could be built, which is
+   re-check, or removes or replaces an input some other check reads (bodies,
+   a table, a pass's output), names, in §4, one program that only that check
+   rejects, run through the removed part (a refusal reached via an imported
+   body), with base and head exit codes, or states that none could be built,
+   which is
    itself a finding. "No fixture changed" and "IR identical" are not evidence
    that nothing judged.
    ⚠️ **A slice that adds a file, a subcommand, a subsystem, or a helper must
@@ -122,7 +125,6 @@ deeper than this measured ~75% rework.
    `oversize.golden` and a header reason (law A8). Record
    `make arch-census` at cut; wrap-up diffs against it
    (`compiler/ARCHITECTURE-PLAYBOOK.md` §10).
-   A contract that adds or changes a stdlib module's exports writes its approved rows into `SURFACE.md`, and its exit check is `python3 -I scripts/sprint-surface-check.py <base> <head> <SURFACE.md>`, which must print `verdict: EXACT`.
    **If the sprint belongs to a family in `.claude/dossier/sprint-families.md`**,
    read the section whose heading names your kind of work, or add one at
    retro, before writing the contract.

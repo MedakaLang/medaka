@@ -159,7 +159,7 @@ import json.{
   parse,
   stringify,
 }
-import list.{nub, reverse, somes, sort, take}
+import list.{drop, nub, reverse, somes, sort, take}
 import path.{basename}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
@@ -2729,9 +2729,10 @@ test "a document that stops importing a module leaves the other importer's fault
           ),
         ])
 
--- util's clean buffer differs from its faulted disk text, so the close
--- analyses a and b again, and their analyses publish the fault once more after
--- the close's own publication.
+-- util's clean buffer differs from its faulted disk text, so the open of util
+-- analyses a and b (each restates util's own clean buffer), and the
+-- close analyses them again, their analyses publishing the fault once more
+-- after the close's own publication.
 test "a closed module shows the fault its importer still states" = withScratchDir
   (dir => match utilProject dir badUtil
     Err e => fail e
@@ -2752,8 +2753,8 @@ test "a closed module shows the fault its importer still states" = withScratchDi
         Ok objs => expectEach [
           ("process", expectEqual [] errors),
           (
-            "faulted twice, its own clean buffer, then the fault at the close and again",
-            expectEqual [1, 1, 0, 1, 1] (countsOn objs utilUri),
+            "faulted twice, its own clean buffer and the two readers' restatements of it, then the fault at the close and again",
+            expectEqual [1, 1, 0, 0, 0, 1, 1] (countsOn objs utilUri),
           ),
         ])
 
@@ -3055,12 +3056,12 @@ test "an open dependency module shows its own analysis under the URI it was open
           expectEach [
             ("process", expectEqual [] errors),
             (
-              "its own analysis, then clean",
-              expectEqual [[True], [True], [], []] ownView,
+              "its own analysis, then clean, and clean again in the entry's analysis of the fixed buffer",
+              expectEqual [[True], [True], [], [], []] ownView,
             ),
             (
-              "the entry's copy, then clean",
-              expectEqual [1, 0] (countsOn objs uri),
+              "the entry's copy, clean at the fix of the dependency, clean again at its own edit",
+              expectEqual [1, 0, 0] (countsOn objs uri),
             ),
             ("no URI through ..", expectEqual [] (dotDotUris objs)),
           ])
@@ -3660,7 +3661,7 @@ test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = 
           Err e => fail e
           Ok objs =>
             match map diagsOf (filter (p => uriOf p == uri) (publishes objs))
-              [before, after] => expectEach [
+              [before, opened, after] => expectEach [
                 ("server", expectEqual [] errors),
                 (
                   "on disk",
@@ -3668,9 +3669,13 @@ test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = 
                     ["editorValue"]
                     (stringify (jArray before)),
                 ),
-                ("unsaved", expectEqual [] after),
+                (
+                  "unsaved, at the open of the stdlib buffer",
+                  expectEqual [] opened,
+                ),
+                ("unsaved, at the edit", expectEqual [] after),
               ]
-              _ => fail "expected two publishes for the importing entry")
+              _ => fail "expected three publishes for the importing entry")
 
 test "cross-file coordinates use unsaved destination source" = withScratchDir
   (dir => match layOut dir [
@@ -5206,9 +5211,15 @@ test "a file open under two URIs is read from the newest buffer" = withScratchDi
       Ok (errors, objs) => expectEach [
         ("process", expectEqual [] errors),
         (
-          "the link's on open, the real one's, then the link's again",
+          "the link's on open; the real one's at its edit and again at main's; the link's at its edit and again at main's",
           expectEqual
-            [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
+            [
+              ["T-TYPE-MISMATCH"],
+              [],
+              [],
+              ["T-TYPE-MISMATCH"],
+              ["T-TYPE-MISMATCH"],
+            ]
             (codesOn objs main),
         ),
       ])
@@ -5321,8 +5332,8 @@ test "a close keeps the last-good source of a buffer the load reads through a li
       Ok (errors, objs) => expectEach [
         ("process", expectEqual [] errors),
         (
-          "main is analysed over the last-good util after the close",
-          expectEqual [[], []] (codesOn objs main),
+          "main is analysed over the last-good util at the edit of util and at its own",
+          expectEqual [[], [], []] (codesOn objs main),
         ),
       ])
 
@@ -5418,6 +5429,288 @@ test "closing a buffer equal to the disk text publishes nothing" = withScratchDi
               expectEqual (publicationCounts objs) (publicationCounts closeObjs),
             ),
           ])
+
+-- # An edit reaches the open documents that read the file
+
+-- util changed to a String signature with `a.mdk` open: `a.mdk` states
+-- `check`'s answer of the open buffers in the step of the change, whichever
+-- `spelling` of util's directory the client edits.
+changeReachesReader : String -> String -> <FileWrite, Exec, IO> Expectation
+changeReachesReader spelling dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/\{spelling}/util.mdk"
+  match linkedUtilSession dir goodUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    didChangeMsg util stringUtil,
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "the reader's fault, in the step of the change",
+        expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+      ),
+      ("the changed document", expectEqual (Some []) (finalOn objs util)),
+    ]
+
+-- The same session, then the buffer changed back.
+changeBackClearsReader : String -> <FileWrite, Exec, IO> Expectation
+changeBackClearsReader dir =
+  let main = "file://\{realDir dir}/real/a.mdk"
+  let util = "file://\{realDir dir}/real/util.mdk"
+  match linkedUtilSession dir goodUtil [
+    didOpenMsg util goodUtil,
+    didOpenMsg main utilMain,
+    didChangeMsg util stringUtil,
+    didChangeMsg util goodUtil,
+  ]
+    Err e => fail e
+    Ok (errors, objs) => expectEach [
+      ("process", expectEqual [] errors),
+      ("fault cleared", expectEqual (Some []) (finalOn objs main)),
+      (
+        "faulted once between",
+        expectEqual [[], ["T-TYPE-MISMATCH"], []] (codesOn objs main),
+      ),
+    ]
+
+test "a change to an imported module's buffer re-analyses the open documents that read it" = expectEach
+  [
+    ("one spelling", withScratchDir (changeReachesReader "real")),
+    ("through a link", withScratchDir (changeReachesReader "lnk")),
+    ("and back", withScratchDir changeBackClearsReader),
+  ]
+
+test "opening an imported module's buffer that differs from disk re-analyses its readers" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      didOpenMsg util stringUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader's fault",
+          expectEqual [[], ["T-TYPE-MISMATCH"]] (codesOn objs main),
+        ),
+      ])
+
+test "an open equal to the disk, and a change to the same text, analyse no reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      didOpenMsg util goodUtil,
+      didChangeMsg util goodUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("the reader once", expectEqual [[]] (codesOn objs main)),
+        (
+          "the document at each step",
+          expectEqual [[], [], []] (codesOn objs util),
+        ),
+      ])
+
+-- `a.mdk` imports `mid.mdk`, which imports `util.mdk`; `check` of a.mdk with a
+-- String `f` fails at `mid.mdk` 4:8 only.
+midSrc : String
+midSrc = """import util.{f}
+
+export
+g : Int -> Int
+g x = f x
+"""
+
+midMain : String
+midMain =
+  """import mid.{g}
+
+main : <IO> Unit
+main = println (intToString (g 1))
+"""
+
+test "a change reaches a reader two imports away, and the reader between states its own fault" = withScratchDir
+  (dir =>
+    let a = "file://\{realDir dir}/a.mdk"
+    let mid = "file://\{realDir dir}/mid.mdk"
+    let util = "file://\{realDir dir}/util.mdk"
+    match layOut dir [
+      ("medaka.toml", "[package]\nname = \"app\"\n"),
+      ("util.mdk", goodUtil),
+      ("mid.mdk", midSrc),
+      ("a.mdk", midMain),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let (errors, out) = drive [
+          initCaps,
+          didOpenMsg util goodUtil,
+          didOpenMsg mid midSrc,
+          didOpenMsg a midMain,
+          didChangeMsg util stringUtil,
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "mid's last statement is check's",
+              expectEqual (Some [("T-TYPE-MISMATCH", "4:8")]) (finalOn objs mid),
+            ),
+            ("a ends clean", expectEqual (Some []) (finalOn objs a)),
+          ])
+
+test "a file open under two URIs: the readers read the newest buffer" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg link stringUtil,
+      didChangeMsg real goodUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader's fault from the link's buffer, cleared by the newer real one",
+          expectEqual [[], ["T-TYPE-MISMATCH"], []] (codesOn objs main),
+        ),
+        ("main ends clean", expectEqual (Some []) (finalOn objs main)),
+      ])
+
+-- The change of the link's buffer analyses the link's own file once (it
+-- publishes both URIs of util) and the reader once; the real URI is not
+-- analysed as a reader, which would publish both util URIs a third time.
+test "a change analyses no other URI of its own file as a reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real goodUtil,
+      didOpenMsg link goodUtil,
+      didOpenMsg main utilMain,
+      didChangeMsg link stringUtil,
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader reads the newest buffer",
+          expectEqual [[], ["T-TYPE-MISMATCH"]] (codesOn objs main),
+        ),
+        (
+          "publications on the real URI and on the link",
+          expectEqual
+            (5, 4)
+            (length (publishesOn objs real), length (publishesOn objs link)),
+        ),
+      ])
+
+test "a close of a document that is not open analyses no reader" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let util = "file://\{realDir dir}/real/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg main utilMain,
+      notify "textDocument/didClose" (docParams util),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("the reader once", expectEqual [[]] (codesOn objs main)),
+      ])
+
+-- `utilMain` with a String argument to `f`, which `goodUtil` rejects.
+badMain : String
+badMain =
+  """import util.{f}
+
+main : <IO> Unit
+main = println (intToString (f "s"))
+"""
+
+test "a close of the newest URI of a file, equal to the disk, states what the readers now read" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg link stringUtil,
+      didOpenMsg main utilMain,
+      didOpenMsg real goodUtil,
+      notify "textDocument/didClose" (docParams real),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader reads the older buffer again",
+          expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+        ),
+        (
+          "the reader's statements",
+          expectEqual
+            [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
+            (codesOn objs main),
+        ),
+      ])
+
+test "a close of one of two URIs of a file clears the closed URI through the other's analysis" = withScratchDir
+  (dir =>
+    let real = "file://\{realDir dir}/real/a.mdk"
+    let link = "file://\{dir}/lnk/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real utilMain,
+      didOpenMsg link badMain,
+      notify "textDocument/didClose" (docParams link),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("cleared by the close", expectEqual (Some []) (finalOn objs link)),
+      ])
+
+test "the readers of a change are analysed after the changed document, the most recently edited first" = withScratchDir
+  (dir =>
+    let util = "file://\{realDir dir}/real/util.mdk"
+    let a = "file://\{realDir dir}/real/a.mdk"
+    let b = "file://\{realDir dir}/real/b.mdk"
+    let opened = [
+      didOpenMsg util goodUtil,
+      didOpenMsg a utilMain,
+      didOpenMsg b utilMain,
+      didChangeMsg a (utilMain ++ "\n"),
+    ]
+    match linkedUtilSession dir goodUtil opened
+      Err e => fail e
+      Ok (errors, objs) =>
+        let (changeErrors, changeOut) =
+          drive ([initCaps] ++ opened ++ [didChangeMsg util stringUtil, bye])
+        match decodeFrames changeOut
+          Err e => fail e
+          Ok changeObjs =>
+            let earlier = length (publishes objs)
+            let last = drop earlier (publishes changeObjs)
+            expectEach [
+              ("process", expectEqual [] (errors ++ changeErrors)),
+              (
+                "the URIs of the change, in the order of their first publication",
+                expectEqual [util, a, b] (nub (map uriOf last)),
+              ),
+            ])
 
 -- # An open file whose import names no module
 

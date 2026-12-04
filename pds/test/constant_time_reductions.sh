@@ -1067,7 +1067,7 @@ run_probe() {
   expected=$2
   label=$3
   out="$WORK/probe.out"
-  if ! MEDAKA_STRICT=1 "$MEDAKA" run "$file" > "$out" 2>&1 || ! grep -F -q "$expected" "$out"; then
+  if ! MEDAKA_STRICT=1 "$MEDAKA" run --engine=eval "$file" > "$out" 2>&1 || ! grep -F -q "$expected" "$out"; then
     cat "$out" >&2
     fail "$label"
   fi
@@ -1098,7 +1098,7 @@ run_probe_red() {
   label=$2
   expected_failure=${3:-}
   out="$WORK/probe-red.out"
-  if MEDAKA_STRICT=1 "$MEDAKA" run "$file" > "$out" 2>&1; then
+  if MEDAKA_STRICT=1 "$MEDAKA" run --engine=eval "$file" > "$out" 2>&1; then
     cat "$out" >&2
     fail "$label"
   fi

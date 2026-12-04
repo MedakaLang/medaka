@@ -2,11 +2,11 @@
 
    A string is an immutable sequence of Unicode codepoints, and a `Char` is
    one codepoint. Positions and lengths count codepoints, not bytes and not
-   grapheme clusters. Character classification is ASCII only: a non-ASCII
-   character is never a letter, digit, or space to these functions. Case
-   mapping (`toUpper`, `toLower`, `capitalize`) follows Unicode and does not
-   depend on locale; `toUpperAscii` and `toLowerAscii` change ASCII letters
-   only.
+   grapheme clusters. Letter and digit classification is ASCII only: a
+   non-ASCII character is never a letter or digit, while `isSpace` also
+   accepts the Unicode spaces. Case mapping (`toUpper`, `toLower`,
+   `capitalize`) follows Unicode and does not depend on locale;
+   `toUpperAscii` and `toLowerAscii` change ASCII letters only.
 
    `length s` counts codepoints; `byteLength` counts UTF-8 bytes.
    Use `s == ""` to test whether a string is empty.
@@ -51,13 +51,13 @@ isDigit c = charCode c >= 48 && charCode c <= 57
 
 -- | Whether `c` is an ASCII letter.
 export
-isAlpha : Char -> Bool
-isAlpha c = charIsAlpha c
+isAlphaAscii : Char -> Bool
+isAlphaAscii c = charIsAlpha c
 
 -- | Whether `c` is an ASCII letter or digit.
 export
-isAlphaNum : Char -> Bool
-isAlphaNum c = charIsAlpha c || isDigit c
+isAlphaNumAscii : Char -> Bool
+isAlphaNumAscii c = charIsAlpha c || isDigit c
 
 {- | Whether `c` is whitespace, as Python counts it.
 
@@ -89,20 +89,20 @@ isSpace c =
 
    Non-ASCII letters such as `É` are not, though `toLower` maps them. -}
 export
-isUpper : Char -> Bool
-isUpper c = charIsUpper c
+isUpperAscii : Char -> Bool
+isUpperAscii c = charIsUpper c
 
 {- | Whether `c` is an ASCII lowercase letter.
 
    Non-ASCII letters such as `é` are not, though `toUpper` maps them. -}
 export
-isLower : Char -> Bool
-isLower c = charIsLower c
+isLowerAscii : Char -> Bool
+isLowerAscii c = charIsLower c
 
--- | Whether `c` is ASCII punctuation.
+-- | Whether `c` is ASCII punctuation: printable, not a letter, digit or space.
 export
-isPunct : Char -> Bool
-isPunct c = charIsPunct c
+isPunctAscii : Char -> Bool
+isPunctAscii c = charCode c > 32 && charCode c < 127 && not (isAlphaNumAscii c)
 
 {- | The value of a hexadecimal digit: `'0'` to `'9'` give `0` to `9`, and
    `'a'` to `'f'` or `'A'` to `'F'` give `10` to `15`. `None` for any other

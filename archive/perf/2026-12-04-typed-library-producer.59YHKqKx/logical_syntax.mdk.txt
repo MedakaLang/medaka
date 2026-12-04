@@ -1,0 +1,22 @@
+import support.sexp_value.{parseSExp}
+import types.prelude_decls.{readModuleDecls, moduleDeclsGate}
+import types.interface_frame.{sha256Hex}
+import string as S
+
+readText path = match readFile path
+  Ok bytes => bytes
+  Err msg => panic msg
+
+syntax root compiler mid =
+  let path = root ++ "/" ++ S.replace "." "/" mid ++ ".mdk"
+  let src = readText path
+  let bytes = readText (path ++ "d")
+  match readModuleDecls (moduleDeclsGate mid (sha256Hex src) compiler) bytes
+    Ok (_, ds) => ((mid, compiler, src, bytes), Some ds)
+    Err _ => panic ("unchecked syntax for " ++ mid)
+
+prepare () = match args ()
+  root :: compiler :: mids => map (syntax root compiler) mids
+  _ => panic "expected a library root, compiler fingerprint and module ids"
+
+main = ()

@@ -1,0 +1,94 @@
+/* This experiment observes one medaka run per process. Roots retain each exact
+   compiler input until its resolver call has returned. */
+#include <gc.h>
+struct scope_input {
+  struct scope_input *next;
+  word mid, raw, cooked, src, bytes, token, label, filekey, published;
+};
+static struct scope_input *scope_inputs;
+static word pre_tree[2], pre_placed[2];
+static const char *txt(word s){return (const char*)(intptr_t)s+MDK_STRING_BYTES_OFFSET;}
+static word field(word obj,size_t n){return ((const word*)(intptr_t)obj)[n];}
+static int same(word a,word b){
+  return a==b || (field(a,1)==field(b,1) && !memcmp(txt(a),txt(b),(size_t)field(a,1)));
+}
+static word valid_package, package_text, rows_label;
+static word section_token(size_t ordinal){
+  char buf[64];int n=snprintf(buf,sizeof(buf),"image-entry-%zu",ordinal);
+  if(n<0 || (size_t)n>=sizeof(buf))abort();
+  return mdk_runtime_string(buf);
+}
+static void observe_input(word mid,word compiler,word src,word bytes,word option,size_t ordinal){
+  if(option&1)return;
+  if(!strcmp(txt(mid),"@linked-package")){
+    if(field(option,0)==MDK_TAG_OK){
+      valid_package=field(field(option,1),2);
+      package_text=section_token(ordinal);
+      rows_label=mdk_runtime_string("@link-rows");
+    }
+    return;
+  }
+  if(!strcmp(txt(mid),"@prelude-decls")){
+    word pd=field(option,1);
+    pre_tree[0]=field(pd,1);pre_tree[1]=field(pd,2);pre_placed[0]=pre_placed[1]=0;
+    return;
+  }
+  if(mid==compiler || txt(mid)[0]=='@' || (field(option,1)&1))return;
+  struct scope_input *row=GC_malloc(sizeof(*row));
+  if(!row)abort();
+  size_t n=(size_t)field(mid,1)+sizeof("@scope:");
+  char *label=malloc(n);if(!label)abort();
+  snprintf(label,n,"@scope:%s",txt(mid));
+  *row=(struct scope_input){.next=scope_inputs,.mid=mid,.raw=field(option,1),.src=src,.bytes=bytes,.token=section_token(ordinal),.label=mdk_runtime_string(label)};
+  free(label);scope_inputs=row;
+}
+word study_scope_cooked(word mid,word raw,word cooked){
+  for(struct scope_input *r=scope_inputs;r;r=r->next)
+    if(r->raw==raw && same(r->mid,mid)){r->cooked=cooked;break;}
+  return cooked;
+}
+word study_scope_prelude(word tree,word placed){
+  for(int j=0;j<2;j++) if(pre_tree[j]==tree)pre_placed[j]=placed;
+  return placed;
+}
+word study_scope_file(word mid,word src,word filekey){
+  for(struct scope_input *r=scope_inputs;r;r=r->next)
+    if(same(r->mid,mid) && same(r->src,src)){r->filekey=filekey;break;}
+  return 1;
+}
+word study_scope_known(word exp){
+  for(struct scope_input *r=scope_inputs;r;r=r->next)
+    if(r->published==exp)return 3;
+  return 1;
+}
+word study_scope_slot(word mid,word cooked,word rt,word core,word option){
+  if(getenv("VM_IMAGE_SKIP_SCOPE"))return option;
+  int pre_ok=pre_placed[0]==rt && pre_placed[1]==core;
+  struct scope_input *r=scope_inputs;
+  while(r && !(r->cooked==cooked && r->filekey && same(r->mid,mid)))r=r->next;
+  if(getenv("VM_SCOPE_DEBUG"))fprintf(stderr,"scope-eligible %s inputs=%d prelude=%d/%d\n",txt(mid),!!r,pre_placed[0]==rt,pre_placed[1]==core);
+  if(!r || !pre_ok)return option;
+  if(option&1){
+    word found=prepared_syntax(r->label,r->filekey,r->token,r->token);
+    if(!found)return option;
+    r->published=field(field(found,1),1);
+    return found;
+  }
+#ifdef RECORDING
+  capture_tree(r->label,r->filekey,r->token,r->token,option);
+  r->published=field(field(option,1),1);
+#endif
+  return option;
+}
+
+word study_scope_linkrows(word pkg,word option){
+  if(pkg!=valid_package || !rows_label || getenv("VM_IMAGE_SKIP_ROWS"))return option;
+  if(option&1){
+    word found=prepared_syntax(rows_label,package_text,package_text,package_text);
+    return found?found:option;
+  }
+#ifdef RECORDING
+  capture_tree(rows_label,package_text,package_text,package_text,option);
+#endif
+  return option;
+}

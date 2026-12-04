@@ -1,0 +1,23 @@
+from pathlib import Path
+import os,subprocess,sys
+source,baseline,study=map(Path,sys.argv[1:]);out=study/'small-tests';out.mkdir()
+main=out/'driver.c'
+main.write_text('#include "medaka_abi.h"\nconst long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;\nint vm_integer_test(void);\nint mdk_program_main(int argc,char **argv){(void)argc;(void)argv;return vm_integer_test();}\n')
+def build(root,opt,name):
+ rt=root/'runtime';target=out/name
+ subprocess.run(['clang-21',opt,'-g','-pthread','-I'+str(rt),main,source/'test/vm/integer_test.c',*sorted(rt.glob('*.c')),*sorted((rt/'vm').glob('*.c')),'-lgc','-lm','-ldl','-o',target],check=True)
+ return target
+env0={k:v for k,v in os.environ.items() if not k.startswith(('GC_','MDK_GC_'))}
+for level in ['-O0','-O2']:
+ binary=build(source,level,'product'+level)
+ for config in ({},{'GC_ENABLE_INCREMENTAL':'1'},{'GC_ALL_INTERIOR_POINTERS':'1'},{'MDK_GC_STRESS':'1'},{'MDK_GC_STRESS':'1','GC_ALL_INTERIOR_POINTERS':'1'}):
+  p=subprocess.run([binary],env=dict(env0,**config),capture_output=True,timeout=90)
+  assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(level,config,p)
+  print(level,config,'passed',flush=True)
+supp=source/'archive/perf/2026-12-03-installed-library-environment.0jteqh2r/bdw-stack.supp.txt'
+subprocess.run(['valgrind','--tool=memcheck','--error-exitcode=98','--undef-value-errors=no','--suppressions='+str(supp),'--log-file='+str(out/'memcheck.log'),binary],env=env0,check=True)
+assert 'ERROR SUMMARY: 0 errors' in (out/'memcheck.log').read_text()
+control=build(baseline,'-O2','control')
+p=subprocess.run([control],env=env0,capture_output=True)
+assert p.returncode==1 and b'VM integer primitive regression failed' in p.stderr,p
+print('ordinary allocation failed the new regression; product passed Memcheck',flush=True)

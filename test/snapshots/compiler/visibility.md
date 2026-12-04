@@ -1,5 +1,5 @@
 # META
-source_lines=1630
+source_lines=1640
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -1258,9 +1258,6 @@ declExportsCtors d =
 
 -- The exported value names of a module's own decls: direct values plus the
 -- methods of every exported interface, in decl order, `DAttrib` looked through.
--- Resolve's `keepBoundMethods` filters the methods by `env.values`, but every method
--- of a module's own interface is bound there (shadowed ones included), so the filter
--- never drops a name this list admits.
 export
 exportedValueNames : List Decl -> List String
 exportedValueNames prog = valueNamesUnder ExportedView prog
@@ -1332,8 +1329,7 @@ carriedIn : ExpNs a ->
 carriedIn ns coreExp known paths =
   flatMap (overPubUse coreExp known ns.nsCarry) paths
 
--- `buildExports` given the public interface methods bound as values, the one
--- part of a module's exports that reads its resolved `Env`.
+-- A module's exported view with the supplied public interface methods bound as values.
 export
 buildExportsWith : ModuleExports ->
   OrdMap ModuleExports ->
@@ -1343,6 +1339,20 @@ buildExportsWith : ModuleExports ->
   ModuleExports
 buildExportsWith coreExp known modId prog ifaceVals =
   buildSurface ExportedView coreExp known modId prog ifaceVals
+
+export
+buildExports : ModuleExports ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ModuleExports
+buildExports coreExp known modId prog =
+  buildExportsWith
+    coreExp
+    known
+    modId
+    prog
+    (flatMap identity (pubIfaceMethodSets prog))
 
 -- Module [modId]'s full view.  Every method of every interface it declares is
 -- bound as a value in its own scope, so the full view needs no `Env`.
@@ -1913,6 +1923,8 @@ overPubUse coreExp known f path =
 (DFunDef false "carriedIn" ((PVar "ns") (PVar "coreExp") (PVar "known") (PVar "paths")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "overPubUse") (EVar "coreExp")) (EVar "known")) (EFieldAccess (EVar "ns") "nsCarry"))) (EVar "paths")))
 (DTypeSig true "buildExportsWith" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ModuleExports")))))))
 (DFunDef false "buildExportsWith" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog") (PVar "ifaceVals")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildSurface") (EVar "ExportedView")) (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EVar "ifaceVals")))
+(DTypeSig true "buildExports" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
+(DFunDef false "buildExports" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildExportsWith") (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "identity")) (EApp (EVar "pubIfaceMethodSets") (EVar "prog")))))
 (DTypeSig true "fullExportsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
 (DFunDef false "fullExportsOf" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildSurface") (EVar "FullView")) (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "prog")))))
 (DTypeSig true "withSubjectView" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports"))))))
@@ -2244,6 +2256,8 @@ overPubUse coreExp known f path =
 (DFunDef false "carriedIn" ((PVar "ns") (PVar "coreExp") (PVar "known") (PVar "paths")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "overPubUse") (EVar "coreExp")) (EVar "known")) (EFieldAccess (EVar "ns") "nsCarry"))) (EVar "paths")))
 (DTypeSig true "buildExportsWith" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ModuleExports")))))))
 (DFunDef false "buildExportsWith" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog") (PVar "ifaceVals")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildSurface") (EVar "ExportedView")) (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EVar "ifaceVals")))
+(DTypeSig true "buildExports" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
+(DFunDef false "buildExports" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildExportsWith") (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "identity")) (EApp (EVar "pubIfaceMethodSets") (EVar "prog")))))
 (DTypeSig true "fullExportsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ModuleExports"))))))
 (DFunDef false "fullExportsOf" ((PVar "coreExp") (PVar "known") (PVar "modId") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildSurface") (EVar "FullView")) (EVar "coreExp")) (EVar "known")) (EVar "modId")) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "FullView")) (EVar "nsIfaceMethods")) (EVar "prog")))))
 (DTypeSig true "withSubjectView" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "ModuleExports"))))))

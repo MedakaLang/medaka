@@ -1,0 +1,68 @@
+--- a/compiler/driver/loader.mdk
++++ b/compiler/driver/loader.mdk
+@@ -1678,2 +1678,11 @@
+-rewriteDecls _ [] = []
+-rewriteDecls edges ((DUse exported path loc) :: ds) =
++rewriteDecls edges prog =
++  if any importKeyChanged edges then rewriteImports edges prog else prog
++
++importKeyChanged : ImportEdge -> Bool
++importKeyChanged (EdgeTo { written, id }) = moduleKey id /= written
++importKeyChanged (EdgeMissing _ _ _) = False
++
++rewriteImports : List ImportEdge -> List Decl -> List Decl
++rewriteImports [] prog = prog
++rewriteImports _ [] = []
++rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
+@@ -1681,6 +1690,4 @@
+-    DUse exported path loc :: rewriteDecls edges ds
+-  else match edges
+-    e :: rest =>
+-      DUse exported (rewrittenPath e path) loc :: rewriteDecls rest ds
+-    [] => DUse exported path loc :: rewriteDecls [] ds
+-rewriteDecls edges (d :: ds) = d :: rewriteDecls edges ds
++    d :: rewriteImports edges ds
++  else
++    DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
++rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -32 +32,4 @@
+-import frontend.desugar.{desugarIn}
++import frontend.desugar.{desugarIn, reserveBinderOrdinals}
++import types.prelude_elab.{relocDecls}
++import frontend.ast_codec.{declsSExp}
++import support.sexp_value.{renderSExp}
+@@ -226,0 +230,29 @@
++
++studyCookRequests : Ref Int
++studyCookRequests = Ref 0
++
++studyCookSlot mid raw value =
++  studyCookRequests := !studyCookRequests + 1
++  if mid == "" && length raw == 0 then None else value
++
++studyLibraryDesugar mid raw = match studyCookSlot mid raw None
++  Some (base, count, saved) =>
++    let first = reserveBinderOrdinals count
++    let tree = if first == base then saved else relocDecls (first - base) saved
++    if isSome (getEnv "VM_IMAGE_VERIFY_DESUGAR") then
++      let again = reserveBinderOrdinals 0
++      let ordinary = desugarIn mid raw
++      let normalized = relocDecls (first - again) ordinary
++      if reserveBinderOrdinals 0 - again /= count || renderSExp (declsSExp tree) /= renderSExp (declsSExp normalized) then
++        panic "desugared tree differs from ordinary binder placement"
++      else
++        ePutStrLn ("verified-desugar " ++ mid ++ " delta=" ++ intToString (first - base))
++        tree
++    else tree
++  None =>
++    let base = reserveBinderOrdinals 0
++    let tree = desugarIn mid raw
++    let count = reserveBinderOrdinals 0 - base
++    match studyCookSlot mid raw (Some (base, count, tree))
++      Some (_, _, kept) => kept
++      None => tree
+@@ -293 +325 @@
+-      let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
++      let modsD = map ((mid, ds) => (mid, studyLibraryDesugar mid ds)) mods

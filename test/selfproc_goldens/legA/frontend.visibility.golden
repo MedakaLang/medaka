@@ -3,6 +3,7 @@ aliasImportSites : List Decl -> List AliasSite
 aliasMethodLoc : Loc -> Loc
 bindsNonCtorExport : ModuleExports -> String -> Bool
 boundIn : Ns -> UsePath -> ModuleExports -> List Spelling -> List String
+buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 buildSurface : ExportView -> ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 carriedEffectOrigins : List (String, String) -> List (String, String) -> List (String, String)

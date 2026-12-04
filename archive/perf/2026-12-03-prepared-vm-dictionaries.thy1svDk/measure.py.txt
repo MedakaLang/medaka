@@ -1,0 +1,139 @@
+"""Compare fresh linked VM processes from two Medaka installations on Linux."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import time
+import zlib
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+for name in ("source", "control", "candidate", "out"):
+    parser.add_argument(name, type=Path)
+parser.add_argument("cpus", type=int, nargs="+")
+parser.add_argument("--repeat", action="store_true", help="repeat short workloads 25 times")
+options = parser.parse_args()
+source = options.source.resolve()
+out = options.out.resolve()
+out.mkdir(parents=True, exist_ok=True)
+arms = {"control": options.control.resolve(), "candidate": options.candidate.resolve()}
+env = {
+    key: value
+    for key, value in os.environ.items()
+    if not key.startswith(("MEDAKA_", "GC_", "VM_IMAGE"))
+}
+env.update(MEDAKA_VM_LINK="require", MEDAKA_STRICT="1", VM_FIB_N="25")
+
+generic = out / "generic.mdk"
+generic.write_text(
+    "fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n"
+    'main = println (fib (optionOr 0 (stringToInt (optionOr "" (getEnv "VM_FIB_N")))))\n'
+)
+typed = out / "fib.mdk"
+typed.write_bytes(
+    (source / "archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/fib.mdk.txt").read_bytes()
+)
+sql_output = (
+    b"round-trip (parseSelect . renderSelect == id): 87/87 PASS\n"
+    b"rejection  (unsupported SQL is a clean Err):   38/38 PASS\n"
+    b"shape      (exact canonical rendering):        12/12 PASS\nTOTAL: PASS\n"
+)
+cases = {
+    "generic": ([generic], out, b"75025\n"),
+    "typed": ([typed, "25"], out, b"75025\n"),
+    "startup": ([source / "test/stage_count_fixtures/startup4.mdk"], out, b"hi\n"),
+    "sql": ([source / "sqlite/sql_probe.mdk"], out, sql_output),
+}
+for name in ["port_02", "port_04"]:
+    directory = source / "test/vm_split_fixtures" / name
+    arguments = [directory / "entry.mdk", *(directory / "args").read_text().splitlines()]
+    cases[name] = (arguments, directory, (directory / "expected.out").read_bytes())
+
+rand = random.Random(84061)
+plain = bytes(rand.choice(b"abcdeefghijkllmnoooopqrst uuuuvv123333") for _ in range(65536))
+for n in [4096, 65536]:
+    for level in [0, 6]:
+        compressor = zlib.compressobj(level, zlib.DEFLATED, 31)
+        packed = compressor.compress(plain[:n]) + compressor.flush()
+        assert (packed[10] >> 1) & 3 == (2 if level else 0)
+        (out / f"{n}-L{level}.gz").write_bytes(packed)
+        cases[f"gzip{level}"] = ([source / "gzip/inflate_demo.mdk"], out, b"")
+
+
+def run(case, arm, metric):
+    arguments, cwd, expected = cases[case]
+    root = arms[arm]
+    cmd = [root / "medaka", "run", "--engine=vm", *arguments]
+    procenv = dict(env, MEDAKA_ROOT=str(root))
+    n = 4096 if metric == "vm_ir" else 65536
+    target = out / f"{arm}-{case}.out"
+    if case.startswith("gzip"):
+        cmd.extend([out / f"{n}-L{case[-1]}.gz", target])
+        target.unlink(missing_ok=True)
+
+    route = out / f"{arm}-{case}.route"
+    stat = out / "instructions.txt"
+    if metric == "proof":
+        route.unlink(missing_ok=True)
+        procenv["MEDAKA_VM_LINK_REPORT"] = str(route)
+    elif metric == "instructions":
+        procenv["GC_MARKERS"] = "1"
+        cmd = ["perf", "stat", "-x", "\t", "-e", "instructions:u", "-o", stat, "--", *cmd]
+    elif metric == "vm_ir":
+        procenv["GC_MARKERS"] = "1"
+        cmd = [
+            "valgrind", "--tool=callgrind", "--collect-atstart=no",
+            "--toggle-collect=mdk_vm_run", "--callgrind-out-file=" + str(out / f"{arm}-{case}.cg"),
+            *cmd,
+        ]
+
+    start = time.monotonic_ns()
+    proc = subprocess.run(cmd, env=procenv, cwd=cwd, capture_output=True, timeout=300)
+    ms = (time.monotonic_ns() - start) / 1e6
+    assert (proc.returncode, proc.stdout) == (0, expected), (cmd, proc.stdout, proc.stderr)
+    if metric != "vm_ir":
+        assert not proc.stderr, (cmd, proc.stderr)
+    if case.startswith("gzip"):
+        assert target.read_bytes() == plain[:n]
+    if metric == "proof":
+        report = route.read_text()
+        assert report.startswith("path=linked ") and "lowered=user" in report and "libraryFrames=0" in report
+    if metric == "instructions":
+        line = next(line for line in stat.read_text().splitlines() if "instructions:u" in line)
+        return int(line.split("\t")[0])
+    if metric == "vm_ir":
+        count = re.search(rb"I\s+refs:\s+([\d,]+)", proc.stderr)[1]
+        return int(count.replace(b",", b""))
+    return round(ms, 3)
+
+
+shuffle = random.Random(7219 if options.repeat else 1942)
+rounds = [("proof", 1), ("instructions", 3), ("wall_ms", 7), ("vm_ir", 1)]
+if options.repeat:
+    rounds = [("proof", 1), ("wall_ms", 25)]
+filename = "repeat.tsv" if options.repeat else "samples.tsv"
+with (out / filename).open("w", buffering=1) as stream:
+    writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    writer.writerow(["metric", "cpu", "round", "case", "arm", "value"])
+    for cpu in options.cpus:
+        os.sched_setaffinity(0, {cpu})
+        for metric, reps in rounds:
+            if metric in ("instructions", "vm_ir") and cpu != options.cpus[0]:
+                continue
+            if options.repeat:
+                selected = ["startup", "typed", "port_02", "port_04"]
+            elif metric == "vm_ir":
+                selected = ["gzip0", "gzip6", "generic", "typed"]
+            else:
+                selected = list(cases)
+            for i in range(reps):
+                shuffle.shuffle(selected)
+                for case in selected:
+                    pair = list(arms)
+                    shuffle.shuffle(pair)
+                    for arm in pair:
+                        writer.writerow([metric, cpu, i, case, arm, run(case, arm, metric)])
+            print(cpu, metric, "complete", flush=True)

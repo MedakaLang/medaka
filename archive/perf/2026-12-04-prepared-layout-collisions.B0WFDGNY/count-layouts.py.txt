@@ -1,0 +1,43 @@
+from pathlib import Path
+import sys
+tree,out=map(Path,sys.argv[1:])
+out.mkdir()
+rt=tree/'runtime'; vm=rt/'vm'
+src=(vm/'dictionary.c').read_text()
+i=src.index('static const char dictionary_identity')
+src=src[:i]+r'''
+#include <stdio.h>
+#include <stdlib.h>
+typedef struct { uintptr_t owner; unsigned ref, hash; unsigned long long hits, displaced; } entry;
+static entry entries[16384];
+static unsigned long long total;
+static entry *record(const mdk_vm_dictionary_template *t) {
+  uintptr_t owner = ~(uintptr_t)t->owner;
+  size_t i = ((owner >> 7) ^ t->reference) % 16384;
+  while (entries[i].owner && (entries[i].owner != owner || entries[i].ref != t->reference))
+    i = (i + 1) % 16384;
+  return entries+i;
+}
+static void prepared_record(const mdk_vm_dictionary_template *t) {
+  entry *e=record(t); if(e->owner) abort();
+  uintptr_t v=(uintptr_t)t->prepared>>4;
+  e->owner=~(uintptr_t)t->owner;e->ref=t->reference;e->hash=(unsigned)(v^(v>>5));
+}
+__attribute__((destructor)) static void save(void) {
+  FILE *f=fopen(getenv("PREPARED_HIT_LOG"),"w"); if(!f)abort();
+  fprintf(f,"queries %llu\n",total);
+  for(unsigned i=0;i<16384;i++) if(entries[i].owner)
+    fprintf(f,"%u %u %llu %llu\n",entries[i].ref,entries[i].hash & 1023u,entries[i].hits,entries[i].displaced);
+  if(fclose(f))abort();
+}
+''' +src[i:]
+def sub(old,new):
+ global src
+ assert src.count(old)==1,old
+ src=src.replace(old,new)
+sub('  if (!value || (value & 1)) return NULL;','  ++total;\n  if (!value || (value & 1)) return NULL;')
+sub('if (known && known->prepared == value) return known;', 'if (known && known->prepared == value) { ++record(known)->hits; return known; }')
+sub('  return t;\n}', '  if (p==program && t->prepared==value) ++record(t)->displaced;\n  return t;\n}')
+needle = next(line for line in src.splitlines() if 'p->prepared_layouts[' in line and '= t;' in line)
+sub(needle, '    prepared_record(t);\n'+needle)
+(out/'dictionary.c').write_text(src)

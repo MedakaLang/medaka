@@ -1,0 +1,32 @@
+#include "vm/closure.h"
+#include <stdio.h>
+
+static _Thread_local unsigned depth;
+static _Thread_local unsigned long long closed, capturing, bytes;
+
+mdk_vm_word __real_mdk_vm_closure_new(const mdk_vm_program *, uint32_t,
+                                      const mdk_vm_word *);
+mdk_vm_word __wrap_mdk_vm_closure_new(const mdk_vm_program *program, uint32_t target,
+                                      const mdk_vm_word *arguments) {
+  mdk_vm_word value = __real_mdk_vm_closure_new(program, target, arguments);
+  if (depth && value) {
+    uint32_t captures = program->functions[target].captures;
+    bytes += sizeof(value) * (captures + MDK_VM_CAPTURE_START);
+    if (captures) ++capturing;
+    else ++closed;
+  }
+  return value;
+}
+
+int __real_mdk_vm_run(const mdk_vm_program *, uint32_t, mdk_vm_limits,
+                      mdk_vm_result *, mdk_vm_fault *);
+int __wrap_mdk_vm_run(const mdk_vm_program *program, uint32_t entry, mdk_vm_limits limits,
+                      mdk_vm_result *out, mdk_vm_fault *fault) {
+  if (!depth) closed = capturing = bytes = 0;
+  ++depth;
+  int ok = __real_mdk_vm_run(program, entry, limits, out, fault);
+  if (!--depth && ok)
+    fprintf(stderr, "closures %llu %llu %llu steps %llu\n",
+            closed, capturing, bytes, (unsigned long long)out->steps);
+  return ok;
+}

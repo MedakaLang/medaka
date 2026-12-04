@@ -11,7 +11,11 @@
 /* Only the loader's private, validated code image can contain these opcodes. */
 enum {
   MDK_VM_SLOT_CONST_INT = MDK_BC_OPCODE_COUNT, MDK_VM_SLOT_INT_BRANCH,
-  MDK_VM_SLOT_INT_CALL, MDK_VM_DISPATCH_COUNT
+  MDK_VM_SLOT_INT_CALL,
+  MDK_VM_U64_CHAIN_ADD, MDK_VM_U64_CHAIN_SUB, MDK_VM_U64_CHAIN_MUL,
+  MDK_VM_U64_CHAIN_AND, MDK_VM_U64_CHAIN_OR, MDK_VM_U64_CHAIN_XOR,
+  MDK_VM_U64_CHAIN_TRUNCATE, MDK_VM_U64_CHAIN_SHL, MDK_VM_U64_CHAIN_SHR,
+  MDK_VM_DISPATCH_COUNT
 };
 _Static_assert(MDK_VM_DISPATCH_COUNT - 1 <= UINT8_MAX, "VM dispatch opcodes fit a byte");
 
@@ -39,6 +43,7 @@ typedef struct mdk_vm_dictionary_template {
   mdk_vm_word header;
   const unsigned char *key; /* Instance key inside the program's image. */
   uint32_t key_size;
+  mdk_vm_word prepared, prepared_witness;
   int imported; /* Slot words come from a native instance row, not bytecode functions. */
 } mdk_vm_dictionary_template;
 
@@ -144,6 +149,7 @@ struct mdk_vm_program {
   uint32_t needed_count;
   struct mdk_site_file_table site_files;
   enum mdk_vm_init_state init_state;
+  const mdk_vm_dictionary_template *prepared_layouts[32];
 };
 
 static inline uint32_t mdk_vm_u32(const unsigned char *p) {

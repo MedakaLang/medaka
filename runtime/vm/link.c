@@ -705,14 +705,40 @@ static void specialize_unary_call(mdk_vm_program *p, unary_call_table *calls,
   for (unsigned i = 0; i < 4; ++i) load[1 + i] = (unsigned char)(index >> (8 * i));
 }
 
+/* Each marker identifies an original producer whose next instruction consumes
+   its result as U64. Every marked instruction remains a valid branch entry. */
+static unsigned u64_producer(const unsigned char *code) {
+  switch (*code) {
+    case MDK_BC_ADD: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_ADD : 0;
+    case MDK_BC_SUB: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_SUB : 0;
+    case MDK_BC_MUL: return mdk_vm_u32(code + 1) == MDK_BC_KIND_U64 ? MDK_VM_U64_CHAIN_MUL : 0;
+    case MDK_BC_U64_AND: return MDK_VM_U64_CHAIN_AND;
+    case MDK_BC_U64_OR: return MDK_VM_U64_CHAIN_OR;
+    case MDK_BC_U64_XOR: return MDK_VM_U64_CHAIN_XOR;
+    case MDK_BC_U64_TRUNCATE: return MDK_VM_U64_CHAIN_TRUNCATE;
+    case MDK_BC_U64_SHL: return MDK_VM_U64_CHAIN_SHL;
+    case MDK_BC_U64_SHR: return MDK_VM_U64_CHAIN_SHR;
+    default: return 0;
+  }
+}
+
 /* Keep every byte offset and instruction entry point. Branches into the
    middle of a sequence still execute the original constant or binary op. */
 static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f,
                                      unary_call_table *calls) {
   unsigned char *code = p->image + (f->code - p->image);
-  for (uint32_t at = 0; f->code_size - at >= 15;) {
+  unsigned previous = 0;
+  uint32_t previous_at = 0;
+  for (uint32_t at = 0; at < f->code_size;) {
     unsigned operands = (f->layout[at] - 1u) & 3u;
-    if (code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
+    unsigned producer = u64_producer(code + at);
+    /* A shift or truncate takes an Int on top, so it can only begin a chain. */
+    if (previous && ((producer >= MDK_VM_U64_CHAIN_ADD && producer <= MDK_VM_U64_CHAIN_XOR) ||
+                     code[at] == MDK_BC_U64_TO_INT))
+      code[previous_at] = (unsigned char)previous;
+    previous = producer;
+    previous_at = at;
+    if (f->code_size - at >= 15 && code[at] == MDK_BC_LOAD_SLOT && code[at + 5] == MDK_BC_CONST) {
       const unsigned char *binary = code + at + 10;
       if (*binary >= MDK_BC_ADD && *binary <= MDK_BC_GE &&
           mdk_vm_u32(binary + 1) == MDK_BC_KIND_INT &&
@@ -738,6 +764,8 @@ static void specialize_int_sequences(mdk_vm_program *p, const mdk_vm_function *f
 
 static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_budget, mdk_vm_fault *fault) {
   mdk_vm_function *f = p->functions + owner;
+  mdk_vm_word previous = 0;
+  int known_witness = 0;
   uint32_t instructions = 0;
   f->layout = GC_malloc_atomic(f->code_size);
   if (!f->layout) return mdk_vm_error(fault, owner, 0, "out of memory validating code");
@@ -752,6 +780,14 @@ static int validate_function(mdk_vm_program *p, uint32_t owner, size_t *switch_b
     uint32_t args[3] = {0, 0, 0};
     for (int i = 0; i < shape->operands; ++i) args[i] = mdk_vm_u32(f->code + at + 1 + 4 * i);
     if (!operands(p, owner, at, op, args, fault)) return 0;
+    if (op == MDK_BC_MAKE_DICT && (!args[1] || (args[1] == 1 && known_witness))) {
+      previous = mdk_vm_prepare_dictionary(p, p->references[args[0]].dictionary,
+                                           args[1] ? &previous : NULL);
+      known_witness = previous != 0;
+    } else {
+      previous = 0;
+      known_witness = op == MDK_BC_NULL_DICT;
+    }
     uint64_t pops = mdk_vm_stack_inputs(shape, f->code + at + 1);
     unsigned compact = pops < MDK_VM_WIDE_POPS ? (unsigned)pops : MDK_VM_WIDE_POPS;
     f->layout[at] = (unsigned char)(1 + (compact << 2) + (unsigned)shape->operands);

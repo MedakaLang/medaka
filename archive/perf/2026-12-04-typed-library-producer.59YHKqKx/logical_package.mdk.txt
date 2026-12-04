@@ -1,0 +1,12 @@
+import support.sexp_value.{parseSExp}
+import backend.package_interface.{decodeInterfaceWithDigest}
+
+prepare () = match args ()
+  [path] => match readFile path
+    Ok bytes => match decodeInterfaceWithDigest bytes
+      Ok value => value
+      Err reason => panic reason
+    Err reason => panic reason
+  _ => panic "expected one package interface"
+
+main = ()
