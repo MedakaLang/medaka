@@ -1,0 +1,50 @@
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -3,0 +4 @@
++import driver.prepared_module_facts.{preparedFileCodec, preparedHits}
+@@ -1017,0 +1019,3 @@
++  let policy = getEnv "VM_FACTORY_MODE"
++  let codecForFacts = if policy == Some "off" then factsFileCodec else preparedFileCodec
++  let count = !preparedHits
+@@ -1026,18 +1030,23 @@
+-  match source
+-    FactFiles None => decode factsFileCodec
+-    FactFiles (Some (FactMemo old kept)) =>
+-      let decoded = match omLookup key.fkModule old
+-        Some (FactReceipt bytes valid high mi) if bytes == text
+-          && isNone (keyDifference key valid)
+-          && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
+-        _ => decode factsFileCodec
+-      match decoded
+-        Ok (high, Some mi) =>
+-          kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
+-          decoded
+-        _ => decoded
+-    TreeFiles _ _ => do
+-      facts <- mapErr
+-        (_ => StaleKey "interface (.mdki) missing")
+-        (readFile (moduleInterfacePath path))
+-      decode (treeFileCodec facts)
++  let result = match source
++      FactFiles None => decode codecForFacts
++      FactFiles (Some (FactMemo old kept)) =>
++        let decoded = match omLookup key.fkModule old
++          Some (FactReceipt bytes valid high mi) if bytes == text
++            && isNone (keyDifference key valid)
++            && mi.miKeyText == moduleKeyText receiver => Ok (high, Some mi)
++          _ => decode codecForFacts
++        match decoded
++          Ok (high, Some mi) =>
++            kept := omInsert key.fkModule (FactReceipt text key high mi) !kept
++            decoded
++          _ => decoded
++      TreeFiles _ _ => do
++        facts <- mapErr
++          (_ => StaleKey "interface (.mdki) missing")
++          (readFile (moduleInterfacePath path))
++        decode (treeFileCodec facts)
++  if policy == Some "trace" && !preparedHits > count then
++    ePutStrLn ("prepared facts " ++ key.fkModule)
++  else
++    ()
++  result

@@ -10,6 +10,7 @@ import tools.run_drive.{
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
   loadsStdlibModule, packageSourceDigests
@@ -337,7 +338,7 @@ prepareInvocation invocation sourcesMatch argv =
       let frontOf drove =
         frontEnd
           (cliStdlibExports stdlibDir)
-          (d => elaborateRun runAbort drove seeded d executionDriver)
+          (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
           FrontInput {
             fiInputs = inputs,
             fiAllowInternal = allowInternal,

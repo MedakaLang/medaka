@@ -4802,6 +4802,8 @@ resolveModuleIn : ResolveWalk ->
   ResolvedModule
 resolveModuleIn = resolveGraphModule False
 
+-- `resolveModuleIn`, with [checked] the module's file stands for its body checks.
+export
 resolveGraphModule : Bool ->
   ResolveWalk ->
   Option (String, List Decl) ->

@@ -1,0 +1,9 @@
+#include <stdio.h>
+#include "vm/package.h"
+extern const mdk_vm_package mdk_pkg;
+#include "medaka_abi.h"
+const volatile long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+int mdk_program_main(int argc, char **argv) {
+    if (!mdk_pkg.digest || !mdk_pkg.interface || !mdk_pkg.interface_length) return 1;
+    return fwrite(mdk_pkg.interface, 1, mdk_pkg.interface_length, stdout) == mdk_pkg.interface_length && !fflush(stdout) ? 0 : 1;
+}

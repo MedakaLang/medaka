@@ -744,6 +744,128 @@ mrow compiler MEDAKA_ON=1
 mwant compiler "stdlib module interfaces stale: checking stdlib/list.mdk (compiler)"
 mcheck compiler 3
 
+# Raw-tree diagnostics ride in the module's file. `wrow` runs the scratch root
+# NAME's program $WP on both arms for `check` and `check --json`, and the row
+# compares them whole (stdout, stderr, exit code): a served module is not judged
+# again, so what its body said must still be said.
+wrow() {
+  name=$1
+  r="$FB/root.m$name"; o="$FB/w.$name"
+  mkdir -p "$o"
+  for arm in a b; do
+    if [ "$arm" = a ]; then x=MEDAKA_NO_INTERFACE=1; else x=MEDAKA_ON=1; fi
+    env MEDAKA_ROOT="$r" "$x" timeout 120 "$M" check "$WP" > "$o/$arm.out" 2> "$o/$arm.err" < /dev/null; echo $? > "$o/$arm.code"
+    env MEDAKA_ROOT="$r" "$x" timeout 120 "$M" check --json "$WP" > "$o/$arm.jout" 2> "$o/$arm.jerr" < /dev/null; echo $? > "$o/$arm.jcode"
+    env MEDAKA_ROOT="$r" "$x" MEDAKA_STAGE_COUNTS=1 timeout 120 "$M" check "$WP" 2>&1 > /dev/null < /dev/null | awk -F'\t' '$2 == "typecheck.module" { print $3 }' > "$o/$arm.cnt"
+  done
+  for k in out err code jout jerr jcode; do
+    cmp -s "$o/a.$k" "$o/b.$k" || fail "carried row $name: $k differs from the disabled arm"
+  done
+}
+
+# (k) a stdlib module whose body gives a guard warning and a non-exhaustive
+# clause warning, and declares an interface method spelled like a prelude
+# function: `interface write` records them in the file, the on arm serves the
+# module (one module typechecked, against the disabled arm's three) and still
+# says all three, the guard and clause warnings as the count line on `check` and
+# as rows on `check --json`, the shadow with its location on both.
+mkmroot warn
+cat > "$FB/root.mwarn/stdlib/zzwarn.mdk" <<'EOS'
+-- A probe module.
+
+export interface Neqable a where
+  neq : a -> a -> Bool
+
+export
+classify : Int -> String
+classify n
+  | n > 0 = "pos"
+  | n < 0 = "neg"
+
+export
+firstOr : List Int -> Int
+firstOr (x :: _) = x
+EOS
+env MEDAKA_ROOT="$FB/root.mwarn" timeout 300 "$M" interface write "$FB/root.mwarn/stdlib/zzwarn.mdk" > "$FB/warn.write" 2>&1 || fail "carried row warn: interface write failed: $(head -c 400 "$FB/warn.write")"
+[ -f "$FB/root.mwarn/stdlib/zzwarn.mdki" ] || fail "carried row warn: interface write left no zzwarn.mdki"
+printf 'import zzwarn.{classify}\n\nmain = println (classify 3)\n' > "$FB/zzwarnprog.mdk"
+WP="$FB/zzwarnprog.mdk"
+wrow warn
+ROWNAME=warn
+want "$(cat "$FB/w.warn/a.code")" 0 "disabled arm exit code (warnings do not fail a check)"
+want "$(cat "$FB/w.warn/a.cnt")" 3 "disabled arm typecheck.module (the prelude, zzwarn and the program)"
+want "$(cat "$FB/w.warn/b.cnt")" 1 "enabled arm typecheck.module (zzwarn is served)"
+grep -F -q "2 further diagnostics in imported modules" "$FB/w.warn/b.err" || fail "carried row warn: check lacks the further-diagnostics line: $(head -c 400 "$FB/w.warn/b.err")"
+for c in W-GUARD-INEXHAUSTIVE W-NONEXHAUSTIVE-CLAUSES W-PRELUDE-METHOD-SHADOW; do
+  for arm in a b; do
+    grep -F -q "$c" "$FB/w.warn/$arm.jout" || fail "carried row warn: arm $arm check --json lacks $c"
+  done
+done
+for arm in a b; do
+  grep -F -q "zzwarn.mdk:4:2: interface method \`neq\` shadows the prelude function" "$FB/w.warn/$arm.err" || fail "carried row warn: arm $arm check lacks the prelude-method-shadow warning with its location: $(head -c 400 "$FB/w.warn/$arm.err")"
+done
+echo "carried row warn: check and check --json equal the disabled arm, typecheck.module on=1 off=3, the three warnings said"
+
+# (l) a stdlib module with an unbound name in a body is never written, so it is
+# never served: `interface write` fails and leaves no file, and `check` of an
+# importer reports the error through the full path on both arms.
+mkmroot err
+cat > "$FB/root.merr/stdlib/zzerr.mdk" <<'EOS'
+-- A probe module.
+
+export
+broken : Int -> Int
+broken n = n + missingName
+EOS
+if env MEDAKA_ROOT="$FB/root.merr" timeout 300 "$M" interface write "$FB/root.merr/stdlib/zzerr.mdk" > "$FB/err.write" 2>&1; then
+  fail "carried row err: interface write accepted a module with an unbound name"
+fi
+[ ! -e "$FB/root.merr/stdlib/zzerr.mdki" ] || fail "carried row err: interface write left zzerr.mdki"
+printf 'import zzerr.{broken}\n\nmain = println (broken 3)\n' > "$FB/zzerrprog.mdk"
+WP="$FB/zzerrprog.mdk"
+wrow err
+ROWNAME=err
+want "$(cat "$FB/w.err/a.code")" 1 "disabled arm exit code"
+grep -F -q "R-UNBOUND" "$FB/w.err/b.jout" || fail "carried row err: check --json lacks R-UNBOUND: $(head -c 400 "$FB/w.err/b.jout")"
+echo "carried row err: no file written, check and check --json equal the disabled arm, exit 1 with R-UNBOUND"
+
+# (m) a stdlib test sibling whose subject another loaded stdlib module imports:
+# the drive checks the subject, so zzdep misses its key and is checked with it,
+# and neither is served nor handed on as declaration heads. Both modules have
+# fresh files. `check` and `check --json` of the sibling by absolute path equal
+# the disabled arm and exit 0.
+mkmroot sib
+cat > "$FB/root.msib/stdlib/zzsub.mdk" <<'EOS'
+-- A probe subject.
+
+export
+base : Int -> Int
+base n = n + 1
+EOS
+cat > "$FB/root.msib/stdlib/zzdep.mdk" <<'EOS'
+-- A probe module importing the subject.
+import zzsub.{base}
+
+export
+twice : Int -> Int
+twice n = base (base n)
+EOS
+cat > "$FB/root.msib/stdlib/zzsub_test.mdk" <<'EOS'
+import zzdep.{twice}
+import zzsub.{base}
+
+main = println (twice (base 1))
+EOS
+env MEDAKA_ROOT="$FB/root.msib" timeout 300 "$M" interface write "$FB/root.msib/stdlib/zzsub.mdk" "$FB/root.msib/stdlib/zzdep.mdk" > "$FB/sib.write" 2>&1 || fail "sibling row: interface write failed: $(head -c 400 "$FB/sib.write")"
+[ -f "$FB/root.msib/stdlib/zzsub.mdki" ] && [ -f "$FB/root.msib/stdlib/zzdep.mdki" ] || fail "sibling row: interface write left no zzsub.mdki and zzdep.mdki"
+WP="$FB/root.msib/stdlib/zzsub_test.mdk"
+wrow sib
+ROWNAME=sib
+want "$(cat "$FB/w.sib/a.code")" 0 "sibling row: disabled arm exit code"
+want "$(cat "$FB/w.sib/b.code")" 0 "sibling row: enabled arm exit code"
+want "$(cat "$FB/w.sib/b.jcode")" 0 "sibling row: enabled arm check --json exit code"
+echo "sibling row: check and check --json of a stdlib test sibling whose subject a loaded module imports equal the disabled arm, exit 0"
+
 # Exercise the run drive with the same roots used by the check rows. The
 # stale file's single notice is the only permitted difference from the
 # disabled arm. Closed and JSON runs keep the full drive.

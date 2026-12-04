@@ -1,0 +1,47 @@
+import driver.prepared_array as Prepared0
+import driver.prepared_bytes as Prepared1
+import driver.prepared_file_mode as Prepared2
+import driver.prepared_fs as Prepared3
+import driver.prepared_json as Prepared4
+import driver.prepared_list as Prepared5
+import driver.prepared_map as Prepared6
+import driver.prepared_path as Prepared7
+import driver.prepared_regex as Prepared8
+import driver.prepared_seq as Prepared9
+import driver.prepared_string as Prepared10
+import driver.prepared_u8 as Prepared11
+import types.module_interface.{ModuleKey, freshModuleSerial, moduleKeyText}
+import types.module_interface_sexp.{ModuleSection, ModuleFileCodec(..), factsFileCodec}
+import types.interface_frame.{InterfaceFault}
+
+sectionFor : String -> String -> Option ModuleSection
+sectionFor mid text = match mid
+  "array" => Prepared0.sectionFor text
+  "bytes" => Prepared1.sectionFor text
+  "file_mode" => Prepared2.sectionFor text
+  "fs" => Prepared3.sectionFor text
+  "json" => Prepared4.sectionFor text
+  "list" => Prepared5.sectionFor text
+  "map" => Prepared6.sectionFor text
+  "path" => Prepared7.sectionFor text
+  "regex" => Prepared8.sectionFor text
+  "seq" => Prepared9.sectionFor text
+  "string" => Prepared10.sectionFor text
+  "u8" => Prepared11.sectionFor text
+  _ => None
+
+export
+preparedHits : Ref Int
+preparedHits = Ref 0
+
+readSection : ModuleKey -> String -> String -> Result InterfaceFault ModuleSection
+readSection key path text = match sectionFor key.mkModule text
+  None => factsFileCodec.mfDecode key path text
+  Some section =>
+    preparedHits := !preparedHits + 1
+    let mi = { section.msInterface | miKey = key, miKeyText = moduleKeyText key, miSerial = freshModuleSerial () }
+    Ok ({ section | msInterface = mi })
+
+export
+preparedFileCodec : ModuleFileCodec
+preparedFileCodec = { factsFileCodec | mfDecode = readSection }

@@ -4,7 +4,7 @@ import backend.native_call_plan.{nativeCall}
 import map as M
 import driver.main_autoprint.{
   mainEntryKey, executedMainRequirement, factsForExecutedTrees,
-  autoPrintPinName, asyncMainPinName
+  autoPrintPinName, asyncMainPinName, isDriverPin
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
 import types.tc_types.{DriveOutputs}
@@ -220,10 +220,7 @@ bodilessIn libs mid decls = if elem mid libs then map bodiless decls else decls
 bodiless : Decl -> Decl
 bodiless (DAttrib attrs inner) = DAttrib attrs (bodiless inner)
 bodiless (d@(DFunDef pub name pats _ loc binder)) =
-  if elem name [autoPrintPinName, asyncMainPinName] then
-    d
-  else
-    DFunDef pub name pats droppedBody loc binder
+  if isDriverPin name then d else DFunDef pub name pats droppedBody loc binder
 bodiless (d@(DImpl {})) = DImpl { d | methods = [] }
 bodiless (DTest pub name _) = DTest pub name droppedBody
 bodiless (DProp pub name params _) = DProp pub name params droppedBody

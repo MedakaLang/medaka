@@ -1,5 +1,5 @@
 # META
-source_lines=700
+source_lines=785
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -21,13 +21,17 @@ stages=DESUGAR,MARK
 --   (module-interface <field> x20)               `ModuleInterface`, field
 --                                                order, less what is below
 -- The header's digest covers the line after it, the index, and nothing else:
---   (index <n> <high> (entry <joins> <length> <sha256>) ...)   one entry per section
--- followed by the `n` section lines.  The index repeats the header's high-water
--- so that the digest covers it: a reader refuses a header whose `(high n)` is not
--- the index's.  An entry's joins are the section's, its
+--   (index <n> <high> (carried <length> <sha256>) (entry <joins> <length> <sha256>) ...)
+-- followed by the carried block and then the `n` section lines.  The index repeats
+-- the header's high-water so that the digest covers it: a reader refuses a header
+-- whose `(high n)` is not the index's.  An entry's joins are the section's, its
 -- length is the section line's byte length and its digest that line's SHA-256.
+-- The carried block is the raw-tree diagnostics of the module's own body (guard and
+-- clause exhaustiveness, `deriving`, prelude-method shadows), a function of the
+-- module's source and import closure, so one per file and not one per join:
+--   (carried (<tcdiag> ...))                    empty, with length 0, when there are none
 -- A reader that wants one section checks the header, the index and that section,
--- and hashes nothing else.
+-- and hashes nothing else; one that wants the block checks the same and the block.
 -- Not written, and read back as the receiver's or as empty: the key and its text
 -- (the receiver's own `ModuleKey`), the serial (a process-global count, minted
 -- afresh on read), `miPrivate` (read only for the subject of a test sibling),
@@ -120,7 +124,7 @@ factsFileCodec = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 11
+moduleFormatVersion = 12
 
 fileTag : String
 fileTag = "medaka-module"
@@ -156,6 +160,12 @@ diagNode (TcDiag code severity loc message help fix) = tagged "tcdiag" [
   optionSExp SAtom help,
   optionSExp (pairSExp locNode SAtom) fix,
 ]
+
+-- The carried block's line: none for no diagnostics.
+carriedText : List TcDiag -> String
+carriedText [] = ""
+carriedText diags =
+  renderSExp (tagged "carried" [listSExp diagNode diags]) ++ "\n"
 
 modDiagsNode : ModDiags -> SExp
 modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
@@ -237,14 +247,18 @@ sectionLine s =
     ++ "\n"
 
 -- The index line of [sections], whose texts are [texts], under the writer's
--- high-water [high].
-indexLine : Int -> List ModuleSection -> List String -> String
-indexLine high sections texts =
+-- high-water [high], with the carried block [carried] (its text).
+indexLine : Int -> String -> List ModuleSection -> List String -> String
+indexLine high carried sections texts =
   renderSExp
       (tagged
         "index"
         (intNode (length sections)
           :: intNode high
+          :: tagged "carried" [
+            intNode (S.byteLength carried),
+            SAtom (sha256Hex carried),
+          ]
           :: zipWith
             (s t => tagged "entry" [
               tagged "joins" [listSExp (listSExp atomSExp) s.msJoins],
@@ -267,15 +281,26 @@ encodeModuleFileWith : ModuleFileCodec ->
   Int ->
   List ModuleSection ->
   String
-encodeModuleFileWith codec key high sections =
+encodeModuleFileWith codec key high = encodeModuleFileCarrying codec key high []
+
+-- `encodeModuleFileWith` with the carried block [carried] in the file.
+export
+encodeModuleFileCarrying : ModuleFileCodec ->
+  FileKey ->
+  Int ->
+  List TcDiag ->
+  List ModuleSection ->
+  String
+encodeModuleFileCarrying codec key high carried sections =
   let texts = map codec.mfEncode sections
+  let block = carriedText carried
   framedFilePrefix
     codec.mfTag
     moduleFormatVersion
     (moduleHeaderFields key high
       ++ [tagged "sections" [intNode (length sections)]])
-    (indexLine high sections texts)
-    (stringJoin "" texts)
+    (indexLine high block sections texts)
+    (block ++ stringJoin "" texts)
 
 -- ── reading ─────────────────────────────────────────────────────────────────
 
@@ -544,32 +569,57 @@ data IndexEntry = IndexEntry {
   ieOffset : Int,
 }
 
+-- The byte length and digest of a section line, the nodes [n] and [d] at slots
+-- [i] and [i + 1] of the entry [head], whose length may not be negative.
+decLengthDigest : String ->
+  String ->
+  Int ->
+  SExp ->
+  SExp ->
+  Result SexpError (Int, String)
+decLengthDigest path head i n d = do
+  len <- atomInt (at path head i) n
+  digest <- expectAtom (at path head (i + 1)) d
+  if len < 0 then
+    refuse (at path head i) n "a negative length"
+  else
+    Ok (len, digest)
+
 decEntry : Reader IndexEntry
 decEntry path (SList [SAtom "entry", js, n, d]) = do
   joins <- decJoins (at path "entry" 1) js
-  len <- atomInt (at path "entry" 2) n
-  digest <- expectAtom (at path "entry" 3) d
-  if len < 0 then
-    refuse (at path "entry" 2) n "a negative length"
-  else
-    Ok IndexEntry {
-      ieJoins = joins,
-      ieLength = len,
-      ieDigest = digest,
-      ieOrdinal = 0,
-      ieOffset = 0,
-    }
+  (len, digest) <- decLengthDigest path "entry" 2 n d
+  Ok IndexEntry {
+    ieJoins = joins,
+    ieLength = len,
+    ieDigest = digest,
+    ieOrdinal = 0,
+    ieOffset = 0,
+  }
 decEntry path node = misfit path [("entry", 3)] node
 
--- The entries of the index line [prefix], whose count and high-water the header
--- says are [count] and [high].
-readIndex : Int -> Int -> String -> Result SexpError (List IndexEntry)
+-- The carried block's byte length and digest, as the index lists them.
+data CarriedEntry = CarriedEntry { ceLength : Int, ceDigest : String }
+
+decCarried : Reader CarriedEntry
+decCarried path (SList [SAtom "carried", n, d]) = do
+  (len, digest) <- decLengthDigest path "carried" 1 n d
+  Ok CarriedEntry { ceLength = len, ceDigest = digest }
+decCarried path node = misfit path [("carried", 2)] node
+
+-- The carried entry and the entries of the index line [prefix], whose count and
+-- high-water the header says are [count] and [high].
+readIndex : Int ->
+  Int ->
+  String ->
+  Result SexpError (CarriedEntry, List IndexEntry)
 readIndex high count prefix = do
   node <- parseSExp prefix
   match node
-    SList ((SAtom "index") :: n :: h :: entries) => do
+    SList ((SAtom "index") :: n :: h :: c :: entries) => do
       declared <- atomInt "index/index.1" n
       indexHigh <- atomInt "index/index.2" h
+      carried <- decCarried "index/index.3" c
       rows <- listOfSExp decEntry "index" (SList entries)
       if declared /= count || length rows /= count then
         Err SexpError {
@@ -586,8 +636,8 @@ readIndex high count prefix = do
             "header high-water \{high}, the index (which the digest covers) says \{indexHigh}",
         }
       else
-        Ok (snd (mapAccumL placeEntry (0, 0) rows))
-    _ => misfit "index" [("index", 2)] node
+        Ok (carried, snd (mapAccumL placeEntry (0, carried.ceLength) rows))
+    _ => misfit "index" [("index", 3)] node
 
 -- [e] placed after the sections before it: [state] is their count and length.
 placeEntry : (Int, Int) -> IndexEntry -> ((Int, Int), IndexEntry)
@@ -596,9 +646,12 @@ placeEntry (n, offset) e =
 
 -- The file's text after the index must be as long as the entries say, which
 -- refuses a torn or extended file before any section is hashed.
-checkLength : List IndexEntry -> String -> Result InterfaceFault Unit
-checkLength entries rest =
-  let want = sum (map (e => e.ieLength) entries)
+checkLength : CarriedEntry ->
+  List IndexEntry ->
+  String ->
+  Result InterfaceFault Unit
+checkLength carried entries rest =
+  let want = carried.ceLength + sum (map (e => e.ieLength) entries)
   let have = S.byteLength rest
   if want /= have then
     F.refuse
@@ -626,12 +679,29 @@ readSection codec receiver rest e =
     else
       Ok section
 
--- The writer's high-water, the index's entries and the text after the index,
--- once [gate] has found the header's key fresh and the index matches its digest.
+-- The carried block of [rest] (the text after the index), once its digest matches
+-- the index's.
+readCarried : CarriedEntry -> String -> Result InterfaceFault (List TcDiag)
+readCarried carried rest
+  | carried.ceLength == 0 = Ok []
+  | otherwise =
+    let text = stringSliceBytes 0 carried.ceLength rest
+    if sha256Hex text /= carried.ceDigest then
+      F.refuse "file/carried" "the carried block does not match its digest"
+    else
+      mapErr Malformed (do
+        node <- parseSExp text
+        match node
+          SList [SAtom "carried", ds] => listOfSExp decDiag "carried" ds
+          _ => misfit "carried" [("carried", 1)] node)
+
+-- The writer's high-water, the index's carried entry and entries and the text
+-- after the index, once [gate] has found the header's key fresh and the index
+-- matches its digest.
 openGated : ModuleFileCodec ->
   (FileKey -> Option String) ->
   String ->
-  Result InterfaceFault (Int, List IndexEntry, String)
+  Result InterfaceFault (Int, CarriedEntry, List IndexEntry, String)
 openGated codec gate text = do
   (fields, digest, prefix, rest) <- openFramedPrefix
     codec.mfTag
@@ -641,8 +711,8 @@ openGated codec gate text = do
   (key, high, count) <- mapErr Malformed (readHeaderFields fields)
   _ <- stale (gate key)
   _ <- verifyDigest digest prefix
-  entries <- mapErr Malformed (readIndex high count prefix)
-  Ok (high, entries, rest)
+  (carried, entries) <- mapErr Malformed (readIndex high count prefix)
+  Ok (high, carried, entries, rest)
 
 -- The writer's high-water and the file's sections, read over the receiver's
 -- in-process [receiver] key, once [gate] has found the header's key fresh.  The
@@ -663,8 +733,9 @@ decodeModuleFileGatedWith : ModuleFileCodec ->
   String ->
   Result InterfaceFault (Int, List ModuleSection)
 decodeModuleFileGatedWith codec gate receiver text = do
-  (high, entries, rest) <- openGated codec gate text
-  _ <- checkLength entries rest
+  (high, carried, entries, rest) <- openGated codec gate text
+  _ <- checkLength carried entries rest
+  _ <- readCarried carried rest
   sections <- traverse (readSection codec receiver rest) entries
   Ok (high, sections)
 
@@ -689,13 +760,27 @@ decodeModuleSectionGatedWith : ModuleFileCodec ->
   String ->
   Result InterfaceFault (Int, Option ModuleInterface)
 decodeModuleSectionGatedWith codec gate holds receiver text = do
-  (high, entries, rest) <- openGated codec gate text
+  (high, found) <- decodeModuleSectionCarriedWith codec gate holds receiver text
+  Ok (high, map fst found)
+
+-- `decodeModuleSectionGatedWith` with the file's carried block beside the
+-- interface; the block is hashed and decoded only when a section is chosen.
+export
+decodeModuleSectionCarriedWith : ModuleFileCodec ->
+  (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option (ModuleInterface, List TcDiag))
+decodeModuleSectionCarriedWith codec gate holds receiver text = do
+  (high, carried, entries, rest) <- openGated codec gate text
   match find (e => holds e.ieJoins) entries
     None => Ok (high, None)
     Some e => do
-      _ <- checkLength entries rest
+      _ <- checkLength carried entries rest
       section <- readSection codec receiver rest e
-      Ok (high, Some section.msInterface)
+      diags <- readCarried carried rest
+      Ok (high, Some (section.msInterface, diags))
 
 -- `interface_frame.gated` over a `FileKey`: that gate is typed on `InterfaceKey`,
 -- and this one has already run, so it takes the component it found.
@@ -724,7 +809,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodec" (TyCon "ModuleFileCodec"))
 (DFunDef false "factsFileCodec" () (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (ELam ((PVar "key") (PVar "path") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "text"))) (ELam ((PVar "node")) (EApp (EApp (EApp (EVar "decSection") (EVar "key")) (EVar "path")) (EVar "node"))))))))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 11)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 12)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -735,6 +820,9 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "locNode" ((PCon "Loc" (PVar "file") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EApp (EVar "tagged") (ELit (LString "loc"))) (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "intNode") (EVar "a")) (EApp (EVar "intNode") (EVar "b")) (EApp (EVar "intNode") (EVar "c")) (EApp (EVar "intNode") (EVar "d")))))
 (DTypeSig false "diagNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
 (DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix")))))
+(DTypeSig false "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
+(DFunDef false "carriedText" ((PList)) (ELit (LString "")))
+(DFunDef false "carriedText" ((PVar "diags")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "diags"))))) (ELit (LString "\n"))))
 (DTypeSig false "modDiagsNode" (TyFun (TyCon "ModDiags") (TyCon "SExp")))
 (DFunDef false "modDiagsNode" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EApp (EApp (EVar "tagged") (ELit (LString "moddiags"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EApp (EVar "listSExp") (ELam ((PVar "b")) (EApp (EApp (EVar "bindingSExp") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))))) (EVar "schemes")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "errs")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "warns")))))
 (DTypeSig false "exportNode" (TyFun (TyCon "FrozenExport") (TyCon "SExp")))
@@ -750,12 +838,14 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "interfaceNode" ((PCon "ModuleInterface" (PVar "_key") (PVar "_keyText") (PVar "_serial") (PVar "row") (PVar "exports") (PVar "_private") (PVar "dispatchIdx") (PVar "dataCtors") (PVar "ctorPop") (PVar "recordPop") (PVar "funSlots") (PVar "funSlotsQual") (PVar "declared") (PVar "declaredQual") (PVar "methodSlots") (PVar "methodSlotsQual") (PVar "schemeObls") (PVar "existentials") (PVar "patternAuth") (PVar "anyEx") (PVar "_evTable") (PVar "binders") (PVar "topIds") (PVar "grants") (PVar "sticky") (PVar "_view") (PVar "_trees"))) (EApp (EApp (EVar "tagged") (ELit (LString "module-interface"))) (EListLit (EApp (EVar "modDiagsNode") (EVar "row")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "exportNode"))) (EVar "exports")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EApp (EApp (EVar "pairSExp") (EVar "ifaceRefSExp")) (EVar "SAtom"))) (EVar "intNode"))) (EVar "dispatchIdx")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "tabKeySExp")) (EApp (EApp (EApp (EVar "tripleSExp") (EVar "dataVisSExp")) (EApp (EVar "listSExp") (EVar "SAtom"))) (EApp (EVar "listSExp") (EVar "variantSExp"))))) (EVar "dataCtors")) (EApp (EApp (EVar "spellingPopSExp") (EVar "pubSchemeSExp")) (EVar "ctorPop")) (EApp (EApp (EVar "spellingPopSExp") (EVar "recordInfoSExp")) (EVar "recordPop")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "predicateSlotSExp")))) (EVar "funSlots")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "predicateSlotSExp")))) (EVar "funSlotsQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "cDeclaredPrefixSExp"))) (EVar "declared")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EVar "cDeclaredPrefixSExp"))) (EVar "declaredQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "methodPredicateSlotSExp")))) (EVar "methodSlots")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "methodPredicateSlotSExp")))) (EVar "methodSlotsQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "vecOblSExp")))) (EVar "schemeObls")) (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "existentials")) (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "patternAuth")) (EApp (EVar "boolNode") (EVar "anyEx")) (EApp (EApp (EVar "listSExp") (EVar "binderNode")) (EVar "binders")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "intNode")))) (EVar "topIds")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "grantNode"))) (EVar "grants")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "diagNode"))) (EVar "sticky")))))
 (DTypeSig false "sectionLine" (TyFun (TyCon "ModuleSection") (TyCon "String")))
 (DFunDef false "sectionLine" ((PVar "s")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "section"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "interfaceNode") (EFieldAccess (EVar "s") "msInterface"))))) (ELit (LString "\n"))))
-(DTypeSig false "indexLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "indexLine" ((PVar "high") (PVar "sections") (PVar "texts")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EVar "length") (EVar "sections"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "s") (PVar "t")) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "t"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "t"))))))) (EVar "sections")) (EVar "texts")))))) (ELit (LString "\n"))))
+(DTypeSig false "indexLine" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "indexLine" ((PVar "high") (PVar "carried") (PVar "sections") (PVar "texts")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EVar "length") (EVar "sections"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EBinOp "::" (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "carried"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "carried"))))) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "s") (PVar "t")) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "t"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "t"))))))) (EVar "sections")) (EVar "texts"))))))) (ELit (LString "\n"))))
 (DTypeSig true "encodeModuleFile" (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))
 (DFunDef false "encodeModuleFile" () (EApp (EVar "encodeModuleFileWith") (EVar "factsFileCodec")))
 (DTypeSig true "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
-(DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high") (PVar "sections")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EVar "map") (EFieldAccess (EVar "codec") "mfEncode")) (EVar "sections"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "framedFilePrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EBinOp "++" (EApp (EApp (EVar "moduleHeaderFields") (EVar "key")) (EVar "high")) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "sections"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "length") (EVar "sections")))))))) (EApp (EApp (EApp (EVar "indexLine") (EVar "high")) (EVar "sections")) (EVar "texts"))) (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EVar "texts"))))))
+(DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high")) (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "codec")) (EVar "key")) (EVar "high")) (EListLit)))
+(DTypeSig true "encodeModuleFileCarrying" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))))
+(DFunDef false "encodeModuleFileCarrying" ((PVar "codec") (PVar "key") (PVar "high") (PVar "carried") (PVar "sections")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EVar "map") (EFieldAccess (EVar "codec") "mfEncode")) (EVar "sections"))) (DoLet false false (PVar "block") (EApp (EVar "carriedText") (EVar "carried"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "framedFilePrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EBinOp "++" (EApp (EApp (EVar "moduleHeaderFields") (EVar "key")) (EVar "high")) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "sections"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "length") (EVar "sections")))))))) (EApp (EApp (EApp (EApp (EVar "indexLine") (EVar "high")) (EVar "block")) (EVar "sections")) (EVar "texts"))) (EBinOp "++" (EVar "block") (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EVar "texts")))))))
 (DTypeSig false "decLoc" (TyApp (TyCon "Reader") (TyCon "Loc")))
 (DFunDef false "decLoc" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "loc"))) (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 1)))) (EVar "f"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "a1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 3)))) (EVar "b"))) (ELam ((PVar "b1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 4)))) (EVar "c"))) (ELam ((PVar "c1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 5)))) (EVar "d"))) (ELam ((PVar "d1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "a1")) (EVar "b1")) (EVar "c1")) (EVar "d1"))))))))))))))
 (DFunDef false "decLoc" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "loc")) (ELit (LInt 5))))) (EVar "node")))
@@ -798,27 +888,37 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
+(DTypeSig false "decLengthDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "Int") (TyCon "String")))))))))
+(DFunDef false "decLengthDigest" ((PVar "path") (PVar "head") (PVar "i") (PVar "n") (PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ETuple (EVar "len") (EVar "digest")))))))))
 (DTypeSig false "decEntry" (TyApp (TyCon "Reader") (TyCon "IndexEntry")))
-(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 3)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0))))))))))))))
+(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0)))))))))))))
 (DFunDef false "decEntry" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "entry")) (ELit (LInt 3))))) (EVar "node")))
-(DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "IndexEntry")))))))
-(DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PVar "entries"))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EVar "count")) (EBinOp "/=" (EApp (EVar "length") (EVar "rows")) (EVar "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EVar "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EVar "rows"))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 2))))) (EVar "node")))))))
+(DData Private "CarriedEntry" () ((variant "CarriedEntry" (ConNamed (field "ceLength" (TyCon "Int")) (field "ceDigest" (TyCon "String"))))) ())
+(DTypeSig false "decCarried" (TyApp (TyCon "Reader") (TyCon "CarriedEntry")))
+(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest"))))))))))
+(DFunDef false "decCarried" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 2))))) (EVar "node")))
+(DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry"))))))))
+(DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PCons (PVar "c") (PVar "entries")))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCarried") (ELit (LString "index/index.3"))) (EVar "c"))) (ELam ((PVar "carried")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EVar "count")) (EBinOp "/=" (EApp (EVar "length") (EVar "rows")) (EVar "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EVar "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (ETuple (EVar "carried") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "carried") "ceLength"))) (EVar "rows")))))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 3))))) (EVar "node")))))))
 (DTypeSig false "placeEntry" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "IndexEntry") (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "IndexEntry")))))
 (DFunDef false "placeEntry" ((PTuple (PVar "n") (PVar "offset")) (PVar "e")) (ETuple (ETuple (EBinOp "+" (EVar "n") (ELit (LInt 1))) (EBinOp "+" (EVar "offset") (EFieldAccess (EVar "e") "ieLength"))) (ERecordUpdate (EVar "e") ((fa "ieOrdinal" (EVar "n")) (fa "ieOffset" (EVar "offset"))))))
-(DTypeSig false "checkLength" (TyFun (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
-(DFunDef false "checkLength" ((PVar "entries") (PVar "rest")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "ieLength"))) (EVar "entries")))) (DoLet false false (PVar "have") (EApp (EVar "S.byteLength") (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EVar "want") (EVar "have")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the index lists ")) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString " byte(s) of sections, the file holds "))) (EApp (EVar "$core.display") (EVar "have"))) (ELit (LString "")))) (EApp (EVar "Ok") (ELit LUnit))))))
+(DTypeSig false "checkLength" (TyFun (TyCon "CarriedEntry") (TyFun (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit"))))))
+(DFunDef false "checkLength" ((PVar "carried") (PVar "entries") (PVar "rest")) (EBlock (DoLet false false (PVar "want") (EBinOp "+" (EFieldAccess (EVar "carried") "ceLength") (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "ieLength"))) (EVar "entries"))))) (DoLet false false (PVar "have") (EApp (EVar "S.byteLength") (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EVar "want") (EVar "have")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the index lists ")) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString " byte(s) of sections, the file holds "))) (EApp (EVar "$core.display") (EVar "have"))) (ELit (LString "")))) (EApp (EVar "Ok") (ELit LUnit))))))
 (DTypeSig false "readSection" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyFun (TyCon "IndexEntry") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "ModuleSection")))))))
 (DFunDef false "readSection" ((PVar "codec") (PVar "receiver") (PVar "rest") (PVar "e")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "file/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "ieOrdinal"))) (ELit (LString "")))) (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSliceBytes") (EFieldAccess (EVar "e") "ieOffset")) (EBinOp "+" (EFieldAccess (EVar "e") "ieOffset") (EFieldAccess (EVar "e") "ieLength"))) (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "text")) (EFieldAccess (EVar "e") "ieDigest")) (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "the section does not match its digest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EFieldAccess (EVar "codec") "mfDecode") (EVar "receiver")) (EVar "path")) (EVar "text"))) (ELam ((PVar "section")) (EIf (EBinOp "/=" (EApp (EApp (EVar "map") (EVar "joinKey")) (EFieldAccess (EVar "section") "msJoins")) (EApp (EApp (EVar "map") (EVar "joinKey")) (EFieldAccess (EVar "e") "ieJoins"))) (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "the section's joins are not the index's"))) (EApp (EVar "Ok") (EVar "section")))))))))
-(DTypeSig false "openGated" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyCon "String")))))))
-(DFunDef false "openGated" ((PVar "codec") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramedPrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "prefix") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "high") (PVar "count")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stale") (EApp (EVar "gate") (EVar "key")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "prefix"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "readIndex") (EVar "high")) (EVar "count")) (EVar "prefix")))) (ELam ((PVar "entries")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "entries") (EVar "rest"))))))))))))))))))
+(DTypeSig false "readCarried" (TyFun (TyCon "CarriedEntry") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "readCarried" ((PVar "carried") (PVar "rest")) (EIf (EBinOp "==" (EFieldAccess (EVar "carried") "ceLength") (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EFieldAccess (EVar "carried") "ceLength")) (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "text")) (EFieldAccess (EVar "carried") "ceDigest")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file/carried"))) (ELit (LString "the carried block does not match its digest"))) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "text"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "ds"))) () (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (ELit (LString "carried"))) (EVar "ds"))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "carried"))) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 1))))) (EVar "node")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "openGated" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyCon "String")))))))
+(DFunDef false "openGated" ((PVar "codec") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramedPrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "prefix") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "high") (PVar "count")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stale") (EApp (EVar "gate") (EVar "key")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "prefix"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "readIndex") (EVar "high")) (EVar "count")) (EVar "prefix")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "carried") (PVar "entries")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "carried") (EVar "entries") (EVar "rest"))))))))))))))))))))
 (DTypeSig true "decodeModuleFileGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection"))))))))
 (DFunDef false "decodeModuleFileGated" () (EApp (EVar "decodeModuleFileGatedWith") (EVar "factsFileCodec")))
 (DTypeSig true "decodeModuleFileGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection")))))))))
-(DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkLength") (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))
+(DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))))
 (DTypeSig true "decodeModuleSectionGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))))))
 (DFunDef false "decodeModuleSectionGated" () (EApp (EVar "decodeModuleSectionGatedWith") (EVar "factsFileCodec")))
 (DTypeSig true "decodeModuleSectionGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface"))))))))))
-(DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "entries") (PVar "rest")) () (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "e")) (EApp (EVar "holds") (EFieldAccess (EVar "e") "ieJoins")))) (EVar "entries")) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "None")))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkLength") (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest")) (EVar "e"))) (ELam ((PVar "section")) (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EVar "Some") (EFieldAccess (EVar "section") "msInterface")))))))))))))))
+(DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeModuleSectionCarriedWith") (EVar "codec")) (EVar "gate")) (EVar "holds")) (EVar "receiver")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "found")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "found")))))))))
+(DTypeSig true "decodeModuleSectionCarriedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))))
+(DFunDef false "decodeModuleSectionCarriedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "e")) (EApp (EVar "holds") (EFieldAccess (EVar "e") "ieJoins")))) (EVar "entries")) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "None")))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest")) (EVar "e"))) (ELam ((PVar "section")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam ((PVar "diags")) (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "section") "msInterface") (EVar "diags"))))))))))))))))))
 (DTypeSig false "stale" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit"))))
 (DFunDef false "stale" ((PCon "None")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "stale" ((PCon "Some" (PVar "component"))) (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component"))))
@@ -844,7 +944,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodec" (TyCon "ModuleFileCodec"))
 (DFunDef false "factsFileCodec" () (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (ELam ((PVar "key") (PVar "path") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "text"))) (ELam ((PVar "node")) (EApp (EApp (EApp (EVar "decSection") (EVar "key")) (EVar "path")) (EVar "node"))))))))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 11)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 12)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -855,6 +955,9 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "locNode" ((PCon "Loc" (PVar "file") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EApp (EVar "tagged") (ELit (LString "loc"))) (EListLit (EApp (EVar "SAtom") (EVar "file")) (EApp (EVar "intNode") (EVar "a")) (EApp (EVar "intNode") (EVar "b")) (EApp (EVar "intNode") (EVar "c")) (EApp (EVar "intNode") (EVar "d")))))
 (DTypeSig false "diagNode" (TyFun (TyCon "TcDiag") (TyCon "SExp")))
 (DFunDef false "diagNode" ((PCon "TcDiag" (PVar "code") (PVar "severity") (PVar "loc") (PVar "message") (PVar "help") (PVar "fix"))) (EApp (EApp (EVar "tagged") (ELit (LString "tcdiag"))) (EListLit (EApp (EVar "SAtom") (EApp (EVar "codeText") (EVar "code"))) (EApp (EVar "intNode") (EVar "severity")) (EApp (EApp (EVar "optionSExp") (EVar "locNode")) (EVar "loc")) (EApp (EVar "SAtom") (EVar "message")) (EApp (EApp (EVar "optionSExp") (EVar "SAtom")) (EVar "help")) (EApp (EApp (EVar "optionSExp") (EApp (EApp (EVar "pairSExp") (EVar "locNode")) (EVar "SAtom"))) (EVar "fix")))))
+(DTypeSig false "carriedText" (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyCon "String")))
+(DFunDef false "carriedText" ((PList)) (ELit (LString "")))
+(DFunDef false "carriedText" ((PVar "diags")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "diags"))))) (ELit (LString "\n"))))
 (DTypeSig false "modDiagsNode" (TyFun (TyCon "ModDiags") (TyCon "SExp")))
 (DFunDef false "modDiagsNode" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EApp (EApp (EVar "tagged") (ELit (LString "moddiags"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EApp (EVar "listSExp") (ELam ((PVar "b")) (EApp (EApp (EVar "bindingSExp") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))))) (EVar "schemes")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "errs")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "warns")))))
 (DTypeSig false "exportNode" (TyFun (TyCon "FrozenExport") (TyCon "SExp")))
@@ -870,12 +973,14 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "interfaceNode" ((PCon "ModuleInterface" (PVar "_key") (PVar "_keyText") (PVar "_serial") (PVar "row") (PVar "exports") (PVar "_private") (PVar "dispatchIdx") (PVar "dataCtors") (PVar "ctorPop") (PVar "recordPop") (PVar "funSlots") (PVar "funSlotsQual") (PVar "declared") (PVar "declaredQual") (PVar "methodSlots") (PVar "methodSlotsQual") (PVar "schemeObls") (PVar "existentials") (PVar "patternAuth") (PVar "anyEx") (PVar "_evTable") (PVar "binders") (PVar "topIds") (PVar "grants") (PVar "sticky") (PVar "_view") (PVar "_trees"))) (EApp (EApp (EVar "tagged") (ELit (LString "module-interface"))) (EListLit (EApp (EVar "modDiagsNode") (EVar "row")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "exportNode"))) (EVar "exports")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EApp (EApp (EVar "pairSExp") (EVar "ifaceRefSExp")) (EVar "SAtom"))) (EVar "intNode"))) (EVar "dispatchIdx")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "tabKeySExp")) (EApp (EApp (EApp (EVar "tripleSExp") (EVar "dataVisSExp")) (EApp (EVar "listSExp") (EVar "SAtom"))) (EApp (EVar "listSExp") (EVar "variantSExp"))))) (EVar "dataCtors")) (EApp (EApp (EVar "spellingPopSExp") (EVar "pubSchemeSExp")) (EVar "ctorPop")) (EApp (EApp (EVar "spellingPopSExp") (EVar "recordInfoSExp")) (EVar "recordPop")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "predicateSlotSExp")))) (EVar "funSlots")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "predicateSlotSExp")))) (EVar "funSlotsQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "cDeclaredPrefixSExp"))) (EVar "declared")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EVar "cDeclaredPrefixSExp"))) (EVar "declaredQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "methodPredicateSlotSExp")))) (EVar "methodSlots")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "methodPredicateSlotSExp")))) (EVar "methodSlotsQual")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "pairAtoms")) (EApp (EVar "listSExp") (EVar "vecOblSExp")))) (EVar "schemeObls")) (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "existentials")) (EApp (EApp (EVar "listSExp") (EVar "intNode")) (EVar "patternAuth")) (EApp (EVar "boolNode") (EVar "anyEx")) (EApp (EApp (EVar "listSExp") (EVar "binderNode")) (EVar "binders")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EApp (EVar "listSExp") (EVar "intNode")))) (EVar "topIds")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "grantNode"))) (EVar "grants")) (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "diagNode"))) (EVar "sticky")))))
 (DTypeSig false "sectionLine" (TyFun (TyCon "ModuleSection") (TyCon "String")))
 (DFunDef false "sectionLine" ((PVar "s")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "section"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "interfaceNode") (EFieldAccess (EVar "s") "msInterface"))))) (ELit (LString "\n"))))
-(DTypeSig false "indexLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "indexLine" ((PVar "high") (PVar "sections") (PVar "texts")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EMethodRef "length") (EVar "sections"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "s") (PVar "t")) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "t"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "t"))))))) (EVar "sections")) (EVar "texts")))))) (ELit (LString "\n"))))
+(DTypeSig false "indexLine" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "indexLine" ((PVar "high") (PVar "carried") (PVar "sections") (PVar "texts")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EMethodRef "length") (EVar "sections"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EBinOp "::" (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "carried"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "carried"))))) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "s") (PVar "t")) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "joins"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EVar "listSExp") (EVar "atomSExp"))) (EFieldAccess (EVar "s") "msJoins")))) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "t"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "t"))))))) (EVar "sections")) (EVar "texts"))))))) (ELit (LString "\n"))))
 (DTypeSig true "encodeModuleFile" (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))
 (DFunDef false "encodeModuleFile" () (EApp (EVar "encodeModuleFileWith") (EVar "factsFileCodec")))
 (DTypeSig true "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
-(DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high") (PVar "sections")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "codec") "mfEncode")) (EVar "sections"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "framedFilePrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EBinOp "++" (EApp (EApp (EVar "moduleHeaderFields") (EVar "key")) (EVar "high")) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "sections"))) (EListLit (EApp (EVar "intNode") (EApp (EMethodRef "length") (EVar "sections")))))))) (EApp (EApp (EApp (EVar "indexLine") (EVar "high")) (EVar "sections")) (EVar "texts"))) (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EVar "texts"))))))
+(DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high")) (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "codec")) (EVar "key")) (EVar "high")) (EListLit)))
+(DTypeSig true "encodeModuleFileCarrying" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))))
+(DFunDef false "encodeModuleFileCarrying" ((PVar "codec") (PVar "key") (PVar "high") (PVar "carried") (PVar "sections")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "codec") "mfEncode")) (EVar "sections"))) (DoLet false false (PVar "block") (EApp (EVar "carriedText") (EVar "carried"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "framedFilePrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EBinOp "++" (EApp (EApp (EVar "moduleHeaderFields") (EVar "key")) (EVar "high")) (EListLit (EApp (EApp (EVar "tagged") (ELit (LString "sections"))) (EListLit (EApp (EVar "intNode") (EApp (EMethodRef "length") (EVar "sections")))))))) (EApp (EApp (EApp (EApp (EVar "indexLine") (EVar "high")) (EVar "block")) (EVar "sections")) (EVar "texts"))) (EBinOp "++" (EVar "block") (EApp (EApp (EVar "stringJoin") (ELit (LString ""))) (EVar "texts")))))))
 (DTypeSig false "decLoc" (TyApp (TyCon "Reader") (TyCon "Loc")))
 (DFunDef false "decLoc" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "loc"))) (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 1)))) (EVar "f"))) (ELam ((PVar "file")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "a1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 3)))) (EVar "b"))) (ELam ((PVar "b1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 4)))) (EVar "c"))) (ELam ((PVar "c1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "loc"))) (ELit (LInt 5)))) (EVar "d"))) (ELam ((PVar "d1")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "a1")) (EVar "b1")) (EVar "c1")) (EVar "d1"))))))))))))))
 (DFunDef false "decLoc" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "loc")) (ELit (LInt 5))))) (EVar "node")))
@@ -918,27 +1023,37 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
+(DTypeSig false "decLengthDigest" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "SExp") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "Int") (TyCon "String")))))))))
+(DFunDef false "decLengthDigest" ((PVar "path") (PVar "head") (PVar "i") (PVar "n") (PVar "d")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (EVar "head")) (EVar "i"))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ETuple (EVar "len") (EVar "digest")))))))))
 (DTypeSig false "decEntry" (TyApp (TyCon "Reader") (TyCon "IndexEntry")))
-(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n"))) (ELam ((PVar "len")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 3)))) (EVar "d"))) (ELam ((PVar "digest")) (EIf (EBinOp "<" (EVar "len") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "refuse") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2)))) (EVar "n")) (ELit (LString "a negative length"))) (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0))))))))))))))
+(DFunDef false "decEntry" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "entry"))) (PVar "js") (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decJoins") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 1)))) (EVar "js"))) (ELam ((PVar "joins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "entry"))) (ELit (LInt 2))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "IndexEntry" ((fa "ieJoins" (EVar "joins")) (fa "ieLength" (EVar "len")) (fa "ieDigest" (EVar "digest")) (fa "ieOrdinal" (ELit (LInt 0))) (fa "ieOffset" (ELit (LInt 0)))))))))))))
 (DFunDef false "decEntry" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "entry")) (ELit (LInt 3))))) (EVar "node")))
-(DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyCon "IndexEntry")))))))
-(DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PVar "entries"))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EDictApp "count")) (EBinOp "/=" (EApp (EMethodRef "length") (EVar "rows")) (EDictApp "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EDictApp "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EVar "rows"))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 2))))) (EVar "node")))))))
+(DData Private "CarriedEntry" () ((variant "CarriedEntry" (ConNamed (field "ceLength" (TyCon "Int")) (field "ceDigest" (TyCon "String"))))) ())
+(DTypeSig false "decCarried" (TyApp (TyCon "Reader") (TyCon "CarriedEntry")))
+(DFunDef false "decCarried" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "n") (PVar "d")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decLengthDigest") (EVar "path")) (ELit (LString "carried"))) (ELit (LInt 1))) (EVar "n")) (EVar "d"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "len") (PVar "digest")) () (EApp (EVar "Ok") (ERecordCreate "CarriedEntry" ((fa "ceLength" (EVar "len")) (fa "ceDigest" (EVar "digest"))))))))))
+(DFunDef false "decCarried" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 2))))) (EVar "node")))
+(DTypeSig false "readIndex" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry"))))))))
+(DFunDef false "readIndex" ((PVar "high") (PVar "count") (PVar "prefix")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "prefix"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "index"))) (PCons (PVar "n") (PCons (PVar "h") (PCons (PVar "c") (PVar "entries")))))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.1"))) (EVar "n"))) (ELam ((PVar "declared")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (ELit (LString "index/index.2"))) (EVar "h"))) (ELam ((PVar "indexHigh")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decCarried") (ELit (LString "index/index.3"))) (EVar "c"))) (ELam ((PVar "carried")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decEntry")) (ELit (LString "index"))) (EApp (EVar "SList") (EVar "entries")))) (ELam ((PVar "rows")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "declared") (EDictApp "count")) (EBinOp "/=" (EApp (EMethodRef "length") (EVar "rows")) (EDictApp "count"))) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/sections.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header counts ")) (EApp (EVar "$core.display") (EDictApp "count"))) (ELit (LString " section(s), the index lists "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "rows")))) (ELit (LString ""))))))) (EIf (EBinOp "/=" (EVar "indexHigh") (EVar "high")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (ELit (LString "header/high.1"))) (fa "seWhat" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "header high-water ")) (EApp (EVar "$core.display") (EVar "high"))) (ELit (LString ", the index (which the digest covers) says "))) (EApp (EVar "$core.display") (EVar "indexHigh"))) (ELit (LString ""))))))) (EApp (EVar "Ok") (ETuple (EVar "carried") (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccumL") (EVar "placeEntry")) (ETuple (ELit (LInt 0)) (EFieldAccess (EVar "carried") "ceLength"))) (EVar "rows")))))))))))))))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "index"))) (EListLit (ETuple (ELit (LString "index")) (ELit (LInt 3))))) (EVar "node")))))))
 (DTypeSig false "placeEntry" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "IndexEntry") (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "IndexEntry")))))
 (DFunDef false "placeEntry" ((PTuple (PVar "n") (PVar "offset")) (PVar "e")) (ETuple (ETuple (EBinOp "+" (EVar "n") (ELit (LInt 1))) (EBinOp "+" (EVar "offset") (EFieldAccess (EVar "e") "ieLength"))) (ERecordUpdate (EVar "e") ((fa "ieOrdinal" (EVar "n")) (fa "ieOffset" (EVar "offset"))))))
-(DTypeSig false "checkLength" (TyFun (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit")))))
-(DFunDef false "checkLength" ((PVar "entries") (PVar "rest")) (EBlock (DoLet false false (PVar "want") (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "ieLength"))) (EVar "entries")))) (DoLet false false (PVar "have") (EApp (EVar "S.byteLength") (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EVar "want") (EVar "have")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the index lists ")) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString " byte(s) of sections, the file holds "))) (EApp (EVar "$core.display") (EVar "have"))) (ELit (LString "")))) (EApp (EVar "Ok") (ELit LUnit))))))
+(DTypeSig false "checkLength" (TyFun (TyCon "CarriedEntry") (TyFun (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit"))))))
+(DFunDef false "checkLength" ((PVar "carried") (PVar "entries") (PVar "rest")) (EBlock (DoLet false false (PVar "want") (EBinOp "+" (EFieldAccess (EVar "carried") "ceLength") (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "ieLength"))) (EVar "entries"))))) (DoLet false false (PVar "have") (EApp (EVar "S.byteLength") (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EVar "want") (EVar "have")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the index lists ")) (EApp (EVar "$core.display") (EVar "want"))) (ELit (LString " byte(s) of sections, the file holds "))) (EApp (EVar "$core.display") (EVar "have"))) (ELit (LString "")))) (EApp (EVar "Ok") (ELit LUnit))))))
 (DTypeSig false "readSection" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyFun (TyCon "IndexEntry") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "ModuleSection")))))))
 (DFunDef false "readSection" ((PVar "codec") (PVar "receiver") (PVar "rest") (PVar "e")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "file/")) (EApp (EVar "$core.display") (EFieldAccess (EVar "e") "ieOrdinal"))) (ELit (LString "")))) (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSliceBytes") (EFieldAccess (EVar "e") "ieOffset")) (EBinOp "+" (EFieldAccess (EVar "e") "ieOffset") (EFieldAccess (EVar "e") "ieLength"))) (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "text")) (EFieldAccess (EVar "e") "ieDigest")) (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "the section does not match its digest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EFieldAccess (EVar "codec") "mfDecode") (EVar "receiver")) (EVar "path")) (EVar "text"))) (ELam ((PVar "section")) (EIf (EBinOp "/=" (EApp (EApp (EMethodRef "map") (EVar "joinKey")) (EFieldAccess (EVar "section") "msJoins")) (EApp (EApp (EMethodRef "map") (EVar "joinKey")) (EFieldAccess (EVar "e") "ieJoins"))) (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "the section's joins are not the index's"))) (EApp (EVar "Ok") (EVar "section")))))))))
-(DTypeSig false "openGated" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyCon "String")))))))
-(DFunDef false "openGated" ((PVar "codec") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramedPrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "prefix") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "high") (PVar "count")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stale") (EApp (EVar "gate") (EVar "key")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "prefix"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "readIndex") (EVar "high")) (EDictApp "count")) (EVar "prefix")))) (ELam ((PVar "entries")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "entries") (EVar "rest"))))))))))))))))))
+(DTypeSig false "readCarried" (TyFun (TyCon "CarriedEntry") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))
+(DFunDef false "readCarried" ((PVar "carried") (PVar "rest")) (EIf (EBinOp "==" (EFieldAccess (EVar "carried") "ceLength") (ELit (LInt 0))) (EApp (EVar "Ok") (EListLit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSliceBytes") (ELit (LInt 0))) (EFieldAccess (EVar "carried") "ceLength")) (EVar "rest"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "sha256Hex") (EVar "text")) (EFieldAccess (EVar "carried") "ceDigest")) (EApp (EApp (EVar "F.refuse") (ELit (LString "file/carried"))) (ELit (LString "the carried block does not match its digest"))) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSExp") (EVar "text"))) (ELam ((PVar "node")) (EMatch (EVar "node") (arm (PCon "SList" (PList (PCon "SAtom" (PLit (LString "carried"))) (PVar "ds"))) () (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (ELit (LString "carried"))) (EVar "ds"))) (arm PWild () (EApp (EApp (EApp (EVar "misfit") (ELit (LString "carried"))) (EListLit (ETuple (ELit (LString "carried")) (ELit (LInt 1))))) (EVar "node")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "openGated" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyCon "CarriedEntry") (TyApp (TyCon "List") (TyCon "IndexEntry")) (TyCon "String")))))))
+(DFunDef false "openGated" ((PVar "codec") (PVar "gate") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramedPrefix") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") (PVar "digest") (PVar "prefix") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "high") (PVar "count")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stale") (EApp (EVar "gate") (EVar "key")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "verifyDigest") (EVar "digest")) (EVar "prefix"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "readIndex") (EVar "high")) (EDictApp "count")) (EVar "prefix")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "carried") (PVar "entries")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "carried") (EVar "entries") (EVar "rest"))))))))))))))))))))
 (DTypeSig true "decodeModuleFileGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection"))))))))
 (DFunDef false "decodeModuleFileGated" () (EApp (EVar "decodeModuleFileGatedWith") (EVar "factsFileCodec")))
 (DTypeSig true "decodeModuleFileGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection")))))))))
-(DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkLength") (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))
+(DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))))
 (DTypeSig true "decodeModuleSectionGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))))))
 (DFunDef false "decodeModuleSectionGated" () (EApp (EVar "decodeModuleSectionGatedWith") (EVar "factsFileCodec")))
 (DTypeSig true "decodeModuleSectionGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface"))))))))))
-(DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "entries") (PVar "rest")) () (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "e")) (EApp (EVar "holds") (EFieldAccess (EVar "e") "ieJoins")))) (EVar "entries")) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "None")))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkLength") (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest")) (EVar "e"))) (ELam ((PVar "section")) (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EVar "Some") (EFieldAccess (EVar "section") "msInterface")))))))))))))))
+(DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeModuleSectionCarriedWith") (EVar "codec")) (EVar "gate")) (EVar "holds")) (EVar "receiver")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "found")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "found")))))))))
+(DTypeSig true "decodeModuleSectionCarriedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))))
+(DFunDef false "decodeModuleSectionCarriedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "e")) (EApp (EVar "holds") (EFieldAccess (EVar "e") "ieJoins")))) (EVar "entries")) (arm (PCon "None") () (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "None")))) (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest")) (EVar "e"))) (ELam ((PVar "section")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam ((PVar "diags")) (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "section") "msInterface") (EVar "diags"))))))))))))))))))
 (DTypeSig false "stale" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "Unit"))))
 (DFunDef false "stale" ((PCon "None")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "stale" ((PCon "Some" (PVar "component"))) (EApp (EVar "Err") (EApp (EVar "StaleKey") (EVar "component"))))

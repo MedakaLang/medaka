@@ -49,3 +49,11 @@ python3 "$DRIVERS/measure.py.txt" "$SRC" "$BASE" "$CANDIDATE" "$FIXTURES" "$FIXT
 python3 "$REPORT/commands.py.txt" "$SRC" "$BASE" "$CANDIDATE" "$WORK/commands"
 taskset -c 5 python3 "$REPORT/source-vs-saved.py.txt" "$SRC" "$BASE" "$FIXTURES" "$WORK"
 ~~~
+
+## After integrating the served-library changes
+
+We repeated the comparison on the tree of GitLab main at `d5ef16a5d`. The control used the [GitLab build](https://gitlab.com/medakalang/medaka/-/pipelines/3152775284) of that tree. The candidate was a fresh packaged build with this driver change, with binary SHA-256 `931ac468ab2f66c919d0d9b7ba09d875cb5f8f8905a84f9ca3704b85f5578948`. All 36 command outcomes matched. [Command results](integrated-commands.tsv)
+
+On full PDS, median post-entry live data fell from 46.45 to 23.53 MiB, total post-entry collector pauses from 2.08 to 1.11 seconds, and peak RSS from 229,472 to 194,352 KiB. On representative PDS the live-data reduction repeated, while the peak RSS reduction was smaller, from 229,180 to 220,832 KiB. [Collector measurements](integrated-gc.tsv) · [RSS measurements](integrated-rss.tsv)
+
+Seven shuffled ordinary pairs measured 9.54 to 8.64 seconds for full PDS and 4.92 to 4.64 seconds for the representative workload. Gzip moved from 1,018 to 992 ms. SQL moved from 1,272 to 1,291 ms, four imports from 176 to 181 ms and Fibonacci 25 from 68 to 70 ms. [Wall times](integrated-wall.tsv)
