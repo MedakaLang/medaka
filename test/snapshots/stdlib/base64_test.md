@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`, and for every
@@ -137,13 +137,14 @@ big = 100000
 manyA : Bytes
 manyA = fromArrayAssumeByteDomain (arrayMakeWith big (_ => 65))
 
+manyAPadded : String
+manyAPadded = S.repeat 33333 "QUFB" ++ "QQ=="
+
 test "each encoder returns on 100000 bytes" = expectAll [
-  expectEqual (S.repeat 33333 "QUFB" ++ "QQ==") (encode manyA),
-  expectEqual (S.repeat 33333 "QUFB" ++ "QQ==") (encodeUrlSafe manyA),
+  expectEqual manyAPadded (encode manyA),
+  expectEqual manyAPadded (encodeUrlSafe manyA),
   expectEqual (S.repeat 33333 "QUFB" ++ "QQ") (encodeUrlSafeUnpadded manyA),
-  expectEqual
-    (S.repeat 33333 "QUFB" ++ "QQ==")
-    (encodeString (S.repeat big "A")),
+  expectEqual manyAPadded (encodeString (S.repeat big "A")),
 ]
 
 -- # Properties
@@ -202,7 +203,9 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "manyA" (TyCon "Bytes"))
 (DFunDef false "manyA" () (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EApp (EVar "arrayMakeWith") (EVar "big")) (ELam (PWild) (ELit (LInt 65))))))
-(DTest false "each encoder returns on 100000 bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encode") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encodeUrlSafe") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ")))) (EApp (EVar "encodeUrlSafeUnpadded") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encodeString") (EApp (EApp (EVar "S.repeat") (EVar "big")) (ELit (LString "A"))))))))
+(DTypeSig false "manyAPadded" (TyCon "String"))
+(DFunDef false "manyAPadded" () (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ=="))))
+(DTest false "each encoder returns on 100000 bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encode") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encodeUrlSafe") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ")))) (EApp (EVar "encodeUrlSafeUnpadded") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encodeString") (EApp (EApp (EVar "S.repeat") (EVar "big")) (ELit (LString "A"))))))))
 (DProp false "unpadded round trip: decodeUrlSafeUnpadded (encodeUrlSafeUnpadded b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (EApp (EVar "encodeUrlSafeUnpadded") (EVar "b")))) (EApp (EVar "Ok") (EApp (EVar "toArray") (EVar "b")))))))
 (DProp false "the unpadded encoding is the padded one with its = removed" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoLet false false (PVar "padded") (EApp (EVar "encodeUrlSafe") (EVar "b"))) (DoLet false false (PVar "unpadded") (EApp (EVar "encodeUrlSafeUnpadded") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "repad") (EVar "unpadded")) (EVar "padded")) (EApp (EVar "not") (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "unpadded")))))))
 (DProp false "the unpadded encoding has a length no byte string refuses" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "/=" (EBinOp "%" (EApp (EVar "stringLength") (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "toBytes") (EVar "xs")))) (ELit (LInt 4))) (ELit (LInt 1))))
@@ -236,7 +239,9 @@ prop "unpadded decoding agrees with the padded decoder after the last character 
 (DFunDef false "big" () (ELit (LInt 100000)))
 (DTypeSig false "manyA" (TyCon "Bytes"))
 (DFunDef false "manyA" () (EApp (EVar "fromArrayAssumeByteDomain") (EApp (EApp (EVar "arrayMakeWith") (EVar "big")) (ELam (PWild) (ELit (LInt 65))))))
-(DTest false "each encoder returns on 100000 bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encode") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encodeUrlSafe") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ")))) (EApp (EVar "encodeUrlSafeUnpadded") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ==")))) (EApp (EVar "encodeString") (EApp (EApp (EVar "S.repeat") (EVar "big")) (ELit (LString "A"))))))))
+(DTypeSig false "manyAPadded" (TyCon "String"))
+(DFunDef false "manyAPadded" () (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ=="))))
+(DTest false "each encoder returns on 100000 bytes" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encode") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encodeUrlSafe") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EBinOp "++" (EApp (EApp (EVar "S.repeat") (ELit (LInt 33333))) (ELit (LString "QUFB"))) (ELit (LString "QQ")))) (EApp (EVar "encodeUrlSafeUnpadded") (EVar "manyA"))) (EApp (EApp (EVar "expectEqual") (EVar "manyAPadded")) (EApp (EVar "encodeString") (EApp (EApp (EVar "S.repeat") (EVar "big")) (ELit (LString "A"))))))))
 (DProp false "unpadded round trip: decodeUrlSafeUnpadded (encodeUrlSafeUnpadded b) == Ok b" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "asArrays") (EApp (EVar "decodeUrlSafeUnpadded") (EApp (EVar "encodeUrlSafeUnpadded") (EVar "b")))) (EApp (EVar "Ok") (EApp (EVar "toArray") (EVar "b")))))))
 (DProp false "the unpadded encoding is the padded one with its = removed" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "toBytes") (EVar "xs"))) (DoLet false false (PVar "padded") (EApp (EVar "encodeUrlSafe") (EVar "b"))) (DoLet false false (PVar "unpadded") (EApp (EVar "encodeUrlSafeUnpadded") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "repad") (EVar "unpadded")) (EVar "padded")) (EApp (EVar "not") (EApp (EApp (EVar "S.contains") (ELit (LString "="))) (EVar "unpadded")))))))
 (DProp false "the unpadded encoding has a length no byte string refuses" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EBinOp "/=" (EBinOp "%" (EApp (EVar "stringLength") (EApp (EVar "encodeUrlSafeUnpadded") (EApp (EVar "toBytes") (EVar "xs")))) (ELit (LInt 4))) (ELit (LInt 1))))

@@ -172,7 +172,7 @@ export
 encodeUrlSafeUnpadded : Bytes -> String
 encodeUrlSafeUnpadded bs =
   let n = B.length bs
-  encodePrefix bs True (4 * ((n + 2) / 3) - (3 - n % 3) % 3)
+  encodePrefix bs True (paddedLength bs - (3 - n % 3) % 3)
 
 {- | The UTF-8 bytes of a string as standard base64.
 
@@ -393,7 +393,7 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig true "encodeUrlSafe" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EApp (EVar "paddedLength") (EVar "bs"))))
 (DTypeSig true "encodeUrlSafeUnpadded" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EBinOp "*" (ELit (LInt 4)) (EBinOp "/" (EBinOp "+" (EVar "n") (ELit (LInt 2))) (ELit (LInt 3)))) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
+(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EApp (EVar "paddedLength") (EVar "bs")) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
 (DTypeSig true "encodeString" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeString" ((PVar "s")) (EApp (EVar "encode") (EApp (EVar "encodeUtf8") (EVar "s"))))
 (DData Private "Tok" () ((variant "TokVal" (ConPos (TyCon "Int"))) (variant "TokPad" (ConPos)) (variant "TokBad" (ConPos))) ())
@@ -451,7 +451,7 @@ prop "base64 encoded length is a multiple of 4" (xs : List Int) =
 (DTypeSig true "encodeUrlSafe" (TyFun (TyCon "Bytes") (TyCon "String")))
 (DFunDef false "encodeUrlSafe" ((PVar "bs")) (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EApp (EVar "paddedLength") (EVar "bs"))))
 (DTypeSig true "encodeUrlSafeUnpadded" (TyFun (TyCon "Bytes") (TyCon "String")))
-(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EBinOp "*" (ELit (LInt 4)) (EBinOp "/" (EBinOp "+" (EVar "n") (ELit (LInt 2))) (ELit (LInt 3)))) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
+(DFunDef false "encodeUrlSafeUnpadded" ((PVar "bs")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "B.length") (EVar "bs"))) (DoExpr (EApp (EApp (EApp (EVar "encodePrefix") (EVar "bs")) (EVar "True")) (EBinOp "-" (EApp (EVar "paddedLength") (EVar "bs")) (EBinOp "%" (EBinOp "-" (ELit (LInt 3)) (EBinOp "%" (EVar "n") (ELit (LInt 3)))) (ELit (LInt 3))))))))
 (DTypeSig true "encodeString" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "encodeString" ((PVar "s")) (EApp (EVar "encode") (EApp (EVar "encodeUtf8") (EVar "s"))))
 (DData Private "Tok" () ((variant "TokVal" (ConPos (TyCon "Int"))) (variant "TokPad" (ConPos)) (variant "TokBad" (ConPos))) ())

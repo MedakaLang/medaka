@@ -77,11 +77,11 @@ add when a caller appears.
 
 - `medaka run` has no tail calls and stops at 25,000 frames, so a walk that recurses once
   per element fails near that length under the interpreter while passing on the VM, native
-  and Wasm (`MedakaLang/medaka#5439`, `MedakaLang/medaka#5440`; the interpreter epic
+  and Wasm (`MedakaLang/medaka#5439`; the interpreter epic
   `MedakaLang/medaka#4811` owns it). New walks in the library are written in chunks and
   carry a 100,000-element test row on every engine. Most existing walks are not: on a
-  100,000-element list, 105 of 122 `list` and `core` operations stop `medaka run`, as do
-  the `bytes` walks, `hex` and the `base64` and `base32` decoders, while the VM and
+  100,000-element list, 105 of 122 `list` and `core` operations stop `medaka run`, as do 15
+  of 23 `bytes` walks, `hex` and the `base64` and `base32` decoders, while the VM and
   native return every one. Whether the library goes on answering the limit walk by walk
   is open (`MedakaLang/medaka#5615`).
 - Every native program carries every prelude instance, used or not
