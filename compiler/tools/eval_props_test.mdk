@@ -15,8 +15,8 @@ import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
 import tools.doctest.{ExResult(..)}
 import tools.eval_props.{
-  EvalWorkerRequest(..), decodeEvalPropRows, decodeEvalPropPrefix,
-  takeEvalPropBootstrap, testResultJson
+  EvalWorkerRequest(..), EvalWorkerRows(..), decodeEvalPropRows,
+  decodeEvalPropPrefix, takeEvalPropBootstrap, testResultJson
 }
 import tools.probe_transcript.{noncedPrefix}
 import tools.prop_runner.{
@@ -43,7 +43,7 @@ decodesExpectedRuntime =
     "nonce"
     propRequests
     (completeWire "nonce" runtimeRow))
-    Ok ([PropResult "eval" "law" PropErroredResult (Some PropRuntimeError) "boom" 7 3], []) =>
+    Ok (EvalWorkerRows [PropResult "eval" "law" PropErroredResult (Some PropRuntimeError) "boom" 7 3] []) =>
       pass
     Ok _ => fail "decoded rows differ from the one expected runtime row"
     Err e => fail "decoder rejected the complete wire: \{e}"
@@ -499,22 +499,32 @@ test "a panicking shrinker in the middle of the file leaves its neighbours' verd
       "shrink boundary proof"
       (runEvalReport target))
 
--- A stand-in for the compiler CLI that records each spawn in `spawns.txt`
--- beside the target and runs the real one, under [assignments].
+-- A stand-in for `env`, which the supervisor spawns each worker through, that
+-- records each worker spawn in `spawns.txt` beside the target and runs the real
+-- `env`. A non-empty [workerRoot] replaces the install root the supervisor
+-- hands the worker, so the worker cannot read the stdlib. The stand-in sits
+-- first on the PATH the test passes to the compiler.
 withSpawnCounter : String ->
   String ->
   (String -> List String -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-withSpawnCounter assignments source inspect = withFixture source (target =>
+withSpawnCounter workerRoot source inspect = withFixture source (target =>
   let dir = dirOf target
-  let wrapper = "\{dir}/counting_medaka"
+  let bin = "\{dir}/bin"
+  let rewrite =
+    if workerRoot == "" then
+      ""
+    else
+      "; n=$#; while [ $n -gt 0 ]; do a=$1; shift; n=$((n-1)); case \"$a\" in MEDAKA_ROOT=*) a='MEDAKA_ROOT=\{workerRoot}';; esac; set -- \"$@\" \"$a\"; done"
   let script =
-    "#!/bin/sh\necho spawn >> '\{dir}/spawns.txt'\n\{assignments}exec '\{medakaBin ()}' \"$@\"\n"
-  match writeFile wrapper script
+    "#!/bin/sh\ncase \"$*\" in *--eval-worker*) echo spawn >> '\{dir}/spawns.txt'\{rewrite};; esac\nexec /usr/bin/env \"$@\"\n"
+  match boundedVerbSeconds 20 "mkdir" ["-p", bin]
     Err message => fail message
-    Ok _ => match boundedVerbSeconds 20 "chmod" ["+x", wrapper]
+    Ok _ => match writeFile "\{bin}/env" script
       Err message => fail message
-      Ok _ => inspect target ["MEDAKA=\{wrapper}"])
+      Ok _ => match boundedVerbSeconds 20 "chmod" ["+x", "\{bin}/env"]
+        Err message => fail message
+        Ok _ => inspect target ["PATH=\{bin}:\{optionOr "" (getEnv "PATH")}"])
 
 spawnCount : String -> <IO> Int
 spawnCount target =
@@ -552,7 +562,7 @@ test "a panic in the last law spawns no further child" = withSpawnCounter
   ])
 
 test "a child that dies before preparing errors every request once and is not run again" = withSpawnCounter
-  "MEDAKA_ROOT=/nonexistent-stdlib-root "
+  "/nonexistent-stdlib-root"
   (unlines [passLaw, panicLaw, falseLaw])
   (target env => match runEvalReportWith env target
     Err message => fail message
@@ -642,9 +652,11 @@ cutRow = "{\"engine\":\"eval\",\"name\":\"ot"
 resultName : PropResult -> String
 resultName (PropResult _ name _ _ _ _ _) = name
 
-finishedNames : Option (List PropResult, List (String, Int, ExResult)) ->
-  Option (List String)
-finishedNames = map (rows => map resultName (fst rows))
+propNames : EvalWorkerRows -> List String
+propNames (EvalWorkerRows props _) = map resultName props
+
+finishedNames : Option EvalWorkerRows -> Option (List String)
+finishedNames = map propNames
 
 firstRowWire : String
 firstRowWire = "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "row-end"}"
@@ -692,7 +704,7 @@ test "the exact decoder reads past the marker and the row terminators and still 
     expectEqual
       (Ok ["law", "other"])
       (map
-        (rows => map resultName (fst rows))
+        propNames
         (decodeEvalPropRows
           "nonce"
           twoRequests
@@ -744,10 +756,14 @@ renderResult (name, line, Fail m e a) =
 renderResult (name, line, Errored m) =
   "\{name}:\{intToString line}:error:\{debug m}"
 
-testRowsOf : Result String (List PropResult, List (String, Int, ExResult)) ->
+-- The property names and the rendered `test` rows of a decoded transcript.
+rowsText : EvalWorkerRows -> (List String, List String)
+rowsText (EvalWorkerRows props tests) =
+  (map resultName props, map renderResult tests)
+
+testRowsOf : Result String EvalWorkerRows ->
   Result String (List String, List String)
-testRowsOf =
-  map (rows => (map resultName (fst rows), map renderResult (snd rows)))
+testRowsOf = map rowsText
 
 test "a test row survives the encoder and the exact decoder, a multi-line failure and the sentinel's own text included" =
   expectEqual
@@ -762,7 +778,7 @@ test "the prefix decoder keeps a finished test row and drops the one cut off aft
   expectEqual
     (Some (["law"], map renderResult (take 2 mixedResults)))
     (map
-      (rows => (map resultName (fst rows), map renderResult (snd rows)))
+      rowsText
       (decodeEvalPropPrefix
         "nonce"
         mixedRequests

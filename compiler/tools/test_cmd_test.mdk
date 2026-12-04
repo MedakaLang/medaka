@@ -11,12 +11,10 @@ import tools.test_cmd.{
   treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags, runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
   armResultsFor, noSelectedResult, skipEngineClause, cliGradedTestReportJson,
-  childDied, attributeEvalAbort, EvalWorkerRows(..)
+  childDied, attributeEvalAbort
 }
-import tools.eval_props.{EvalWorkerRequest(..)}
-import tools.prop_runner.{
-  PropResult(..), PropStatus(..), PropFailureKind(..), PropRequest(..)
-}
+import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
+import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
 import tools.native_probe.{NativeArmResults(..)}
 import tools.probe_backend.{ProbeBackend(..)}
 import args.{parseArgs}
@@ -883,12 +881,24 @@ passTestSrc = "import test.{expectEqual}\n\ntest \"fine\" = expectEqual 1 1\n"
 -- contained by the interpreter worker.
 panicDoctestSrc : String
 panicDoctestSrc =
-  "-- > boom 5\n-- 0\nboom : Int -> Int\nboom n = if n >= 0 then panic (intToString n) else 0\n"
+  """
+-- > boom 5
+-- 0
+boom : Int -> Int
+boom n = if n >= 0 then panic (intToString n) else 0
+"""
 
 -- A passing doctest and a panicking one in one file.
 mixedDoctestSrc : String
 mixedDoctestSrc =
-  "-- > fine 1\n-- 1\nfine : Int -> Int\nfine n = n\n\n" ++ panicDoctestSrc
+  """
+-- > fine 1
+-- 1
+fine : Int -> Int
+fine n = n
+
+\{panicDoctestSrc}
+"""
 
 -- A type error beside a doctest, so the file is type-checked and refused before
 -- any test runs.
@@ -1250,7 +1260,11 @@ deepSrc = join "" [
 ]
 
 cStackDoctestSrc : String
-cStackDoctestSrc = "\{deepSrc}\n-- > deep 20000\n-- 0\n"
+cStackDoctestSrc = """
+\{deepSrc}
+-- > deep 20000
+-- 0
+"""
 
 cStackMainSrc : String
 cStackMainSrc = """
@@ -1378,7 +1392,12 @@ heapCap = ["GC_MAXIMUM_HEAP_SIZE=200000000", "GC_INITIAL_HEAP_SIZE=16777216"]
 
 oomDoctestSrc : String
 oomDoctestSrc =
-  "-- > bigLen 1\n-- 0\nbigLen : Int -> Int\nbigLen k = arrayLength (arrayMake 40000000 k)\n"
+  """
+-- > bigLen 1
+-- 0
+bigLen : Int -> Int
+bigLen k = arrayLength (arrayMake 40000000 k)
+"""
 
 oomMainSrc : String
 oomMainSrc =
@@ -2435,24 +2454,18 @@ test "an abort on the first test of the phase takes that test and re-runs the ot
     )
     (attributed (Some (EvalWorkerRows [passedProp "p1", passedProp "p2"] [])))
 
+allErroredText : ((List String, List String), List String)
+allErroredText = (
+  (
+    ["p1|PD", "p2|PD"],
+    ["t0:10:error:TD", "t1:11:error:TD", "t2:12:error:TD"],
+  ),
+  [],
+)
+
 test "an abort before the marker, or after every row, errors every request and re-runs none" =
   expectEqual
-    [
-      (
-        (
-          ["p1|PD", "p2|PD"],
-          ["t0:10:error:TD", "t1:11:error:TD", "t2:12:error:TD"],
-        ),
-        [],
-      ),
-      (
-        (
-          ["p1|PD", "p2|PD"],
-          ["t0:10:error:TD", "t1:11:error:TD", "t2:12:error:TD"],
-        ),
-        [],
-      ),
-    ]
+    [allErroredText, allErroredText]
     [
       attributed None,
       attributed
