@@ -630,7 +630,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let stampRes =
     let (top, ids) = stampTopScope mid prog
     let (reference, heads) = match gctx.markSetsRef.value
-      Some ms => (ms.msReference mid, ms.msHeadReference mid)
+      Some ms => (ms.msReference mid, ms.msNamespace mid NsCtor)
       None => (_ => None, _ => None)
     beginModuleMarking mctx mid prog top moduleSeed
     (map (stampDeclWith reference heads top) prog, ids)

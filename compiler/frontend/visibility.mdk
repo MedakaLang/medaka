@@ -405,14 +405,38 @@ export
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeCtorsOf name exp = lookupAssoc name exp.expTypeCtors
 
--- The module that declares type `name`, when this module re-exports it without
--- `(..)`: declared elsewhere and not abstractly, so the declaring module's
--- `public export data` constructors stopped at this module's `export import`.
+-- What a type's declaration makes of its constructors: a `public export data`
+-- exports them, an `export data` withholds them, a `newtype`'s are never
+-- exported, and a `type` alias has none.
+public export data TypeDeclKind =
+  | DeclData
+  | DeclAbstractData
+  | DeclNewtype
+  | DeclAlias
+  deriving (Eq, Debug)
+
+-- The module that declares exported type [name] of [exp] and the kind of
+-- declaration it has there, read from that module's own surface (the surface
+-- of [exp] itself when [exp] declares it, else what [declarer] answers for
+-- the declaring module): a hub's surface says only that it carries the type.
+-- A type in none of the constructor tables of its declaring module is an alias.
+-- `None` when [name] is no type of [exp] or the declaring module has no surface.
 export
-carriedWithoutCtors : ModuleExports -> String -> Option String
-carriedWithoutCtors exp name = match lookupAssoc name exp.expTypeOrigins
-  Some d if d /= exp.modId && not (contains name exp.expAbstractData) => Some d
-  _ => None
+typeDeclOf : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  Option (String, TypeDeclKind)
+typeDeclOf declarer exp name = do
+  d <- lookupAssoc name exp.expTypeOrigins
+  dexp <- if d == exp.modId then Some exp else declarer d
+  Some (d, declKindIn name dexp)
+
+declKindIn : String -> ModuleExports -> TypeDeclKind
+declKindIn name dexp
+  | isNewtypeExport name dexp = DeclNewtype
+  | contains name dexp.expAbstractData = DeclAbstractData
+  | isSome (typeCtorsOf name dexp) = DeclData
+  | otherwise = DeclAlias
 
 -- Reverse of typeCtorsOf: the type a constructor belongs to, if `name` is a
 -- plain (non-newtype) constructor this module exports. Used to refuse a bare
@@ -1230,9 +1254,6 @@ declExportsCtors d =
 
 -- The exported value names of a module's own decls: direct values plus the
 -- methods of every exported interface, in decl order, `DAttrib` looked through.
--- Resolve's `keepBoundMethods` filters the methods by `env.values`, but every method
--- of a module's own interface is bound there (shadowed ones included), so the filter
--- never drops a name this list admits.
 export
 exportedValueNames : List Decl -> List String
 exportedValueNames prog = valueNamesUnder ExportedView prog
@@ -1304,8 +1325,7 @@ carriedIn : ExpNs a ->
 carriedIn ns coreExp known paths =
   flatMap (overPubUse coreExp known ns.nsCarry) paths
 
--- `buildExports` given the public interface methods bound as values, the one
--- part of a module's exports that reads its resolved `Env`.
+-- A module's exported view with the supplied public interface methods bound as values.
 export
 buildExportsWith : ModuleExports ->
   OrdMap ModuleExports ->
@@ -1315,6 +1335,20 @@ buildExportsWith : ModuleExports ->
   ModuleExports
 buildExportsWith coreExp known modId prog ifaceVals =
   buildSurface ExportedView coreExp known modId prog ifaceVals
+
+export
+buildExports : ModuleExports ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ModuleExports
+buildExports coreExp known modId prog =
+  buildExportsWith
+    coreExp
+    known
+    modId
+    prog
+    (flatMap identity (pubIfaceMethodSets prog))
 
 -- Module [modId]'s full view.  Every method of every interface it declares is
 -- bound as a value in its own scope, so the full view needs no `Env`.

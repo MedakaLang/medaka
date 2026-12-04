@@ -774,7 +774,7 @@ export
 stampedUnits : List (String, List Decl) -> List (String, List Decl)
 stampedUnits units =
   let answers = answersOf [] units
-  snd (stampGraphTyOrigins answers.saHeadReference answers.saNamespace [] units)
+  snd (stampGraphTyOrigins answers.saNamespace [] units)
 
 -- The mark sets a drive's preamble publishes to [g] for the graph [units], over no
 -- prelude: the sets `markSetsOf` computes from `units` and what their scopes answer.

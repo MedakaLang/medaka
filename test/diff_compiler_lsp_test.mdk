@@ -5992,3 +5992,68 @@ main = println (1 + "a")
           (map (map codeAndRange) (publishedOn objs uri)),
       ),
     ]
+
+-- The server answers `definition` at (line, col) of a `main.mdk` that imports
+-- the member `a.{R}` of a one-type module, with the project named `name`.
+definitionInScratch : String ->
+  String ->
+  Int ->
+  Int ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+definitionInScratch name text line col dir = match layOut dir [
+  ("medaka.toml", "[project]\nname = \"\{name}\"\n"),
+  ("a.mdk", "public export data R = R { v : Int }\n"),
+  ("main.mdk", text),
+]
+  Err e => fail e
+  Ok _ =>
+    let main = stringConcat ["file://", dir, "/main.mdk"]
+    let (errors, out) = drive [
+      didOpenMsg main text,
+      rpc 2 "textDocument/definition" (posParams main line col),
+      bye,
+    ]
+    match decodeFrames out
+      Err e => fail e
+      Ok objs => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "definition",
+          expectEqual ["\{main}@2"] (map locationKey (elems (resultTo 2 objs))),
+        ),
+      ]
+
+-- The definition at `R` where the module declares its own constructor `R` beside
+-- a plain member `import a.{R}`, which binds the type alone (docs/spec/SYNTAX.md's
+-- import table): the module's own `data Q` on line 2 of `main.mdk`, not the
+-- member's type in `a.mdk`.  First in an expression `R 5`, then at a record head
+-- `R { w = 7 }`.
+test "definition on an own constructor beside a plain member of the same spelling" =
+  withScratchDir (definitionInScratch "ownctor" ownCtorExpr 7 26)
+
+test "definition on a record head spelled as an own constructor beside a plain member" =
+  withScratchDir (definitionInScratch "ownhead" ownCtorHead 4 4)
+
+ownCtorExpr : String
+ownCtorExpr =
+  """import a.{R}
+
+data Q = R Int
+
+f : Q -> Int
+f (R n) = n
+
+main = println (debug (f (R 5)))
+"""
+
+ownCtorHead : String
+ownCtorHead =
+  """import a.{R}
+
+data Q = R { w : Int }
+
+q = R { w = 7 }
+
+main = println (debug q.w)
+"""

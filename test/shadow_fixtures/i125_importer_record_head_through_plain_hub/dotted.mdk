@@ -1,5 +1,5 @@
 -- The dotted `import h.R` brings the type alone, and the record heads through
--- it name a's record: 104
+-- it are each unbound
 import h.R
 
 getV : R -> Int

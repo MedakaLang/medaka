@@ -832,6 +832,87 @@ test "an exempt module's unbound name is refused with `medaka check`'s import re
     ),
   ])
 
+-- `a` declares the record `R`, `p` a positional constructor `R` and `w` a
+-- record constructor `R` without the field `v`.  Each exempt module writes a
+-- record head that the wildcard import binds to `p`'s or `w`'s constructor
+-- beside the plain member `a.{R}` (MedakaLang/medaka#5546).
+headFixtures : List (String, String)
+headFixtures = [
+  (
+    "head/a.mdk",
+    "public export data R = R { v : Int }\n\nexport\nmk : Int -> R\nmk n = R { v = n }\n",
+  ),
+  ("head/p.mdk", "public export data S = R Int\n"),
+  ("head/w.mdk", "public export data S = R { w : Int }\n"),
+  (
+    "head/create.mdk",
+    "import a.{R}\nimport p.*\nimport test.{expectEqual}\n\ntest \"contested\" = expectEqual 4 (R { v = 4 }).v\n",
+  ),
+  (
+    "head/pattern.mdk",
+    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\ngetv : R -> Int\ngetv r = match r\n  R { v } => v\n\ntest \"contested pattern\" = expectEqual 5 (getv (mk 5))\n",
+  ),
+  (
+    "head/wrong_field.mdk",
+    "import a.{R}\nimport w.*\nimport test.{expectEqual}\n\ntest \"head with a's field\" = expectEqual 4 (R { v = 4 }).v\n",
+  ),
+  (
+    "head/field_less.mdk",
+    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\nisR : R -> Int\nisR r = match r\n  R { ... } => 1\n  _ => 2\n\ntest \"contested rest\" = expectEqual 2 (isR (mk 5))\n",
+  ),
+]
+
+-- An exempt module refused by resolve's located diagnostic on every engine.
+nameErrorOnEvery : String -> List String -> <Exec, IO> Expectation
+nameErrorOnEvery target needles = expectAll [
+  nameErrorOnBoth target needles,
+  gateCase
+    target
+    ["--engines", "vm"]
+    1
+    ("name error in" :: needles)
+    scopeRefusalUnwanted,
+]
+
+test "an exempt module's record head is judged against the constructor it binds, on every engine: create, pattern, wrong_field, field_less" = inTree
+  headFixtures
+  (dir => expectEach [
+    (
+      "create: a's field at p's positional head",
+      nameErrorOnEvery "\{dir}/head/create.mdk" [
+        "head/create.mdk:5:34: unknown field `v`",
+      ],
+    ),
+    (
+      "pattern: a's field in a pattern at p's positional head",
+      nameErrorOnEvery "\{dir}/head/pattern.mdk" ["unknown field `v`"],
+    ),
+    (
+      "wrong_field: a's field at w's record head",
+      nameErrorOnEvery "\{dir}/head/wrong_field.mdk" [
+        "head/wrong_field.mdk:5:44: unknown field `v`",
+      ],
+    ),
+    (
+      "field_less, native: the typechecker refuses p's positional head",
+      gateCase
+        "\{dir}/head/field_less.mdk"
+        []
+        1
+        ["unknown record type `R`", "0/1 passed"]
+        ["1/1 passed"],
+    ),
+    (
+      "field_less, vm: the typechecker refuses p's positional head",
+      gateCase
+        "\{dir}/head/field_less.mdk"
+        ["--engines", "vm"]
+        1
+        ["unknown record type `R`", "0/1 passed"]
+        ["1/1 passed"],
+    ),
+  ])
+
 test "a doctest example is resolved in its module's own scope, on both engines: doc, vv2, unbound, priv" = inTree
   docScopeFixtures
   (dir => expectEach [

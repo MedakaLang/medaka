@@ -1,0 +1,7 @@
+-- `Al` is a `type` alias: `Al(..)` from the module that declares it has no constructors to bring.
+import d.{Al(..)}
+
+x : Al
+x = 3
+
+main = println x

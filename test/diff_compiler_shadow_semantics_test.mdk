@@ -51,6 +51,7 @@ import string.{
 import test.{
   Expectation,
   expectAll,
+  expectAtLeast,
   expectEach,
   expectEqual,
   expectLineContainsAll,
@@ -960,42 +961,44 @@ table = [
     "i122_importer_ctor_clash_at_dotdot_member/main.mdk"
     "NS1: an own constructor `T` that `W(..)` also brings collides at the `W(..)` member, not at the plain `T`, which names c's type"
     "main.mdk:1:13: `T` is imported here and also declared",
-  accepts
+  rejectsOne
     "i123_importer_record_head_by_type_member/main.mdk"
-    "A record head names a type, so `import a.{R}` lets `R { v = 4 }` build a's record on every engine: 4"
-    "4\n",
-  rejects
+    "a record head is a constructor occurrence, and `import a.{R}` binds a's type and no constructor, so `R { v = 4 }` is one resolve error on every verb"
+    "binds none of its constructors; write `import a.{R(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
     "i123_importer_record_head_by_type_member/contested.mdk"
-    "A head naming a's type `R` beside b's constructor `R` that `b.*` binds is contested, an ambiguity at the head on every verb"
-    "ambiguous constructor: `R` is brought into scope by both `a` and `b`",
-  accepts
+    "the head `R` is b's positional constructor, the only constructor `R` in scope, and has no field `v`: one resolve error on every verb, never a's record"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
+  rejects
     "i124_importer_record_pattern_by_type_member/main.mdk"
-    "A record head names a type, so through `import a.{R}` a record pattern and a record construction both name a's record on every engine: 3"
-    "3\n",
-  accepts
+    "Through `import a.{R}` the record pattern and the record construction are each an unbound constructor on every verb"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i124_importer_record_pattern_by_type_member/dotted.mdk"
-    "A record head names a type, so through the dotted `import a.R` a record pattern and a record construction both name a's record on every engine: 3"
-    "3\n",
-  accepts
+    "Through the dotted `import a.R` the record pattern and the record construction are each an unbound constructor on every verb"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i125_importer_record_head_through_plain_hub/main.mdk"
-    "A record head names a type, so through a hub's `export import a.{R}` the heads of `import h.{R}` name a's record on every engine: 104"
-    "104\n",
-  accepts
+    "A hub's `export import a.{R}` carries no constructor, so the heads of `import h.{R}` are unbound on every verb, with the declaring module's remedy"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i125_importer_record_head_through_plain_hub/wildcard.mdk"
-    "The same hub read through `import h.*`, which brings the type and no constructor: 104"
-    "104\n",
-  accepts
+    "The same hub read through `import h.*`, which brings the type and no constructor: the heads are unbound"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i125_importer_record_head_through_plain_hub/alias.mdk"
-    "The same hub read through `import h as H`, the heads spelled `H.R`: 104"
-    "104\n",
-  accepts
+    "The same hub read through `import h as H`: the heads `H.R` are unbound"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i125_importer_record_head_through_plain_hub/dotted.mdk"
-    "The same hub read through the dotted `import h.R`: 104"
-    "104\n",
-  accepts
+    "The same hub read through the dotted `import h.R`: the heads are unbound"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejects
     "i126_importer_record_head_through_dotted_hub/main.mdk"
-    "A hub's dotted `export import a.R` re-exports the type alone, and the heads of `import h.{R}` name a's record on every engine: 104"
-    "104\n",
+    "A hub's dotted `export import a.R` re-exports the type alone, so the heads of `import h.{R}` are unbound on every verb"
+    "binds none of its constructors; write `import a.{R(..)}`",
   rejects
     "i127_importer_ctor_import_through_plain_hub_rejected/main.mdk"
     "A hub that re-exports `R` without `(..)` carries no constructor, so `import h.{R(..)}` is an error naming the hub's `export import` as the remedy, on every verb"
@@ -1012,10 +1015,10 @@ table = [
     "i128_importer_alias_ctor_beside_catalog_ref/pattern.mdk"
     "The same alias with `A.Ref n` matched in a pattern: 4, 11"
     "4\n11\n",
-  accepts
+  rejects
     "i129_importer_alias_ctor_beside_record_member/main.mdk"
-    "`import a.{R}` gives the record head `R` a's record and `B.R` is b's constructor `R`, on every engine: 104, x"
-    "104\nx\n",
+    "`import a.{R}` binds a's type alone and `import b as B` binds no bare `R`, so the record heads `R` are unbound on every verb"
+    "binds none of its constructors; write `import a.{R(..)}`",
   accepts
     "i130_importer_record_ref_ctor_beside_catalog_ref/main.mdk"
     "An alias's record constructor `A.Ref { .. }` is a's and the bare `Ref 10` the catalog's cell: 5, 11"
@@ -1036,14 +1039,15 @@ table = [
     "i131_importer_alias_ctor_colliding_spelling/main.mdk"
     "An alias's constructor `A.Foo` whose spelling another module also declares keeps its own declaration on every engine: 3, d"
     "3\nd\n",
-  accepts
+  rejects
     "i132_importer_alias_record_head_through_plain_hub/main.mdk"
-    "L2: a hub carrying `R` without `(..)` read through `import h as H` gives the head `H.R` a's record, not the module's own constructor `R`, on every engine: 7"
-    "7\n",
-  accepts
+    "A hub carrying `R` without `(..)` read through `import h as H` binds no constructor `H.R`, so the heads `H.R` are unbound on every verb, and never the module's own constructor `R`"
+    "binds none of its constructors; write `import a.{R(..)}`",
+  rejectsOne
     "i132_importer_alias_record_head_through_plain_hub/bare.mdk"
-    "The same alias binds no bare `R`, so beside `import e.{R}` the bare head is e's record on every engine: 1"
-    "1\n",
+    "The same alias binds no bare `R`, and `import e.{R}` binds e's type alone, so the bare head is one resolve error naming e's `(..)` import"
+    "binds none of its constructors; write `import e.{R(..)}`"
+    "R-UNKNOWN-CTOR",
   accepts
     "i133_importer_alias_shared_ctor_rebind/main.mdk"
     "L2: `import map as M` before `import set.{Set(..), has}` binds no bare `Tip`, so the bare `Tip` stays set's on every engine: no (MedakaLang/medaka#3606)"
@@ -1067,6 +1071,125 @@ table = [
     "An imported type `Shape` with no constructor of that spelling leaves the occurrence `Shape` one unknown-constructor resolve error"
     "unknown constructor `Shape`"
     "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/main.mdk"
+    "a `newtype` carried by a hub binds no constructor under any import form, so the occurrence `W` is one resolve error with the newtype remedy, as when imported from the declaring module"
+    "a `newtype` constructor is always module-private; expose it with an accessor function"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub.mdk"
+    "a public type a hub carries without `(..)` binds no constructor, so the occurrence `P` is one resolve error whose remedy is the import from the declaring module `b`"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_wild.mdk"
+    "a wildcard of the hub binds the type and no constructor, so the occurrence `P` has the declaring module's remedy"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/data_hub_alias.mdk"
+    "an alias of the hub binds `H.P` the type and no constructor, so the occurrence `H.P` has the declaring module's remedy"
+    "write `import b.{P(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/abstract_hub.mdk"
+    "an abstract type carried by a hub names the module that declares it abstract, not the hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/abstract_direct.mdk"
+    "An abstract type imported from the module that declares it has the same remedy as through a hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_hub.mdk"
+    "`Al(..)` over a `type` alias through a hub says the alias has no constructors, and does not tell the hub to re-export `Al(..)`"
+    "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_alias_direct.mdk"
+    "`Al(..)` over a `type` alias from its declaring module says the alias has no constructors, not that it is exported abstractly"
+    "`Al` is a `type` alias declared in `d` and has no constructors; remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
+  rejectsOne
+    "i135_importer_ctor_remedy_reads_declaration/member_abstract_hub.mdk"
+    "`Q(..)` over an abstract type through a hub names the module that declares it abstract, not the hub"
+    "`Q` is exported abstractly by `c`; declare it a `public export data` in `c`, or remove `(..)`"
+    "R-NO-EXPORTED-CTORS",
+  accepts
+    "i136_importer_record_head_is_a_ctor/main.mdk"
+    "`import a.{R}` binds a's type alone and `b.*` binds b's record constructor `R`, so the head `R { v = 4 }` is b's on every engine: 4"
+    "4\n",
+  rejectsOne
+    "i136_importer_record_head_is_a_ctor/own_type.mdk"
+    "a head naming an own type whose constructor is `Mk` is one unknown-constructor error"
+    "unknown constructor `R`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i136_importer_record_head_is_a_ctor/member_type.mdk"
+    "a head naming an imported type whose constructor is `Mk` is one unknown-constructor error"
+    "unknown constructor `Q`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i136_importer_record_head_is_a_ctor/update.mdk"
+    "A variant update's head is a constructor occurrence: through `import a.{R, mk}` it is one resolve error"
+    "binds none of its constructors; write `import a.{R(..)}`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i136_importer_record_head_is_a_ctor/newtype_pattern.mdk"
+    "a newtype's constructor in a pattern is one resolve error, with no clause-coverage warning beside it"
+    "a `newtype` constructor is always module-private; expose it with an accessor function"
+    "R-UNKNOWN-CTOR",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/main.mdk"
+    "`a.{R(..)}` binds a's constructor and `b.{R}` b's type alone, so the head is a's record on every engine: 7"
+    "7\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor.mdk"
+    "the same imports in the other order, the head is still a's record: 7"
+    "7\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_then_ctor_pattern.mdk"
+    "a record pattern and a variant update read a's constructor too: 9"
+    "9\n",
+  accepts
+    "i137_importer_record_head_field_reads_bound_ctor/member_beside_wild_record.mdk"
+    "`import a.{R}` binds a's type alone and `w.*` w's record constructor `R`, so the head is w's record: 4"
+    "4\n",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/wrong_field.mdk"
+    "the head is w's constructor `R`, which has no field `v`; a's record of the same spelling does not answer for it"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/own_positional.mdk"
+    "the head is the own positional constructor `R`; an imported record type `R` does not answer for it"
+    "unknown field `v`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field.mdk"
+    "the pattern head is q's positional `Point`, not abs's abstract type of the same spelling: unknown field"
+    "unknown field `x`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/abstract_field_create.mdk"
+    "the construction form of the same head: unknown field"
+    "unknown field `x`"
+    "R-UNKNOWN-FIELD",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_head.mdk"
+    "an alias head over an abstract type names the declaring module, as the bare spelling does"
+    "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
+    "R-UNKNOWN-CTOR",
+  rejectsOne
+    "i137_importer_record_head_field_reads_bound_ctor/alias_abstract_pattern.mdk"
+    "the record-pattern form of the same alias head"
+    "unknown constructor `A.K`: `K` is exported abstractly by `k`; declare it a `public export data` in `k`"
+    "R-UNKNOWN-CTOR",
+  rejects
+    "i137_importer_record_head_field_reads_bound_ctor/field_less_contested.mdk"
+    "a field-less head is p's positional `R`, never a's record: an unknown record on every verb"
+    "unknown record type `R`",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1786,15 +1909,8 @@ oneDiagnosticCell r =
 
 test "a rejectsOne cell reports exactly one diagnostic, of its code, on check --json" =
   let cells = filter isOneDiagnostic table
-  let named = [
-    "i134_importer_ctor_occurrence_reads_scope/main.mdk",
-    "i134_importer_ctor_occurrence_reads_scope/dotted.mdk",
-    "i134_importer_ctor_occurrence_reads_scope/type_spelling.mdk",
-  ]
   expectAll [
-    expectEqual
-      named
-      (filter (e => any (n => n == e) named) (map rowEntry cells)),
+    expectAtLeast 25 (length cells),
     expectEach (map oneDiagnosticCell cells),
   ]
 

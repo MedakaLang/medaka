@@ -1,0 +1,51 @@
+from pathlib import Path
+import os,subprocess as sp,sys,shutil,re
+here=Path(__file__).resolve().parent
+prior=here.parent/'2026-12-03-installed-library-environment.0jteqh2r'
+repo,installation,raw,work=map(lambda x:Path(x).resolve(),sys.argv[1:])
+# Baseline artifacts are produced by the preceding report with this same checkout and installation.
+work.mkdir(parents=True,exist_ok=True)
+shutil.copytree(raw/'compiler',work/'compiler')
+for name in ['load.c','capture.c']:
+    shutil.copyfile(raw/name,work/name)
+def apply(name):
+    with (here/name).open('rb') as patch:
+        sp.run(['patch','--batch','-p1'],stdin=patch,cwd=work,check=True)
+apply('compiler-hooks.patch.txt')
+apply('image-io.patch.txt')
+shutil.copyfile(here/'observe.c.txt',work/'observe.c')
+cli=work/'compiler/driver/medaka_cli.mdk';stdlib=installation/'stdlib'
+sp.run([repo/'medaka','check',cli],cwd=repo,stdout=sp.DEVNULL,check=True)
+with (work/'worker-unlinked.ll').open('wb') as out:
+    sp.run([repo/'medaka_emitter',stdlib/'runtime.mdk',stdlib/'core.mdk',cli,work/'compiler',stdlib],cwd=work,stdout=out,check=True)
+with (work/'worker-unlinked.ll').open('rb+') as f:
+    f.seek(-3,2)
+    if f.read()==b'()\n':f.seek(-3,2);f.truncate()
+sp.run([sys.executable,prior/'inject.py.txt',work],check=True)
+p=work/'cli.ll';ir=p.read_text()
+hooks=[('studyScopeCooked','cooked',3),('studyScopePrelude','prelude',2),('studyScopeFile','file',3),
+       ('studyScopeKnown','known',1),('studyScopeSlot','slot',5),('studyLinkRows','linkrows',2)]
+for name,callee,arity in hooks:
+    prefix=r'^define internal tailcc i64 @([^\s(]*'
+    definition=re.search(prefix+name.encode().hex()+r')\(([^)]+)\) \{',ir,re.M)
+    args=', '.join(f'i64 %arg{x}' for x in range(arity))
+    assert definition and definition[2]==args,name
+    foreign='study_scope_'+callee
+    decl='declare i64 @'+foreign+'('+', '.join(['i64']*arity)+')\n'
+    body=definition[0]+'\nentry:\n  %r = call i64 @'+foreign+'('+args+')\n  ret i64 %r\n}'
+    ir=ir[:definition.start()]+decl+body+ir[ir.index('\n}',definition.end())+2:]
+p.write_text(ir)
+cc=['clang-21','-O2','-g','-pthread','-I'+str(repo/'runtime')]
+sp.run(['clang-21','-O2','-c',p,'-o',work/'cli.o'],check=True)
+objects=[work/'cli.o',raw/'package.o',raw/'provenance.c',*sorted(raw.glob('rt-*.o'))]
+flags=['-Wl,-u,mdk_pkg','-lgc','-lm','-ldl']
+sp.run([*cc,*objects,work/'capture.c','-DRECORDING','-Wl,--wrap=mdk_alloc',*flags,'-o',work/'producer'],check=True)
+cap=work/'captures';cap.mkdir()
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_','VM_IMAGE','VM_SCOPE'))}
+env.update(MEDAKA_ROOT=str(installation),VM_IMAGE_OUT=str(cap),MEDAKA_VM_LINK='require',GC_MARKERS='1')
+proc=sp.run([work/'producer','run',raw/'imports.mdk'],cwd=work,env=env,capture_output=True,check=True)
+assert (proc.stdout,proc.stderr)==(b'ok\n',b'')
+sp.run([sys.executable,prior/'pack.py.txt',work,cap],check=True)
+out=work/'install';shutil.copytree(stdlib,out/'stdlib')
+sp.run([*cc,*objects,work/'load.c',work/'library-offsets.o',*flags,'-o',out/'medaka'],check=True)
+print(out)

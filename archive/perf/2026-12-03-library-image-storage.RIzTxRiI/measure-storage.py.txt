@@ -1,0 +1,10 @@
+from pathlib import Path
+import sys
+probe, baseline, packed, fixture, scratch, report = map(Path, sys.argv[1:])
+script=(report/'measure.py.txt').read_text()
+i=script.index("arms=['release'")
+j=script.index("def run",i)
+script=script[:i]+"arms=['raw','all']\n"+script[j:]
+script=script.replace("(install if arm=='release' else dist)", "(install if arm=='raw' else dist)")
+sys.argv=[sys.argv[0],str(probe),str(baseline),str(packed),str(fixture),str(scratch)]
+exec(compile(script,"paired-storage-measure","exec"))

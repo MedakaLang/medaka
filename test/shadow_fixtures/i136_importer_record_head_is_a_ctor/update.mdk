@@ -1,0 +1,8 @@
+-- A variant update's head is a constructor occurrence: `import a.{R, mk}`
+-- binds no constructor `R`, one error with the remedy `import a.{R(..)}`
+import a.{R, mk}
+
+bump : R -> R
+bump r = R { r | v = r.v + 1 }
+
+main = println (debug (bump (mk 4)).v)

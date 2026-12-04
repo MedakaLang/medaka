@@ -1,0 +1,9 @@
+-- A record pattern and a variant update read a's constructor too: 9
+import b.{R}
+import a.{R(..)}
+
+f (R { v }) = v
+
+g r = R { r | v = 9 }
+
+main = println (debug (f (g (R { v = 1 }))))

@@ -1,5 +1,5 @@
--- `Point` resolves (used in the signature) but its field `x` is not accessible
--- because Point was exported abstractly.
+-- `Point` resolves (used in the signature) but its constructor is not bound
+-- here, because Point was exported abstractly: the head `Point` is rejected.
 import shapes.{Point}
 
 getx : Point -> Int

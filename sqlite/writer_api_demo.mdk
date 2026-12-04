@@ -12,8 +12,8 @@
 
 import lib.writer.{
   ColType(..),
-  Column,
-  TableSchema,
+  Column(..),
+  TableSchema(..),
   writeTable,
 }
 import lib.recordfmt.{Cell(..)}

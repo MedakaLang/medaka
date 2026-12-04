@@ -1,0 +1,4 @@
+-- `Q(..)` through the hub `h` names an abstract type that `c` declares.
+import h.{Q(..), unQ}
+
+main = println "ok"

@@ -1025,6 +1025,22 @@ data Boxed =
   deriving (Debug)
 ```
 
+A record head names the constructor of its spelling. A construction, a pattern or an
+update (`R { v | .. }`) through a type imported without `(..)` is an unbound constructor,
+the same rule as `R 5`: `import shapes.{Rect}` and `import shapes.Rect` both reject the
+head with `R-UNKNOWN-CTOR`, whose remedy is `import shapes.{Rect(..)}`. The accepted
+spelling:
+
+```medaka-project
+-- file: shapes.mdk
+public export data Rect = { w : Int, h : Int }
+-- file: main.mdk
+import shapes.{Rect(..)}
+
+r = Rect { w = 2, h = 3 }
+main = println (intToString r.w)
+```
+
 ## Type aliases & newtypes
 
 ```medaka

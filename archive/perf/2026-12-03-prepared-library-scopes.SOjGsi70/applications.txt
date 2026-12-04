@@ -1,0 +1,11 @@
+parser 9 scopes
+parser 8 path=linked linked=8 instances=2 libraryFrames=0 lowered=user
+sqlite 15 scopes
+sqlite 27 path=linked linked=78 instances=44 libraryFrames=0 lowered=user
+sql-probe 14 scopes
+sql-probe 186 path=linked linked=34 instances=21 libraryFrames=0 lowered=user
+gunzip 16 scopes
+gunzip 0 path=linked linked=37 instances=17 libraryFrames=0 lowered=user
+typechecker 20 scopes
+typechecker 204 path=linked linked=84 instances=32 libraryFrames=0 lowered=user
+PASS

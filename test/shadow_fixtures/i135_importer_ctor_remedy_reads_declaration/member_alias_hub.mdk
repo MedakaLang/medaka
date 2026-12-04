@@ -1,0 +1,7 @@
+-- `Al` is a `type` alias: `Al(..)` through the hub `h` has no constructors to bring.
+import h.{Al(..)}
+
+x : Al
+x = 3
+
+main = println x

@@ -3,6 +3,7 @@ aliasImportSites : List Decl -> List AliasSite
 aliasMethodLoc : Loc -> Loc
 bindsNonCtorExport : ModuleExports -> String -> Bool
 boundIn : Ns -> UsePath -> ModuleExports -> List Spelling -> List String
+buildExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 buildExportsWith : ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 buildSurface : ExportView -> ModuleExports -> Map String ModuleExports -> String -> List Decl -> List String -> ModuleExports
 carriedEffectOrigins : List (String, String) -> List (String, String) -> List (String, String)
@@ -17,7 +18,6 @@ carriedTypeCtors : Map String Unit -> Map String Unit -> List (String, List Stri
 carriedTypeCtorsFrom : ModuleExports -> List String -> List String -> List (String, List String)
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
-carriedWithoutCtors : ModuleExports -> String -> Option String
 coreExports : List Decl -> ModuleExports
 coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorEntry : Loc -> String -> ExpandedMember
@@ -26,6 +26,7 @@ ctorsOfNamedType : ModuleExports -> String -> List (String, String)
 dataRecordNames : List Decl -> List String
 declExportsCtors : Decl -> Bool
 declExportsIn : ExpNs a -> Decl -> Bool
+declKindIn : String -> ModuleExports -> TypeDeclKind
 declUseIds : Decl -> List String
 directIn : ExpNs a -> List Decl -> List a
 directUnder : ExportView -> ExpNs a -> List Decl -> List a
@@ -96,6 +97,7 @@ singleImportName : List String -> Option String
 subjectOf : List SiblingPair -> String -> Option String
 typeCtorsAllOf : List Decl -> List (String, List String)
 typeCtorsOf : String -> ModuleExports -> Option (List String)
+typeDeclOf : (String -> Option ModuleExports) -> ModuleExports -> String -> Option (String, TypeDeclKind)
 typeOfCtor : String -> ModuleExports -> Option String
 typeOnlyCtorRows : Map String ModuleExports -> List Decl -> List (String, (String, String))
 typeOnlyCtors : UsePath -> ModuleExports -> List (String, String)
