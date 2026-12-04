@@ -1,5 +1,5 @@
 # META
-source_lines=1887
+source_lines=1889
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -1398,12 +1398,14 @@ mdName (ModuleDoc n _ _ _) = n
 -- so every other page keeps these names.
 -- `internalExterns` is imported, not copied: a name added to the resolver
 -- guard leaves the page in the same change. Each name here is a compiler or
--- harness internal that the resolver does not guard. `__fallthrough__` is the
--- spelling in the raw runtime.mdk this page reads, before desugar renames it.
+-- harness internal that the resolver does not guard. `__fallthrough__` and
+-- `__setRef__` are the spellings in the raw runtime.mdk this page reads, before
+-- desugar renames them.
 -- This list is doc-only: `resolve.mdk` never imports it.
 docOnlyExcluded : List String
 docOnlyExcluded = [
   "__fallthrough__",
+  "__setRef__",
   "setRef",
   "assertSnapshot",
   "indexError",
@@ -2246,7 +2248,7 @@ loadFailureText filename roots =
 (DTypeSig true "mdName" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "mdName" ((PCon "ModuleDoc" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "docOnlyExcluded" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
+(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "__setRef__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
 (DTypeSig false "dropInternalExterns" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "dropInternalExterns" ((PCon "False") (PVar "entries")) (EVar "entries"))
 (DFunDef false "dropInternalExterns" ((PCon "True") (PVar "entries")) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isInternalExtern") (EVar "e"))))) (EVar "entries")))
@@ -2713,7 +2715,7 @@ loadFailureText filename roots =
 (DTypeSig true "mdName" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "mdName" ((PCon "ModuleDoc" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "docOnlyExcluded" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
+(DFunDef false "docOnlyExcluded" () (EListLit (ELit (LString "__fallthrough__")) (ELit (LString "__setRef__")) (ELit (LString "setRef")) (ELit (LString "assertSnapshot")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "debugStringLit")) (ELit (LString "debugCharLit")) (ELit (LString "buildFingerprint")) (ELit (LString "buildCommit")) (ELit (LString "buildDate"))))
 (DTypeSig false "dropInternalExterns" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "dropInternalExterns" ((PCon "False") (PVar "entries")) (EVar "entries"))
 (DFunDef false "dropInternalExterns" ((PCon "True") (PVar "entries")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EVar "not") (EApp (EVar "isInternalExtern") (EVar "e"))))) (EVar "entries")))

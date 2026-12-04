@@ -1583,6 +1583,34 @@ table = [
     "x_pr7_user_slice_inclusive_end.mdk"
     "L6 (MedakaLang/medaka#4399): a user `sliceInclusiveEnd` is not the inclusive slice's, so `xs.[1..=2]` is [|20, 30|]"
     "[|20, 30|]\n",
+  accepts
+    "x_pr8_assign_own_setref.mdk"
+    "L6 MedakaLang/medaka#4951 (`r := v` called a user `setRef`): the module's own `setRef _ _ = ()` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr9_assign_wildcard_setref/main.mdk"
+    "L6 MedakaLang/medaka#4951: a `setRef` brought by `import lib.*` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr10_assign_member_setref/main.mdk"
+    "L6 MedakaLang/medaka#4951: a `setRef` brought by `import lib.{setRef}` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr11_assign_param_setref.mdk"
+    "L6 MedakaLang/medaka#4951: a parameter `setRef` is not the write `r := 5` generates, so `f` returns 5"
+    "5\n",
+  accepts
+    "x_pr12_assign_local_setref.mdk"
+    "L6 MedakaLang/medaka#4951: a `let setRef` is not the write `r := 5` generates, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr13_assign_no_setref.mdk"
+    "L6: with no `setRef` in scope `r := 5` writes the cell, so `!r` is 5"
+    "5\n",
+  accepts
+    "x_pr14_setref_written_call.mdk"
+    "L6: a written `setRef r 7` still names the runtime's `setRef`, so `!r` is 7"
+    "7\n",
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the

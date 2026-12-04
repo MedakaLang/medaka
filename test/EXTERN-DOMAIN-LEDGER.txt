@@ -233,6 +233,7 @@ panicAt	EXEMPT	aborting control flow, produces no value (returns bottom)
 sliceError	EXEMPT	aborting control flow, produces no value (returns bottom)
 exit	EXEMPT	terminates the process, produces no comparable value
 __fallthrough__	EXEMPT	compiler-generated guard-fallthrough sentinel, never user-evaluated
+__setRef__	EXEMPT	compiler-generated twin of setRef for `r := v`; mutation, returns Unit
 enableRunStdoutFlush	EXEMPT	IO plumbing (stdout flush control), returns Unit
 stashRunStdout	EXEMPT	IO plumbing (stdout capture), returns Unit
 setAbortReport	EXEMPT	IO plumbing (abort report storage), returns Unit

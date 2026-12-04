@@ -7,7 +7,7 @@ import support.path.{hostText, joinPath, baseOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
-  programIsCore, qualifiedLocal
+  programIsCore, qualifiedLocal, unminted
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
@@ -22,7 +22,9 @@ import driver.loader.{
   targetSearchRoots
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
-import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
+import support.util.{
+  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL
+}
 import string.{stripPrefix, toInt}
 import tools.probe_backend.{
   ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
@@ -2458,8 +2460,12 @@ fnLines nonce i ps body = [
 -- through desugar's reserved alias, which source text cannot spell, so the
 -- probe imports core under its own alias instead.  A prelude-shaped target's
 -- sugar names (`index`, `display`) stay bare and bind to the target's own
--- declarations, which the probe pastes in.
+-- declarations, which the probe pastes in.  The generated reference write has
+-- no source spelling, so it prints back as `a := b` and the probe's own desugar
+-- regenerates it.
 probeCoreRef : String -> Expr -> Expr
+probeCoreRef _ (EApp (EApp (EVar n) a) b)
+  | n == setRefName = EBinOp ":=" a b unminted
 probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
   Some bare => EVar (qualifiedLocal (coreAlias nonce) bare)
   None => e

@@ -573,9 +573,27 @@ export
 fallthroughExternDecl : String
 fallthroughExternDecl = "__fallthrough__"
 
+-- The generated reference desugar emits for `r := v`: the runtime's `setRef`
+-- under a name no program can bind, so a user, imported, parameter or local
+-- `setRef` leaves the write alone.  `setRefExternDecl` is how runtime.mdk
+-- declares it.
+export
+setRefName : String
+setRefName = "$setRef"
+
+export
+setRefExternDecl : String
+setRefExternDecl = "__setRef__"
+
 export
 sentinelExternName : String -> String
-sentinelExternName n = if n == fallthroughExternDecl then fallthroughName else n
+sentinelExternName n =
+  if n == fallthroughExternDecl then
+    fallthroughName
+  else if n == setRefExternDecl then
+    setRefName
+  else
+    n
 
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must

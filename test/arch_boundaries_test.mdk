@@ -1483,7 +1483,7 @@ test "arch_boundaries: import readers match import_readers.golden" =
 test "arch_boundaries: the generated-name census sees the settled rows" =
   let rows = generatedNameRows (loadModules ())
   let required = [
-    "frontend.desugar callBin \"setRef\" spellable",
+    "support.util setRefName \"$setRef\" unspellable",
     "ir.core_ir_lower EVar \"panicAt\" spellable",
     "support.util fallthroughName \"$fallthrough\" unspellable",
     "ir.core_ir siteSentinelName \"$site\" unspellable",

@@ -663,6 +663,8 @@ catalogRows = [
     Interpreted,
   ExternRow "Ref" (Inline LlvmRefCell) (Inline WasmRefCell) Interpreted,
   ExternRow "setRef" (Inline LlvmRefCell) (Inline WasmRefCell) Interpreted,
+  -- "$setRef" is `support.util.setRefName`
+  ExternRow "$setRef" (Inline LlvmRefCell) (Inline WasmRefCell) Interpreted,
   ExternRow
     "fileOpenReadRaw"
     (CSymbol LlvmFile "mdk_file_open_read")

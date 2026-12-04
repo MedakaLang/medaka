@@ -1,8 +1,0 @@
-issue: 4951
-what: `r := 5` in main.mdk, after `import lib.*` where lib exports a `setRef` function,
-what: calls the imported `setRef` instead of the Ref assignment, so `println !r` prints the old value 1.
-cmd: run main.mdk
-exit: 0
-stdout-line: 1
-control: run control.mdk
-why-control: control.mdk is the same `r := 5` with no import; it prints 5 with exit 0.

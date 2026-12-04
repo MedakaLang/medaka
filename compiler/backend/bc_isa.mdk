@@ -4,7 +4,7 @@ import bytebuilder as BB
 import byteparser as BP
 import map as M
 import set as S
-import list.{reverse, zip}
+import list.{reverse, zip, lookup}
 
 -- Instructions use one opcode byte followed by unsigned little-endian u32
 -- operands. Literals live in the constant pool, including full-width words.
@@ -85,6 +85,18 @@ row ordinal name operands consumes produces flow inlineExtern = OpcodeRow {
   flow = flow,
   inlineExtern = inlineExtern,
 }
+
+-- Extern names that share another extern's inline opcode.  The key is a
+-- generated name: `support.util.setRefName` is spelled out because this table
+-- imports nothing; bc_emit_extern_test fails if the two differ.
+export
+inlineAliases : List (String, String)
+inlineAliases = [("$setRef", "setRef")]
+
+-- The extern name the opcode table files an inline extern under.
+export
+inlineOwner : String -> String
+inlineOwner key = optionOr key (lookup key inlineAliases)
 
 export
 opcodeRows : List OpcodeRow

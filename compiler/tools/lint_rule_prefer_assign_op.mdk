@@ -73,10 +73,10 @@ rule =
 -- The two halves have DIFFERENT equivalence arguments — do not collapse them into
 -- one claim:
 --
---   * `setRef r v` → `r := v` is IR-identical BY CONSTRUCTION.  `:=` is pure
---     surface sugar that `rewriteSugar` (`frontend/desugar.mdk`) lowers straight
---     back to `setRef r v` before typecheck runs, so the Core IR is unchanged —
---     verified by diffing `core_ir_dump_main` across the rewrite.
+--   * `setRef r v` → `r := v` is IR-identical up to the callee's spelling.  `:=`
+--     is pure surface sugar that `rewriteSugar` (`frontend/desugar.mdk`) lowers
+--     to the same extern under its generated name (`setRefName`) before
+--     typecheck runs, so the Core IR differs only in that name.
 --
 --   * `let _ = w` → `w` genuinely CHANGES the Core IR: `CSLet false PWild w`
 --     becomes `CSExpr w`.  It is still semantics-preserving, but by argument

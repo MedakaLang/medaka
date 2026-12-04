@@ -875,7 +875,7 @@ let p2 = { p | age = 31 }               -- record update (field assignment `p.ag
 
 `Ref` is the single mutation primitive:
 - construct — `Ref v` (type `a -> Ref a`)
-- write — `x := e` (surface sugar for `setRef x e`, type `Ref a -> a -> Unit`)
+- write — `x := e` (surface sugar for the runtime's ref write, the same primitive as `setRef x e`, type `Ref a -> a -> Unit`)
 - read — `!x` (binds tighter than application, so `f !x` needs no parens;
   `x.value` is the same operation and still valid)
 

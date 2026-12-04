@@ -1,5 +1,5 @@
 # META
-source_lines=2469
+source_lines=2475
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -11,7 +11,7 @@ import support.path.{hostText, joinPath, baseOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
-  programIsCore, qualifiedLocal
+  programIsCore, qualifiedLocal, unminted
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
@@ -26,7 +26,9 @@ import driver.loader.{
   targetSearchRoots
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
-import support.util.{envOr, joinNl, joinWith, splitNl, listLen, reverseL}
+import support.util.{
+  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL
+}
 import string.{stripPrefix, toInt}
 import tools.probe_backend.{
   ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
@@ -2462,8 +2464,12 @@ fnLines nonce i ps body = [
 -- through desugar's reserved alias, which source text cannot spell, so the
 -- probe imports core under its own alias instead.  A prelude-shaped target's
 -- sugar names (`index`, `display`) stay bare and bind to the target's own
--- declarations, which the probe pastes in.
+-- declarations, which the probe pastes in.  The generated reference write has
+-- no source spelling, so it prints back as `a := b` and the probe's own desugar
+-- regenerates it.
 probeCoreRef : String -> Expr -> Expr
+probeCoreRef _ (EApp (EApp (EVar n) a) b)
+  | n == setRefName = EBinOp ":=" a b unminted
 probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
   Some bare => EVar (qualifiedLocal (coreAlias nonce) bare)
   None => e
@@ -2474,14 +2480,14 @@ paramName (PropParam n _ _ _) = n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
@@ -3067,6 +3073,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "fnLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "fnLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "body")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fnName") (EVar "nonce")) (EVar "i")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "paramName")) (EVar "ps"))))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "exprToLexableString") (EApp (EApp (EVar "mapExpr") (EApp (EVar "probeCoreRef") (EVar "nonce"))) (EVar "body"))))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig false "probeCoreRef" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unminted")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "probeCoreRef" ((PVar "nonce") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "n")) (arm (PCon "Some" (PVar "bare")) () (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EApp (EVar "coreAlias") (EVar "nonce"))) (EVar "bare")))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "probeCoreRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "paramName" (TyFun (TyCon "PropParam") (TyCon "String")))
@@ -3074,14 +3081,14 @@ paramName (PropParam n _ _ _) = n
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false) (mem "toInt" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "firstNonEmptyLine" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
@@ -3667,6 +3674,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "fnLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "fnLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "body")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fnName") (EVar "nonce")) (EVar "i")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "paramName")) (EVar "ps"))))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "exprToLexableString") (EApp (EApp (EVar "mapExpr") (EApp (EVar "probeCoreRef") (EVar "nonce"))) (EVar "body"))))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig false "probeCoreRef" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unminted")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "probeCoreRef" ((PVar "nonce") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "n")) (arm (PCon "Some" (PVar "bare")) () (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EApp (EVar "coreAlias") (EVar "nonce"))) (EVar "bare")))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "probeCoreRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "paramName" (TyFun (TyCon "PropParam") (TyCon "String")))

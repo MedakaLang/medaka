@@ -1,5 +1,5 @@
 # META
-source_lines=636
+source_lines=654
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -577,9 +577,27 @@ export
 fallthroughExternDecl : String
 fallthroughExternDecl = "__fallthrough__"
 
+-- The generated reference desugar emits for `r := v`: the runtime's `setRef`
+-- under a name no program can bind, so a user, imported, parameter or local
+-- `setRef` leaves the write alone.  `setRefExternDecl` is how runtime.mdk
+-- declares it.
+export
+setRefName : String
+setRefName = "$setRef"
+
+export
+setRefExternDecl : String
+setRefExternDecl = "__setRef__"
+
 export
 sentinelExternName : String -> String
-sentinelExternName n = if n == fallthroughExternDecl then fallthroughName else n
+sentinelExternName n =
+  if n == fallthroughExternDecl then
+    fallthroughName
+  else if n == setRefExternDecl then
+    setRefName
+  else
+    n
 
 -- Default head-tag for a None with no resolved type-constructor head; both the
 -- interpreter (eval) and the IR lowering compute dispatch off it, so they must
@@ -799,8 +817,12 @@ envOr name dflt = match getEnv name
 (DFunDef false "fallthroughName" () (ELit (LString "$fallthrough")))
 (DTypeSig true "fallthroughExternDecl" (TyCon "String"))
 (DFunDef false "fallthroughExternDecl" () (ELit (LString "__fallthrough__")))
+(DTypeSig true "setRefName" (TyCon "String"))
+(DFunDef false "setRefName" () (ELit (LString "$setRef")))
+(DTypeSig true "setRefExternDecl" (TyCon "String"))
+(DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EVar "n")))
+(DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))
 (DTypeSig true "noneHeadTag" (TyCon "String"))
 (DFunDef false "noneHeadTag" () (ELit (LString "__none__")))
 (DTypeSig true "rootsOrDefault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -980,8 +1002,12 @@ envOr name dflt = match getEnv name
 (DFunDef false "fallthroughName" () (ELit (LString "$fallthrough")))
 (DTypeSig true "fallthroughExternDecl" (TyCon "String"))
 (DFunDef false "fallthroughExternDecl" () (ELit (LString "__fallthrough__")))
+(DTypeSig true "setRefName" (TyCon "String"))
+(DFunDef false "setRefName" () (ELit (LString "$setRef")))
+(DTypeSig true "setRefExternDecl" (TyCon "String"))
+(DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EVar "n")))
+(DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))
 (DTypeSig true "noneHeadTag" (TyCon "String"))
 (DFunDef false "noneHeadTag" () (ELit (LString "__none__")))
 (DTypeSig true "rootsOrDefault" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))

@@ -157,8 +157,8 @@ carried (Err e) =
 (DTypeSig true "carryManifestProfileIn" (TyFun (TyCon "DerivedProject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit")))))
 (DFunDef false "carryManifestProfileIn" ((PVar "project")) (EApp (EVar "carried") (EApp (EVar "profileOfManifest") (EBinOp "|>" (EApp (EApp (EVar "projectRootFrom") (EVar "project")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "project") "dpHome"))) (EApp (EVar "map") (EVar "manifestPath"))))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))
-(DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))
+(DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
@@ -188,5 +188,5 @@ carried (Err e) =
 (DTypeSig true "carryManifestProfileIn" (TyFun (TyCon "DerivedProject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyCon "Unit")))))
 (DFunDef false "carryManifestProfileIn" ((PVar "project")) (EApp (EVar "carried") (EApp (EVar "profileOfManifest") (EBinOp "|>" (EApp (EApp (EVar "projectRootFrom") (EVar "project")) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "project") "dpHome"))) (EApp (EMethodRef "map") (EVar "manifestPath"))))))
 (DTypeSig false "carried" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyCon "Unit")))))
-(DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
-(DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))
+(DFunDef false "carried" ((PCon "Ok" (PVar "p"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "p"))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "carried" ((PCon "Err" (PVar "e"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoExpr (EApp (EVar "Err") (EVar "e")))))
