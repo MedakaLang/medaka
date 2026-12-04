@@ -1,5 +1,5 @@
 # META
-source_lines=882
+source_lines=896
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -47,7 +47,9 @@ stages=DESUGAR,MARK
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
 --   (loc <file> <int> <int> <int> <int>)      a fix is a `(<loc> <text>)` pair
---   (export <pub> <pub-opt> <extern> <dictionary>)           `FrozenExport`
+--   (export <pub> <alt> <extern> <dictionary>)               `FrozenExport`; <alt> is
+--                                  `none`, `(some <pub>)` or `same`, the atom a
+--                                  standalone alternative that renders as <pub> is
 --   (grant <arity> (<name> ...))              `MethodGrant`
 --   (<id> <name> <type> (<type>?) <bool>)     `BinderRow`; an id of module
 --                                             `""` is its bare ordinal
@@ -91,7 +93,7 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, TcDiag(..)}
+import types.publish.{ModDiags, PubScheme, TcDiag(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -134,7 +136,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 12
+moduleFormatVersion = 13
 
 fileTag : String
 fileTag = "medaka-module"
@@ -186,12 +188,22 @@ modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
 ]
 
 exportNode : FrozenExport -> SExp
-exportNode fe = tagged "export" [
-  pubSchemeSExp fe.feScheme,
-  optionSExp pubSchemeSExp fe.feStandalone,
-  boolNode fe.feExtern,
-  boolNode fe.feDictionary,
-]
+exportNode fe =
+  let scheme = pubSchemeSExp fe.feScheme
+  tagged "export" [
+    scheme,
+    standaloneNode scheme fe.feStandalone,
+    boolNode fe.feExtern,
+    boolNode fe.feDictionary,
+  ]
+
+-- An export's standalone alternative beside its scheme's node [scheme]: the atom
+-- `same` when it renders as the scheme does, `none` or `(some <pub>)` otherwise.
+standaloneNode : SExp -> Option PubScheme -> SExp
+standaloneNode scheme (Some alt) =
+  let node = pubSchemeSExp alt
+  if node == scheme then SAtom "same" else tagged "some" [node]
+standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
@@ -350,7 +362,9 @@ decModDiags path node = misfit path [("moddiags", 4)] node
 decExport : Reader FrozenExport
 decExport path (SList [SAtom "export", s, alt, ext, dict]) = do
   scheme <- pubSchemeUnder (at path "export" 1) s
-  standalone <- optionOfSExp pubSchemeUnder (at path "export" 2) alt
+  standalone <- match alt
+    SAtom "same" => Ok (Some scheme)
+    _ => optionOfSExp pubSchemeUnder (at path "export" 2) alt
   isExtern <- atomBool (at path "export" 3) ext
   dictionary <- atomBool (at path "export" 4) dict
   Ok FrozenExport {
@@ -898,7 +912,7 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "Reader" false) (mem "at" false) (mem "atomSExp" false) (mem "decJoins" false) (mem "decPairAtoms" false) (mem "pairAtoms" false) (mem "boolNode" false) (mem "bindingUnder" false) (mem "bindingSExp" false) (mem "cDeclaredPrefixUnder" false) (mem "cDeclaredPrefixSExp" false) (mem "dataVisUnder" false) (mem "dataVisSExp" false) (mem "ifaceRefUnder" false) (mem "ifaceRefSExp" false) (mem "intNode" false) (mem "listOfSExp" false) (mem "listSExp" false) (mem "methodPredicateSlotUnder" false) (mem "methodPredicateSlotSExp" false) (mem "misfit" false) (mem "optionOfSExp" false) (mem "optionSExp" false) (mem "pairOfSExp" false) (mem "pairSExp" false) (mem "predicateSlotUnder" false) (mem "predicateSlotSExp" false) (mem "pubSchemeUnder" false) (mem "pubSchemeSExp" false) (mem "recordInfoUnder" false) (mem "recordInfoSExp" false) (mem "refuse" false) (mem "spellingPopOfSExp" false) (mem "spellingPopSExp" false) (mem "tabKeyUnder" false) (mem "tabKeySExp" false) (mem "tagged" false) (mem "tripleOfSExp" false) (mem "tripleSExp" false) (mem "variantUnder" false) (mem "variantSExp" false) (mem "vecOblUnder" false) (mem "vecOblSExp" false) (mem "withoutPaths" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "FrozenExport" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "freshModuleSerial" false) (mem "moduleKeyText" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
@@ -909,7 +923,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodecReading" (TyFun (TyCon "SectionReader") (TyCon "ModuleFileCodec")))
 (DFunDef false "factsFileCodecReading" ((PVar "reader")) (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (EVar "reader")))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 12)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 13)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -926,7 +940,10 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig false "modDiagsNode" (TyFun (TyCon "ModDiags") (TyCon "SExp")))
 (DFunDef false "modDiagsNode" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EApp (EApp (EVar "tagged") (ELit (LString "moddiags"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EApp (EVar "listSExp") (ELam ((PVar "b")) (EApp (EApp (EVar "bindingSExp") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))))) (EVar "schemes")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "errs")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "warns")))))
 (DTypeSig false "exportNode" (TyFun (TyCon "FrozenExport") (TyCon "SExp")))
-(DFunDef false "exportNode" ((PVar "fe")) (EApp (EApp (EVar "tagged") (ELit (LString "export"))) (EListLit (EApp (EVar "pubSchemeSExp") (EFieldAccess (EVar "fe") "feScheme")) (EApp (EApp (EVar "optionSExp") (EVar "pubSchemeSExp")) (EFieldAccess (EVar "fe") "feStandalone")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feExtern")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feDictionary")))))
+(DFunDef false "exportNode" ((PVar "fe")) (EBlock (DoLet false false (PVar "scheme") (EApp (EVar "pubSchemeSExp") (EFieldAccess (EVar "fe") "feScheme"))) (DoExpr (EApp (EApp (EVar "tagged") (ELit (LString "export"))) (EListLit (EVar "scheme") (EApp (EApp (EVar "standaloneNode") (EVar "scheme")) (EFieldAccess (EVar "fe") "feStandalone")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feExtern")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feDictionary")))))))
+(DTypeSig false "standaloneNode" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "Option") (TyCon "PubScheme")) (TyCon "SExp"))))
+(DFunDef false "standaloneNode" ((PVar "scheme") (PCon "Some" (PVar "alt"))) (EBlock (DoLet false false (PVar "node") (EApp (EVar "pubSchemeSExp") (EVar "alt"))) (DoExpr (EIf (EBinOp "==" (EVar "node") (EVar "scheme")) (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EApp (EVar "tagged") (ELit (LString "some"))) (EListLit (EVar "node")))))))
+(DFunDef false "standaloneNode" (PWild (PCon "None")) (EApp (EVar "SAtom") (ELit (LString "none"))))
 (DTypeSig true "grantNode" (TyFun (TyCon "MethodGrant") (TyCon "SExp")))
 (DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
 (DTypeSig false "binderNode" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -956,7 +973,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decModDiags" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "moddiags"))) (PVar "m") (PVar "ss") (PVar "es") (PVar "ws")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "mid")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "bindingUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 2)))) (EVar "ss"))) (ELam ((PVar "schemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 3)))) (EVar "es"))) (ELam ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 4)))) (EVar "ws"))) (ELam ((PVar "warns")) (EApp (EVar "Ok") (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))))))))))
 (DFunDef false "decModDiags" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "moddiags")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig false "decExport" (TyApp (TyCon "Reader") (TyCon "FrozenExport")))
-(DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
+(DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "alt") (arm (PCon "SAtom" (PLit (LString "same"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "scheme")))) (arm PWild () (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
 (DFunDef false "decExport" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "export")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig true "decGrant" (TyApp (TyCon "Reader") (TyCon "MethodGrant")))
 (DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgNames" (EVar "names"))))))))))
@@ -1046,7 +1063,7 @@ stale (Some component) = Err (StaleKey component)
 (DUse false (UseGroup ("types" "interface_sexp") ((mem "Reader" false) (mem "at" false) (mem "atomSExp" false) (mem "decJoins" false) (mem "decPairAtoms" false) (mem "pairAtoms" false) (mem "boolNode" false) (mem "bindingUnder" false) (mem "bindingSExp" false) (mem "cDeclaredPrefixUnder" false) (mem "cDeclaredPrefixSExp" false) (mem "dataVisUnder" false) (mem "dataVisSExp" false) (mem "ifaceRefUnder" false) (mem "ifaceRefSExp" false) (mem "intNode" false) (mem "listOfSExp" false) (mem "listSExp" false) (mem "methodPredicateSlotUnder" false) (mem "methodPredicateSlotSExp" false) (mem "misfit" false) (mem "optionOfSExp" false) (mem "optionSExp" false) (mem "pairOfSExp" false) (mem "pairSExp" false) (mem "predicateSlotUnder" false) (mem "predicateSlotSExp" false) (mem "pubSchemeUnder" false) (mem "pubSchemeSExp" false) (mem "recordInfoUnder" false) (mem "recordInfoSExp" false) (mem "refuse" false) (mem "spellingPopOfSExp" false) (mem "spellingPopSExp" false) (mem "tabKeyUnder" false) (mem "tabKeySExp" false) (mem "tagged" false) (mem "tripleOfSExp" false) (mem "tripleSExp" false) (mem "variantUnder" false) (mem "variantSExp" false) (mem "vecOblUnder" false) (mem "vecOblSExp" false) (mem "withoutPaths" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "FrozenExport" true) (mem "ModuleInterface" true) (mem "ModuleKey" true) (mem "freshModuleSerial" false) (mem "moduleKeyText" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "TcDiag" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" false) (mem "PubScheme" false) (mem "TcDiag" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" false) (mem "runtimeTypeFromName" false) (mem "runtimeTypeName" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "MethodGrant" true) (mem "PublishedInvocationView" true))))
 (DData Public "ModuleSection" () ((variant "ModuleSection" (ConNamed (field "msJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "msInterface" (TyCon "ModuleInterface"))))) ())
@@ -1057,7 +1074,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodecReading" (TyFun (TyCon "SectionReader") (TyCon "ModuleFileCodec")))
 (DFunDef false "factsFileCodecReading" ((PVar "reader")) (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (EVar "reader")))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 12)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 13)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1074,7 +1091,10 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig false "modDiagsNode" (TyFun (TyCon "ModDiags") (TyCon "SExp")))
 (DFunDef false "modDiagsNode" ((PTuple (PVar "mid") (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")))) (EApp (EApp (EVar "tagged") (ELit (LString "moddiags"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EApp (EVar "listSExp") (ELam ((PVar "b")) (EApp (EApp (EVar "bindingSExp") (EApp (EVar "fst") (EVar "b"))) (EApp (EVar "snd") (EVar "b"))))) (EVar "schemes")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "errs")) (EApp (EApp (EVar "listSExp") (EVar "diagNode")) (EVar "warns")))))
 (DTypeSig false "exportNode" (TyFun (TyCon "FrozenExport") (TyCon "SExp")))
-(DFunDef false "exportNode" ((PVar "fe")) (EApp (EApp (EVar "tagged") (ELit (LString "export"))) (EListLit (EApp (EVar "pubSchemeSExp") (EFieldAccess (EVar "fe") "feScheme")) (EApp (EApp (EVar "optionSExp") (EVar "pubSchemeSExp")) (EFieldAccess (EVar "fe") "feStandalone")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feExtern")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feDictionary")))))
+(DFunDef false "exportNode" ((PVar "fe")) (EBlock (DoLet false false (PVar "scheme") (EApp (EVar "pubSchemeSExp") (EFieldAccess (EVar "fe") "feScheme"))) (DoExpr (EApp (EApp (EVar "tagged") (ELit (LString "export"))) (EListLit (EVar "scheme") (EApp (EApp (EVar "standaloneNode") (EVar "scheme")) (EFieldAccess (EVar "fe") "feStandalone")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feExtern")) (EApp (EVar "boolNode") (EFieldAccess (EVar "fe") "feDictionary")))))))
+(DTypeSig false "standaloneNode" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "Option") (TyCon "PubScheme")) (TyCon "SExp"))))
+(DFunDef false "standaloneNode" ((PVar "scheme") (PCon "Some" (PVar "alt"))) (EBlock (DoLet false false (PVar "node") (EApp (EVar "pubSchemeSExp") (EVar "alt"))) (DoExpr (EIf (EBinOp "==" (EVar "node") (EVar "scheme")) (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EApp (EVar "tagged") (ELit (LString "some"))) (EListLit (EVar "node")))))))
+(DFunDef false "standaloneNode" (PWild (PCon "None")) (EApp (EVar "SAtom") (ELit (LString "none"))))
 (DTypeSig true "grantNode" (TyFun (TyCon "MethodGrant") (TyCon "SExp")))
 (DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
 (DTypeSig false "binderNode" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
@@ -1104,7 +1124,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decModDiags" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "moddiags"))) (PVar "m") (PVar "ss") (PVar "es") (PVar "ws")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "mid")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "bindingUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 2)))) (EVar "ss"))) (ELam ((PVar "schemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 3)))) (EVar "es"))) (ELam ((PVar "errs")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "decDiag")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "moddiags"))) (ELit (LInt 4)))) (EVar "ws"))) (ELam ((PVar "warns")) (EApp (EVar "Ok") (ETuple (EVar "mid") (ETuple (EVar "schemes") (EVar "errs") (EVar "warns")))))))))))))
 (DFunDef false "decModDiags" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "moddiags")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig false "decExport" (TyApp (TyCon "Reader") (TyCon "FrozenExport")))
-(DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
+(DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "alt") (arm (PCon "SAtom" (PLit (LString "same"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "scheme")))) (arm PWild () (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "pubSchemeUnder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
 (DFunDef false "decExport" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "export")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig true "decGrant" (TyApp (TyCon "Reader") (TyCon "MethodGrant")))
 (DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgNames" (EVar "names"))))))))))
