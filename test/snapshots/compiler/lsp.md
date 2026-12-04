@@ -1,5 +1,5 @@
 # META
-source_lines=3255
+source_lines=3263
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -2330,9 +2330,11 @@ publishJudged docs opens uri sources judged =
 
 -- Forget the document open under [uri], and publish each other URI of a file
 -- it stated whose diagnostics the remaining analyses change.  When its buffer
--- is not its file's text on disk, each other open document whose last
--- analysis read the file is then analysed again as an edit analyses it, the
--- most recently edited first, so what it states is read from disk.
+-- is not its file's text on disk, or the readers of the file read another text
+-- once it is gone, each other open document whose last analysis read the file
+-- is then analysed again as an edit analyses it, the most recently edited
+-- first, so what it states is read from the file's newest remaining open
+-- buffer, else from disk.
 handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
 handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
   let readers = closeReaders uri docs
@@ -2367,32 +2369,37 @@ readersOfFile uri (Docs xs ledger _ _ _ _ _) =
 
 -- The open documents whose last analysis read the file of the document open
 -- under [uri], when its buffer is not that file's text on disk (or the file
--- is not on disk); none when it is, as what they read does not change, and
--- none when no document is open under [uri].
+-- is not on disk) or what they read moves with the close; none when neither,
+-- as what they read does not change, and none when no document is open under
+-- [uri].
 closeReaders : String -> Docs -> <IO> List String
 closeReaders uri (Docs xs ledger _ _ _ _ _) = match docsLookup uri xs
   None => []
   buffer =>
-    let disk = do
-      path <- pathOfUri uri
-      sourceForPath (_ => None) path
-    if disk == buffer then
+    let unchanged =
+      diskText uri == buffer
+        && readersText uri xs == readersText uri (docsRemove uri xs)
+    if unchanged then
       []
     else
       readersOf uri (documentKey uri) (map fst xs) ledger
 
--- The text the open readers of the file of [uri] read: the newest open buffer
--- of that file, else its text on disk.
-readersText : String -> Docs -> <IO> Option String
-readersText uri (Docs xs _ _ _ _ _ _) =
+-- The text of the file of the document open under [uri] on disk.
+diskText : String -> <IO> Option String
+diskText uri = do
+  path <- pathOfUri uri
+  sourceForPath (_ => None) path
+
+-- The text the open readers of the file of [uri] read among the open
+-- documents [xs]: the newest open buffer of that file, else its text on disk.
+readersText : String -> List (String, String) -> <IO> Option String
+readersText uri xs =
   let key = documentKey uri
   let buffer =
     findMap ((u, text) => if documentKey u == key then Some text else None) xs
   match buffer
     Some text => Some text
-    None => do
-      path <- pathOfUri uri
-      sourceForPath (_ => None) path
+    None => diskText uri
 
 -- Open or change the document under [uri] to [text] and publish it; when
 -- [text] is not what the readers of its file read before, each open reader is
@@ -2408,12 +2415,13 @@ publishEdit : String ->
 publishEdit runtimeSrc coreSrc stdlibDir uri text version docs =
   let docs2 = docsSetVersion uri version (docsPut uri text docs)
   let (Docs xs _ _ _ _ _ _) = docs2
+  let (Docs before _ _ _ _ _ _) = docs
   let table = openTable xs
   let docs3 = publishFor runtimeSrc coreSrc stdlibDir table uri text docs2
   match readersOfFile uri docs3
     [] => docs3
     readers =>
-      if readersText uri docs == Some text then
+      if readersText uri before == Some text then
         docs3
       else
         analyseReaders runtimeSrc coreSrc stdlibDir table readers docs3
@@ -3734,11 +3742,13 @@ unit = ()
 (DTypeSig false "readersOfFile" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readersOfFile" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "documentKey") (EVar "r")) (EVar "key")))) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EVar "key")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))
 (DTypeSig false "closeReaders" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "closeReaders" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "xs")) (arm (PCon "None") () (EListLit)) (arm (PVar "buffer") () (EBlock (DoLet false false (PVar "disk") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path"))))) (DoExpr (EIf (EBinOp "==" (EVar "disk") (EVar "buffer")) (EListLit) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EApp (EVar "documentKey") (EVar "uri"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))))
-(DTypeSig false "readersText" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "readersText" ((PVar "uri") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoLet false false (PVar "buffer") (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "u") (PVar "text"))) (EIf (EBinOp "==" (EApp (EVar "documentKey") (EVar "u")) (EVar "key")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))) (EVar "xs"))) (DoExpr (EMatch (EVar "buffer") (arm (PCon "Some" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path")))))))))
+(DFunDef false "closeReaders" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "xs")) (arm (PCon "None") () (EListLit)) (arm (PVar "buffer") () (EBlock (DoLet false false (PVar "unchanged") (EBinOp "&&" (EBinOp "==" (EApp (EVar "diskText") (EVar "uri")) (EVar "buffer")) (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "xs")) (EApp (EApp (EVar "readersText") (EVar "uri")) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "xs")))))) (DoExpr (EIf (EVar "unchanged") (EListLit) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EApp (EVar "documentKey") (EVar "uri"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))))
+(DTypeSig false "diskText" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "diskText" ((PVar "uri")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path")))))
+(DTypeSig false "readersText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "readersText" ((PVar "uri") (PVar "xs")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoLet false false (PVar "buffer") (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "u") (PVar "text"))) (EIf (EBinOp "==" (EApp (EVar "documentKey") (EVar "u")) (EVar "key")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))) (EVar "xs"))) (DoExpr (EMatch (EVar "buffer") (arm (PCon "Some" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "None") () (EApp (EVar "diskText") (EVar "uri")))))))
 (DTypeSig false "publishEdit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs"))))))))))
-(DFunDef false "publishEdit" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "version") (PVar "docs")) (EBlock (DoLet false false (PVar "docs2") (EApp (EApp (EApp (EVar "docsSetVersion") (EVar "uri")) (EVar "version")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "text")) (EVar "docs")))) (DoLet false false (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild) (EVar "docs2")) (DoLet false false (PVar "table") (EApp (EVar "openTable") (EVar "xs"))) (DoLet false false (PVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "uri")) (EVar "text")) (EVar "docs2"))) (DoExpr (EMatch (EApp (EApp (EVar "readersOfFile") (EVar "uri")) (EVar "docs3")) (arm (PList) () (EVar "docs3")) (arm (PVar "readers") () (EIf (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "docs")) (EApp (EVar "Some") (EVar "text"))) (EVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyseReaders") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "readers")) (EVar "docs3"))))))))
+(DFunDef false "publishEdit" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "version") (PVar "docs")) (EBlock (DoLet false false (PVar "docs2") (EApp (EApp (EApp (EVar "docsSetVersion") (EVar "uri")) (EVar "version")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "text")) (EVar "docs")))) (DoLet false false (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild) (EVar "docs2")) (DoLet false false (PCon "Docs" (PVar "before") PWild PWild PWild PWild PWild PWild) (EVar "docs")) (DoLet false false (PVar "table") (EApp (EVar "openTable") (EVar "xs"))) (DoLet false false (PVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "uri")) (EVar "text")) (EVar "docs2"))) (DoExpr (EMatch (EApp (EApp (EVar "readersOfFile") (EVar "uri")) (EVar "docs3")) (arm (PList) () (EVar "docs3")) (arm (PVar "readers") () (EIf (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "before")) (EApp (EVar "Some") (EVar "text"))) (EVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyseReaders") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "readers")) (EVar "docs3"))))))))
 (DTypeSig false "closedDocs" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))
 (DFunDef false "closedDocs" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") (PVar "kept") (PVar "versions") (PVar "generations") (PVar "next") (PVar "cache"))) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "xs"))) (DoLet false false (PVar "opens") (EApp (EApp (EVar "openNames") (EVar "uri")) (EVar "open"))) (DoLet false false (PTuple (PVar "shown") (PVar "closed")) (EApp (EApp (EApp (EVar "closing") (EVar "uri")) (EVar "opens")) (EVar "ledger"))) (DoLet false false (PVar "docs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Docs") (EVar "open")) (EVar "closed")) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "kept"))) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "versions"))) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "generations"))) (EVar "next")) (ERecordUpdate (EVar "cache") ((fa "ecSyntax" (EApp (EApp (EVar "invalidateSyntax") (EVar "uri")) (EFieldAccess (EVar "cache") "ecSyntax"))))))) (DoExpr (EApp (EApp (EApp (EVar "publishShown") (EVar "docs")) (EVar "omEmpty")) (EVar "shown"))) (DoExpr (EVar "docs"))))
 (DTypeSig false "publishShown" (TyFun (TyCon "Docs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -4309,11 +4319,13 @@ unit = ()
 (DTypeSig false "readersOfFile" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("FileRead") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "readersOfFile" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "/=" (EApp (EVar "documentKey") (EVar "r")) (EVar "key")))) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EVar "key")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))
 (DTypeSig false "closeReaders" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "closeReaders" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "xs")) (arm (PCon "None") () (EListLit)) (arm (PVar "buffer") () (EBlock (DoLet false false (PVar "disk") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path"))))) (DoExpr (EIf (EBinOp "==" (EVar "disk") (EVar "buffer")) (EListLit) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EApp (EVar "documentKey") (EVar "uri"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))))
-(DTypeSig false "readersText" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "readersText" ((PVar "uri") (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild)) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoLet false false (PVar "buffer") (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "u") (PVar "text"))) (EIf (EBinOp "==" (EApp (EVar "documentKey") (EVar "u")) (EVar "key")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))) (EVar "xs"))) (DoExpr (EMatch (EVar "buffer") (arm (PCon "Some" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path")))))))))
+(DFunDef false "closeReaders" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") PWild PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "docsLookup") (EVar "uri")) (EVar "xs")) (arm (PCon "None") () (EListLit)) (arm (PVar "buffer") () (EBlock (DoLet false false (PVar "unchanged") (EBinOp "&&" (EBinOp "==" (EApp (EVar "diskText") (EVar "uri")) (EVar "buffer")) (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "xs")) (EApp (EApp (EVar "readersText") (EVar "uri")) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "xs")))))) (DoExpr (EIf (EVar "unchanged") (EListLit) (EApp (EApp (EApp (EApp (EVar "readersOf") (EVar "uri")) (EApp (EVar "documentKey") (EVar "uri"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "xs"))) (EVar "ledger"))))))))
+(DTypeSig false "diskText" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "diskText" ((PVar "uri")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "pathOfUri") (EVar "uri"))) (ELam ((PVar "path")) (EApp (EApp (EVar "sourceForPath") (ELam (PWild) (EVar "None"))) (EVar "path")))))
+(DTypeSig false "readersText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "readersText" ((PVar "uri") (PVar "xs")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "documentKey") (EVar "uri"))) (DoLet false false (PVar "buffer") (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "u") (PVar "text"))) (EIf (EBinOp "==" (EApp (EVar "documentKey") (EVar "u")) (EVar "key")) (EApp (EVar "Some") (EVar "text")) (EVar "None")))) (EVar "xs"))) (DoExpr (EMatch (EVar "buffer") (arm (PCon "Some" (PVar "text")) () (EApp (EVar "Some") (EVar "text"))) (arm (PCon "None") () (EApp (EVar "diskText") (EVar "uri")))))))
 (DTypeSig false "publishEdit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs"))))))))))
-(DFunDef false "publishEdit" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "version") (PVar "docs")) (EBlock (DoLet false false (PVar "docs2") (EApp (EApp (EApp (EVar "docsSetVersion") (EVar "uri")) (EVar "version")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "text")) (EVar "docs")))) (DoLet false false (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild) (EVar "docs2")) (DoLet false false (PVar "table") (EApp (EVar "openTable") (EVar "xs"))) (DoLet false false (PVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "uri")) (EVar "text")) (EVar "docs2"))) (DoExpr (EMatch (EApp (EApp (EVar "readersOfFile") (EVar "uri")) (EVar "docs3")) (arm (PList) () (EVar "docs3")) (arm (PVar "readers") () (EIf (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "docs")) (EApp (EVar "Some") (EVar "text"))) (EVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyseReaders") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "readers")) (EVar "docs3"))))))))
+(DFunDef false "publishEdit" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "uri") (PVar "text") (PVar "version") (PVar "docs")) (EBlock (DoLet false false (PVar "docs2") (EApp (EApp (EApp (EVar "docsSetVersion") (EVar "uri")) (EVar "version")) (EApp (EApp (EApp (EVar "docsPut") (EVar "uri")) (EVar "text")) (EVar "docs")))) (DoLet false false (PCon "Docs" (PVar "xs") PWild PWild PWild PWild PWild PWild) (EVar "docs2")) (DoLet false false (PCon "Docs" (PVar "before") PWild PWild PWild PWild PWild PWild) (EVar "docs")) (DoLet false false (PVar "table") (EApp (EVar "openTable") (EVar "xs"))) (DoLet false false (PVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "publishFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "uri")) (EVar "text")) (EVar "docs2"))) (DoExpr (EMatch (EApp (EApp (EVar "readersOfFile") (EVar "uri")) (EVar "docs3")) (arm (PList) () (EVar "docs3")) (arm (PVar "readers") () (EIf (EBinOp "==" (EApp (EApp (EVar "readersText") (EVar "uri")) (EVar "before")) (EApp (EVar "Some") (EVar "text"))) (EVar "docs3") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "analyseReaders") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "table")) (EVar "readers")) (EVar "docs3"))))))))
 (DTypeSig false "closedDocs" (TyFun (TyCon "String") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Docs")))))
 (DFunDef false "closedDocs" ((PVar "uri") (PCon "Docs" (PVar "xs") (PVar "ledger") (PVar "kept") (PVar "versions") (PVar "generations") (PVar "next") (PVar "cache"))) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "xs"))) (DoLet false false (PVar "opens") (EApp (EApp (EVar "openNames") (EVar "uri")) (EVar "open"))) (DoLet false false (PTuple (PVar "shown") (PVar "closed")) (EApp (EApp (EApp (EVar "closing") (EVar "uri")) (EVar "opens")) (EVar "ledger"))) (DoLet false false (PVar "docs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Docs") (EVar "open")) (EVar "closed")) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "kept"))) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "versions"))) (EApp (EApp (EVar "docsRemove") (EVar "uri")) (EVar "generations"))) (EVar "next")) (ERecordUpdate (EVar "cache") ((fa "ecSyntax" (EApp (EApp (EVar "invalidateSyntax") (EVar "uri")) (EFieldAccess (EVar "cache") "ecSyntax"))))))) (DoExpr (EApp (EApp (EApp (EVar "publishShown") (EVar "docs")) (EVar "omEmpty")) (EVar "shown"))) (DoExpr (EVar "docs"))))
 (DTypeSig false "publishShown" (TyFun (TyCon "Docs") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyCon "Unit"))))))

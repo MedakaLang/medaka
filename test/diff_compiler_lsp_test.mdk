@@ -159,7 +159,7 @@ import json.{
   parse,
   stringify,
 }
-import list.{nub, reverse, somes, sort, take}
+import list.{drop, nub, reverse, somes, sort, take}
 import path.{basename}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
@@ -5521,11 +5521,20 @@ test "an open equal to the disk, and a change to the same text, analyse no reade
 -- `a.mdk` imports `mid.mdk`, which imports `util.mdk`; `check` of a.mdk with a
 -- String `f` fails at `mid.mdk` 4:8 only.
 midSrc : String
-midSrc = "import util.{f}\n\nexport\ng : Int -> Int\ng x = f x\n"
+midSrc = """import util.{f}
+
+export
+g : Int -> Int
+g x = f x
+"""
 
 midMain : String
 midMain =
-  "import mid.{g}\n\nmain : <IO> Unit\nmain = println (intToString (g 1))\n"
+  """import mid.{g}
+
+main : <IO> Unit
+main = println (intToString (g 1))
+"""
 
 test "a change reaches a reader two imports away, and the reader between states its own fault" = withScratchDir
   (dir =>
@@ -5623,6 +5632,85 @@ test "a close of a document that is not open analyses no reader" = withScratchDi
         ("process", expectEqual [] errors),
         ("the reader once", expectEqual [[]] (codesOn objs main)),
       ])
+
+-- `utilMain` with a String argument to `f`, which `goodUtil` rejects.
+badMain : String
+badMain =
+  """import util.{f}
+
+main : <IO> Unit
+main = println (intToString (f "s"))
+"""
+
+test "a close of the newest URI of a file, equal to the disk, states what the readers now read" = withScratchDir
+  (dir =>
+    let main = "file://\{realDir dir}/real/a.mdk"
+    let real = "file://\{realDir dir}/real/util.mdk"
+    let link = "file://\{dir}/lnk/util.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg link stringUtil,
+      didOpenMsg main utilMain,
+      didOpenMsg real goodUtil,
+      notify "textDocument/didClose" (docParams real),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        (
+          "the reader reads the older buffer again",
+          expectEqual (Some [("T-TYPE-MISMATCH", "3:31")]) (finalOn objs main),
+        ),
+        (
+          "the reader's statements",
+          expectEqual
+            [["T-TYPE-MISMATCH"], [], ["T-TYPE-MISMATCH"]]
+            (codesOn objs main),
+        ),
+      ])
+
+test "a close of one of two URIs of a file clears the closed URI through the other's analysis" = withScratchDir
+  (dir =>
+    let real = "file://\{realDir dir}/real/a.mdk"
+    let link = "file://\{dir}/lnk/a.mdk"
+    match linkedUtilSession dir goodUtil [
+      didOpenMsg real utilMain,
+      didOpenMsg link badMain,
+      notify "textDocument/didClose" (docParams link),
+    ]
+      Err e => fail e
+      Ok (errors, objs) => expectEach [
+        ("process", expectEqual [] errors),
+        ("cleared by the close", expectEqual (Some []) (finalOn objs link)),
+      ])
+
+test "the readers of a change are analysed after the changed document, the most recently edited first" = withScratchDir
+  (dir =>
+    let util = "file://\{realDir dir}/real/util.mdk"
+    let a = "file://\{realDir dir}/real/a.mdk"
+    let b = "file://\{realDir dir}/real/b.mdk"
+    let opened = [
+      didOpenMsg util goodUtil,
+      didOpenMsg a utilMain,
+      didOpenMsg b utilMain,
+      didChangeMsg a (utilMain ++ "\n"),
+    ]
+    match linkedUtilSession dir goodUtil opened
+      Err e => fail e
+      Ok (errors, objs) =>
+        let (changeErrors, changeOut) =
+          drive ([initCaps] ++ opened ++ [didChangeMsg util stringUtil, bye])
+        match decodeFrames changeOut
+          Err e => fail e
+          Ok changeObjs =>
+            let earlier = length (publishes objs)
+            let last = drop earlier (publishes changeObjs)
+            expectEach [
+              ("process", expectEqual [] (errors ++ changeErrors)),
+              (
+                "the URIs of the change, in the order of their first publication",
+                expectEqual [util, a, b] (nub (map uriOf last)),
+              ),
+            ])
 
 -- # An open file whose import names no module
 
