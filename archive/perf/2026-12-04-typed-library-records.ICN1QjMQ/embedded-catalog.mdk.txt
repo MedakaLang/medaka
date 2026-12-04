@@ -1,0 +1,35 @@
+__IMPORTS__
+import types.module_interface.{ModuleKey, freshModuleSerial, moduleKeyText}
+import types.module_interface_sexp.{
+  ModuleSection, ModuleFileCodec(..), factsFileCodec
+}
+import types.interface_frame.{InterfaceFault}
+
+sectionFor : String -> String -> Option ModuleSection
+sectionFor mid text = match mid
+__CATALOG_ENTRIES__
+  _ => None
+
+export
+preparedHits : Ref Int
+preparedHits = Ref 0
+
+readSection : ModuleKey ->
+  String ->
+  String ->
+  String ->
+  Result InterfaceFault ModuleSection
+readSection key path digest text = match sectionFor key.mkModule digest
+  None => factsFileCodec.mfDecode key path digest text
+  Some section =>
+    preparedHits := !preparedHits + 1
+    let mi = { section.msInterface |
+      miKey = key,
+      miKeyText = moduleKeyText key,
+      miSerial = freshModuleSerial (),
+    }
+    Ok ({ section | msInterface = mi })
+
+export
+preparedFileCodec : ModuleFileCodec
+preparedFileCodec = { factsFileCodec | mfDecode = readSection }

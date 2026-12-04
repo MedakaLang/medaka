@@ -1,0 +1,88 @@
+"""Exercise Int boundaries and colliding mutable-cell keys in a throwaway compiler snapshot."""
+from pathlib import Path
+import os, shutil, subprocess as sp, sys
+
+study, installed, root = map(lambda value: Path(value).resolve(), sys.argv[1:])
+report = Path(__file__).resolve().parent
+compiler = root/'compiler'
+shutil.copytree(study/'compiler',compiler,ignore=shutil.ignore_patterns('seed','*_test.mdk'))
+writer = compiler/'driver/prepared_encode.mdk'
+reader = compiler/'driver/prepared_decode.mdk'
+sp.run(['git','init','--quiet','--template=',root],check=True)
+shutil.copyfile(report/'prepared_decode.mdk.txt',reader)
+sp.run(['git','apply',report/'disk-reader-integers.patch.txt'],cwd=root,check=True)
+w=(report/'prepared_encode.mdk.txt').read_text()
+d=reader.read_text()
+w += '''
+export
+encodedInteger n =
+  let c = Output (Ref True) (Ref []) (Ref []) (Ref Table.Tip) (Ref 0) (ids ()) (ids ()) (ids ())
+  signedNumber c n
+  stringFromUtf8Bytes (arrayFromList (reverse c.bytes.value))
+
+collision key same value =
+  let a = Ref value
+  let b = Ref value
+  let table = ids ()
+  let see = cell => identify table (key (!cell)) same cell
+  let first = see a
+  let second = see b
+  let again = see a
+  let last = see b
+  first == (False, 0) && second == (False, 1) && again == (True, 0) && last == (True, 1) && key (!a) == key value && key (!b) == key value
+
+export
+checkCollisions i =
+  collision keytypes sametypes (Lib7.Unbound i 23)
+  && collision keyeffects sameeffects (Lib1.EUnbound i 23)
+  && collision keyauthorities sameauthorities (Lib3.AUnbound i 23 Lib4.PUnit False None)
+'''
+writer.write_text(w)
+d += '''
+export
+decodedInteger text =
+  let c = Input (byteBlockFromString text) (Ref 0) (arrayFromList []) (arrayMake 0 None) (arrayMake 0 None) (arrayMake 0 None)
+  let result = integer c
+  if c.index.value == stringByteLength text then result else panic "trailing prepared input"
+'''
+reader.write_text(d)
+entry=compiler/'entries/codec_bounds.mdk'
+entry.write_text('''import driver.prepared_encode.{encodedInteger, checkCollisions}
+import driver.prepared_decode.{decodedInteger}
+
+checkInteger s = match stringToInt s
+  None => panic s
+  Some n =>
+    let wire = encodedInteger n
+    if decodedInteger wire /= n then panic s else putStrLn wire
+
+main =
+  if all checkCollisions [intMinBound, 0, 1, 2, intMaxBound] then () else panic "wrong cell identity"
+  each checkInteger (args ())
+''')
+env={**os.environ,'MEDAKA_ROOT':str(installed)}
+def run(*args):
+ return sp.run([installed/'medaka',*args],cwd=root,capture_output=True,env=env,timeout=300)
+def success(result):
+ assert result.returncode==0 and not result.stderr,(result.returncode,result.stdout[:200],result.stderr[:1200])
+success(run('check',entry))
+values=sorted({n for k in range(63) for d in (-1,0,1) for n in (2**k+d,-2**k+d) if -(2**62)<=n<2**62})
+def zigzag(n):
+ u=2*n if n>=0 else -2*n-1
+ s=''
+ while u>=32:
+  s+=chr(80+u%32);u//=32
+ return s+chr(48+u)
+r=run('run','--engine=vm',entry,*map(str,values))
+success(r)
+assert r.stdout.decode().splitlines()==list(map(zigzag,values))
+print(len(values),'signed integers including both bounds; all three collision families with five key values passed',flush=True)
+broken=w.replace('same x (fst pair)','True')
+assert broken!=w
+writer.write_text(broken)
+try:
+ r=run('run','--engine=vm',entry,'0')
+ assert r.returncode!=0 and b'wrong cell identity' in r.stderr,(r.returncode,r.stderr[:400])
+finally:
+ writer.write_text(w)
+print('coalescing equal-valued cells is rejected',flush=True)

@@ -1,0 +1,1096 @@
+import frontend.ast as Lib2
+import map as Lib9
+import types.effect_authority as Lib3
+import types.effect_domain as Lib4
+import types.effect_rows as Lib1
+import types.module_interface as Lib5
+import types.module_interface_sexp as Lib0
+import types.publish as Lib6
+import types.registry as Lib8
+import types.repr as Lib7
+import types.runtime_types as Lib11
+import types.tc_types as Lib10
+
+data Input = Input {
+  bytes : ByteBlock,
+  index : Ref Int,
+  pool : Array String,
+  types : Array (Option (Ref Lib7.Tyvar)),
+  effects : Array (Option (Ref Lib1.Effvar)),
+  authorities : Array (Option (Ref Lib3.Authvar)),
+}
+
+natural : Input -> Int
+natural c =
+  let i = c.index.value
+  c.index := i + 1
+  let digit = if i < byteBlockLength c.bytes then byteBlockGetUnsafe i c.bytes - 48 else panic "truncated prepared input"
+  let _ = if digit < 0 || digit > 63 then panic "bad prepared number" else ()
+  if digit < 32 then digit else (digit - 32) + 32 * natural c
+
+element : Int -> Array a -> a
+element n xs = if n < arrayLength xs then arrayGetUnsafe n xs else panic "bad prepared index"
+
+integer : Input -> Int
+integer c =
+  let code = natural c
+  if code % 2 == 0 then code / 2 else (-1) - code / 2
+
+items : (Input -> a) -> Input -> Int -> List a
+items read c n =
+  if n == 0 then [] else (read c) :: items read c (n - 1)
+read0 : Input -> Lib0.ModuleSection
+read0 c =
+  Lib0.ModuleSection (read1 c) (read17 c)
+
+read1 c =
+  items read2 c 1
+
+read2 c =
+  items read3 c (natural c)
+
+read3 c =
+  (read4 c)
+
+read4 : Input -> Lib1.Atom
+read4 c =
+  Lib1.Atom (read5 c) (read10 c)
+
+read5 c =
+  (read6 c)
+
+read6 : Input -> Lib1.EffLabel
+read6 c =
+  Lib1.EffLabel (read7 c) (read8 c)
+
+read7 c =
+  element (natural c) c.pool
+
+read8 c =
+  (read9 c)
+
+read9 : Input -> Lib2.TyConOrigin
+read9 c =
+  match natural c
+    0 =>
+      Lib2.OriginBuiltin
+    1 =>
+      Lib2.OriginModule (read54 c)
+    _ => panic "unexpected prepared constructor"
+
+read10 c =
+  (read11 c)
+
+read11 : Input -> Lib3.Authority
+read11 c =
+  match natural c
+    0 =>
+      Lib3.AConst (read12 c)
+    1 =>
+      Lib3.AJoin (read274 c)
+    2 =>
+      Lib3.AVar (read255 c)
+    _ => panic "unexpected prepared constructor"
+
+read12 c =
+  (read13 c)
+
+read13 : Input -> Lib4.Param
+read13 c =
+  match natural c
+    0 =>
+      Lib4.PPath (read15 c)
+    1 =>
+      Lib4.PPrefix (read16 c)
+    2 =>
+      Lib4.PSet (read14 c)
+    3 =>
+      Lib4.PUnit
+    _ => panic "unexpected prepared constructor"
+
+read14 c =
+  match natural c
+    0 =>
+      None
+    1 =>
+      Some (read276 c)
+    _ => panic "unexpected prepared constructor"
+
+read15 c =
+  match natural c
+    0 =>
+      None
+    1 =>
+      Some (read278 c)
+    _ => panic "unexpected prepared constructor"
+
+read16 c =
+  None
+
+read17 c =
+  (read18 c)
+
+read18 : Input -> Lib5.ModuleInterface
+read18 c =
+  Lib5.ModuleInterface (read19 c) (read25 c) (read26 c) (read27 c) (read58 c) (read68 c) (read69 c) (read70 c) (read108 c) (read122 c) (read148 c) (read162 c) (read163 c) (read169 c) (read170 c) (read185 c) (read186 c) (read187 c) (read188 c) (read189 c) (read190 c) (read191 c) (read204 c) (read205 c) (read206 c) (read207 c) (read212 c)
+
+read19 c =
+  (read20 c)
+
+read20 : Input -> Lib5.ModuleKey
+read20 c =
+  Lib5.ModuleKey (read21 c) (read22 c) (read23 c) (read24 c)
+
+read21 c =
+  element (natural c) c.pool
+
+read22 c =
+  element (natural c) c.pool
+
+read23 c =
+  []
+
+read24 c =
+  element (natural c) c.pool
+
+read25 c =
+  element (natural c) c.pool
+
+read26 c =
+  integer c
+
+read27 c =
+  ((read28 c), (read29 c))
+
+read28 c =
+  element (natural c) c.pool
+
+read29 c =
+  ((read30 c), (read56 c), (read57 c))
+
+read30 c =
+  items read31 c (natural c)
+
+read31 c =
+  ((read32 c), (read33 c))
+
+read32 c =
+  element (natural c) c.pool
+
+read33 c =
+  (read34 c)
+
+read34 : Input -> Lib6.PubScheme
+read34 c =
+  Lib6.PubScheme (read35 c) (read55 c)
+
+read35 c =
+  (read36 c)
+
+read36 : Input -> Lib7.Scheme
+read36 c =
+  Lib7.Forall (read37 c) (read38 c) (read39 c) (read40 c) (read41 c) (read45 c)
+
+read37 c =
+  items read213 c (natural c)
+
+read38 c =
+  items read214 c (natural c)
+
+read39 c =
+  items read252 c (natural c)
+
+read40 c =
+  []
+
+read41 c =
+  (read42 c)
+
+read42 : Input -> Lib1.EffRow
+read42 c =
+  Lib1.EffRow (read43 c) (read44 c)
+
+read43 c =
+  items read243 c (natural c)
+
+read44 c =
+  match natural c
+    0 =>
+      None
+    1 =>
+      Some (read215 c)
+    _ => panic "unexpected prepared constructor"
+
+read45 c =
+  (read46 c)
+
+read46 : Input -> Lib7.Mono
+read46 c =
+  match natural c
+    0 =>
+      Lib7.TApp (read48 c) (read51 c)
+    1 =>
+      Lib7.TAuth (read263 c)
+    2 =>
+      Lib7.TCon (read49 c) (read50 c)
+    3 =>
+      Lib7.TEff (read242 c)
+    4 =>
+      Lib7.TFun (read47 c) (read52 c) (read53 c)
+    5 =>
+      Lib7.TQual (read253 c) (read254 c)
+    6 =>
+      Lib7.TVar (read179 c)
+    _ => panic "unexpected prepared constructor"
+
+read47 c =
+  (read46 c)
+
+read48 c =
+  (read46 c)
+
+read49 c =
+  element (natural c) c.pool
+
+read50 c =
+  (read9 c)
+
+read51 c =
+  (read46 c)
+
+read52 c =
+  (read42 c)
+
+read53 c =
+  (read46 c)
+
+read54 c =
+  element (natural c) c.pool
+
+read55 c =
+  items read219 c (natural c)
+
+read56 c =
+  []
+
+read57 c =
+  []
+
+read58 c =
+  items read59 c (natural c)
+
+read59 c =
+  ((read60 c), (read61 c))
+
+read60 c =
+  element (natural c) c.pool
+
+read61 c =
+  (read62 c)
+
+read62 : Input -> Lib5.FrozenExport
+read62 c =
+  Lib5.FrozenExport (read63 c) (read64 c) (read66 c) (read67 c)
+
+read63 c =
+  (read34 c)
+
+read64 c =
+  match natural c
+    0 =>
+      None
+    1 =>
+      Some (read65 c)
+    _ => panic "unexpected prepared constructor"
+
+read65 c =
+  (read34 c)
+
+read66 c =
+  natural c /= 0
+
+read67 c =
+  natural c /= 0
+
+read68 c =
+  []
+
+read69 c =
+  []
+
+read70 c =
+  items read71 c (natural c)
+
+read71 c =
+  ((read72 c), (read82 c))
+
+read72 c =
+  (read73 c)
+
+read73 : Input -> Lib2.TabKey
+read73 c =
+  Lib2.TkIdent (read74 c)
+
+read74 c =
+  (read75 c)
+
+read75 : Input -> Lib2.Ident
+read75 c =
+  Lib2.Ident (read76 c) (read78 c) (read81 c)
+
+read76 c =
+  (read77 c)
+
+read77 : Input -> Lib2.Ns
+read77 c =
+  match natural c
+    0 =>
+      Lib2.NsCtor
+    1 =>
+      Lib2.NsType
+    _ => panic "unexpected prepared constructor"
+
+read78 c =
+  (read79 c)
+
+read79 : Input -> Lib2.IdentOrigin
+read79 c =
+  (optionOrPanic "invalid module origin" (Lib2.identOriginOf (Lib2.OriginModule (read80 c))))
+
+read80 c =
+  element (natural c) c.pool
+
+read81 c =
+  element (natural c) c.pool
+
+read82 c =
+  ((read83 c), (read85 c), (read86 c))
+
+read83 c =
+  (read84 c)
+
+read84 : Input -> Lib2.DataVis
+read84 c =
+  match natural c
+    0 =>
+      Lib2.VisAbstract
+    1 =>
+      Lib2.VisPrivate
+    2 =>
+      Lib2.VisPublic
+    _ => panic "unexpected prepared constructor"
+
+read85 c =
+  items read244 c (natural c)
+
+read86 c =
+  items read87 c (natural c)
+
+read87 c =
+  (read88 c)
+
+read88 : Input -> Lib2.Variant
+read88 c =
+  Lib2.Variant (read89 c) (read90 c)
+
+read89 c =
+  element (natural c) c.pool
+
+read90 c =
+  (read91 c)
+
+read91 : Input -> Lib2.ConPayload
+read91 c =
+  match natural c
+    0 =>
+      Lib2.ConNamed (read92 c) (read105 c)
+    1 =>
+      Lib2.ConPos (read106 c)
+    _ => panic "unexpected prepared constructor"
+
+read92 c =
+  items read93 c (natural c)
+
+read93 c =
+  (read94 c)
+
+read94 : Input -> Lib2.Field
+read94 c =
+  Lib2.Field (read95 c) (read96 c)
+
+read95 c =
+  element (natural c) c.pool
+
+read96 c =
+  (read97 c)
+
+read97 : Input -> Lib2.Ty
+read97 c =
+  match natural c
+    0 =>
+      Lib2.TyApp (read98 c) (read102 c)
+    1 =>
+      Lib2.TyCon (read99 c) (read100 c) (read101 c)
+    2 =>
+      Lib2.TyEffect (read248 c) (read249 c) (read251 c)
+    3 =>
+      Lib2.TyFun (read246 c) (read247 c)
+    4 =>
+      Lib2.TyQual (read264 c) (read265 c) (read269 c)
+    5 =>
+      Lib2.TyTuple (read103 c)
+    6 =>
+      Lib2.TyVar (read245 c)
+    _ => panic "unexpected prepared constructor"
+
+read98 c =
+  (read97 c)
+
+read99 c =
+  element (natural c) c.pool
+
+read100 c =
+  None
+
+read101 c =
+  (read9 c)
+
+read102 c =
+  (read97 c)
+
+read103 c =
+  items read104 c (natural c)
+
+read104 c =
+  (read97 c)
+
+read105 c =
+  natural c /= 0
+
+read106 c =
+  items read107 c (natural c)
+
+read107 c =
+  (read97 c)
+
+read108 c =
+  Lib8.spFromProjections (read109 c) (read117 c) (read121 c)
+
+read109 c =
+  match natural c
+    0 =>
+      Lib9.Bin (read110 c) (read111 c) (read112 c) (read109 c) (read109 c)
+    1 =>
+      Lib9.Tip
+    _ => panic "unexpected prepared constructor"
+
+read110 c =
+  integer c
+
+read111 c =
+  element (natural c) c.pool
+
+read112 c =
+  items read113 c 1
+
+read113 c =
+  ((read114 c), (read115 c), (read116 c))
+
+read114 c =
+  (read75 c)
+
+read115 c =
+  element (natural c) c.pool
+
+read116 c =
+  (read34 c)
+
+read117 c =
+  match natural c
+    0 =>
+      Lib9.Bin (read118 c) (read119 c) (read120 c) (read117 c) (read117 c)
+    1 =>
+      Lib9.Tip
+    _ => panic "unexpected prepared constructor"
+
+read118 c =
+  integer c
+
+read119 c =
+  element (natural c) c.pool
+
+read120 c =
+  (read34 c)
+
+read121 c =
+  []
+
+read122 c =
+  Lib8.spFromProjections (read123 c) (read143 c) (read147 c)
+
+read123 c =
+  match natural c
+    0 =>
+      Lib9.Bin (read124 c) (read125 c) (read126 c) (read123 c) (read123 c)
+    1 =>
+      Lib9.Tip
+    _ => panic "unexpected prepared constructor"
+
+read124 c =
+  integer c
+
+read125 c =
+  element (natural c) c.pool
+
+read126 c =
+  items read127 c 1
+
+read127 c =
+  ((read128 c), (read129 c), (read130 c))
+
+read128 c =
+  (read75 c)
+
+read129 c =
+  element (natural c) c.pool
+
+read130 c =
+  (read131 c)
+
+read131 : Input -> Lib10.RecordInfo
+read131 c =
+  Lib10.RecordInfo (read132 c) (read133 c) (read134 c) (read135 c) (read139 c)
+
+read132 c =
+  []
+
+read133 c =
+  []
+
+read134 c =
+  (read46 c)
+
+read135 c =
+  items read136 c (natural c)
+
+read136 c =
+  ((read137 c), (read138 c))
+
+read137 c =
+  element (natural c) c.pool
+
+read138 c =
+  (read46 c)
+
+read139 c =
+  match natural c
+    0 =>
+      Lib9.Bin (read140 c) (read141 c) (read142 c) (read139 c) (read139 c)
+    1 =>
+      Lib9.Tip
+    _ => panic "unexpected prepared constructor"
+
+read140 c =
+  integer c
+
+read141 c =
+  element (natural c) c.pool
+
+read142 c =
+  (read46 c)
+
+read143 c =
+  match natural c
+    0 =>
+      Lib9.Bin (read144 c) (read145 c) (read146 c) (read143 c) (read143 c)
+    1 =>
+      Lib9.Tip
+    _ => panic "unexpected prepared constructor"
+
+read144 c =
+  integer c
+
+read145 c =
+  element (natural c) c.pool
+
+read146 c =
+  (read131 c)
+
+read147 c =
+  []
+
+read148 c =
+  items read149 c (natural c)
+
+read149 c =
+  ((read150 c), (read151 c))
+
+read150 c =
+  element (natural c) c.pool
+
+read151 c =
+  items read152 c (natural c)
+
+read152 c =
+  (read153 c)
+
+read153 : Input -> Lib10.PredicateSlot
+read153 c =
+  Lib10.PredicateSlot (read154 c) (read158 c) (read160 c)
+
+read154 c =
+  (read155 c)
+
+read155 : Input -> Lib7.IfaceRef
+read155 c =
+  Lib7.IfaceRef (read156 c) (read157 c)
+
+read156 c =
+  element (natural c) c.pool
+
+read157 c =
+  (read9 c)
+
+read158 c =
+  (read159 c)
+
+read159 : Input -> Lib10.PredicateSlotArgs
+read159 c =
+  match natural c
+    0 =>
+      Lib10.PSArgsKnown (read177 c)
+    1 =>
+      Lib10.PSArgsUnknown
+    _ => panic "unexpected prepared constructor"
+
+read160 c =
+  items read161 c 1
+
+read161 c =
+  integer c
+
+read162 c =
+  items read225 c (natural c)
+
+read163 c =
+  items read164 c (natural c)
+
+read164 c =
+  ((read165 c), (read166 c))
+
+read165 c =
+  element (natural c) c.pool
+
+read166 c =
+  (read167 c)
+
+read167 : Input -> Lib10.CDeclaredPrefix
+read167 c =
+  Lib10.CDPLen (read168 c)
+
+read168 c =
+  integer c
+
+read169 c =
+  items read231 c (natural c)
+
+read170 c =
+  items read171 c 3
+
+read171 c =
+  ((read172 c), (read173 c))
+
+read172 c =
+  element (natural c) c.pool
+
+read173 c =
+  items read174 c 1
+
+read174 c =
+  (read175 c)
+
+read175 : Input -> Lib10.MethodPredicateSlot
+read175 c =
+  Lib10.MethodPredicateSlot (read176 c) (read183 c)
+
+read176 c =
+  (read153 c)
+
+read177 c =
+  items read178 c 1
+
+read178 c =
+  (read46 c)
+
+read179 c =
+  match natural c
+    0 =>
+      let index = natural c
+      let cell = Ref (read180 c)
+      let _ = if index < arrayLength c.types then arraySetUnsafe index (Some cell) c.types else panic "bad reference ordinal"
+      cell
+    1 =>
+      optionOrPanic "missing reference" (element (natural c) c.types)
+    _ => panic "unexpected prepared constructor"
+
+read180 : Input -> Lib7.Tyvar
+read180 c =
+  Lib7.Unbound (read181 c) (read182 c)
+
+read181 c =
+  integer c
+
+read182 c =
+  integer c
+
+read183 c =
+  items read184 c 1
+
+read184 c =
+  integer c
+
+read185 c =
+  []
+
+read186 c =
+  items read236 c (natural c)
+
+read187 c =
+  []
+
+read188 c =
+  []
+
+read189 c =
+  natural c /= 0
+
+read190 c =
+  []
+
+read191 c =
+  items read192 c (natural c)
+
+read192 c =
+  (read193 c)
+
+read193 : Input -> Lib11.BinderRow
+read193 c =
+  Lib11.BinderRow (read194 c) (read198 c) (read199 c) (read201 c) (read202 c)
+
+read194 c =
+  (read195 c)
+
+read195 : Input -> Lib2.BinderId
+read195 c =
+  Lib2.BinderId (read196 c) (read197 c)
+
+read196 c =
+  element (natural c) c.pool
+
+read197 c =
+  integer c
+
+read198 c =
+  element (natural c) c.pool
+
+read199 c =
+  (read200 c)
+
+read200 : Input -> Lib11.RuntimeType
+read200 c =
+  match natural c
+    0 =>
+      Lib11.RTBool
+    1 =>
+      Lib11.RTChar
+    2 =>
+      Lib11.RTCon
+    3 =>
+      Lib11.RTFloat
+    4 =>
+      Lib11.RTI32
+    5 =>
+      Lib11.RTI64
+    6 =>
+      Lib11.RTInt
+    7 =>
+      Lib11.RTString
+    8 =>
+      Lib11.RTU16
+    9 =>
+      Lib11.RTU32
+    10 =>
+      Lib11.RTU64
+    11 =>
+      Lib11.RTU8
+    12 =>
+      Lib11.RTUnit
+    13 =>
+      Lib11.RTValue
+    _ => panic "unexpected prepared constructor"
+
+read201 c =
+  match natural c
+    0 =>
+      None
+    1 =>
+      Some (read203 c)
+    _ => panic "unexpected prepared constructor"
+
+read202 c =
+  natural c /= 0
+
+read203 c =
+  (read200 c)
+
+read204 c =
+  items read270 c (natural c)
+
+read205 c =
+  []
+
+read206 c =
+  []
+
+read207 c =
+  (read208 c)
+
+read208 : Input -> Lib10.PublishedInvocationView
+read208 c =
+  Lib10.PublishedInvocationView (read209 c) (read210 c) (read211 c)
+
+read209 c =
+  []
+
+read210 c =
+  []
+
+read211 c =
+  []
+
+read212 c =
+  None
+
+read213 c =
+  integer c
+
+read214 c =
+  integer c
+
+read215 c =
+  match natural c
+    0 =>
+      let index = natural c
+      let cell = Ref (read216 c)
+      let _ = if index < arrayLength c.effects then arraySetUnsafe index (Some cell) c.effects else panic "bad reference ordinal"
+      cell
+    1 =>
+      optionOrPanic "missing reference" (element (natural c) c.effects)
+    _ => panic "unexpected prepared constructor"
+
+read216 : Input -> Lib1.Effvar
+read216 c =
+  Lib1.EUnbound (read217 c) (read218 c)
+
+read217 c =
+  integer c
+
+read218 c =
+  integer c
+
+read219 c =
+  (read220 c)
+
+read220 : Input -> Lib7.VecObl
+read220 c =
+  Lib7.VecObl (read221 c) (read222 c) (read224 c)
+
+read221 c =
+  (read155 c)
+
+read222 c =
+  items read223 c 1
+
+read223 c =
+  integer c
+
+read224 c =
+  []
+
+read225 c =
+  ((read226 c), (read229 c))
+
+read226 c =
+  ((read227 c), (read228 c))
+
+read227 c =
+  element (natural c) c.pool
+
+read228 c =
+  element (natural c) c.pool
+
+read229 c =
+  items read230 c (natural c)
+
+read230 c =
+  (read153 c)
+
+read231 c =
+  ((read232 c), (read235 c))
+
+read232 c =
+  ((read233 c), (read234 c))
+
+read233 c =
+  element (natural c) c.pool
+
+read234 c =
+  element (natural c) c.pool
+
+read235 c =
+  (read167 c)
+
+read236 c =
+  ((read237 c), (read240 c))
+
+read237 c =
+  ((read238 c), (read239 c))
+
+read238 c =
+  element (natural c) c.pool
+
+read239 c =
+  element (natural c) c.pool
+
+read240 c =
+  items read241 c (natural c)
+
+read241 c =
+  (read220 c)
+
+read242 c =
+  (read42 c)
+
+read243 c =
+  (read4 c)
+
+read244 c =
+  element (natural c) c.pool
+
+read245 c =
+  element (natural c) c.pool
+
+read246 c =
+  (read97 c)
+
+read247 c =
+  (read97 c)
+
+read248 c =
+  []
+
+read249 c =
+  items read250 c 1
+
+read250 c =
+  element (natural c) c.pool
+
+read251 c =
+  (read97 c)
+
+read252 c =
+  integer c
+
+read253 c =
+  (read46 c)
+
+read254 c =
+  (read11 c)
+
+read255 c =
+  match natural c
+    0 =>
+      let index = natural c
+      let cell = Ref (read256 c)
+      let _ = if index < arrayLength c.authorities then arraySetUnsafe index (Some cell) c.authorities else panic "bad reference ordinal"
+      cell
+    1 =>
+      optionOrPanic "missing reference" (element (natural c) c.authorities)
+    _ => panic "unexpected prepared constructor"
+
+read256 : Input -> Lib3.Authvar
+read256 c =
+  Lib3.AUnbound (read257 c) (read258 c) (read259 c) (read260 c) (read261 c)
+
+read257 c =
+  integer c
+
+read258 c =
+  integer c
+
+read259 c =
+  (read13 c)
+
+read260 c =
+  natural c /= 0
+
+read261 c =
+  Some (read262 c)
+
+read262 c =
+  element (natural c) c.pool
+
+read263 c =
+  (read11 c)
+
+read264 c =
+  (read97 c)
+
+read265 c =
+  items read266 c 1
+
+read266 c =
+  (read267 c)
+
+read267 : Input -> Lib2.EffParamTy
+read267 c =
+  Lib2.EPName (read268 c)
+
+read268 c =
+  element (natural c) c.pool
+
+read269 c =
+  None
+
+read270 c =
+  ((read271 c), (read272 c))
+
+read271 c =
+  element (natural c) c.pool
+
+read272 c =
+  items read273 c (natural c)
+
+read273 c =
+  integer c
+
+read274 c =
+  items read275 c 2
+
+read275 c =
+  (read11 c)
+
+read276 c =
+  items read277 c (natural c)
+
+read277 c =
+  element (natural c) c.pool
+
+read278 c =
+  element (natural c) c.pool
+
+export
+decode text strings types effects authorities =
+  let c = Input (byteBlockFromString text) (Ref 0) (arrayFromList strings) (arrayMake types None) (arrayMake effects None) (arrayMake authorities None)
+  let result = read0 c
+  if c.index.value == stringByteLength text then result else panic "trailing prepared input"

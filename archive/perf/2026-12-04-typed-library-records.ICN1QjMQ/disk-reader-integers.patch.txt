@@ -1,0 +1,65 @@
+--- a/compiler/driver/prepared_decode.mdk
++++ b/compiler/driver/prepared_decode.mdk
+@@ -20,21 +20,28 @@
+   authorities : Array (Option (Ref Lib3.Authvar)),
+ }
+
++digitOf : Input -> Int
++digitOf c =
++  let i = c.index.value
++  let _ = if i < 0 || i >= byteBlockLength c.bytes then panic "truncated prepared input" else ()
++  let digit = byteBlockGetUnsafe i c.bytes - 48
++  c.index := i + 1
++  if digit < 0 || digit > 63 then panic "bad prepared number" else digit
++
+ natural : Input -> Int
+ natural c =
+-  let i = c.index.value
+-  c.index := i + 1
+-  let digit = if i < byteBlockLength c.bytes then byteBlockGetUnsafe i c.bytes - 48 else panic "truncated prepared input"
+-  let _ = if digit < 0 || digit > 63 then panic "bad prepared number" else ()
++  let digit = digitOf c
+   if digit < 32 then digit else (digit - 32) + 32 * natural c
+
+ element : Int -> Array a -> a
+-element n xs = if n < arrayLength xs then arrayGetUnsafe n xs else panic "bad prepared index"
++element n xs = if n >= 0 && n < arrayLength xs then arrayGetUnsafe n xs else panic "bad prepared index"
+
+ integer : Input -> Int
+ integer c =
+-  let code = natural c
+-  if code % 2 == 0 then code / 2 else (-1) - code / 2
++  let first = digitOf c
++  let high = if first >= 32 then natural c else 0
++  let magnitude = (first % 32) / 2 + 16 * high
++  if first % 2 == 0 then magnitude else (-1) - magnitude
+
+ items : (Input -> a) -> Input -> Int -> List a
+ items read c n =
+@@ -727,7 +734,7 @@
+     0 =>
+       let index = natural c
+       let cell = Ref (read180 c)
+-      let _ = if index < arrayLength c.types then arraySetUnsafe index (Some cell) c.types else panic "bad reference ordinal"
++      let _ = if index >= 0 && index < arrayLength c.types then arraySetUnsafe index (Some cell) c.types else panic "bad reference ordinal"
+       cell
+     1 =>
+       optionOrPanic "missing reference" (element (natural c) c.types)
+@@ -882,7 +889,7 @@
+     0 =>
+       let index = natural c
+       let cell = Ref (read216 c)
+-      let _ = if index < arrayLength c.effects then arraySetUnsafe index (Some cell) c.effects else panic "bad reference ordinal"
++      let _ = if index >= 0 && index < arrayLength c.effects then arraySetUnsafe index (Some cell) c.effects else panic "bad reference ordinal"
+       cell
+     1 =>
+       optionOrPanic "missing reference" (element (natural c) c.effects)
+@@ -1012,7 +1019,7 @@
+     0 =>
+       let index = natural c
+       let cell = Ref (read256 c)
+-      let _ = if index < arrayLength c.authorities then arraySetUnsafe index (Some cell) c.authorities else panic "bad reference ordinal"
++      let _ = if index >= 0 && index < arrayLength c.authorities then arraySetUnsafe index (Some cell) c.authorities else panic "bad reference ordinal"
+       cell
+     1 =>
+       optionOrPanic "missing reference" (element (natural c) c.authorities)
