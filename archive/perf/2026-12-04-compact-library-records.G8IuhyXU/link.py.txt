@@ -1,0 +1,35 @@
+"""Use the official stage B link for an experimentally instrumented compiler and native package."""
+from pathlib import Path
+import os,subprocess,sys,shutil
+source,installed,captured,prepared,out=map(Path,sys.argv[1:])
+out.mkdir()
+# The partitioner broadcasts external declarations from the IR preamble.
+# The capture tool originally emitted its four declarations beside the hooks.
+import re
+ir=(captured/'cli.ll').read_text()
+foreign=re.compile(r'^declare (?:i64|void) @(?:capture_tree|prepared_syntax|study_core_value|study_facts_slot)\([^\n]*\)\n',re.M)
+declarations=foreign.findall(ir)
+assert len(declarations)==4
+ir=foreign.sub('',ir)
+first=ir.index('declare ')
+(out/'input.ll').write_text(ir[:first]+''.join(declarations)+ir[first:])
+del ir
+build=(source/'test/build_native_medaka.sh').read_text().split('# ---- STAGE A (WARM)')[0]
+old='ROOT="$(cd "$(dirname "$0")/.." && pwd)"'
+assert build.count(old)==1
+build=build.replace(old,'ROOT="$VM_CHECKOUT"')
+build+='''
+set -e
+[ -n "$PCG_BIN" ] && [ -x "$EMITTER" ]
+"$CC" -O2 $GC_SECTION_CFLAGS -c "$VM_CAPTURED/provenance.c" -o "$WORK/stamp.o"
+"$CC" -O2 $GC_SECTION_CFLAGS -pthread -I"$ROOT/runtime" -c "$VM_PREPARED/read.c" -o "$WORK/read.o"
+mkdir "$WORK/pkg"
+pkg_build "$WORK/pkg" -O2
+log="$VM_LINKED/link.log"
+pcg_link "$VM_LINKED/input.ll" "$VM_LINKED/medaka" -O2 "$log" "$WORK/stamp.o" "$WORK/pkg/package.o" "$PKG_LDFLAG" "$WORK/read.o" "$VM_PREPARED/graphs.o" || { tail -30 "$log"; exit 1; }
+echo "$PCG_MODE_USED $PCG_PARTS_USED"
+'''
+script=out/'link.sh';script.write_text(build)
+spenv=dict(os.environ,VM_CHECKOUT=str(source),VM_CAPTURED=str(captured),VM_PREPARED=str(prepared),VM_LINKED=str(out),MEDAKA_BUILD_CACHE_DIR='',MEDAKA_CODEGEN_JOBS='1')
+subprocess.run(['sh',script],cwd=source,env=spenv,check=True)
+shutil.copytree(installed/'stdlib',out/'stdlib')
