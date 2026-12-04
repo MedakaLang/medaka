@@ -11,6 +11,7 @@ import backend.bc_object.{BytecodeObject, FunctionCode}
 import backend.emit_plan.{buildEmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
+import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.resolve.{keyedWalk, ppResError}
@@ -154,8 +155,9 @@ savedExpressions : Unit ->
   <IO> Result String (List String, List Int, Option String)
 savedExpressions _ = do
   let rt =
-    parseLocated
-      "export\nextern Ref : a -> Ref a\nextern setRef : Ref a -> a -> Unit\n"
+    desugar
+      (parseLocated
+        "export\nextern Ref : a -> Ref a\nextern __setRef__ : Ref a -> a -> Unit\n")
   s0 <- openSession (keyedWalk rt [] (85675, 85676)) []
   start <- unit s0 "counter = Ref 0\nmain = ()\n"
   (obj, _, names, _) <- phrase start (sessionRows s0)
