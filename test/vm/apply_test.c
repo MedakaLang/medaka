@@ -35,7 +35,7 @@ static object make_object(unsigned constant) {
   word(&o, 1); o.data[o.n++] = 'm'; o.data[o.n++] = 0; word(&o, 0);
   word(&o, 1); o.data[o.n++] = 0; o.data[o.n++] = 0; word(&o, constant); word(&o, 0);
   word(&o, 2); o.data[o.n++] = 0; word(&o, 1); o.data[o.n++] = 0; word(&o, 2);
-  word(&o, 9);
+  word(&o, 10);
   const unsigned char entry[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char tuple[] = {MDK_BC_LOAD_SLOT, 0, 0, 0, 0,
     MDK_BC_LOAD_SLOT, 1, 0, 0, 0, MDK_BC_LOAD_SLOT, 2, 0, 0, 0,
@@ -64,6 +64,7 @@ static object make_object(unsigned constant) {
   };
   if (constant & 1) function(&o, 'b', 1, located, sizeof(located));
   else function(&o, 'b', 1, both, sizeof(both));
+  function_layout(&o, 'c', 0, 0, 16, next, sizeof(next));
   word(&o, 2); o.data[o.n++] = 0; o.data[o.n++] = 1;
   word(&o, 1); o.data[o.n++] = 'm';
   word(&o, 1); word(&o, 4); word(&o, 1); word(&o, 8);
@@ -394,6 +395,18 @@ static int input_constants(void) {
   return ok;
 }
 
+static int capture_extent(mdk_vm_program *program) {
+  mdk_vm_word captures[16] = {0};
+  mdk_vm_word closure = mdk_vm_closure_new(program, 9, captures);
+  mdk_vm_word *header = GC_malloc(MDK_VM_CAPTURE_START * sizeof(*header));
+  if (!closure || !header) return 0;
+  memcpy(header, (const void *)(uintptr_t)closure, MDK_VM_CAPTURE_START * sizeof(*header));
+  mdk_vm_word short_closure = (mdk_vm_word)(uintptr_t)header;
+  mdk_vm_callable_info info;
+  return mdk_vm_callable(closure, program, &info) && info.owner == program && info.target == 9 &&
+         !mdk_vm_callable(short_closure, program, &info) && !mdk_vm_callable(short_closure, NULL, &info);
+}
+
 static int saturated_capture_limits(mdk_vm_program *program) {
   mdk_vm_word captured = 85;
   mdk_vm_word closure = mdk_vm_closure_new(program, 6, &captured);
@@ -425,7 +438,7 @@ int vm_apply_tests(void) {
   object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};
-  if (!program || !saturated_capture_limits(program)) goto fail;
+  if (!program || !capture_extent(program) || !saturated_capture_limits(program)) goto fail;
   const mdk_vm_limits limits = {256, 32, 1000};
   mdk_vm_word values[] = {3, 5, 7};
   const mdk_vm_word factory_args[] = {3, 5, 7};
