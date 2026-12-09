@@ -1,0 +1,17 @@
+from pathlib import Path
+import subprocess as sp,sys,os
+src,out=map(Path,sys.argv[1:]);out.mkdir()
+rt=src/'runtime'
+driver=out/'driver.c'
+driver.write_text('#include "medaka_abi.h"\nconst long long MDK_PROGRAM_ABI_SYMBOL=MDK_ABI_VERSION;\nint vm_apply_tests(void); int vm_closure_tests(void);\nint mdk_program_main(int argc,char **argv){(void)argc;(void)argv;return vm_apply_tests() || vm_closure_tests();}\n')
+env={k:v for k,v in os.environ.items() if not k.startswith(('GC_','MDK_GC_'))}
+for level in ['-O0','-O2']:
+    exe=out/('suite'+level)
+    sp.run(['clang-21',level,'-g','-pthread','-I'+str(rt),driver,src/'test/vm/apply_test.c',src/'test/vm/closure_test.c',*sorted(rt.glob('*.c')),*sorted((rt/'vm').glob('*.c')),'-lgc','-lm','-ldl','-o',exe],check=True)
+    for extra in [{},{'GC_ENABLE_INCREMENTAL':'1'},{'GC_ALL_INTERIOR_POINTERS':'1'}]:
+        r=sp.run([exe],env=dict(env,GC_MARKERS='1',**extra),capture_output=True,timeout=240)
+        assert not r.returncode,(level,extra,r.stderr[-600:])
+        print(level,extra,'passed',flush=True)
+supp=src/'archive/perf/2026-12-03-installed-library-environment.0jteqh2r/bdw-stack.supp.txt'
+sp.run(['valgrind','--tool=memcheck','--error-exitcode=98','--undef-value-errors=no','--suppressions='+str(supp),'--log-file='+str(out/'memcheck.log'),exe],env=dict(env,GC_MARKERS='1'),check=True,timeout=360)
+print('Memcheck passed',flush=True)

@@ -695,3 +695,44 @@ test "a guarded forward requires the tested Int literal and preserves every argu
         lit 2,
       ]),
   ]
+
+test "a fixed literal follows the original operands only at a saturated call" =
+  let site = CallSite CallDynamic False noDeclLoc
+  let var x = CVar x AGlobal
+  let mask = CLit (LU64 4294967295 4294967295)
+  let call head args = CApp (var head) args site
+  let read x = call x [CLit LUnit]
+  let body = [var "a", var "b", mask]
+  let args = [read "first", read "second"]
+  let apply head operands actual = do
+    row <- forwarding omEmpty ["a", "b"] (call head operands)
+    map (cexprSexp defaultSexpMode) (unfoldAt row actual site)
+  expectAll [
+    expectEqual
+      (Some (cexprSexp defaultSexpMode (call "worker" (args ++ [mask]))))
+      (apply "worker" body args),
+    expectEqual None (apply "worker" body [read "first"]),
+    expectEqual None (apply "worker" body (args ++ [mask])),
+    expectEqual None (apply "worker" [var "b", var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", mask] args),
+    expectEqual None (apply "worker" [var "a", var "b", read "extra"] args),
+    expectEqual None (apply "worker" [var "a", var "b", mask, mask] args),
+    expectEqual None (apply "a" body args),
+  ]
+
+test "a forwarding chain keeps the scalar argument of its final worker" =
+  expectCase
+    (callOf "chain" (intLit 4) "false")
+    (callOf "worker" "(CLit (LInt 4)) (CLit (LChar \"b\"))" "false")
+    "5"
+    (passCase
+      inlineAll
+      "main"
+      """
+worker : Int -> Char -> Int
+worker x _ = x + 1
+withChar x = worker x 'b'
+chain x = withChar x
+main = chain 4
+""")

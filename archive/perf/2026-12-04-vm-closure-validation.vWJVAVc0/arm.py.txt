@@ -1,0 +1,9 @@
+from pathlib import Path
+import os,subprocess,sys
+source,work,gc=map(Path,sys.argv[1:]);rt=source/'runtime';vm=rt/'vm';out=work/'product-tests'
+cc=['aarch64-linux-gnu-gcc','-O2','-fdata-sections','-ffunction-sections','-pthread','-I'+str(gc/'usr/include'),'-I'+str(rt),'-static','-Wl,--gc-sections']
+subprocess.run([*cc,out/'driver.c',source/'test/vm/apply_test.c',source/'test/vm/closure_test.c',*sorted(rt.glob('*.c')),*sorted(vm.glob('*.c')),gc/'usr/lib/aarch64-linux-gnu/libgc.a','-lm','-ldl','-o',out/'product-arm64'],check=True)
+base={k:v for k,v in os.environ.items() if not k.startswith(('GC_','MDK_GC_'))}
+for extra in ({},{'GC_ALL_INTERIOR_POINTERS':'1'},{'GC_ENABLE_INCREMENTAL':'1'}):
+ subprocess.run(['qemu-aarch64',out/'product-arm64'],env=dict(base,GC_MARKERS='1',**extra),check=True,timeout=150)
+ print('ARM64',extra,'passed',flush=True)
