@@ -595,7 +595,45 @@ once and chooses source fallback or strict refusal. The parent of a plain multi-
 sibling's subject is checked from source so its private bindings are available.
 When interpreter doctests add examples to the entry, both elaborations share
 the relocated stdlib trees and the first drive's source-import recordings.
-The 100 ms startup target remains open in MedakaLang/medaka#4792.
+The 100 ms startup target remains open in MedakaLang/medaka#4792 for a program's
+first run. Later runs of the same program meet it through the run cache (§3.7).
+
+### 3.7 The run cache
+
+A plain `medaka run` on the VM keeps the object step 4 produced, and the next run of
+the same program executes it after step 1 alone (`compiler/tools/run_cache.mdk`,
+D5). The loader still runs, so module resolution is always the live one: a file that
+appears earlier on a search root, a dependency or root changed in `medaka.toml` or
+an edited import is seen because the modules the loader returns differ.
+
+An entry is found by a SHA-256 over every input the object and the warnings printed
+before the program starts are a function of:
+
+- the binary: its build fingerprint and its file's path, size and modification time;
+- the flags before the entry, the entry path, the stdlib directory and the search
+  roots;
+- the prelude texts and, for each module the loader returned, its id, path and source
+  digest;
+- the loader's verdicts on those modules: trusted roots, trust classes, stdlib
+  ownership and test siblings;
+- `MEDAKA_VM_LINK` and whether interface files are disabled.
+
+The program's own arguments are not part of the key. An entry is two files under
+`run/` in the cache directory: the object's bytes, and a header carrying the entry
+function's index, the object's SHA-256 and the warnings. Each is written beside its
+target and renamed into place, so a concurrent run reads a whole entry or none. A
+damaged entry reads as none and is replaced. The directory holds 512 programs; past
+that the older half is removed.
+
+A hit prints the kept warnings and then loads the object. The order matters: loading
+evaluates the program's top-level values, and one that traps ends the run.
+
+Runs that produce something an entry does not hold bypass the cache in both
+directions: `--json`, `MEDAKA_PERF`, `MEDAKA_STAGE_COUNTS`, `MEDAKA_VM_LINK_REPORT`, a
+selected target profile, a probe build, a program read from standard input, and any
+run that reported a stale interface file. `MEDAKA_NO_RUN_CACHE=1` turns it off;
+`make` and `test/run_gates.sh` export it so that a test or gate always prepares the
+program it runs.
 
 ## 4. The ABI is a contract (V0)
 
@@ -944,6 +982,9 @@ named so overturning is cheap.
   replace it on a V4 number without an ABI change.
 - **D5. Bytecode stays in memory through V5** (not a decision: a measurement). An
   on-disk cache (GHC's `.gbc`, 2025) is taken in V6 only if V4's startup numbers ask.
+  They asked: preparation alone put the first run of §9's startup and `fib 25` probes
+  over their budgets, so `run` keeps each prepared object on disk (§3.7). The package
+  itself is still linked, not cached.
 - **D6. The stdlib package is statically linked into `medaka`** (adopted; Q1, Q2). One
   artifact, no `dlopen`, one answer on Linux and macOS, staleness already guarded by the
   baked fingerprint; OCaml's toplevel links its stdlib the same way. Alternative: a
