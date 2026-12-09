@@ -51,7 +51,7 @@ runTargetFlag = prefixValue "--target"
 export
 runEngine : List String -> Result String RunEngine
 runEngine argv = match prefixValue "--engine" argv
-  None => Ok EvalEngine
+  None => Ok VmEngine
   Some "eval" => Ok EvalEngine
   Some "vm" => Ok VmEngine
   Some other => Err ("unknown run engine: " ++ other ++ "; expected eval or vm")

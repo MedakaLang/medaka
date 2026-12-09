@@ -1402,28 +1402,33 @@ test "an allocation failure is reported as out of memory with exit 1, built and 
         Err e => fail e),
     ])
 
-test "medaka run of the evaluator-panic and stack-overflow programs prints no seed, seeded" =
+test "seeded run reports errors without a test seed and the VM completes deep recursion" =
   withFixtures
     [
       ("typeerr.mdk", "main = println (debug (1 == \"a\"))\n"),
       ("cstack.mdk", cStackMainSrc),
     ]
     (dir =>
-      expectAll
-        (map
-          (name =>
-            labelFail
-              name
-              (withSpawn (runVerb "env" [
-                "MEDAKA_SEED=7",
-                medakaBin (),
-                "run",
-                "\{dir}/\{name}",
-              ]) ((code, out, err) => expectAll [
-                expectNotEqual 0 code,
-                expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-              ])))
-          ["typeerr.mdk", "cstack.mdk"]))
+      let run flags name =
+        runVerb
+          "env"
+          (["MEDAKA_SEED=7", medakaBin (), "run"]
+            ++ flags
+            ++ ["\{dir}/\{name}"])
+      expectAll [
+        withSpawn (run [] "typeerr.mdk") ((code, out, err) => expectAll [
+          expectNotEqual 0 code,
+          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+        ]),
+        withSpawn (run
+          ["--engine=eval"]
+          "cstack.mdk") ((code, out, err) => expectAll [
+          expectNotEqual 0 code,
+          expectTextContainsAll ["E-STACK-OVERFLOW"] err,
+          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+        ]),
+        expectEqual (Ok (0, "2400000\n", "")) (run [] "cstack.mdk"),
+      ])
 
 parseTestSrc : String
 parseTestSrc = """

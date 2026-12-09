@@ -1,0 +1,27 @@
+from pathlib import Path
+import collections,subprocess as sp,sys,tempfile,re,hashlib,os
+install,checkout,scratch=map(Path,sys.argv[1:])
+d=Path(tempfile.mkdtemp(dir=scratch,prefix='vm-actual-open-set-'));print(d,flush=True)
+lib=install/'stdlib';entry=checkout/'test/stage_count_fixtures/startup4.mdk'
+env={k:v for k,v in os.environ.items() if not k.startswith(('MEDAKA_','GC_'))}
+env.update(MEDAKA_ROOT=str(install),MEDAKA_STRICT='1',MEDAKA_VM_LINK='require',GC_MARKERS='1')
+for tag,args in [('source',['run','--engine=vm',entry]),('object',['test','--vm-probe','prepare-user',d/'entry',entry])]:
+    trace=d/(tag+'.trace')
+    p=sp.run(['strace','-qq','-f','-e','trace=open,openat','-s','4096','-o',trace,install/'medaka',*args],cwd=d,env=env,capture_output=True,timeout=60)
+    assert (p.returncode,p.stdout,p.stderr)==(0,b'hi\n' if tag=='source' else b'',b''),(tag,p)
+def relevant(p):
+    return p.suffix in ('.mdk','.mdki','.mdke','.mdkd') or p.name=='medaka.toml'
+def read_set(tag):
+    return {Path(m[1]) for line in (d/(tag+'.trace')).read_text().splitlines() if (m:=re.search(r'open(?:at)?\([^"]*"([^"]+)", O_RDONLY',line)) and relevant(Path(m[1]))}
+record={Path(p):digest for p,digest in re.findall(r'\("?([^()"\s]+)"? ([se][0-9a-f]{64})\)',(d/'entry.reads').read_text())}
+source=read_set('source');object_=read_set('object')
+assert record and source and object_
+for name,rows in [('source',source),('object',object_),('observed',record)]:
+    print(name,len(rows),collections.Counter(p.suffix for p in rows),flush=True)
+print('source opens missing from record',sorted(source-record.keys()),flush=True)
+print('object opens missing from record',sorted(object_-record.keys()),flush=True)
+print('recorded but not opened in ordinary run',sorted(record.keys()-source),flush=True)
+assert source==object_ and source<=record.keys()
+for path,digest in record.items():
+    if digest.startswith('s'):assert digest[1:]==hashlib.sha256(path.read_bytes()).hexdigest(),path
+print('PASS',flush=True)

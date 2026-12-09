@@ -116,8 +116,8 @@ printf 'main = println "Hello world!"\n' > hello.mdk
 medaka run hello.mdk
 ```
 
-`medaka run` is the interpreter: it starts at once but runs slowly. For speed, use
-`medaka build`, the fast native path.
+`medaka run` checks the source and executes it on the bytecode VM. To compile
+a native executable for repeated runs, use `medaka build`.
 
 The first build bootstraps the compiler from the checked-in seed
 (`compiler/seed/emitter.ll.gz`); later rebuilds are faster. Leave the binary in

@@ -1,0 +1,328 @@
+--- a/compiler/driver/build_cmd.mdk
++++ b/compiler/driver/build_cmd.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -264 +265 @@
+-readPreludeText path = match readFile path
++readPreludeText path = match readObserved path
+--- a/compiler/driver/diagnostics.mdk
++++ b/compiler/driver/diagnostics.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -284 +285 @@
+-  Some file => match readFile file
++  Some file => match readObserved file
+@@ -3042 +3043 @@
+-  None => match readFile path
++  None => match readObserved path
+@@ -3477 +3478 @@
+-    None => resultOr "" (readFile path)
++    None => resultOr "" (readObserved path)
+--- a/compiler/driver/interface_files.mdk
++++ b/compiler/driver/interface_files.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -159 +160 @@
+-  | otherwise = match readFile (joinPath inputs.pnStdlibDir file)
++  | otherwise = match readObserved (joinPath inputs.pnStdlibDir file)
+@@ -257 +258 @@
+-  | otherwise = match readFile (joinPath inputs.pnStdlibDir "core.mdki")
++  | otherwise = match readObserved (joinPath inputs.pnStdlibDir "core.mdki")
+@@ -486,2 +487,2 @@
+-  readFile (joinPath dir "runtime.mdk"),
+-  readFile (joinPath dir "core.mdk"),
++  readObserved (joinPath dir "runtime.mdk"),
++  readObserved (joinPath dir "core.mdk"),
+@@ -544 +545 @@
+-    text <- fromResult (readFile (file ++ "d"))
++    text <- fromResult (readObserved (file ++ "d"))
+@@ -663 +664 @@
+-headerVerdict codec key path = match readFile path
++headerVerdict codec key path = match readObserved path
+@@ -711 +712 @@
+-    Some key => match readFile (moduleInterfacePath path)
++    Some key => match readObserved (moduleInterfacePath path)
+@@ -714 +715 @@
+-        FileLoaded => match readFile (path ++ "e")
++        FileLoaded => match readObserved (path ++ "e")
+@@ -734 +735 @@
+-syntaxVerdict key path = match readFile (path ++ "d")
++syntaxVerdict key path = match readObserved (path ++ "d")
+@@ -989 +990 @@
+-  else match readFile path
++  else match readObserved path
+@@ -1042 +1043 @@
+-        (readFile (moduleInterfacePath path))
++        (readObserved (moduleInterfacePath path))
+--- a/compiler/driver/loader.mdk
++++ b/compiler/driver/loader.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -175 +176 @@
+-  match readFile path
++  match readObserved path
+@@ -1046,0 +1048 @@
++export
+--- a/compiler/driver/profile_select.mdk
++++ b/compiler/driver/profile_select.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -49 +50 @@
+-profileOfManifest (Some path) = match readFile path
++profileOfManifest (Some path) = match readObserved path
+--- a/compiler/support/manifest.mdk
++++ b/compiler/support/manifest.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -324 +325 @@
+-    map (src => Some (readManifestText src)) (readFile "\{dir}/medaka.toml")
++    map (src => Some (readManifestText src)) (readObserved "\{dir}/medaka.toml")
+--- /dev/null
++++ b/compiler/support/observed_read.mdk
+@@ -0,0 +1,12 @@
++export
++readObserver : Ref (Option (String -> Result String String -> Unit))
++readObserver = Ref None
++
++export
++readObserved : (path : String) -> <FileRead path> Result String String
++readObserved path =
++  let result = readFile path
++  let _ = match !readObserver
++    None => ()
++    Some note => note path result
++  result
+--- a/compiler/tools/run_cmd.mdk
++++ b/compiler/tools/run_cmd.mdk
+@@ -0,0 +1,3 @@
++import tools.vm_read_receipt.{
++  ActiveVmReads(..), beginVmReads, observeImports, runLayout
++}
+@@ -26 +29 @@
+-import types.target_profile.{runProfile, selectedProfile}
++import types.target_profile.{runProfile, selectedProfile, profileName}
+@@ -201 +204 @@
+-  | UserRun
++  | UserRun (Option String)
+@@ -214,3 +217,10 @@
+-runVmProbeCmd _ ["run", path] = match executeVmProbe path
+-  Ok () => ()
+-  Err reason => runAbort ("VM test probe: " ++ reason)
++runVmProbeCmd sources ("prepare-user" :: path :: argv) =
++  let (ActiveVmReads finish) = beginVmReads ()
++  runInvocation (UserRun (Some path)) sources (["--engine=vm"] ++ argv)
++  match finish (path ++ ".reads")
++    Ok () => ()
++    Err reason => runAbort reason
++runVmProbeCmd _ ("run" :: path :: arguments) =
++  match executeVmProbe arguments path
++    Ok () => ()
++    Err reason => runAbort ("VM test probe: " ++ reason)
+@@ -225 +235 @@
+-runRunCmd = runInvocation UserRun
++runRunCmd = runInvocation (UserRun None)
+@@ -261 +271 @@
+-        UserRun => []
++        UserRun _ => []
+@@ -271 +281 @@
+-      let parseModule =
++      let baseParser =
+@@ -275,0 +286,3 @@
++      let parseModule = match invocation
++        UserRun (Some output) => observeImports output baseParser
++        _ => baseParser
+@@ -304 +317 @@
+-          UserRun => siblingPairsOf roots modsWithPath
++          UserRun _ => siblingPairsOf roots modsWithPath
+@@ -306,0 +320,17 @@
++      let _ = match invocation
++        UserRun (Some output) =>
++          let layout =
++            orExit
++              (runLayout
++                target
++                roots
++                modsWithPath
++                trusted
++                classes
++                flatStdlib
++                ownedStdlib
++                inputs.diSibling
++                (map profileName !selectedProfile)
++                allowInternal)
++          orExit (writeFile (output ++ ".layout") layout)
++        _ => ()
+@@ -356 +386 @@
+-          UserRun => None
++          UserRun path => map writeVmProbe path
+--- a/compiler/tools/stdlib_fingerprint.mdk
++++ b/compiler/tools/stdlib_fingerprint.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -64 +65,2 @@
+-    (mid => mapErr hostText (readFile "\{root}/\{replaceAll "." "/" mid}.mdk"))
++    (mid =>
++      mapErr hostText (readObserved "\{root}/\{replaceAll "." "/" mid}.mdk"))
+--- /dev/null
++++ b/compiler/tools/vm_read_receipt.mdk
+@@ -0,0 +1,141 @@
++import support.sexp_value.{SExp(..), parseSExp, renderSExp}
++import driver.loader.{
++  LoadedDecls, ModuleParser, loadedSourceDigest, loadedSourceOf, loadedHomeOf
++}
++import frontend.ast.{Decl(..), SiblingPair(..)}
++import frontend.resolve.{TrustClass(..), TrustClasses, moduleClass}
++import support.path.{canonicalOrSelf}
++import tools.printer.{programToString}
++import fs.{mkdirAll}
++import support.observed_read.{readObserver}
++import support.content_digest.{sha256Hex}
++import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert, omKeys}
++import string as S
++
++readValue : Result String String -> String
++readValue (Ok text) = "s" ++ sha256Hex text
++readValue (Err reason) = "e" ++ sha256Hex reason
++
++public export data ActiveVmReads =
++  ActiveVmReads (String -> <FileWrite> Result String Unit)
++
++export
++beginVmReads : Unit -> ActiveVmReads
++beginVmReads _ =
++  let inputs : Ref (OrdMap String) = Ref omEmpty
++  let changed = Ref False
++  readObserver := Some (path result =>
++    let digest = readValue result
++    match omLookup path !inputs
++      Some old => if old /= digest then changed := True
++      None => inputs := omInsert path digest !inputs)
++  ActiveVmReads (path =>
++    readObserver := None
++    if !changed then
++      Err "an input changed during VM preparation"
++    else
++      let record =
++        key => SList [SAtom key, SAtom (optionOr "" (omLookup key !inputs))]
++      writeFile path (renderSExp (SList (map record (omKeys !inputs)))))
++
++export
++checkVmReadFile : String -> <FileRead> Result String Unit
++checkVmReadFile text = do
++  parsed <- mapErr (_ => "invalid observed reads") (parseSExp text)
++  match parsed
++    SList rows => map (_ => ()) (traverse checkRow rows)
++    _ => Err "invalid observed reads"
++
++checkRow : SExp -> <FileRead> Result String Unit
++checkRow (SList [SAtom path, SAtom expected]) =
++  if readValue (readFile path) == expected then
++    Ok ()
++  else
++    Err ("changed input " ++ path)
++checkRow _ = Err "invalid observed read"
++
++frame : String -> String
++frame text = "\{intToString (S.byteLength text)}:\{text}"
++
++row : String -> List String -> String
++row kind fields = frame (S.join "" (map frame (kind :: fields)))
++
++imports : List Decl -> String
++imports declarations =
++  programToString
++    (filter
++      (d => match d
++        DUse _ _ _ => True
++        _ => False)
++      declarations)
++
++export
++observeImports : String -> ModuleParser -> <IO> ModuleParser
++observeImports output parse =
++  let dir = output ++ ".imports"
++  let _ = match mkdirAll dir
++    Ok () => ()
++    Err reason => panic reason
++  path src => match parse path src
++    Err fault => Err fault
++    Ok ds =>
++      let _ =
++        match writeFile "\{dir}/\{loadedSourceDigest path src}" (imports ds)
++          Ok () => ()
++          Err reason => panic reason
++      Ok ds
++
++trustName : TrustClass -> String
++trustName TrustOwnProject = "project"
++trustName TrustNoProject = "no-project"
++trustName TrustDependency = "dependency"
++
++moduleRow : TrustClasses -> LoadedDecls -> <IO> Result String String
++moduleRow classes (mid, path, decls) = match (
++  loadedSourceOf path,
++  loadedHomeOf mid,
++)
++  (Some src, Some (whereRead, home)) =>
++    Ok
++      (row "module" [
++        mid,
++        path,
++        whereRead,
++        home,
++        canonicalOrSelf path,
++        loadedSourceDigest path src,
++        imports decls,
++        trustName (moduleClass classes mid),
++      ])
++  _ => Err ("no recorded load for " ++ path)
++
++export
++runLayout : String ->
++  List String ->
++  List LoadedDecls ->
++  List String ->
++  TrustClasses ->
++  Bool ->
++  List String ->
++  List SiblingPair ->
++  Option String ->
++  Bool ->
++  <IO> Result String String
++runLayout entry roots mods trusted classes flat owned siblings profile internal =
++  do
++    modules <- traverse (moduleRow classes) mods
++    let pairs = map (p => row "sibling" [p.spSibling, p.spSubject]) siblings
++    let switches =
++      map
++        (name => row "option" (name :: toList (getEnv name)))
++        ["MEDAKA_STRICT", "MEDAKA_VM_LINK", "MEDAKA_NO_INTERFACE"]
++    let package = toList (map sha256Hex (vmPackageInterface ()))
++    let fields = [
++      row "compiler" (buildFingerprint () :: package),
++      row "run" [entry, canonicalOrSelf ".", display internal],
++      row "roots" roots,
++      row "profile" (toList profile),
++      row "trusted" trusted,
++      row "owned" (display flat :: owned),
++    ]
++    Ok (sha256Hex (S.join "" (fields ++ switches ++ pairs ++ modules)))
+--- a/compiler/tools/vm_run.mdk
++++ b/compiler/tools/vm_run.mdk
+@@ -0,0 +1 @@
++import support.observed_read.{readObserved}
+@@ -1089,2 +1090,2 @@
+-  rsrc <- mapErr hostText (readFile "\{stdlibRoot}/runtime.mdk")
+-  csrc <- mapErr hostText (readFile "\{stdlibRoot}/core.mdk")
++  rsrc <- mapErr hostText (readObserved "\{stdlibRoot}/runtime.mdk")
++  csrc <- mapErr hostText (readObserved "\{stdlibRoot}/core.mdk")
+--- a/compiler/tools/vm_test_probe.mdk
++++ b/compiler/tools/vm_test_probe.mdk
+@@ -16,2 +16,2 @@
+-executeVmProbe : String -> <IO> Result String Unit
+-executeVmProbe path = do
++executeVmProbe : List String -> String -> <IO> Result String Unit
++executeVmProbe arguments path = do
+@@ -23 +23 @@
+-  program <- vmLoadObject (byteBlockFromIntArray dataBytes) []
++  program <- vmLoadObject (byteBlockFromIntArray dataBytes) arguments

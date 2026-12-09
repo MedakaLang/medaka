@@ -78,7 +78,7 @@ runHelpText = stringConcat [
   "                    failure (bad import, malformed source) still prints human\n",
   "                    text on stderr and exits 1 with no envelope, so a\n",
   "                    consumer must handle both.\n",
-  "  --engine <name>   eval (default) or vm (experimental)\n",
+  "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -87,8 +87,9 @@ runHelpText = stringConcat [
   "                    There is no `build --release`; a native build is always\n",
   "                    optimized. Kept so a `--release` in a shared script does\n",
   "                    not make `medaka run` fail.\n", "\n",
-  "`run` is the interpreter: it starts at once but runs slowly. For speed, use\n",
-  "`medaka build`, the fast native path.\n", "\n",
+  "`run` checks the source and executes it on the bytecode VM by default.\n",
+  "Use `medaka build` to compile a native executable for repeated runs.\n",
+  "\n",
   "Args after <file.mdk> are passed through to the program's own `args`.\n",
   "`medaka run -` reads the program from standard input (a heredoc), so the\n",
   "program's own `readAll`/`readLine` see end-of-file; a script that is also a\n",
@@ -100,9 +101,9 @@ runArgSpec : ArgSpec
 runArgSpec = spec "run" [
   switch ["--json"] "emit the structured-diagnostics envelope on stderr",
   switch ["--allow-internal"] "permit internal-only externs outside stdlib/",
-  switch ["--release"] "accepted and ignored (eval is never optimized)",
+  switch ["--release"] "accepted and ignored by both interpreters",
   value ["--target"] "NAME" "target profile `main` must also fit",
-  value ["--engine"] "eval|vm" "interpreter engine (default: eval)",
+  value ["--engine"] "eval|vm" "interpreter engine (default: vm)",
 ]
 
 data PerfMarks = PerfMarks {

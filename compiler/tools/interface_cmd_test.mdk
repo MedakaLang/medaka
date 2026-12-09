@@ -1210,7 +1210,7 @@ exitOfRun argv = match runCommandBatch "env" 1 [argv]
   [r] => exitOf r
   _ => None
 
-test "a fresh interpreter serves marked trees from independent writers with overlapping evidence ordinals" = withScratchDir
+test "a fresh evaluator serves marked trees from independent writers with overlapping evidence ordinals" = withScratchDir
   (dir =>
     let root = "\{dir}/root"
     let stdlib = "\{root}/stdlib"
@@ -1238,9 +1238,9 @@ test "a fresh interpreter serves marked trees from independent writers with over
         let results = runCommandBatch "env" 1 [
           arg [] ["interface", "write", "\{stdlib}/doubles.mdk"],
           arg [] ["interface", "write", "\{stdlib}/pairs.mdk"],
-          arg [] ["run", target],
-          arg ["MEDAKA_NO_INTERFACE=1"] ["run", target],
-          arg ["MEDAKA_STAGE_COUNTS=1"] ["run", target],
+          arg [] ["run", "--engine=eval", target],
+          arg ["MEDAKA_NO_INTERFACE=1"] ["run", "--engine=eval", target],
+          arg ["MEDAKA_STAGE_COUNTS=1"] ["run", "--engine=eval", target],
         ]
         match results
           [Ok (0, _, ""), Ok (0, _, ""), Ok served, Ok cold, Ok (0, _, counts)] => expectAll
@@ -1343,17 +1343,19 @@ mismatchedCompanion root stdlib target output =
     arg [] ["interface", "write", "\{stdlib}/doubles.mdk", pairs],
     ["cp", saved, pairs ++ "e"],
     arg [] ["interface", "verify", pairs],
-    arg [] ["run", target],
+    arg [] ["run", "--engine=eval", target],
+    arg ["MEDAKA_STRICT=1"] ["run", "--engine=eval", target],
     arg ["MEDAKA_STRICT=1"] ["run", target],
   ]
   match results
-    [Ok (0, _, ""), Ok (0, _, ""), Ok (0, _, ""), Ok verdict, Ok fallback, Ok strict] => expectAll
+    [Ok (0, _, ""), Ok (0, _, ""), Ok (0, _, ""), Ok verdict, Ok fallback, Ok strict, Ok vm] => expectAll
       [
         expectEqual
           (1, "stale: marked trees (.mdke) interface (.mdki)\n", "")
           verdict,
         expectEqual (0, output, stale) fallback,
         expectEqual (1, "", stale) strict,
+        expectEqual (0, output, "") vm,
       ]
     _ => fail (debug results)
 

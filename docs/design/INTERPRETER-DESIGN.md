@@ -823,9 +823,41 @@ V4 is met when, on the build box:
 | engines differential | eval, vm, native, wasm agree on every corpus |
 | [Performance report](../../archive/perf/README.md) | an independent dated report with the method and results, as #4758's historical measurement |
 
-The December 2 linked VM met both survey-port targets and completed both large
-inputs. Four-import startup took 230 ms and `fib 25` took 27 times native.
-[Measurements and reproduction commands](../../archive/perf/2026-12-02-linked-run-acceptance.xm1fvRlY/REPORT.md).
+The December 2 linked VM ran the regex census in 164 ms (7.24× Python) and the
+TOML grouping in 193 ms (5.39× Python). It reversed a million strings and walked
+100,000 files. Four-import startup took 162 ms and `fib 25` took 61 ms (16.9×
+native). Both still exceeded their targets in that acceptance run.
+[Measurements and reproduction commands](../../archive/perf/2026-12-02-default-run-acceptance.cnRuXc8n/REPORT.md).
+
+Subsequent dispatch work reduced median `fib 35` from 975 to 796 ms. In that
+paired comparison `fib 0` took 64 ms and `fib 25` took 70 ms. Most elapsed
+time on the smaller Fibonacci command came before the recursive workload.
+[Dispatch measurements](../../archive/perf/2026-12-02-vm-decoded-unary-calls.1oqp4bg_/REPORT.md).
+
+With ordinary and interface callback transfers integrated, bare `medaka run`
+selected the linked VM for all six acceptance programs. Four-import startup
+took 156 ms and `fib 25` took 70 ms (25.3× native). Both survey scripts and
+both large inputs passed.
+[Packaged rehearsal and collector controls](../../archive/perf/2026-12-02-default-run-callbacks.B5igCO/REPORT.md).
+
+The rehearsal with captured callbacks and project imports also ran the million-byte
+fallback parser and a grouped SQLite query with bare `medaka run`. Startup and Fibonacci
+still exceeded their targets in the release archive. With shared Core validation and resolved
+native frames, those two probes took 154 ms and 67 ms (22.8× native). The archive also
+passed the SQL parser corpus, gzip decompression and a self-hosted typechecker example.
+[Application checks and release timings](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md).
+
+Resolving exact native calls at bytecode load time nearly halved the elapsed time for a 256 KiB checksum on two CPUs. The release rehearsal still took 159 ms for four-import startup and 69 ms for Fibonacci 25 (17.3× native). [Checksum comparison](../../archive/perf/2026-12-02-prelinked-native-calls.reysi9oy/REPORT.md) · [Release measurements](../../archive/perf/2026-12-02-default-run-applications.dLrtyh/REPORT.md#release-archive-with-native-calls-resolved-at-load-time).
+
+A prepared bytecode object ran the four-import probe in 10–11 ms and a Fibonacci 25
+variant in 17 ms in fresh processes. These timings exclude validating a reusable source
+cache entry. [Source and prepared-object comparison](../../archive/perf/2026-12-02-prebuilt-vm-startup.w8dsac9x/REPORT.md).
+
+A native prototype validated the installed package, interface files, source graph, execution options and bytecode before replay in one fresh process. Four-import startup took 19.5–23.1 ms on repeat and 285–376 ms for the first preparation and execution. The release rehearsal still misses both first-use budgets. A subsequent prototype records the compiler's actual reads and publishes the bytecode before executing the already prepared program. The four-import probe took 193–211 ms on first use and 32 ms on repeat. Changes between compilation and publication invalidated the entry.
+[Input validation, first-use measurements and reproduction](../../archive/perf/2026-12-03-observed-bytecode-inputs.9zhYM4wP/REPORT.md).
+[Installed-input validation](../../archive/perf/2026-12-02-vm-repeat-source-validation.TCLvw8Ib/REPORT.md) · [Native replay and first-use measurements](../../archive/perf/2026-12-02-validated-vm-replay.KO5AQFTP/REPORT.md).
+
+The first-use body-omission experiment saved 18–25 ms on four-import startup and exposed two cases that require live library bodies. With only the installed prelude prepared in advance, the four-import program still took 127–137 ms from entry into the run driver. [First-use measurements and correctness controls](../../archive/perf/2026-12-03-first-use-library-bodies.Kay2oOap/REPORT.md).
 
 V5 is met when every scenario in the six open REPL issues passes as a pinned test and an
 agent can drive a session through `medaka mcp`.
@@ -940,6 +972,10 @@ named so overturning is cheap.
   replaces it); nothing to decide, unsequenced.
 
 ## 12. Milestones
+
+The table records the November 11 plan. By December 2 the installed VM could link
+the stdlib package, call its closures and interface methods, and lower only user
+modules for both survey programs. Section 9 tracks the default-switch results.
 
 | milestone | delivers | done when | issues | state 2026-11-11 |
 |---|---|---|---|---|

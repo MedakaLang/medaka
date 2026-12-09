@@ -1035,7 +1035,7 @@ apply f x =
     if d > evalDepthLimit then
       runtimePanic
         EStackOverflow
-        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; `medaka run` has no tail-call optimisation, so build a native binary with `medaka build`"
+        "recursion too deep: evaluator call depth exceeded \{intToString evalDepthLimit}; try `medaka run --engine=vm` or build a native binary with `medaka build`"
   let r = applyDispatch f x
   evalDepthRef := d - 1
   r

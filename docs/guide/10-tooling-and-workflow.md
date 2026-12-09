@@ -115,12 +115,14 @@ total.mdk: total 4/4 passed
 
 Both doctests matched, the property held for its 100 generated pairs, and the named
 test passed. The last line counts all four. The `main` at the bottom is there
-only so the file also runs with `medaka run`.
+only so the file also runs with `medaka run`. That command executes `main`
+on the bytecode VM. To compare its result with the tree evaluator, run
+`medaka run --engine eval total.mdk`.
 
 `test` compiles the file with the native backend, the same one `medaka build`
 uses, and runs the doctests, properties and named tests through that binary,
 which is what the `[native]` on each line records. `--engines eval` runs them in
-the interpreter instead, and `--engines eval,native` runs them under both and
+the tree evaluator, and `--engines eval,native` runs them under both and
 fails if either engine fails. `--engines vm` runs the same doctests, properties
 and named tests on the bytecode VM. Each test section gets a fresh process.
 `--engines wasm` builds them for WebAssembly and
@@ -160,7 +162,7 @@ sessions. It is for finding out what an expression does, not for building anythi
 
 The [playground](https://medaka-lang.dev) is the same compiler, compiled to
 WebAssembly and running in your browser with no server. It offers one action: edit,
-run, read the output. That is `medaka run` in a sandbox. There is no `fmt`, `lint`,
+run, read the output. The browser executes the WebAssembly build. There is no `fmt`, `lint`,
 `test`, or project layout there, because there is no filesystem. Use it to try
 something in a few seconds, and switch to the command line once you are keeping the
 code.

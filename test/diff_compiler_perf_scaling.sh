@@ -5018,15 +5018,15 @@ fi
 fi   # end PERF_ONLY unit: matchlits
 
 if want findall; then   # PERF_ONLY unit: findall
-# ── findall — `regex.findAll` under `medaka run`, the tree-walker over a stdlib loop (#4627) ──
+# ── findall — `regex.findAll` under `medaka run --engine=eval`, the tree-walker over a stdlib loop (#4627) ──
 #
 # Every other unit profiles a COMPILER stage. This one grades the INTERPRETER on a real
-# stdlib workload: `R.findAll` over N and 2N lines of text, run by `$MEDAKA run`, the
+# stdlib workload: `R.findAll` over N and 2N lines of text, run by the tree evaluator in the
 # binary under test. The fixture times and measures its own `findAll` call (allocBytes
 # and the monotonic clock taken around it), so load, check and interpreter setup are
 # outside both figures and nothing needs netting out.
 #
-# What it grades: findAll's GROWTH on `run`. The Pike VM is linear in the subject, so a
+# What it grades: findAll's GROWTH on the tree evaluator. The Pike VM is linear in the subject, so a
 # correct interpreter reads ~2.0x per doubling. The per-PR arm is ALLOCATION (the
 # interpreter's allocation is a function of the program, so one run per size); the TIME
 # arm (min-of-K, heap pinned, under TIME_FLOOR it SKIPs) runs where TIME_ARM=1.
@@ -5061,7 +5061,7 @@ findall_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$fak" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$FAMEDAKA" run "$1" 2>/dev/null | grep '^findall ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$FAMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^findall ' >> "$2"
     _i=$((_i+1))
   done
 }
@@ -5119,9 +5119,9 @@ fi
 fi   # end PERF_ONLY unit: findall
 
 if want walkdir; then   # PERF_ONLY unit: walkdir
-# ── walkdir — `fs.walkDir` under `medaka run`, over one flat directory of N files (#4629) ──
+# ── walkdir — `fs.walkDir` under `medaka run --engine=eval`, over one flat directory of N files (#4629) ──
 #
-# What it grades: walkDir's GROWTH on `run`. A linear walk reads ~2.0x per doubling.
+# What it grades: walkDir's GROWTH on the tree evaluator. A linear walk reads ~2.0x per doubling.
 # The per-PR arm is ALLOCATION (one run per size); the TIME arm (min-of-K, heap pinned,
 # under TIME_FLOOR it SKIPs) runs where TIME_ARM=1. The count is asserted, so a wrong
 # answer or a dead run is a failure, never a pass.
@@ -5160,7 +5160,7 @@ walkdir_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$wdk" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$WDMEDAKA" run "$1" 2>/dev/null | grep '^walkdir ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$WDMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^walkdir ' >> "$2"
     _i=$((_i+1))
   done
 }
@@ -5218,9 +5218,9 @@ else
 fi
 fi   # end PERF_ONLY unit: walkdir
 if want tomlent; then   # PERF_ONLY unit: tomlent
-# ── tomlent — `toml.tableEntries` under `medaka run`, over a document of N `[[gate]]` entries (#4628) ──
+# ── tomlent — `toml.tableEntries` under `medaka run --engine=eval`, over a document of N `[[gate]]` entries (#4628) ──
 #
-# What it grades: tableEntries' GROWTH on `run`. It reads the document's pairs once, so
+# What it grades: tableEntries' GROWTH on the tree evaluator. It reads the document's pairs once, so
 # a correct implementation is ~2.0x per doubling; an index loop over `tableEntry` scans
 # every pair per entry and reads ~4x. The fixture parses the document first and times
 # only the `tableEntries` call (allocBytes and the monotonic clock taken around it), so
@@ -5256,7 +5256,7 @@ tomlent_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$tek" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$TEMEDAKA" run "$1" 2>/dev/null | grep '^tomlent ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$TEMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^tomlent ' >> "$2"
     _i=$((_i+1))
   done
 }

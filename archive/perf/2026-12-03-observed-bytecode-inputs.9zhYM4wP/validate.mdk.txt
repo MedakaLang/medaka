@@ -1,0 +1,101 @@
+import driver.loader.{
+  loadProgramFilesUsing, targetEntryRoots, loadErrorMessage,
+  loadedSourceDigest, dropPathTriple, projectTrust, stdlibOwnership
+}
+import driver.profile_select.{selectProjectProfile}
+import driver.diagnostics.{siblingPairsOf}
+import frontend.parser.{parseLocatedResult}
+import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert, omFromPairs}
+import support.sexp_value.{SExp(..), parseSExp}
+import support.observed_read.{readObserver}
+import types.target_profile.{profileName}
+import tools.vm_run.{vmLinkVerdict, vmPathFor, VmPath(..)}
+import tools.vm_read_receipt.{runLayout}
+import support.content_digest.{sha256Hex}
+import bytes as B
+import crypto.sha256_fast.{sha256Fast}
+import hex as Hex
+import string as S
+
+must (Ok result) = result
+must (Err msg) =
+  ePutStrLn (display msg)
+  exit 78
+  panic "unreachable"
+
+frame text = "\{intToString (S.byteLength text)}:\{text}"
+
+currentLayout image entry lib = do
+  let roots = targetEntryRoots lib entry ++ [lib]
+  let parser = path src =>
+    parseLocatedResult (must (readFile (image ++ "/entry.imports/" ++ loadedSourceDigest path src)))
+  (mods, _) <- mapErr loadErrorMessage (loadProgramFilesUsing parser (_ => None) entry roots)
+  let pairs = map dropPathTriple mods
+  let (trusted, classes) = projectTrust entry roots lib pairs
+  let (flat, owned) = stdlibOwnership entry roots lib pairs
+  let siblings = siblingPairsOf roots mods
+  profile <- selectProjectProfile (getEnv "VM_TEST_TARGET") lib entry
+  runLayout entry roots mods trusted classes flat owned siblings (map profileName profile)
+    (getEnv "VM_TEST_ALLOW_INTERNAL" == Some "1")
+
+inputPair (SList [SAtom path, SAtom expected]) = Ok (path, expected)
+inputPair _ = Err "invalid observed input"
+
+inputs text = do
+  parsed <- mapErr (_ => "invalid observed input list") (parseSExp text)
+  match parsed
+    SList rows => traverse inputPair rows
+    _ => Err "invalid input list"
+
+digestRead (Ok text) = "s" ++ sha256Hex text
+digestRead (Err why) = "e" ++ sha256Hex why
+
+verifyInputs text check = do
+  pairs <- mapErr (_ => "invalid observed inputs") (inputs text)
+  let expected = omFromPairs pairs omEmpty
+  let verified : Ref (OrdMap Bool) = Ref omEmpty
+  let changed : Ref (Option String) = Ref None
+  let _ = readObserver := Some (path result =>
+    if omLookup path expected == Some (digestRead result) then
+      verified := omInsert path True !verified
+    else
+      changed := Some path)
+  let result = check ()
+  let _ = readObserver := None
+  result
+  match !changed
+    Some path => Err ("changed observed input " ++ path)
+    None => map (_ => ()) (traverse ((path, digest) =>
+      if omLookup path !verified == Some True || digestRead (readFile path) == digest then
+        Ok ()
+      else
+        Err ("changed input " ++ path)) pairs)
+
+verifyLayout image entry lib layout _ = do
+  current <- currentLayout image entry lib
+  if current /= layout then Err "changed load" else Ok ()
+  verdict <- vmLinkVerdict lib (_ => None)
+  if vmPathFor False verdict == ViaPackage then Ok () else Err "native package no longer applies"
+
+run mode image entry lib arguments =
+  let bytes = B.fromArrayAssumeByteDomain (must (readFileBytes (image ++ "/entry.bco")))
+  let entryText = must (readFile (image ++ "/entry"))
+  let index = optionOrPanic "invalid entry" (S.toInt entryText)
+  let warnings = must (readFile (image ++ "/warnings"))
+  let reads = must (readFile (image ++ "/entry.reads"))
+  let layout = must (readFile (image ++ "/entry.layout"))
+  let digest = sha256Hex (S.join "" (map frame ["observed-run-v1", layout, reads, entryText,
+    Hex.encode (sha256Fast bytes), warnings]))
+  if mode == "publish" then
+    must (writeFile (image ++ "/receipt") digest)
+  else
+    let _ = if must (readFile (image ++ "/receipt")) /= digest then must (Err "damaged image")
+    let _ = must (verifyInputs reads (verifyLayout image entry lib layout))
+    let program = must (vmLoadObject (B.lendByteBlockUnsafe bytes) arguments)
+    ePutStr warnings
+    let _ = must (vmRunScalar program index 11)
+    ()
+
+main = match args ()
+  (mode :: image :: entry :: lib :: programArgs) => run mode image entry lib programArgs
+  _ => panic "publish or run, image, entry, stdlib, program arguments"
