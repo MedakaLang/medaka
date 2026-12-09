@@ -1,5 +1,5 @@
 # META
-source_lines=112
+source_lines=129
 stages=DESUGAR,MARK
 # SOURCE
 -- impl_orphan: decide whether an impl may be declared in a module.
@@ -9,6 +9,8 @@ stages=DESUGAR,MARK
 -- `data Color` is legal).  A compiler-provided type counts as declared in its home module:
 -- the prelude, except the sized-integer and array types (`builtinTypeHome`).  Tuples and
 -- arrows are prelude types.  A derived impl sits in its type's module, so it passes.
+-- A module checked as one of several increments of one module (an input of a REPL
+-- session) declares what the other increments declare.
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
@@ -107,13 +109,28 @@ ifaceHome (IfaceRef { irName, irOrigin }) = match originHome irName irOrigin
 
 export
 implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
-implPlacement owner iface tys =
+implPlacement = implPlacementAmong (_ => False)
+
+-- `implPlacement` for a module that is one increment of a module: [increment]
+-- holds of the id of each other increment, whose declarations are the owner's.
+export
+implPlacementAmong : (String -> Bool) ->
+  ImplOwner ->
+  IfaceRef ->
+  List Ty ->
+  ImplPlacement
+implPlacementAmong increment owner iface tys =
   let heads = flatMap tyHeads tys
-  if any (homeOwnedBy owner) (ifaceHome iface) then
+  let owned home = homeOwnedBy owner home || declaredAmong increment home
+  if any owned (ifaceHome iface) then
     PlacedByIface
-  else match filter ((_, h) => homeOwnedBy owner h) heads
+  else match filter ((_, h) => owned h) heads
     (name, _) :: _ => PlacedByType name
     [] => Orphan (nub (map homeName (ifaceHome iface ++ map snd heads)))
+
+declaredAmong : (String -> Bool) -> Home -> Bool
+declaredAmong increment (DeclaredIn m) = increment m
+declaredAmong _ (StdlibShared _) = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
@@ -171,7 +188,12 @@ implPlacement owner iface tys =
 (DTypeSig false "ifaceHome" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Home"))))
 (DFunDef false "ifaceHome" ((PRec "IfaceRef" ((rf "irName" None) (rf "irOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "irName")) (EVar "irOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (EVar "h"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "implPlacement" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement")))))
-(DFunDef false "implPlacement" ((PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EApp (EVar "homeOwnedBy") (EVar "owner"))) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "heads"))))))))))))
+(DFunDef false "implPlacement" () (EApp (EVar "implPlacementAmong") (ELam (PWild) (EVar "False"))))
+(DTypeSig true "implPlacementAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement"))))))
+(DFunDef false "implPlacementAmong" ((PVar "increment") (PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoLet false true (PVar "owned") (ELam ((PVar "home")) (EBinOp "||" (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "home")) (EApp (EApp (EVar "declaredAmong") (EVar "increment")) (EVar "home"))))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "owned")) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EVar "owned") (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "nub") (EApp (EApp (EVar "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "heads"))))))))))))
+(DTypeSig false "declaredAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Home") (TyCon "Bool"))))
+(DFunDef false "declaredAmong" ((PVar "increment") (PCon "DeclaredIn" (PVar "m"))) (EApp (EVar "increment") (EVar "m")))
+(DFunDef false "declaredAmong" (PWild (PCon "StdlibShared" PWild)) (EVar "False"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
@@ -229,4 +251,9 @@ implPlacement owner iface tys =
 (DTypeSig false "ifaceHome" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Home"))))
 (DFunDef false "ifaceHome" ((PRec "IfaceRef" ((rf "irName" None) (rf "irOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "irName")) (EVar "irOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (EVar "h"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "implPlacement" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement")))))
-(DFunDef false "implPlacement" ((PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EApp (EVar "homeOwnedBy") (EVar "owner"))) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "heads"))))))))))))
+(DFunDef false "implPlacement" () (EApp (EVar "implPlacementAmong") (ELam (PWild) (EVar "False"))))
+(DTypeSig true "implPlacementAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement"))))))
+(DFunDef false "implPlacementAmong" ((PVar "increment") (PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoLet false true (PVar "owned") (ELam ((PVar "home")) (EBinOp "||" (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "home")) (EApp (EApp (EVar "declaredAmong") (EVar "increment")) (EVar "home"))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "owned")) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EVar "owned") (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "nub") (EApp (EApp (EMethodRef "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "heads"))))))))))))
+(DTypeSig false "declaredAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Home") (TyCon "Bool"))))
+(DFunDef false "declaredAmong" ((PVar "increment") (PCon "DeclaredIn" (PVar "m"))) (EApp (EVar "increment") (EVar "m")))
+(DFunDef false "declaredAmong" (PWild (PCon "StdlibShared" PWild)) (EVar "False"))

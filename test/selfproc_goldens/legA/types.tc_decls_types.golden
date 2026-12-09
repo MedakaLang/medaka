@@ -98,7 +98,7 @@ namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinders : GraphCtx -> Ty -> List (String, Param)
 ordinaryBinderIn : SigVars -> Bool -> Ty -> Option String
 orphanHeadText : List Ty -> String
-orphanRowCheck : ModuleCtx -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 paramCarries : GraphCtx -> List TabKey -> TabKey -> Int -> Bool
 patternArgVarNames : List Kind -> List Ty -> List String
 patternSlotNamesIn : ModuleCtx -> Ty -> List String

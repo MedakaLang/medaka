@@ -12,9 +12,9 @@ and time in UTC, to the millisecond; `fromEpochSeconds` and
 `DateTime` is UTC.
 
 `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
-and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
-and a built program read the real clock and really `sleep`. Only
-`medaka test --engines eval` and `medaka repl` differ: there `sleep`
+and `sleep` read and wait on the host clock. `medaka run`, `medaka repl`,
+`medaka test` and a built program read the real clock and really `sleep`. Only
+`medaka test --engines eval` and `medaka repl --engine eval` differ: there `sleep`
 returns at once without waiting.
 The [ENGINES](ENGINES.md) page lists what each way of running a program
 does with the clock.

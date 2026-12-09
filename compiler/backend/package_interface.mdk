@@ -386,16 +386,6 @@ decodeInterface text = map snd (decodeInterfaceWithDigest text)
 export
 linkedRowsOfPackage : String -> PackageInterface -> LinkedRows
 linkedRowsOfPackage stdlibRoot p =
-  let byKey =
-    fold
-      (acc (m : PackageMethod) =>
-        M.set
-          m.pmKey
-          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
-            :: optionOr [] (M.get m.pmKey acc))
-          acc)
-      M.Tip
-      p.plan.methods
   linkedRowsOf
     (map
       ((b : PackageBinding) => LinkedBinding {
@@ -407,17 +397,36 @@ linkedRowsOfPackage stdlibRoot p =
         lbDicts = b.dicts,
       })
       p.plan.bindings)
-    (map
-      ((i : PackageInstance) => LinkedInstance {
-        liKey = i.key,
-        liIface = i.iface,
-        liSupers = i.supers,
-        liRequires = i.requirements,
-        liSlots = i.slots,
-        liMethods = reverse (optionOr [] (M.get i.key byKey)),
-      })
-      p.plan.instances)
+    (linkedInstancesOf p.plan.instances p.plan.methods)
     (map (relocateUnfolding stdlibRoot) p.unfoldings)
+
+-- Each of [instances] as the row a program links it by, holding the entries
+-- [methods] lists under its key.
+export
+linkedInstancesOf : List PackageInstance ->
+  List PackageMethod ->
+  List LinkedInstance
+linkedInstancesOf instances methods =
+  let byKey =
+    fold
+      (acc (m : PackageMethod) =>
+        M.set
+          m.pmKey
+          (LinkedMethod { lmMethod = m.pmMethod, lmArity = m.pmArity }
+            :: optionOr [] (M.get m.pmKey acc))
+          acc)
+      M.Tip
+      methods
+  map
+    ((i : PackageInstance) => LinkedInstance {
+      liKey = i.key,
+      liIface = i.iface,
+      liSupers = i.supers,
+      liRequires = i.requirements,
+      liSlots = i.slots,
+      liMethods = reverse (optionOr [] (M.get i.key byKey)),
+    })
+    instances
 
 relocateUnfolding : String -> LinkedUnfolding -> LinkedUnfolding
 relocateUnfolding stdlibRoot row =

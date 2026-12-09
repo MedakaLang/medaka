@@ -29,7 +29,7 @@ import tools.vm_run.{
   writeLinkReportFile, executedUnits, LinkedUnits(..), lowerUserVm,
   linkedConfig, linkLowered, UserLowered(..), driverPins, libraryDeclaration,
   bodilessIn, ServedStdlib(..), prepareServedVm, VmCompileInput(..),
-  LinkVerdict(..), compileSessionObject
+  LinkVerdict(..), SessionObject(..), compileSessionObject
 }
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), SiteFile(..), decodeObject
@@ -1358,7 +1358,10 @@ test "a session input keeps an uncalled function and links imported package decl
           checked.core
           modules
       let link = LinkVerdict LinkRequire (Some (digest, pkg)) (Ok ())
-      let build l = compileSessionObject "/lib" l noLinkedRows input
+      let build l =
+        map
+          ((built : SessionObject) => built.object)
+          (compileSessionObject "/lib" l noLinkedRows None input)
       expectAll [
         expectOkThen
           ((object : BytecodeObject) => expectAll [

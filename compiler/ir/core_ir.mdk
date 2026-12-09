@@ -635,6 +635,21 @@ extendLinkedBindings rows bindings =
     linkedTables = { tables | ltArities = arities, ltDicts = dicts },
   }
 
+-- [rows] with [instances] after its own. A key or method a later row repeats
+-- takes that row's counts, as in `linkedRowsOf`.
+export
+extendLinkedInstances : LinkedRows -> List LinkedInstance -> LinkedRows
+extendLinkedInstances rows instances =
+  let tables = rows.linkedTables
+  { rows |
+    linkedInstances = rows.linkedInstances ++ instances,
+    linkedTables = { tables |
+      ltEntries =
+        omFromPairs (flatMap linkedEntryRows instances) tables.ltEntries,
+      ltLeast = fold leastLinkedArity tables.ltLeast instances,
+    },
+  }
+
 export
 noLinkedRows : LinkedRows
 noLinkedRows = linkedRowsOf [] [] []

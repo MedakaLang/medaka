@@ -173,7 +173,7 @@ import frontend.ast.{
 import types.repr.{
   IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy, ppTyAtom
 }
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacement}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.ordmap.{omHasKey}
 import types.effect_domain.{
   Param(..),
@@ -2870,8 +2870,10 @@ headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
 export
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkImplOrphans mctx mid env cur =
+  let increments = mctx.mcGraph.config.value.tcIncrements
+  let increment other = omHasKey mid increments && omHasKey other increments
   each
-    (orphanRowCheck mctx (implOwnerOf mctx.mcGraph mid))
+    (orphanRowCheck mctx increment (implOwnerOf mctx.mcGraph mid))
     (ieRowsOwnedBy cur env)
 
 -- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
@@ -2892,10 +2894,10 @@ implOwnerOf gctx mid =
   else
     UserModule mid
 
-orphanRowCheck : ModuleCtx -> ImplOwner -> ImplRow -> Unit
-orphanRowCheck mctx owner row =
+orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck mctx increment owner row =
   let (iface, tys, _) = ieRowTriple row
-  match implPlacement owner iface tys
+  match implPlacementAmong increment owner iface tys
     Orphan homes =>
       pushTypeErrorAt
         mctx

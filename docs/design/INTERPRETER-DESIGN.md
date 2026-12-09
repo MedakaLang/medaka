@@ -848,6 +848,19 @@ heuristic, cannot import, cannot load a file, and has six open issues (#4320, #4
   JSON reply) sits beside the human prompt, and `medaka mcp` exposes it as a session
   tool. Line editing and history for humans are a separate, later item (§11, D8).
 
+`medaka repl` runs as such a session on the VM (`compiler/tools/repl_vm.mdk`,
+`repl_session.mdk`, `repl_compile.mdk`; `compileSessionObject` in `vm_run.mdk`), against the
+stdlib package linked into the binary; `medaka repl --engine eval` keeps the tree-evaluator
+loop of `repl.mdk` described above. Each input is compiled as an object of its own and loaded
+into one runtime session. A runtime error is the failing input's error and the session goes on
+(`mdk_recover_enter`/`mdk_recover_leave`). Types, interfaces and instances an input declares
+serve the later inputs, an `impl` may be an input of its own, and a type declared again leaves
+the earlier type's values working. Stdlib imports work at the prompt, and a module of the
+working directory's project is compiled from source as a session input of its own. The rest of
+this section is not built: a running input cannot be interrupted, a module file edited after
+its import is read again only by `:reset` and a second import (there is no `:load` or
+`:reload`), and the session has no `:info`, no JSON protocol and no `medaka mcp` tool.
+
 ## 9. Acceptance
 
 V4 is met when, on the build box:

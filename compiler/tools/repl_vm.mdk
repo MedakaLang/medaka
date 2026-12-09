@@ -1,0 +1,589 @@
+-- `medaka repl`. Each input is resolved, checked and compiled as one module of
+-- a VM session (`repl_session`), linked against the standard library package
+-- of this binary. Values live in the session between inputs, and a runtime
+-- error is the failure of the input that raised it.
+import frontend.ast.{Decl(..), Expr, Loc}
+import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.parser.{
+  ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
+}
+import frontend.resolve.{
+  ResolveWalk(..), ResError, keyedWalk, ownClasses, ppResError
+}
+import backend.package_identity.{PackageIdentity}
+import driver.diagnostics.{preludeDriveInputs}
+import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
+import driver.loader.{
+  EntryTrust(..), loadProgramFilesLocatedCachedSourcesNotesE, loadErrorMessage,
+  stdinEntry, targetEntryRoots
+}
+import support.ordmap.{OrdMap, omEmpty, omLookup}
+import ir.core_ir.{LinkedRows}
+import tools.vm_run.{
+  VmCompileInput, SessionObject(..), compileSessionObject, vmLinkVerdict
+}
+import tools.repl_compile.{TypedInput(..), checkInput}
+import tools.repl_session.{
+  ReplSession, ReplInput, openSession, prepareInput, prepareExpression,
+  prepareQuery, acceptDeclarations, acceptExpression, runExpression, resultOnly,
+  sessionRows, expressionScheme, sessionBindings, sessionTypeIdentity,
+  linkedWith, checkedAs, prepareModule, acceptModule, holdsModule, inputMethods,
+  LibraryModule(..), withLibraries
+}
+import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
+import types.repr.{Mono(..), Scheme(..), normalize}
+import types.target_profile.{selectedProfile}
+import types.tc_types.{DriveInputs}
+import types.typecheck.{tcMsg}
+import tools.repl.{replResultScheme, needsMore, printParseErr}
+import list.{lookup, nub, span}
+import string.{
+  trimAscii, startsWith, toChars, fromChars, isLowerAscii, isAlphaNumAscii
+}
+
+-- What every input of a session is checked and compiled under.
+public export data ReplHost = ReplHost {
+  walk : ResolveWalk,
+  settings : DriveInputs,
+  compile : LinkedRows -> Option PackageIdentity -> VmCompileInput -> Result String SessionObject,
+  libraries : String -> <IO, FileRead> Result String (List LibraryModule),
+}
+-- The library modules the imports of an input's text load, in dependency
+-- order.
+
+-- The modules the imports of [source] load under [roots], as a program read
+-- from standard input loads them: the modules and dependencies of the working
+-- directory's project, then the stdlib at [stdlibDir], whose modules this
+-- binary links.
+loadLibraries : String ->
+  List String ->
+  Ref (OrdMap (List Decl)) ->
+  String ->
+  <IO, FileRead> Result String (List LibraryModule)
+loadLibraries stdlibDir roots parsed source =
+  let (loaded, sources) =
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (_ text => parseLocatedResult text)
+      parsed
+      (path => if path == stdinEntry then Some source else None)
+      stdinEntry
+      roots
+  match loaded
+    Err fault => Err (loadErrorMessage fault)
+    Ok (modules, _) =>
+      Ok
+        (flatMap
+          ((mid, path, decls) =>
+            if path == stdinEntry || mid == "core" then
+              []
+            else
+              [
+                LibraryModule
+                  mid
+                  path
+                  (optionOr "" (omLookup path sources))
+                  decls
+                  (startsWith "\{stdlibDir}/" path),
+              ])
+          modules)
+
+-- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
+-- session modules may reference internal-only externs when [trust] says so.
+export
+openHost : String ->
+  PreludeInputs ->
+  EntryTrust ->
+  <IO, FileRead> Result String ReplHost
+openHost stdlibDir prelude trust = do
+  link <- vmLinkVerdict stdlibDir (_ => packageSourceDigests prelude [])
+  let rsrc = prelude.pnRuntimeSrc
+  let csrc = prelude.pnCoreSrc
+  let keyed =
+    keyedWalk
+      (desugaredPrelude rsrc)
+      (desugaredPrelude csrc)
+      (preludeGeneration rsrc csrc)
+  Ok ReplHost {
+    walk = { keyed |
+      rwAllowInternal = trust.etTrusted,
+      rwClasses = ownClasses trust.etClass,
+    },
+    settings = preludeDriveInputs !selectedProfile rsrc csrc False [] [],
+    compile = compileSessionObject stdlibDir link,
+    libraries =
+      loadLibraries
+        stdlibDir
+        (targetEntryRoots stdlibDir stdinEntry ++ [stdlibDir])
+        (Ref omEmpty),
+  }
+
+-- A session of [host] with nothing declared.
+export
+newSession : ReplHost -> <IO> Result String ReplSession
+newSession host = openSession host.walk []
+
+-- An expression is read as the body of a value binding, the source text after
+-- `expressionPrefix`.
+expressionPrefix : String
+expressionPrefix = "main = "
+
+expressionOffset : Int
+expressionOffset = stringLength expressionPrefix
+
+-- [source] read as an expression, with its location. An Err is the parse
+-- error of that reading, or None when the text parses as something else.
+expressionOf : String -> Result (Option ParseError) (Loc, Expr)
+expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
+  Ok [DFunDef _ "main" [] body site _] => Ok (site, body)
+  Ok _ => Err None
+  Err e => Err (Some e)
+
+reportLines : TcReport -> List String
+reportLines report =
+  nub
+    (flatMap ((_, (_, errors, _)) => map tcMsg errors) report.trDiagnostics
+      ++ map (e => tcMsg (snd e)) report.trResidual)
+
+resolveLines : Result (List ResError) a -> Result (List String) a
+resolveLines result = mapErr (map ppResError) result
+
+oneLine : Result String a -> Result (List String) a
+oneLine result = mapErr (reason => [reason]) result
+
+-- The checked input and its object, compiled against what [state] holds.
+compiled : ReplHost ->
+  ReplSession ->
+  ReplInput ->
+  Result (List String) (TypedInput, SessionObject)
+compiled host state input = do
+  typed <- mapErr reportLines (checkInput host.settings input)
+  built <- oneLine
+    (host.compile (sessionRows state) (sessionTypeIdentity state) typed.code)
+  Ok (typed, built)
+
+-- The scalar kind of a String result (`MDK_BC_KIND_STRING`).
+stringKind : Int
+stringKind = 10
+
+-- The String expression [source] compiled over [scope], not yet evaluated.
+rendering : ReplHost ->
+  ReplSession ->
+  String ->
+  Result (List String) (ReplInput, SessionObject)
+rendering host scope source = do
+  (site, body) <- mapErr
+    (_ => ["the result rendering does not parse"])
+    (expressionOf source)
+  input <- resolveLines (prepareExpression scope source site body)
+  (_, built) <- compiled host scope input
+  Ok (input, built)
+
+-- The text a compiled `rendering` evaluates to, which the session does not
+-- keep.
+shown : (ReplInput, SessionObject) -> <IO> Result (List String) String
+shown (input, built) = do
+  value <- oneLine (runExpression input built.object)
+  oneLine (vmValueScalar value stringKind)
+
+rendered : ReplHost -> ReplSession -> String -> <IO> Result (List String) String
+rendered host scope source = do
+  prepared <- rendering host scope source
+  shown prepared
+
+wordChar : Char -> Bool
+wordChar c = isAlphaNumAscii c || c == '_'
+
+-- A character of a printed type that applies constructors to constructors
+-- and variables and nothing else.
+plainTypeChar : Char -> Bool
+plainTypeChar c =
+  wordChar c || c == ' ' || c == '(' || c == ')' || c == ',' || c == '.'
+
+groundedWords : List Char -> List String
+groundedWords [] = []
+groundedWords (c :: rest) =
+  if wordChar c then
+    let (word, after) = span wordChar (c :: rest)
+    (if isLowerAscii c then "Unit" else fromChars word) :: groundedWords after
+  else
+    fromChars [c] :: groundedWords rest
+
+-- The printed type [text] with Unit for each of its variables. None when the
+-- type holds an arrow, a row or a constraint: in a type of constructors and
+-- variables alone, a word that starts in lower case is a variable.
+groundedType : String -> Option String
+groundedType text =
+  let chars = toList (toChars text)
+  if all plainTypeChar chars then
+    Some (stringConcat (groundedWords chars))
+  else
+    None
+
+-- The rendering of the expression [source] of the printed type [text], whose
+-- variables no use fixes. `debug` needs an impl for each, and a value's
+-- rendering does not depend on what an unconstrained variable stands for, so
+-- the second reading takes Unit for each.
+renderingAtAnyType : ReplHost ->
+  ReplSession ->
+  String ->
+  String ->
+  Result (List String) (ReplInput, SessionObject)
+renderingAtAnyType host state source text =
+  match rendering host state "debug (\{source})"
+    Ok prepared => Ok prepared
+    Err unrendered => match groundedType text
+      Some grounded => rendering host state "debug ((\{source}) : \{grounded})"
+      None => Err unrendered
+
+isFunction : PubScheme -> Bool
+isFunction published = match published.psScheme
+  Forall _ _ _ _ _ t => match normalize t
+    TFun _ _ _ => True
+    _ => False
+
+-- The line of a result of type [scheme]: nothing for Unit, and the type alone
+-- when the value has no rendering.
+resultLine : String -> Result (List String) String -> List String
+resultLine "Unit" _ = []
+resultLine scheme (Ok text) = ["\{text} : \{scheme}"]
+resultLine scheme (Err _) = ["_ : \{scheme}"]
+
+-- The type of the expression checked as [typed], read off the unit function
+-- it was compiled as.
+unsavedScheme : TypedInput -> Option PubScheme
+unsavedScheme typed = do
+  wrapper <- lookup "$replValue" typed.published
+  replResultScheme wrapper
+
+schemeText : Option PubScheme -> String
+schemeText (Some scheme) = ppPubScheme scheme
+schemeText None = "?"
+
+-- An expression whose type the session cannot keep is evaluated and printed,
+-- and `it` stays what it was.
+unsaved : ReplHost ->
+  ReplSession ->
+  String ->
+  ReplInput ->
+  TypedInput ->
+  SessionObject ->
+  <IO> Result (List String) (ReplSession, List String)
+unsaved host state source input typed built =
+  let scheme = unsavedScheme typed
+  let text = schemeText scheme
+  if option False isFunction scheme then do
+    _ <- oneLine (runExpression input built.object)
+    Ok (state, resultLine text (Ok "<closure>"))
+  else match renderingAtAnyType host state (trimAscii source) text
+    Ok prepared => do
+      value <- shown prepared
+      Ok (state, resultLine text (Ok value))
+    Err _ => do
+      _ <- oneLine (runExpression input built.object)
+      Ok (state, resultLine text (Err []))
+
+-- The type of [body] as general as its text is, which is not evaluated.
+generalScheme : ReplHost ->
+  ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  Result (List String) (Option PubScheme)
+generalScheme host state source site body = do
+  input <- resolveLines (prepareQuery state source site body)
+  typed <- mapErr reportLines (checkInput host.settings input)
+  Ok (unsavedScheme typed)
+
+-- An expression that failed its check with [failure] because nothing at the
+-- prompt says which impl its constraints take. A function is printed by its
+-- general type; any other value has no type to be evaluated at.
+unapplied : ReplHost ->
+  ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  List String ->
+  Result (List String) (ReplSession, List String)
+unapplied host state source site body failure =
+  match generalScheme host state source site body
+    Ok (Some scheme) =>
+      if isFunction scheme then
+        Ok (state, resultLine (ppPubScheme scheme) (Ok "<closure>"))
+      else
+        Err failure
+    _ => Err failure
+
+-- The session after evaluating the expression [body], with the line to print:
+-- the value and its type, a function as `<closure>`, or the type alone when
+-- the value has no rendering.
+export
+evaluate : ReplHost ->
+  ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  <IO> Result (List String) (ReplSession, List String)
+evaluate host state source site body = do
+  input <- resolveLines (prepareExpression state source site body)
+  match compiled host state input
+    Err failure => unapplied host state source site body failure
+    Ok (typed, built) => match expressionScheme input typed.checked
+      Err _ => unsaved host state source input typed built
+      Ok scheme => do
+        (next, _) <- oneLine (acceptExpression input built.object typed.checked)
+        if isFunction scheme then
+          -- `it` holds the function at the type its constraints default to;
+          -- the line is the type of the expression.
+          let general = optionOr scheme (unsavedScheme typed)
+          Ok (next, resultLine (ppPubScheme general) (Ok "<closure>"))
+        else
+          -- The prelude's `debug` renders the result whatever the session
+          -- has since bound under that name.
+          Ok (
+            next,
+            resultLine
+              (ppPubScheme scheme)
+              (rendered host (resultOnly next) "debug it"),
+          )
+
+-- The type of the expression [body], which is not evaluated.
+export
+typeOf : ReplHost ->
+  ReplSession ->
+  String ->
+  Loc ->
+  Expr ->
+  Result (List String) String
+typeOf host state source site body =
+  map schemeText (generalScheme host state source site body)
+
+declaredLine : Decl -> Option String
+declaredLine (DData { dataName = name }) = Some "type \{name}"
+declaredLine (DInterface { name = name, ... }) = Some "interface \{name}"
+declaredLine (DAttrib _ inner) = declaredLine inner
+declaredLine _ = None
+
+isImport : Decl -> Bool
+isImport (DUse _ _ _) = True
+isImport (DAttrib _ inner) = isImport inner
+isImport _ = False
+
+valueLine : (String, PubScheme) -> String
+valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
+
+-- [state] holding the modules the imports of [parsed] load. They stay held
+-- when the input that asked for them is refused.
+export
+holdingImports : ReplHost ->
+  ReplSession ->
+  String ->
+  List Decl ->
+  <IO, FileRead> Result (List String) ReplSession
+holdingImports host state source parsed =
+  if any isImport parsed then do
+    modules <- oneLine (host.libraries source)
+    holdingModules host state modules
+  else
+    Ok state
+
+-- [state] holding each of [modules], which come in dependency order: a module
+-- of the linked standard library by its package rows, any other compiled from
+-- its source as a session input of its own, once.
+holdingModules : ReplHost ->
+  ReplSession ->
+  List LibraryModule ->
+  <IO> Result (List String) ReplSession
+holdingModules _ state [] = Ok state
+holdingModules host state (m :: rest) =
+  if m.libraryLinked then do
+    next <- resolveLines (withLibraries [m] state)
+    holdingModules host next rest
+  else if holdsModule m.libraryId state then
+    holdingModules host state rest
+  else do
+    next <- mapErr
+      (map (line => "\{m.libraryPath}: \{line}"))
+      (holdingSource host state m)
+    holdingModules host next rest
+
+holdingSource : ReplHost ->
+  ReplSession ->
+  LibraryModule ->
+  <IO> Result (List String) ReplSession
+holdingSource host state m = do
+  input <- resolveLines (prepareModule state m)
+  (typed, built) <- compiled host state input
+  accepted <- oneLine
+    (acceptModule (checkedAs typed.current input) built.object typed.published)
+  Ok (linkedWith built.instances built.identity accepted)
+
+-- The line of the value [name] an input declared with [scheme]. A method's
+-- published scheme leaves its interface's constraint out, so its line is the
+-- type an input after the declaration reads it at.
+declaredValueLine : ReplHost ->
+  ReplSession ->
+  List String ->
+  (String, PubScheme) ->
+  String
+declaredValueLine host next methods (name, scheme) =
+  if elem name methods then match expressionOf name
+    Ok (site, body) => match typeOf host next name site body
+      Ok text => "val \{name} : \{text}"
+      Err _ => valueLine (name, scheme)
+    Err _ => valueLine (name, scheme)
+  else
+    valueLine (name, scheme)
+
+-- The session after the declarations [parsed], with a line for each value,
+-- type and interface they declare. [state] holds the modules they import
+-- (`holdingImports`).
+export
+declare : ReplHost ->
+  ReplSession ->
+  String ->
+  List Decl ->
+  <IO> Result (List String) (ReplSession, List String)
+declare host state source parsed = do
+  input <- resolveLines (prepareInput state source parsed)
+  (typed, built) <- compiled host state input
+  accepted <- oneLine
+    (acceptDeclarations
+      (checkedAs typed.current input)
+      built.object
+      typed.published)
+  let next = linkedWith built.instances built.identity accepted
+  Ok (
+    next,
+    map (declaredValueLine host next (inputMethods input)) typed.published
+      ++ filterMap declaredLine parsed,
+  )
+
+-- A line for each value the session binds, in name order. The last result is
+-- no declaration of the user's.
+export
+browse : ReplSession -> List String
+browse state =
+  map valueLine (filter ((name, _) => name /= "it") (sessionBindings state))
+
+-- ── The prompt ────────────────────────────────────────────────────────────
+printErr : String -> <IO> Unit
+printErr message = ePutStrLn "<repl>: \{message}"
+
+-- An input that is neither an expression nor declarations reports whichever
+-- reading got further.
+printInputError : ParseError -> ParseError -> <IO> Unit
+printInputError declError exprError =
+  let declLine = parseErrorLine declError
+  let exprLine = parseErrorLine exprError
+  let prefix = if exprLine == 1 then expressionOffset else 0
+  let exprCol = parseErrorCol exprError - prefix
+  if declLine > exprLine
+    || declLine == exprLine && parseErrorCol declError > exprCol then
+    printParseErr 0 declError
+  else
+    printParseErr expressionOffset exprError
+
+-- [state] after a step: the session the step left once its lines are printed,
+-- or [state] itself once its errors are.
+settled : ReplSession ->
+  Result (List String) (ReplSession, List String) ->
+  <IO> ReplSession
+settled _ (Ok (next, lines)) =
+  each putStrLn lines
+  next
+settled state (Err errors) =
+  each printErr errors
+  state
+
+-- The session after the input [source]: an expression is evaluated, anything
+-- else is declared. A bare annotation such as `x : Int` is also a file-level
+-- signature; at the prompt it asks for the value of the annotated expression.
+dispatchInput : ReplHost -> ReplSession -> String -> <IO, FileRead> ReplSession
+dispatchInput host state source =
+  if trimAscii source == "" then
+    state
+  else match expressionOf source
+    Ok (site, body) => settled state (evaluate host state source site body)
+    Err exprError => match parseLocatedResult source
+      Ok [] => state
+      Ok decls => match holdingImports host state source decls
+        Ok held => settled held (declare host held source decls)
+        Err errors =>
+          each printErr errors
+          state
+      Err declError =>
+        match exprError
+          Some e => printInputError declError e
+          None => printParseErr 0 declError
+        state
+
+typeCommand : ReplHost -> ReplSession -> Int -> String -> <IO> Unit
+typeCommand host state commandLength source =
+  if trimAscii source == "" then
+    ePutStrLn ":type requires an expression"
+  else match expressionOf source
+    Err (Some e) => printParseErr (expressionOffset - commandLength) e
+    Err None => ePutStrLn ":type requires an expression"
+    Ok (site, body) => match typeOf host state source site body
+      Ok text => putStrLn text
+      Err errors => each printErr errors
+
+browseCommand : ReplSession -> <IO> Unit
+browseCommand state = match browse state
+  [] => putStrLn "(no user-defined bindings)"
+  lines => each putStrLn lines
+
+resetCommand : ReplHost -> ReplSession -> <IO> ReplSession
+resetCommand host state = match newSession host
+  Ok fresh =>
+    putStrLn "Session reset"
+    fresh
+  Err reason =>
+    printErr reason
+    state
+
+-- The session after the command [command], or None to leave the prompt.
+runCommand : ReplHost -> ReplSession -> String -> <IO> Option ReplSession
+runCommand host state command =
+  if command == ":quit" || command == ":q" then
+    None
+  else if command == ":reset" then
+    Some (resetCommand host state)
+  else if command == ":browse" || command == ":env" then
+    browseCommand state
+    Some state
+  else if startsWith ":type" command then
+    typeCommand host state 5 (stringSlice 5 (stringLength command) command)
+    Some state
+  else if startsWith ":t " command then
+    typeCommand host state 3 (stringSlice 3 (stringLength command) command)
+    Some state
+  else
+    ePutStrLn "Unknown command: \{command} (try :browse, :type, :reset, :quit)"
+    Some state
+
+-- Reads inputs until end of input or `:quit`. A line that leaves its input
+-- open (`needsMore`) continues it under the `  ` prompt.
+export
+sessionLoop : ReplHost -> ReplSession -> <IO, FileRead> Unit
+sessionLoop host state =
+  putStrLn "medaka repl (:quit to exit, :reset to clear session)"
+  prompt host state ""
+
+prompt : ReplHost -> ReplSession -> String -> <IO, FileRead> Unit
+prompt host state pending =
+  putStr (if pending == "" then "> " else "  ")
+  match readLineOpt ()
+    None => ()
+    Some line =>
+      let command = trimAscii line
+      if pending == ""
+        && startsWith ":" command then match runCommand host state command
+        Some next => prompt host next ""
+        None => ()
+      else
+        let source = "\{pending}\{line}\n"
+        if needsMore source then
+          prompt host state source
+        else
+          prompt host (dispatchInput host state source) ""

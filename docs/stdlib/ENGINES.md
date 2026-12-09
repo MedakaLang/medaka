@@ -11,12 +11,14 @@ is left out; so is any extern the compiler's backend table does not list.
 - **oracle**: the compiler's internal reference interpreter, which its own
   differential tests use; you never run it directly.
 - **run (eval)** selects the tree evaluator with `medaka run --engine eval`.
-- **test --engines eval, repl**: `medaka test --engines eval` and `medaka repl`.
+- **test --engines eval, repl --engine eval**: `medaka test --engines eval` and
+  `medaka repl --engine eval`.
   Plain `medaka test` runs natively, so read the **native** column for it.
 - **native**: a program built with `medaka build`, and the default `medaka test`.
 - **wasm**: a program built for the wasm target (the browser playground),
   and `medaka test --engines wasm`.
-- **run (vm)** executes bytecode with `medaka run` or `medaka run --engine vm`.
+- **run (vm)** executes bytecode with `medaka run`, `medaka run --engine vm` or
+  `medaka repl`.
   File grants and capability checks apply to its extern bindings.
 
 ## Cells
@@ -27,7 +29,7 @@ not bound, so the call is rejected or aborts.
 
 ## Externs that differ
 
-| extern | oracle | run (eval) | test --engines eval, repl | native | wasm | run (vm) |
+| extern | oracle | run (eval) | test --engines eval, repl --engine eval | native | wasm | run (vm) |
 |---|---|---|---|---|---|---|
 | `putStr` | canned | real | canned | real | real | real |
 | `putStrLn` | canned | real | canned | real | real | real |

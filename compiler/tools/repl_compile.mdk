@@ -1,9 +1,12 @@
 import tools.vm_run.{VmCompileInput(..)}
+import frontend.ast.{Decl}
 import frontend.resolve.{resolvedRuntime}
 import list.{lookup}
 import tools.repl_session.{
-  ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps
+  ReplInput, inputOwner, inputCodeUnits, inputProgram, inputSteps,
+  inputLibraries, inputIncrements
 }
+import support.ordmap.{omEmpty, omFromNames}
 import types.capability_manifest.{
   EntryKey(..), InvocationProtocol(..), ManifestSelector(..),
   ManifestRequirement(..)
@@ -22,6 +25,8 @@ public export data TypedInput = TypedInput {
   checked : CheckedProgram,
   published : List (String, PubScheme),
   served : Int,
+  -- The input's module as the check elaborated it.
+  current : List Decl,
 }
 
 export
@@ -32,6 +37,8 @@ checkInput settings input =
   let key = EntryKey owner "main"
   let configured = { settings |
     diManifestRequests = [ExactEntry key HostInvocation],
+    diStdlibOwned = omFromNames (inputLibraries input) settings.diStdlibOwned,
+    diIncrements = omFromNames (inputIncrements input) omEmpty,
   }
   let (elab, report, outputs) =
     elaborateModulesChainReport configured False "repl" (inputSteps input) graph
@@ -59,4 +66,5 @@ checkInput settings input =
             ((name, _) => name /= "main")
             (optionOr [] (lookup owner proof.cpSchemes)),
         served = (outputs : DriveOutputs).doServedModules,
+        current = current,
       }

@@ -149,14 +149,57 @@ $ medaka repl
 medaka repl (:quit to exit, :reset to clear session)
 > 1 + 1
 2 : Int
-> "hi" ++ " there"
-hi there : String
+> double x = x * 2
+val double : Num a => a -> a
+> double 21
+42 : Int
+> :type double
+Num a => a -> a
+> 10 / 0
+<repl>: runtime error [E-DIV-ZERO]: division by zero
+> double 4
+8 : Int
+> import list.{reverse}
+> reverse [1, 2, 3]
+[3, 2, 1] : List Int
 > :quit
 ```
 
-Each line is evaluated and printed with its type. `:reset` forgets everything bound
-so far and `:quit` exits. There is no module loading and nothing persists between
-sessions. It is for finding out what an expression does, not for building anything.
+Each line is checked, compiled and run on the same bytecode VM as `medaka run`, against
+the standard library linked into the `medaka` binary, and its value is printed with its
+type. A value prints the way `debug` shows it, so a `String` carries its quotes, and a
+`Unit` result prints no line. `:type` prints the general type of an expression, and
+`:browse` lists what the session has defined. `:reset` forgets everything defined so far
+and `:quit` exits. Nothing persists between sessions.
+
+A runtime error is the error of the line that caused it. The session reports it and goes
+on, with everything defined before that line still in place, as `double 4` shows above.
+Types, interfaces and `impl`s declared on one line serve the lines after it, and an
+`impl` may be entered on a line of its own.
+
+`import` works at the prompt, for the standard library and for the modules of the
+project the prompt was started in. A project module is compiled from its source as a
+line of its own:
+
+```
+$ medaka repl
+medaka repl (:quit to exit, :reset to clear session)
+> import shapes.{Shape(..), area}
+> area (Square 4)
+16 : Int
+> Circle 2
+Circle 2 : Shape
+```
+
+A module file is read when it is imported. To pick up an edit made after that, enter
+`:reset` and import the module again.
+
+`medaka repl --engine eval` runs the older tree evaluator in place of the VM. It
+re-checks every earlier declaration on each line, cannot import a module, and binds
+the stricter set of primitives that [Engines and Targets](../advanced/engines-and-targets.md)
+describes for `medaka test --engines eval`. Reach for it only to compare the two
+engines. The REPL is for finding out what an expression does, not for building
+anything.
 
 ## The playground
 

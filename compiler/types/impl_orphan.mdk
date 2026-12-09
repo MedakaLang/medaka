@@ -5,6 +5,8 @@
 -- `data Color` is legal).  A compiler-provided type counts as declared in its home module:
 -- the prelude, except the sized-integer and array types (`builtinTypeHome`).  Tuples and
 -- arrows are prelude types.  A derived impl sits in its type's module, so it passes.
+-- A module checked as one of several increments of one module (an input of a REPL
+-- session) declares what the other increments declare.
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
@@ -103,10 +105,25 @@ ifaceHome (IfaceRef { irName, irOrigin }) = match originHome irName irOrigin
 
 export
 implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
-implPlacement owner iface tys =
+implPlacement = implPlacementAmong (_ => False)
+
+-- `implPlacement` for a module that is one increment of a module: [increment]
+-- holds of the id of each other increment, whose declarations are the owner's.
+export
+implPlacementAmong : (String -> Bool) ->
+  ImplOwner ->
+  IfaceRef ->
+  List Ty ->
+  ImplPlacement
+implPlacementAmong increment owner iface tys =
   let heads = flatMap tyHeads tys
-  if any (homeOwnedBy owner) (ifaceHome iface) then
+  let owned home = homeOwnedBy owner home || declaredAmong increment home
+  if any owned (ifaceHome iface) then
     PlacedByIface
-  else match filter ((_, h) => homeOwnedBy owner h) heads
+  else match filter ((_, h) => owned h) heads
     (name, _) :: _ => PlacedByType name
     [] => Orphan (nub (map homeName (ifaceHome iface ++ map snd heads)))
+
+declaredAmong : (String -> Bool) -> Home -> Bool
+declaredAmong increment (DeclaredIn m) = increment m
+declaredAmong _ (StdlibShared _) = False

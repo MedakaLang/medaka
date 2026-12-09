@@ -41,6 +41,20 @@ promptWith env source =
         medakaBin (),
       ])
 
+-- The prompt of the tree evaluator, which `--engine eval` still selects.
+promptOnTreeEvaluator : String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+promptOnTreeEvaluator source = boundedVerb "sh" [
+  "-c",
+  "printf '%s' \"$1\" | \"$2\" repl --engine eval",
+  "medaka-repl-test",
+  source,
+  medakaBin (),
+]
+
+banner : String
+banner = "medaka repl (:quit to exit, :reset to clear session)\n"
+
 test "the prompt prints source booleans, shadowing bindings and published constraints" =
   let source =
     "Some True\n[False, True]\ncompareNaN x y = 1\n:type max\n:browse\n:reset\n:browse\n:q\n"
@@ -110,19 +124,48 @@ test "a binding whose initialiser aborts is reported with its location" = expect
     expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
   ]
 
-test "initializer checks use the session's tree evaluator and preserve earlier bindings" = withScratchDir
-  (dir =>
-    let report = "\{dir}/vm-link"
-    let settings = ["MEDAKA_VM_LINK=require", "MEDAKA_VM_LINK_REPORT=\{report}"]
-    match promptWith settings "a = 41\nboom = panic \"late\"\na + 1\n:q\n"
-      Ok (0, out, err) => expectAll [
-        expectTextContainsAll ["val a : Int", "42 : Int"] out,
-        expectTextContainsAll
-          ["session.mdk:2:7: runtime error [E-PANIC]: late"]
-          err,
-        expectFalse (fileExists report),
-      ]
-      other => fail (debug other))
+test "a runtime error is the error of its input, binds nothing, and the session goes on" =
+  let source =
+    "x = 2\n1 / 0\npanic \"boom\"\ndeep n = if n == 0 then 0 else 1 + deep (n - 1)\ndeep 100000000\nx + 1\nboom = (panic \"late\" : Int)\nboom\nx\n"
+  let expected =
+    "\{banner}> val x : Int\n> > > val deep : (Eq a, Num a) => a -> Int\n> > 3 : Int\n> > > 2 : Int\n> "
+  let errors =
+    "<repl>: runtime error [E-DIV-ZERO]: division by zero\n<repl>: runtime error [E-PANIC]: boom\n<repl>: runtime error [E-STACK-OVERFLOW]: VM stack limit reached (recursion too deep)\n<repl>: runtime error [E-PANIC]: late\n<repl>: unbound variable `boom`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
+
+test "a session under the require link policy runs against the linked standard library" =
+  expectEqual
+    (Ok (0, "\{banner}> val a : Int\n> 42 : Int\n> ", ""))
+    (promptWith ["MEDAKA_VM_LINK=require"] "a = 41\na + 1\n:q\n")
+
+test "an import at the prompt serves the inputs after it, and a session name shadows an imported one" =
+  let source =
+    "import list.{reverse}\nreverse [1, 2, 3]\nimport map as M\nm = M.fromList [(1, \"a\")]\nM.get 1 m\nreverse x = x\nreverse [1, 2]\nimport nosuchmodule\nm\n"
+  let expected =
+    "\{banner}> > [3, 2, 1] : List Int\n> > val m : Map Int String\n> Some \"a\" : Option String\n> val reverse : a -> a\n> [1, 2] : List Int\n> > fromList [(1, \"a\")] : Map Int String\n> "
+  expectEqual
+    (Ok (0, expected, "<repl>: unknown module: nosuchmodule\n"))
+    (prompt source)
+
+test "a function prints its general type and a value of a polymorphic type renders" =
+  let source =
+    "max\n:type max\nf x = x + 1\nf\nit 2\n[]\nNone\n(None, 1)\n\"abc\"\n"
+  let expected =
+    "\{banner}> <closure> : Ord a => a -> a -> a\n> Ord a => a -> a -> a\n> val f : Num a => a -> a\n> <closure> : Num a => a -> a\n> 3 : Int\n> [] : List a\n> None : Option a\n> (None, 1) : (Option a, Int)\n> \"abc\" : String\n> "
+  expectEqual (Ok (0, expected, "")) (prompt source)
+
+test "a type, an interface and an impl serve the inputs after them, and a type declared again leaves the earlier one working" =
+  let source =
+    "data Color = Red | Green deriving (Debug, Eq)\ninterface Shout a where\n  shout : a -> String\n\nimpl Shout Color where\n  shout c = \"COLOR\"\n\nshout Red\nimpl Shout Int where\n  shout n = \"INT\"\n\nloud v = shout v ++ \"!\"\nloud 3\n[Red, Green]\nRed == Green\nc = Red\ndata Color = Blue | Red deriving (Debug)\nBlue\nc\nshout c\nshout Blue\n"
+  let expected =
+    "\{banner}> type Color\n>     val shout : Shout a => a -> String\ninterface Shout\n>     > \"COLOR\" : String\n>     > val loud : Shout a => a -> String\n> \"INT!\" : String\n> [Red, Green] : List Color\n> False : Bool\n> val c : Color\n> type Color\n> Blue : Color\n> Red : Color\n> \"COLOR\" : String\n> > "
+  let errors = "<repl>: no impl of Shout for Color; write `impl Shout Color`\n"
+  expectEqual (Ok (0, expected, errors)) (prompt source)
+
+test "the tree evaluator's prompt is selected by name" =
+  expectEqual
+    (Ok (0, "\{banner}> 3 : Int\n> abc : String\n> ", ""))
+    (promptOnTreeEvaluator "1 + 2\n\"abc\"\n")
 
 -- The resolve errors the session module gets for one internal-extern line,
 -- under the walk a session of trust [trust] resolves with.
@@ -266,3 +309,109 @@ test "a repl in a directory under the stdlib runs an internal extern" =
   match replIn "stdlib/crypto" internalSession
     Err e => fail "could not spawn medaka: \{e}"
     Ok r => ranInternalSession r
+
+shapesModule : String
+shapesModule =
+  """import list.{reverse}
+
+export
+twice : Int -> Int
+twice x = x * 2
+
+public export data Shape = Circle Int | Square Int deriving (Debug)
+
+export
+area : Shape -> Int
+area (Circle r) = 3 * r * r
+area (Square s) = s * s
+
+export
+total : List Shape -> Int
+total shapes = sum (map area (reverse shapes))
+
+export
+counter : Ref Int
+counter = Ref 7
+"""
+
+describeModule : String
+describeModule =
+  """import shapes.{Shape(..), area}
+
+export interface Describe a where
+  describe : a -> String
+
+export impl Describe Shape where
+  describe s = "shape of area " ++ intToString (area s)
+"""
+
+brokenModule : String
+brokenModule = """export
+broken : Int
+broken = "not an int"
+"""
+
+-- Each input of this transcript but the last three imports a module of the
+-- directory the prompt runs in. `counter` is one cell for every input, a
+-- module that does not check is the error of the input that imports it, and a
+-- reset session imports the module again.
+workingDirectorySession : String
+workingDirectorySession =
+  """import shapes.{twice, Shape(..), total, counter}
+twice 21
+total [Circle 1, Square 2]
+import describe.{describe}
+describe (Square 3)
+counter := 9
+import shapes as Sh
+!Sh.counter
+import broken.{broken}
+twice 2
+:reset
+twice 3
+import shapes.{twice}
+twice 3
+"""
+
+test "a module of the working directory is imported at the prompt with the modules it imports" = withScratchDir
+  (dir =>
+    let expected =
+      "\{banner}> > 42 : Int\n> 7 : Int\n> > \"shape of area 9\" : String\n> > > 9 : Int\n> > 4 : Int\n> Session reset\n> > > 6 : Int\n> "
+    let errors =
+      "<repl>: ./broken.mdk: type mismatch: Int vs String\n<repl>: unbound variable `twice`\n"
+    let written =
+      traverse
+        ((name, text) => writeFile "\{dir}/\{name}.mdk" text)
+        [
+          ("shapes", shapesModule),
+          ("describe", describeModule),
+          ("broken", brokenModule),
+        ]
+    match written
+      Err e => fail "could not write the modules: \{e}"
+      Ok _ =>
+        expectEqual
+          (Ok (0, expected, errors))
+          (replIn dir workingDirectorySession))
+
+-- The module is unchanged between the two imports, so the second session's
+-- compilation of it is keyed as the first one's was but for the compilation.
+reimportSession : String
+reimportSession =
+  """import bump.{bump}
+bump 1
+:reset
+import bump.{bump}
+bump 2
+"""
+
+test "a reset session compiles an unchanged module it imports again" = withScratchDir
+  (dir =>
+    match (writeFile
+      "\{dir}/bump.mdk"
+      "export\nbump : Int -> Int\nbump x = x + 1\n")
+      Err e => fail "could not write the module: \{e}"
+      Ok _ =>
+        expectEqual
+          (Ok (0, "\{banner}> > 2 : Int\n> Session reset\n> > 3 : Int\n> ", ""))
+          (replIn dir reimportSession))

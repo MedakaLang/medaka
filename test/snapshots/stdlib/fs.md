@@ -24,9 +24,9 @@ stages=DESUGAR,MARK
    A path that holds a NUL is refused with `Err "EINVAL: …"` before any grant is
    judged or any file is touched, and `fileExists` answers `False`.
 
-   `medaka run`, `medaka test` and a built program touch the real filesystem.
-   Only `medaka test --engines eval` and `medaka repl` do not bind the file
-   primitives, so a doctest that reaches one is rejected there; see
+   `medaka run`, `medaka repl`, `medaka test` and a built program touch the real
+   filesystem. Only `medaka test --engines eval` and `medaka repl --engine eval`
+   do not bind the file primitives, so a doctest that reaches one is rejected there; see
    [ENGINES](ENGINES.md) for every engine. -}
 
 import core.{Result(..)}

@@ -1,5 +1,5 @@
 # META
-source_lines=428
+source_lines=438
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -314,6 +314,16 @@ planIdentityFrom base fingerprint cp =
     })
     (planProgramIdentity base cp)
 
+-- [base] once a program planned against it has its types: every assignment of
+-- [plan], which keeps each of [base]'s. Its files stay [base]'s, since each
+-- object carries its own.
+export
+withPlannedTypes : PackageIdentity -> IdentityPlan -> PackageIdentity
+withPlannedTypes base plan = { base |
+  types = plan.types,
+  typeHigh = highWater base.typeHigh plan.types,
+}
+
 highWater : Int -> OrdMap Int -> Int
 highWater initial table =
   fold (n pair => max n (snd pair)) initial (entries table)
@@ -552,6 +562,8 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "planLibraryIdentity" () (EApp (EVar "planIdentityFrom") (EVar "libraryBase")))
 (DTypeSig false "planIdentityFrom" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity"))))))
 (DFunDef false "planIdentityFrom" ((PVar "base") (PVar "fingerprint") (PVar "cp")) (EApp (EApp (EVar "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "fileHigh")) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "base")) (EVar "cp"))))
+(DTypeSig true "withPlannedTypes" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyCon "PackageIdentity"))))
+(DFunDef false "withPlannedTypes" ((PVar "base") (PVar "plan")) (ERecordUpdate (EVar "base") ((fa "types" (EFieldAccess (EVar "plan") "types")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "typeHigh")) (EFieldAccess (EVar "plan") "types"))))))
 (DTypeSig false "highWater" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "highWater" ((PVar "initial") (PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "pair")) (EApp (EApp (EVar "max") (EVar "n")) (EApp (EVar "snd") (EVar "pair"))))) (EVar "initial")) (EApp (EVar "entries") (EVar "table"))))
 (DTypeSig true "validateIdentityPlan" (TyFun (TyCon "CProgram") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "IdentityDefect")))))
@@ -689,6 +701,8 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "planLibraryIdentity" () (EApp (EVar "planIdentityFrom") (EVar "libraryBase")))
 (DTypeSig false "planIdentityFrom" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity"))))))
 (DFunDef false "planIdentityFrom" ((PVar "base") (PVar "fingerprint") (PVar "cp")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "plan")) (ERecordCreate "PackageIdentity" ((fa "fingerprint" (EVar "fingerprint")) (fa "abi" (EVar "abiVersion")) (fa "types" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types")) (fa "files" (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "fileHigh")) (EFieldAccess (EAnnot (EVar "plan") (TyCon "IdentityPlan")) "files"))))))) (EApp (EApp (EVar "planProgramIdentity") (EVar "base")) (EVar "cp"))))
+(DTypeSig true "withPlannedTypes" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "IdentityPlan") (TyCon "PackageIdentity"))))
+(DFunDef false "withPlannedTypes" ((PVar "base") (PVar "plan")) (ERecordUpdate (EVar "base") ((fa "types" (EFieldAccess (EVar "plan") "types")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (EFieldAccess (EVar "base") "typeHigh")) (EFieldAccess (EVar "plan") "types"))))))
 (DTypeSig false "highWater" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "highWater" ((PVar "initial") (PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "pair")) (EApp (EApp (EMethodRef "max") (EVar "n")) (EApp (EVar "snd") (EVar "pair"))))) (EVar "initial")) (EApp (EVar "entries") (EVar "table"))))
 (DTypeSig true "validateIdentityPlan" (TyFun (TyCon "CProgram") (TyFun (TyCon "IdentityPlan") (TyApp (TyCon "List") (TyCon "IdentityDefect")))))

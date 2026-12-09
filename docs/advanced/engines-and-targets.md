@@ -116,11 +116,11 @@ running a program. A cell is one of three words:
 - `refused`: the name is not bound, and a program that reaches it is rejected or
   stopped.
 
-Read **run (vm)** for bare `medaka run` and **run (eval)** for
-`medaka run --engine=eval`. The column
-**test --engines eval, repl** is the stricter interpreter that `medaka repl` and
-`medaka test --engines eval` use. In that column the file and environment
-primitives are `refused`, printing is `canned` because the output is captured,
+Read **run (vm)** for bare `medaka run` and for plain `medaka repl`, and
+**run (eval)** for `medaka run --engine=eval`. The column
+**test --engines eval, repl --engine eval** is the stricter interpreter that
+`medaka repl --engine eval` and `medaka test --engines eval` use. In that column
+the file and environment primitives are `refused`, printing is `canned` because the output is captured,
 and `sleepMs` returns at once, so that an example cannot depend on the machine it
 runs on. Plain `medaka test` compiles the file and runs it natively, which is the
 **native** column; `medaka test --engines wasm` is the **wasm** column.

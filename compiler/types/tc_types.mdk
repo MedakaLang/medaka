@@ -919,6 +919,10 @@ public export data TcConfig = TcConfig {
   -- Whether the driver supplied the two ownership facts above.  A driver that did
   -- not leaves them empty, which is not the same as "no module is the stdlib's".
   tcOwnershipKnown : Bool,
+  -- `DriveInputs.diIncrements`. `tcKey` leaves it out: it decides only where
+  -- an increment may declare an impl, and an increment's check is served to
+  -- no other drive.
+  tcIncrements : OrdMap Unit,
   tcKey : String,
   tcSibling : List SiblingPair,
 }
@@ -954,6 +958,9 @@ public export data DriveInputs = DriveInputs {
   diExecutedMainDriver : Option EntryKey,
   diManifestRequests : List ManifestSelector,
   diStdlibOwned : OrdMap Unit,
+  -- The modules of the drive that are increments of one module, as the inputs
+  -- of a REPL session are: each holds what any of them declares as its own.
+  diIncrements : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
   diOwnershipKnown : Bool,
   diTrace : Option TraceSink,

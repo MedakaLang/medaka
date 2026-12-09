@@ -18,11 +18,11 @@ import types.typecheck.{defaultDriveInputs, tcMsg}
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{withSymbolOrigins}
 import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
-import ir.core_ir.{LinkedRows}
+import ir.core_ir.{LinkedRows(..), LinkedBinding(..)}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
 import list.{lookup}
-import string.{join}
+import string.{join, contains, endsWith}
 import test.{expectEqual}
 
 entryIndex : Int -> List FunctionCode -> Result String Int
@@ -244,3 +244,51 @@ test "compiled value modules shed their private imports while type declarations 
     text <- vmValueScalar result 0
     Ok (text, imports plain, map (elem base) (imports mixed))
   expectEqual (Ok ("42", Some [], Some True)) observed
+
+-- Division by zero is found by the bytecode, a failed match by the runtime
+-- under it. Either is the expression's result, and the next one is evaluated.
+test "a runtime error in an expression is its result and the session goes on" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85687, 85688)) []
+    (s1, _, _) <- evaluate s0 "main = 41\n"
+    let failed source code = match evaluate s1 source
+      Err reason => Ok (contains code reason)
+      Ok _ => Err "\{source} returned a value"
+    divided <- failed "main = it / 0\n" "E-DIV-ZERO"
+    unmatched <- failed "main = match it\n  0 => 1\n" "E-NONEXHAUSTIVE-MATCH"
+    (_, value, _) <- evaluate s1 "main = it + 1\n"
+    text <- vmValueScalar value 0
+    Ok (divided, unmatched, text)
+  expectEqual (Ok (True, True, "42")) observed
+
+test "a declaration whose initializer fails binds nothing and the session goes on" =
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85689, 85690)) []
+    start <- unit s0 "x = 41\n"
+    (obj, _, names, _) <- phrase start (sessionRows s0)
+    s1 <- acceptDeclarations start obj names
+    bad <- unit s1 "y = x / 0\n"
+    (badObject, _, badNames, _) <- phrase bad (sessionRows s1)
+    refused <- match acceptDeclarations bad badObject badNames
+      Err reason => Ok (contains "E-DIV-ZERO" reason)
+      Ok _ => Err "the failing initializer was accepted"
+    (_, value, _) <- evaluate s1 "main = x + 1\n"
+    text <- vmValueScalar value 0
+    Ok (refused, text)
+  expectEqual (Ok (True, "42")) observed
+
+test "a constrained session function is linked with its dictionary parameters" =
+  let source =
+    "interface Size a where\n  size : a -> Int\n\nimpl Size Int where\n  size n = n\n\nmeasure x = size x + 1\n"
+  let observed = do
+    s0 <- openSession (keyedWalk [] [] (85691, 85692)) []
+    input <- unit s0 source
+    (obj, _, names, _) <- phrase input (sessionRows s0)
+    s1 <- acceptDeclarations input obj names
+    Ok
+      (map
+        ((row : LinkedBinding) => row.lbDicts)
+        (filter
+          ((row : LinkedBinding) => endsWith "measure" row.lbName)
+          (sessionRows s1).linkedBindings))
+  expectEqual (Ok [1]) observed

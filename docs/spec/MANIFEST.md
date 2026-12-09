@@ -2008,7 +2008,7 @@ with a manifest and no grant, the line `arrayGetUnsafe 0 (arrayFromList [1])` pr
 and the next line, `1 + 1`, prints `2 : Int`; in a directory with no manifest above it the
 remedy is ``…; add a `medaka.toml` with `allow-internal = true` next to the file``; in a
 project that grants, the line prints `1 : Int`. The repl takes no `--allow-internal` flag
-(``medaka repl: unrecognized flag '--allow-internal' (known: none)``).
+(``medaka repl: unrecognized flag '--allow-internal' (known: --engine)``).
 
 Writers: `medaka add` edits one line of a manifest (`runAdd`,
 `compiler/tools/add_cmd.mdk:108`; the edit is `setDependencyLine`,

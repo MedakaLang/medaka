@@ -369,7 +369,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `manifest` | `medaka manifest: unrecognized flag '--zzz…' (known: --fn)` | 1 | stderr | ✅ | 1 | ✅ |
 | `gate` | `medaka gate: unknown subcommand '--zzz…' (expected: list, run, verify, explain, reach, ci, balance, budget)` | 1 | stderr | ✅ | 1 | ✅ |
 | `interface` | `medaka interface: unknown subcommand '--zzz…' (expected: write, show, verify)`; per subcommand, `medaka interface write: unrecognized flag '--zzz…' (known: --help, -h, --stdlib, --target)` | 1 | stderr | ✅ | 1 | ✅ |
-| `repl` | `medaka repl: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 0 (starts a session) | — |
+| `repl` | `medaka repl: unrecognized flag '--zzz…' (known: --engine)` | 1 | stderr | ✅ (`--engine eval\|vm`, default `vm`; `eval` is the tree evaluator) | 0 (starts a session) | — |
 | `lsp` | `medaka lsp: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 0 (starts the server) | — |
 | `mcp` | `medaka mcp: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ (an empty `ArgSpec`, the same shape as `lsp` and `repl`) | 0 (starts the server) | — |
 | bare / `help` / `--help` / `-h` | prints usage | 0 | stdout | — | — | ✅ |
