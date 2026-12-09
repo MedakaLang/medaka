@@ -735,6 +735,10 @@ const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file
 static char *volatile mdk_abort_note = 0;
 static char *volatile mdk_abort_tmpl = 0;
 static _Thread_local struct mdk_abort_scope *volatile mdk_active_abort_scope;
+/* The innermost recover scope, and whether the report being written is the one
+   it takes: only a coded abort is, so every other writer still reaches stderr. */
+static _Thread_local struct mdk_recover_scope *volatile mdk_active_recover;
+static _Thread_local volatile int mdk_recover_taking;
 
 void mdk_abort_scope_leave(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope->previous;
@@ -754,7 +758,17 @@ struct mdk_abort_buf {
 };
 #define MDK_ABORT_BUF_INIT {.b = {0}, .n = 0}
 
-static void mdk_abort_write(const char *p, size_t n) {
+/* Out of line: every report writer calls it, and a copy of the recover branch
+   in each grows every linked program (test/diff_compiler_emitted_code_floor.sh). */
+static __attribute__((noinline, cold)) void mdk_abort_write(const char *p, size_t n) {
+  struct mdk_recover_scope *taker = mdk_recover_taking ? mdk_active_recover : NULL;
+  if (taker) {
+    size_t room = sizeof(taker->text) - 1 - taker->size;
+    if (n > room) n = room;
+    memcpy(taker->text + taker->size, p, n);
+    taker->size += n;
+    return;
+  }
   while (n > 0) {
     ssize_t k = write(2, p, n);
     if (k < 0) {
@@ -1009,7 +1023,32 @@ void mdk_abort_scope_enter(struct mdk_abort_scope *scope) {
   mdk_active_abort_scope = scope;
 }
 
+/* Hands the report written so far to the innermost recover scope, if one is
+   taking it, and resumes there. */
+static void mdk_recover_resume(void) {
+  struct mdk_recover_scope *taker = mdk_recover_taking ? mdk_active_recover : NULL;
+  if (!taker) return;
+  mdk_recover_taking = 0;
+  while (taker->size && taker->text[taker->size - 1] == '\n') --taker->size;
+  taker->text[taker->size] = 0;
+  longjmp(taker->resume, 1);
+}
+
+static void mdk_abort_coded_report(unsigned long long site,
+                            const struct mdk_source_location *source, const char *code,
+                            const char *pre, const char *bytes, size_t blen,
+                            const char *post);
+
 static __attribute__((cold)) void mdk_abort_coded_source(unsigned long long site,
+                            const struct mdk_source_location *source, const char *code,
+                            const char *pre, const char *bytes, size_t blen,
+                            const char *post) {
+  if (mdk_active_recover) mdk_recover_taking = 1;
+  mdk_abort_coded_report(site, source, code, pre, bytes, blen, post);
+  mdk_recover_resume();
+}
+
+static void mdk_abort_coded_report(unsigned long long site,
                             const struct mdk_source_location *source, const char *code,
                             const char *pre, const char *bytes, size_t blen,
                             const char *post) {
@@ -1052,9 +1091,11 @@ static void mdk_abort_coded(unsigned long long site, const char *code,
 static void mdk_abort_verbatim(const char *bytes, size_t blen) {
   mdk_take_abort_slot(&mdk_abort_tmpl);
   char *note = mdk_take_abort_slot(&mdk_abort_note);
+  if (mdk_active_recover) mdk_recover_taking = 1;
   mdk_abort_write(bytes, blen);
   mdk_abort_write("\n", 1);
   mdk_abort_write_note(note);
+  mdk_recover_resume();
 }
 
 /* The `_at` twins are defined below; each plain entry calls its twin with site 0. */
@@ -3747,6 +3788,27 @@ void mdk_file_bound_restore(struct mdk_file_bound *checkpoint) {
   mdk_file_bounds = checkpoint;
 }
 
+void mdk_recover_enter(struct mdk_recover_scope *scope) {
+  scope->previous = mdk_active_recover;
+  scope->site_files = active_site_files;
+  scope->call_scope = active_call_scope;
+  scope->abort_scope = mdk_active_abort_scope;
+  scope->arguments = mdk_active_args;
+  scope->file_bounds = mdk_file_bounds;
+  scope->size = 0;
+  mdk_active_recover = scope;
+}
+
+void mdk_recover_leave(struct mdk_recover_scope *scope) {
+  active_site_files = scope->site_files;
+  active_call_scope = scope->call_scope;
+  mdk_active_abort_scope = scope->abort_scope;
+  mdk_active_args = scope->arguments;
+  mdk_file_bounds = scope->file_bounds;
+  mdk_recover_taking = 0;
+  mdk_active_recover = scope->previous;
+}
+
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
   /* Re-entering an existing bound adds no restriction. This return stays a
    * tail call, so a recursive bounded function does not accumulate frames. */
@@ -5887,6 +5949,8 @@ static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
     mdk_flush_run_stdout_on_abort();
     mdk_flush_build_stdout_on_fatal_signal();
+    /* No frame below this handler can be resumed. */
+    mdk_active_recover = NULL;
     mdk_abort_coded(0, "E-STACK-OVERFLOW", "stack overflow (recursion too deep)", 0, 0, 0);
     _exit(134);
   }

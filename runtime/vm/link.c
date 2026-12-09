@@ -237,14 +237,16 @@ static int references(reader *r, mdk_vm_program *p, const mdk_vm_export_index *e
       if (r->failed) break;
       ref->external = mdk_vm_extern_find(name, length);
       if (!ref->external) return reject(r, "unsupported runtime extern");
-    } else if (ref->kind == 5 && exports) {
-      /* A library instance: the template is the export row's slot words. */
+    } else if (ref->kind == 5 && (exports || inputs)) {
+      /* An instance of the library or of an earlier session input: the
+         template is the row's slot words. */
       uint32_t size;
       identity(r, &size);
       const unsigned char *key = identity(r, &size);
       uint32_t supers = word(r), requirements = word(r), slots = word(r);
       if (r->failed) break;
-      const mdk_vm_native_export *row = mdk_vm_exports_find_instance(exports, key, size);
+      const mdk_vm_native_export *row = exports ? mdk_vm_exports_find_instance(exports, key, size) : NULL;
+      if (!row && inputs) row = mdk_vm_exports_find_instance(inputs, key, size);
       if (!row) return reject_key(r, "unresolved native instance", key, size);
       if (row->supers != supers || row->requirements != requirements || row->slot_count != slots)
         return reject_key(r, "native instance counts disagree with the reference", key, size);

@@ -5,6 +5,7 @@
 #include "number.h"
 #include "opcodes.h"
 #include "session.h"
+#include "budget.h"
 #include "../medaka_runtime.h"
 #include <gc.h>
 #include <stdio.h>
@@ -169,12 +170,31 @@ long long mdk_vm_load_input(long long which, long long bytes, long long bindings
     if (!module || !name || !value) return error("invalid VM input binding");
     rows[i] = (mdk_vm_input_binding){value->source, module, name, value->value};
   }
+  /* A runtime error in an initializer of the input, or under it, is the
+     input's failure: the session and its earlier inputs stand. */
+  struct mdk_recover_scope recover;
+  mdk_vm_budget *executing = mdk_vm_budget_checkpoint();
+  mdk_vm_program *volatile program = NULL;
+  mdk_recover_enter(&recover);
+  if (setjmp(recover.resume)) {
+    mdk_vm_budget_abandon(executing);
+    mdk_recover_leave(&recover);
+    mdk_vm_program_destroy(program);
+    return error(recover.text);
+  }
   mdk_vm_fault fault;
-  mdk_vm_program *program = mdk_vm_session_load(handle->session, (mdk_vm_word *)(uintptr_t)bytes + 2,
-                                                size, rows, count, &fault);
+  program = mdk_vm_session_load(handle->session, (mdk_vm_word *)(uintptr_t)bytes + 2,
+                                size, rows, count, &fault);
   GC_reachable_here((void *)(uintptr_t)bytes);
   GC_reachable_here((void *)(uintptr_t)bindings);
-  return program ? initialized_handle(program, handle->arguments) : fault_result("load", &fault);
+  long long result = program ? initialized_handle(program, handle->arguments) : fault_result("load", &fault);
+  mdk_recover_leave(&recover);
+  if (program && program->init_state == MDK_VM_READY) {
+    const char *refusal = mdk_vm_session_publish(handle->session, program);
+    if (refusal) result = error(refusal);
+  }
+  GC_reachable_here(program);
+  return result;
 }
 
 static program_handle *opened_program(long long word) {
@@ -210,7 +230,17 @@ static long long save_value(const mdk_vm_program *source, mdk_vm_word value) {
 
 long long mdk_vm_run_value(long long word, long long entry) {
   mdk_vm_result result = {0};
+  /* A runtime error under a session's expression is the expression's result. */
+  struct mdk_recover_scope recover;
+  mdk_vm_budget *executing = mdk_vm_budget_checkpoint();
+  mdk_recover_enter(&recover);
+  if (setjmp(recover.resume)) {
+    mdk_vm_budget_abandon(executing);
+    mdk_recover_leave(&recover);
+    return error(recover.text);
+  }
   long long failure = run_entry(word, entry, &result);
+  mdk_recover_leave(&recover);
   if (failure) return failure;
   program_handle *handle = (program_handle *)(uintptr_t)word;
   long long saved = save_value(handle->program, result.value);

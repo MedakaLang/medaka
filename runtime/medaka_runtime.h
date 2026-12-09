@@ -2,6 +2,7 @@
 #define MEDAKA_RUNTIME_H
 
 #include "medaka_abi.h"
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,6 +52,28 @@ struct mdk_abort_scope {
 };
 void mdk_abort_scope_enter(struct mdk_abort_scope *);
 void mdk_abort_scope_leave(struct mdk_abort_scope *);
+
+/* A caller that takes a coded runtime error as text: while its scope is the
+   innermost on the thread, such an error jumps to `resume` with its report in
+   `text` and the process goes on. `mdk_recover_leave` puts back the thread's
+   site files, call scope, abort scope, program arguments and file bounds as
+   `mdk_recover_enter` found them, so it is called on both ways out. Stack
+   exhaustion found by the fault handler still ends the process. */
+struct mdk_args_scope;
+struct mdk_file_bound;
+struct mdk_recover_scope {
+  jmp_buf resume;
+  struct mdk_recover_scope *previous;
+  const struct mdk_site_file_table *site_files;
+  struct mdk_call_scope *call_scope;
+  struct mdk_abort_scope *abort_scope;
+  struct mdk_args_scope *arguments;
+  struct mdk_file_bound *file_bounds;
+  size_t size;
+  char text[2048];
+};
+void mdk_recover_enter(struct mdk_recover_scope *);
+void mdk_recover_leave(struct mdk_recover_scope *);
 
 _Noreturn void mdk_vm_stack_overflow(void);
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);

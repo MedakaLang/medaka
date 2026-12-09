@@ -152,6 +152,16 @@ int mdk_vm_transfer_owns(const mdk_vm_word *arguments, uint64_t words) {
   return 1;
 }
 
+mdk_vm_budget *mdk_vm_budget_checkpoint(void) { return active; }
+
+void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint) {
+  while (active && active != checkpoint) {
+    mdk_vm_budget *scope = active;
+    active = scope->parent;
+    mdk_vm_stack_destroy(scope->stack);
+  }
+}
+
 void mdk_vm_budget_leave(mdk_vm_budget *scope, mdk_vm_result *result) {
   size_t words = scope->word_base + scope->stack->peak_words;
   size_t frames = scope->frame_base + scope->stack->peak_frames;

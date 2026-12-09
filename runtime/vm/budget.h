@@ -47,5 +47,10 @@ int mdk_vm_budget_locate(mdk_vm_budget *, size_t, const struct mdk_source_locati
 int mdk_vm_budget_locate_package(mdk_vm_budget *, size_t, uint64_t);
 int mdk_vm_budget_resume(mdk_vm_budget *, mdk_vm_frame *);
 void mdk_vm_budget_leave(mdk_vm_budget *, mdk_vm_result *);
+/* The innermost execution of the thread, and the abandonment of every
+   execution entered since that checkpoint: their stacks are released. The
+   caller restores the call scope itself (`mdk_recover_leave`). */
+mdk_vm_budget *mdk_vm_budget_checkpoint(void);
+void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint);
 
 #endif
