@@ -1,5 +1,5 @@
 # META
-source_lines=1156
+source_lines=1170
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostText}
@@ -63,7 +63,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub, lookup}
+import list.{partitionResults, nub, lookup, dropWhileEnd}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -945,12 +945,26 @@ runPreparedReporting (Some spec) arguments prepared =
 -- any loaded library module the plan does not place, in package order. The
 -- object's `needs` carries this order and the loader keeps it, so an
 -- initialiser runs after the modules it reads exactly as in a native program.
+--
+-- A plan places only the modules its drive typechecked. When a library module
+-- is checked from source and the modules it imports are served from their
+-- interface files, the plan places the importer alone, and putting it first
+-- would run its initialiser before theirs. The package's order is an
+-- initialisation order of every library module, so an unplaced module that
+-- precedes a placed one in it may be one the placed module reads: the whole
+-- list then takes the package's order.
 export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
   let placed = nub (wanted programOrder)
-  placed ++ filter (m => not (elem m placed)) (wanted libs)
+  let isPlaced m = elem m placed
+  let packaged = wanted libs
+  let throughLastPlaced = dropWhileEnd (m => not (isPlaced m)) packaged
+  if all isPlaced throughLastPlaced then
+    placed ++ filter (m => not (isPlaced m)) packaged
+  else
+    packaged
 
 -- Auto uses an applicable package. Require refuses a run that would need a
 -- closed object. Closed embeds all program and library code in bytecode.
@@ -1197,7 +1211,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "replaceAll" false) (mem "stripPrefix" false))))
-(DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false) (mem "lookup" false))))
+(DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false) (mem "lookup" false) (mem "dropWhileEnd" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig true "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EVar "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EVar "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
@@ -1305,7 +1319,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "runPreparedReporting" ((PCon "None") (PVar "arguments") (PVar "prepared")) (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")))
 (DFunDef false "runPreparedReporting" ((PCon "Some" (PVar "spec")) (PVar "arguments") (PVar "prepared")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "prepareVmReport") (EVar "spec"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EFieldAccess (EVar "prepared") "bytes"))) (EVar "arguments")) (EFieldAccess (EVar "prepared") "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))
 (DTypeSig true "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "nub") (EApp (EVar "wanted") (EVar "programOrder")))) (DoExpr (EBinOp "++" (EVar "placed") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "m")) (EVar "placed"))))) (EApp (EVar "wanted") (EVar "libs")))))))
+(DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "nub") (EApp (EVar "wanted") (EVar "programOrder")))) (DoLet false true (PVar "isPlaced") (ELam ((PVar "m")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "placed")))) (DoLet false false (PVar "packaged") (EApp (EVar "wanted") (EVar "libs"))) (DoLet false false (PVar "throughLastPlaced") (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (DoExpr (EIf (EApp (EApp (EVar "all") (EVar "isPlaced")) (EVar "throughLastPlaced")) (EBinOp "++" (EVar "placed") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (EVar "packaged")))))
 (DData Public "VmLinkPolicy" () ((variant "LinkAuto" (ConPos)) (variant "LinkRequire" (ConPos)) (variant "LinkClosed" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "VmLinkPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkAuto") (PCon "LinkAuto")) () (EVar "True")) (arm (PTuple (PCon "LinkRequire") (PCon "LinkRequire")) () (EVar "True")) (arm (PTuple (PCon "LinkClosed") (PCon "LinkClosed")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "VmLinkPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkAuto") () (ELit (LString "LinkAuto"))) (arm (PCon "LinkRequire") () (ELit (LString "LinkRequire"))) (arm (PCon "LinkClosed") () (ELit (LString "LinkClosed")))))))
@@ -1396,7 +1410,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseAlias ("set") "Elems"))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "replaceAll" false) (mem "stripPrefix" false))))
-(DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false) (mem "lookup" false))))
+(DUse false (UseGroup ("list") ((mem "partitionResults" false) (mem "nub" false) (mem "lookup" false) (mem "dropWhileEnd" false))))
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" false) (mem "prepareVmReport" false))))
 (DTypeSig true "entryIndex" (TyFun (TyCon "String") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "FunctionCode")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
 (DFunDef false "entryIndex" ((PVar "owner") (PVar "facts") (PVar "functions")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PCon "None")) (EApp (EVar "Err") (ELit (LString "VM object has no main entry")))) (clause (PWild (PList) (PCon "Some" (PVar "index"))) (EApp (EVar "Ok") (EMethodRef "index"))) (clause ((PVar "index") (PCons (PVar "entry") (PVar "rest")) (PVar "found")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EAnnot (EVar "entry") (TyCon "FunctionCode")) "name")) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "facts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "owner"))) (EMatch (EVar "found") (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "VM object has ambiguous main origins")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "Some") (EMethodRef "index"))))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EVar "found")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "functions")) (EVar "None"))))
@@ -1504,7 +1518,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "runPreparedReporting" ((PCon "None") (PVar "arguments") (PVar "prepared")) (EApp (EApp (EVar "runPreparedVm") (EVar "arguments")) (EVar "prepared")))
 (DFunDef false "runPreparedReporting" ((PCon "Some" (PVar "spec")) (PVar "arguments") (PVar "prepared")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "prepareVmReport") (EVar "spec"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmExecuteReported") (EApp (EVar "B.lendByteBlockUnsafe") (EFieldAccess (EVar "prepared") "bytes"))) (EVar "arguments")) (EFieldAccess (EVar "prepared") "entry")) (EFieldAccess (EVar "report") "entries")) (EFieldAccess (EVar "report") "fallback")) (EFieldAccess (EVar "report") "envelope")) (EFieldAccess (EVar "report") "clean")))))
 (DTypeSig true "needsInProgramOrder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "nub") (EApp (EVar "wanted") (EVar "programOrder")))) (DoExpr (EBinOp "++" (EVar "placed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "placed"))))) (EApp (EVar "wanted") (EVar "libs")))))))
+(DFunDef false "needsInProgramOrder" ((PVar "libs") (PVar "programOrder") (PVar "loaded")) (EBlock (DoLet false false (PVar "wanted") (ELam ((PVar "names")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "libs")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "loaded"))))) (EVar "names")))) (DoLet false false (PVar "placed") (EApp (EVar "nub") (EApp (EVar "wanted") (EVar "programOrder")))) (DoLet false true (PVar "isPlaced") (ELam ((PVar "m")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "placed")))) (DoLet false false (PVar "packaged") (EApp (EVar "wanted") (EVar "libs"))) (DoLet false false (PVar "throughLastPlaced") (EApp (EApp (EVar "dropWhileEnd") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EVar "isPlaced")) (EVar "throughLastPlaced")) (EBinOp "++" (EVar "placed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "isPlaced") (EVar "m"))))) (EVar "packaged"))) (EVar "packaged")))))
 (DData Public "VmLinkPolicy" () ((variant "LinkAuto" (ConPos)) (variant "LinkRequire" (ConPos)) (variant "LinkClosed" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "VmLinkPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkAuto") (PCon "LinkAuto")) () (EVar "True")) (arm (PTuple (PCon "LinkRequire") (PCon "LinkRequire")) () (EVar "True")) (arm (PTuple (PCon "LinkClosed") (PCon "LinkClosed")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "VmLinkPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkAuto") () (ELit (LString "LinkAuto"))) (arm (PCon "LinkRequire") () (ELit (LString "LinkRequire"))) (arm (PCon "LinkClosed") () (ELit (LString "LinkClosed")))))))

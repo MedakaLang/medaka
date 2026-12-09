@@ -1960,11 +1960,11 @@ test "the report line carries the path, the counts and a one-line reason" = expe
 test "the needed library modules follow the program's initialisation order" = expectAll
   [
     expectEqual
-      ["c", "core", "b", "a"]
+      ["c", "core", "b", "z"]
       (needsInProgramOrder
-        ["core", "a", "b", "c"]
+        ["core", "b", "c", "z"]
         ["c", "core", "b"]
-        ["core", "a", "b", "c"]),
+        ["core", "b", "c", "z"]),
     expectEqual
       ["b", "a"]
       (needsInProgramOrder
@@ -1978,6 +1978,36 @@ test "the needed library modules follow the program's initialisation order" = ex
         ["core", "a", "b", "app"]
         ["core", "a", "app"]),
   ]
+
+-- `time` is checked from source and builds a regex in a top-level value; the
+-- modules it imports are served, so the plan places `time` alone.
+test "a placed library module is not initialised before an unplaced one the package orders first" = expectAll
+  [
+    expectEqual
+      ["core", "string", "regex", "time", "io"]
+      (needsInProgramOrder
+        ["core", "string", "regex", "time", "io"]
+        ["core", "time", "app"]
+        ["core", "string", "regex", "time", "io", "app"]),
+    expectEqual
+      ["core", "a", "b", "c"]
+      (needsInProgramOrder
+        ["core", "a", "b", "c"]
+        ["c", "core", "b"]
+        ["core", "a", "b", "c"]),
+  ]
+
+-- The same order end to end. A test sibling named under the stdlib root has
+-- its subject checked from source while the modules `time` imports are served,
+-- and `time` builds a regex in a top-level value.
+test "a stdlib test sibling named under the stdlib root runs on the VM" =
+  let sibling = underRoot "stdlib/time_test.mdk"
+  let spawned = boundedVerbSeconds 300 (underRoot "medaka") [
+    "test", "--engines", "vm", sibling
+  ]
+  match spawned
+    Ok (0, _, _) => pass
+    other => fail "expected exit 0, got \{debug other}"
 
 -- A program whose `main` returns `main`'s own function as its value: the entry
 -- type is Unit, so the result carries no value and eval prints nothing more.
