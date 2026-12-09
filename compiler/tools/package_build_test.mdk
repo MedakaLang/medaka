@@ -331,6 +331,10 @@ unfoldingLibrary = [
   consume a b = a + b
 
   export
+  withSeven : Int -> Int
+  withSeven x = consume x 7
+
+  export
   checked : Int -> Int -> Int
   checked a b
     | b < 2 = 7
@@ -367,6 +371,7 @@ test "a package carries the unfolding of each trivial definition its lowering ho
           "(g \{core "seven"} (lit (int 7)))",
           "(g \{core "same"} id)",
           "(g \{core "forward"} id)",
+          "(g \{core "withSeven"} (with-literal (int 7) (fwd 1 (var \{core "consume"} global))))",
           "(g \{core "checked"} (at-least 1 2 (fwd 2 (var \{core "consume"} global))))",
           "(e conv u::Conv|Int| id)",
         ]
