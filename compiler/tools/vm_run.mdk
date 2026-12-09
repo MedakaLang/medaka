@@ -261,11 +261,7 @@ public export data RunProgram = RunProgram {
   modules : List (String, List Decl),
 }
 
-public export data PreparedVm = PreparedVm {
-  object : BytecodeObject,
-  entry : Int,
-  bytes : B.Bytes,
-}
+public export data PreparedVm = PreparedVm { entry : Int, bytes : B.Bytes }
 
 export
 prepareExecutedVm : RunProgram -> Result String PreparedVm
@@ -286,7 +282,7 @@ prepareExecutedVm checked = do
     inputModules = modules,
   }
   bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  Ok (PreparedVm entry bytes)
 
 -- The program's modules with the paths they were read from stamped, the facts
 -- its lowering reads, and the id of its entry module.
@@ -826,7 +822,7 @@ finishLinked digest pkg stdlibRoot unit plan identity program emitted = do
   let (CProgram _ _ _ _ _ declared) = program
   entry <- entryIndex unit.unitOwner declared object.functions
   bytes <- runtimeObjectBytes object
-  Ok (PreparedVm object entry bytes)
+  Ok (PreparedVm entry bytes)
 
 linkedObject : String ->
   PackageInterface ->
@@ -923,6 +919,7 @@ runPreparedVm arguments prepared = do
   _ <- vmRunScalar program prepared.entry 11
   Ok ()
 
+export
 runPreparedReporting : Option VmReportSpec ->
   List String ->
   PreparedVm ->
@@ -1117,23 +1114,6 @@ vmLinkVerdict stdlibRoot loaded = do
     linkPackage = package,
     linkApplicable = applicable,
   }
-
--- Runs the checked program on the VM against the package in this binary when
--- [link] says it applies, as the closed object when it does not (unless
--- `MEDAKA_VM_LINK=require`), and refuses when it applies but disagrees with the
--- program. [stdlibRoot] is the directory the loader read the library modules
--- from; [served] is set when the drive served them (`ServedStdlib`).
-export
-runVmProgram : String ->
-  Result String LinkVerdict ->
-  Option ServedStdlib ->
-  RunProgram ->
-  Option VmReportSpec ->
-  List String ->
-  <IO, FileRead> Result String Unit
-runVmProgram stdlibRoot link served checked reporting arguments = do
-  prepared <- prepareRunVm stdlibRoot link served checked (isSome reporting)
-  runPreparedReporting reporting arguments prepared
 
 -- A test probe prepares once and executes its sections in separate processes.
 -- Its package selection and link report must agree with an ordinary VM run.
