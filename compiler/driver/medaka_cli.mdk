@@ -86,6 +86,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
+import driver.source_stamp.{sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -354,7 +355,7 @@ buildSources _ =
   let compilerDir = joinPath root "compiler"
   if baked == "" || not (fileExists compilerDir) then
     UnknownSources
-  else match liveSourceFingerprint root
+  else match sourceFingerprint root liveSourceFingerprint
     None => UnknownSources
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir

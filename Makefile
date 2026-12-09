@@ -513,6 +513,7 @@ inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/interface_files_test.mdk
 	./medaka test compiler/driver/build_vm_runtime_test.mdk
 	./medaka test compiler/driver/vm_probe_test.mdk
+	./medaka test compiler/driver/source_stamp_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk
 	./medaka test compiler/tools/package_build_test.mdk
 	./medaka test compiler/tools/stdlib_fingerprint_test.mdk
