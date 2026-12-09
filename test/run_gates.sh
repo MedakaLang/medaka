@@ -200,6 +200,12 @@ export MEDAKA_ROOT="${MEDAKA_ROOT:-$ROOT}"
 export MEDAKA="${MEDAKA:-$ROOT/medaka}"
 export MEDAKA_EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 
+# A gate grades what `medaka run` does with a program, so it must not be handed an
+# object an earlier run kept in the user's cache directory, nor fill that directory
+# with fixtures. The run cache has its own test (compiler/tools/run_cache_test.mdk),
+# which clears this for the runs it spawns. An explicit value still wins.
+export MEDAKA_NO_RUN_CACHE="${MEDAKA_NO_RUN_CACHE-1}"
+
 # ── Worker mode: run one gate, record its status ──────────────────────────────
 if [ "${1:-}" = "--run-one" ]; then
   g="$2"

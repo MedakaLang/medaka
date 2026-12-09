@@ -13,6 +13,11 @@
 MEDAKA_SCRATCH ?= /var/tmp/medaka-scratch
 export TMPDIR := $(shell mkdir -p $(MEDAKA_SCRATCH) 2>/dev/null && echo $(MEDAKA_SCRATCH) || echo /tmp)
 
+# Tests and gates grade what `medaka run` does with a program: none may be handed an
+# object an earlier run kept in the user's cache directory, nor fill it with fixtures.
+# compiler/tools/run_cache_test.mdk clears this for the runs it spawns.
+export MEDAKA_NO_RUN_CACHE ?= 1
+
 .PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census
 
 ## medaka  — build the native `medaka` CLI.
@@ -514,6 +519,7 @@ inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/build_vm_runtime_test.mdk
 	./medaka test compiler/driver/vm_probe_test.mdk
 	./medaka test compiler/driver/source_stamp_test.mdk
+	./medaka test --native compiler/tools/run_cache_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk
 	./medaka test compiler/tools/package_build_test.mdk
 	./medaka test compiler/tools/stdlib_fingerprint_test.mdk

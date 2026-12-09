@@ -2,6 +2,11 @@ import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
 }
 import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
+import tools.run_cache.{
+  CachedRun(..), runCacheDir, runCacheKey, framedFields, binaryIdentity,
+  readCachedRun, writeCachedRun
+}
+import tools.vm_run.{PreparedVm(..), runPreparedVm}
 import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
 import tools.run_drive.{
   RunDrive(..), DriveFacts(..), runDriveFor, runLinkVerdict, servedFor, seedRun,
@@ -13,27 +18,30 @@ import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
   PreludeInputs(..), reportStaleLine, interfacesDisabled, stdlibModuleParser,
-  loadsStdlibModule, packageSourceDigests
+  loadsStdlibModule, packageSourceDigests, preludeSourceHash, staleLinesReported
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc}
+import support.ordmap.{omKeys}
+import frontend.resolve.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
 import support.timer.{
   perfEnabled, now, emitPhase, emitPhaseAO, allocSnap, emitTotal, perfArm,
   emitAbortTotal, perfSinkOn
 }
-import list.{last}
+import list.{last, take}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
-import frontend.ast.{Decl(..)}
+import frontend.ast.{Decl(..), SiblingPair(..)}
 import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership
+  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, stdlibOwnership,
+  LoadedDecls, loadedSourceOf, loadedSourceDigest
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -225,6 +233,114 @@ export
 runRunCmd : Bool -> List String -> <IO> Unit
 runRunCmd = runInvocation UserRun
 
+-- What the object a run prepares, and the warnings it prints first, are a
+-- function of beside the running binary and its environment: the flags given,
+-- the entry and the roots its imports are searched under, the prelude texts,
+-- each loaded module's source, and what the loader judged of the modules'
+-- trust, stdlib ownership and test siblings.
+data RunSlotFacts = RunSlotFacts {
+  slotFlags : List String,
+  slotTarget : String,
+  slotStdlib : String,
+  slotRoots : List String,
+  slotSourcesMatch : Bool,
+  slotPrelude : PreludeInputs,
+  slotModules : List LoadedDecls,
+  slotTrusted : List String,
+  slotClasses : TrustClasses,
+  slotFlatStdlib : Bool,
+  slotOwnedStdlib : List String,
+  slotSiblings : List SiblingPair,
+}
+
+-- Where this run's object is kept (`tools/run_cache`): the cache directory and
+-- the run's key. None when there is no cache directory, when a module's source
+-- is not the loader's to digest, and when the run does something an entry does
+-- not replay: it counts stages, writes a link report, checks against a selected
+-- target profile or has reported a stale file.
+runSlot : RunSlotFacts -> <IO> Option (String, String)
+runSlot facts = do
+  dir <- runCacheDir ()
+  binary <- binaryIdentity ()
+  modules <- traverse moduleField facts.slotModules
+  let replayable =
+    envOr "MEDAKA_STAGE_COUNTS" "" == ""
+      && envOr "MEDAKA_VM_LINK_REPORT" "" == ""
+      && isNone !selectedProfile
+      && !staleLinesReported == 0
+  if replayable then
+    Some (
+      dir,
+      runCacheKey [
+        binary,
+        framedFields facts.slotFlags,
+        facts.slotTarget,
+        facts.slotStdlib,
+        framedFields facts.slotRoots,
+        envOr "MEDAKA_VM_LINK" "",
+        boolField (interfacesDisabled ()),
+        boolField facts.slotSourcesMatch,
+        preludeSourceHash facts.slotPrelude.pnRuntimeSrc,
+        preludeSourceHash facts.slotPrelude.pnCoreSrc,
+        framedFields modules,
+        framedFields facts.slotTrusted,
+        classesField facts.slotClasses,
+        boolField facts.slotFlatStdlib,
+        framedFields facts.slotOwnedStdlib,
+        framedFields
+          (flatMap
+            (pair => [pair.spSibling, pair.spSubject])
+            facts.slotSiblings),
+      ],
+    )
+  else
+    None
+
+moduleField : LoadedDecls -> Option String
+moduleField (mid, path, _) =
+  map
+    (src => framedFields [mid, path, loadedSourceDigest path src])
+    (loadedSourceOf path)
+
+boolField : Bool -> String
+boolField flag = if flag then "1" else "0"
+
+classesField : TrustClasses -> String
+classesField (TrustClasses entry dependencies) =
+  let entryClass = match entry
+    TrustOwnProject => "own"
+    TrustDependency => "dependency"
+    TrustNoProject => "none"
+  framedFields (entryClass :: omKeys dependencies)
+
+-- The entry kept in [slot].
+keptRun : Option (String, String) -> <IO> Option CachedRun
+keptRun slot = do
+  (dir, key) <- slot
+  readCachedRun dir key
+
+-- A kept run given [arguments]: the warnings the run that prepared the object
+-- printed, then the program. The warnings come first because loading the
+-- object evaluates the program's top-level values, which can end the run.
+runKept : List String -> CachedRun -> <IO> Unit
+runKept arguments kept =
+  if kept.warnings /= "" then ePutStr kept.warnings
+  let prepared = PreparedVm { entry = kept.entry, bytes = kept.object }
+  match runPreparedVm arguments prepared
+    Ok () => ()
+    Err reason => runAbort ("VM: " ++ reason)
+
+-- Keeps the object this run prepared in [slot], with the warnings it printed.
+keepRun : Option (String, String) -> String -> PreparedVm -> <IO> Unit
+keepRun None _ _ = ()
+keepRun (Some (dir, key)) warnings prepared =
+  if !staleLinesReported == 0 then
+    writeCachedRun dir key CachedRun {
+      entry = prepared.entry,
+      warnings = warnings,
+      object = prepared.bytes,
+    }
+
 runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
 runInvocation invocation sourcesMatch argv =
   let run = prepareInvocation invocation sourcesMatch argv
@@ -298,158 +414,199 @@ prepareInvocation invocation sourcesMatch argv =
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
-      let rtD = desugaredPrelude rsrc
-      let coreD = desugaredPrelude csrc
-      let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
-      takeShippedPrelude (deferredInto jsonMode) prelude
+      -- A run that reports, measures or builds a probe prepares its program
+      -- itself, and a program read from standard input has no file to key.
+      let cacheable = match (invocation, engine)
+        (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
+        _ => False
       let (trusted, classes) = projectTrust target roots stdlibDir mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
-      let inputs = preludeDriveInputs
-        !selectedProfile
-        rsrc
-        csrc
-        flatStdlib
-        ownedStdlib
-        (match invocation
-          UserRun => siblingPairsOf roots modsWithPath
-          ProbeBuild { sourceTarget } =>
-            siblingPairsAt sourceTarget roots modsWithPath)
-      let link = runLinkVerdict engine stdlibDir (_ =>
-        if sourcesMatch && not (interfacesDisabled ()) then
-          packageSourceDigests prelude modsWithPath
-        else
-          None)
-      let drive = runDriveFor DriveFacts {
-        dfEngine = engine,
-        dfLink = link,
-        dfJson = jsonMode,
-        dfInterfaces = not (interfacesDisabled ()),
-        dfStdlibImport = loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
-      }
-      let seeded = seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
-      let perfTLoad = now ()
-      emitPhase perfOn "load" (perfTLoad - perfT0) target
-      let program = match modsWithPath
-        [m] => frontNamedFile m
-        _ => FrontGraph modsWithPath modsD
-      let executionDriver =
-        EntryKey { moduleId = "async", binding = "runAsyncMain" }
-      let frontOf drove =
-        frontEnd
-          (cliStdlibExports stdlibDir)
-          (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
-          FrontInput {
-            fiInputs = inputs,
-            fiAllowInternal = allowInternal,
-            fiTrusted = trusted,
-            fiClasses = classes,
-            fiRuntimeSrc = rsrc,
-            fiCoreSrc = csrc,
-            fiPolicy =
-              if drove == ServeStdlib then
-                PlainRunLibraries seeded
-              else
-                NeverDriveRejected,
-            fiProgram = program,
+      let siblings = match invocation
+        UserRun => siblingPairsOf roots modsWithPath
+        ProbeBuild { sourceTarget } =>
+          siblingPairsAt sourceTarget roots modsWithPath
+      let slot =
+        if cacheable then
+          runSlot RunSlotFacts {
+            slotFlags = take (length argv - length progArgs - 1) argv,
+            slotTarget = target,
+            slotStdlib = stdlibDir,
+            slotRoots = roots,
+            slotSourcesMatch = sourcesMatch,
+            slotPrelude = prelude,
+            slotModules = modsWithPath,
+            slotTrusted = trusted,
+            slotClasses = classes,
+            slotFlatStdlib = flatStdlib,
+            slotOwnedStdlib = ownedStdlib,
+            slotSiblings = siblings,
           }
-      let front = frontOf drive
-      let report = front.foReport
-      let programFrom = checkedRunProgram
-        pathMap
-        rtD
-        inputs.diSibling
-        executionDriver
-        (coreD, modsD)
-      let options = RunOptions {
-        engine = engine,
-        saveProbe = match invocation
-          UserRun => None
-          ProbeBuild { output } => Some (writeVmProbe output),
-        stdlibRoot = stdlibDir,
-        arguments = !progArgsRef,
-        target = target,
-        jsonMode = jsonMode,
-        link = link,
-        served = servedFor drive (optionOr
-          []
-          (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
-          programFrom (frontOf CheckAll)),
-      }
-      let execute warnings =
-        let perfTCheck = now ()
-        let allocCheck = allocSnap ()
-        let opCheck = opSnap ()
-        emitPhase perfOn "check" (perfTCheck - perfTLoad) target
-        match programFrom front
-          Err msg => rejected msg
-          Ok executed =>
-            finishRun
-              options
-              executed
-              (last mods)
-              warnings
-              runAbort
-              runAbortJson
-              (runEvalPerf
-                perfOn
-                target
-                (PerfMarks perfT0 perfTCheck allocCheck opCheck))
-      -- A single file reports every warning. An import graph keeps the
-      -- project warning policy and reports paths relative to the root.
-      match mods
-        [_] =>
-          let tsrc = if isStdin then stdinText else readFileSafe target
-          let diags = flatMap snd front.foDiags
-          match (filter diagIsError diags, front.foDriven)
-            ([], Some analysis) =>
-              let residual = analysis.eaElab.erResidual
-              match isNone report.trChecked
-                True => match jsonMode
-                  True =>
-                    rejectedJson (residualJsonTriples target pathMap residual)
-                  False => rejected (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate jsonMode (t => t) target pathMap mods analysis
-                  execute (allWarnTriples tsrc target diags)
-            (errs, _) => match jsonMode
-              True => rejectedJson [(target, tsrc, diags)]
-              False =>
-                rejected
-                  (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
-        _ => match front.foDriven
-          None => match jsonMode
-            True =>
-              rejectedJson
-                (map
-                  (relDiagTriple root)
-                  (resolveErrorJsonTriples front.foDiags))
-            False => rejected (ppDiagBuckets front.foDiags)
-          Some analysis =>
-            let residual = analysis.eaElab.erResidual
-            match locatedProjectDiags front.foDiags
-              (Some errText, _, _) => match jsonMode
-                True =>
-                  let jsonTriples =
-                    map
-                      (relDiagTriple root)
-                      (nonEmptyTriples (map readDiagSrc front.foDiags))
-                  rejectedJson jsonTriples
-                False => rejected errText
-              (None, projWarns, _) => match isNone report.trChecked
-                True => match jsonMode
-                  True =>
-                    rejectedJson
-                      (map
-                        (relDiagTriple root)
-                        (residualJsonTriples target pathMap residual))
-                  False => rejected (residualOrGeneric pathMap target residual)
-                False =>
-                  runTargetGate
-                    jsonMode
-                    (relDiagTriple root)
+        else
+          None
+      match keptRun slot
+        Some kept => _ => runKept progArgs kept
+        None =>
+          let rtD = desugaredPrelude rsrc
+          let coreD = desugaredPrelude csrc
+          let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
+          takeShippedPrelude (deferredInto jsonMode) prelude
+          let inputs =
+            preludeDriveInputs
+              !selectedProfile
+              rsrc
+              csrc
+              flatStdlib
+              ownedStdlib
+              siblings
+          let link = runLinkVerdict engine stdlibDir (_ =>
+            if sourcesMatch && not (interfacesDisabled ()) then
+              packageSourceDigests prelude modsWithPath
+            else
+              None)
+          let drive = runDriveFor DriveFacts {
+            dfEngine = engine,
+            dfLink = link,
+            dfJson = jsonMode,
+            dfInterfaces = not (interfacesDisabled ()),
+            dfStdlibImport =
+              loadsStdlibModule stdlibDir ownedStdlib modsWithPath,
+          }
+          let seeded =
+            seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
+          let perfTLoad = now ()
+          emitPhase perfOn "load" (perfTLoad - perfT0) target
+          let program = match modsWithPath
+            [m] => frontNamedFile m
+            _ => FrontGraph modsWithPath modsD
+          let executionDriver =
+            EntryKey { moduleId = "async", binding = "runAsyncMain" }
+          let frontOf drove =
+            frontEnd
+              (cliStdlibExports stdlibDir)
+              (d => elaborateRun runAbort drove seeded.slIds d executionDriver)
+              FrontInput {
+                fiInputs = inputs,
+                fiAllowInternal = allowInternal,
+                fiTrusted = trusted,
+                fiClasses = classes,
+                fiRuntimeSrc = rsrc,
+                fiCoreSrc = csrc,
+                fiPolicy =
+                  if drove == ServeStdlib then
+                    PlainRunLibraries seeded
+                  else
+                    NeverDriveRejected,
+                fiProgram = program,
+              }
+          let front = frontOf drive
+          let report = front.foReport
+          let programFrom = checkedRunProgram
+            pathMap
+            rtD
+            inputs.diSibling
+            executionDriver
+            (coreD, modsD)
+          let options = RunOptions {
+            engine = engine,
+            saveProbe = match invocation
+              UserRun => None
+              ProbeBuild { output } => Some (writeVmProbe output),
+            keep = keepRun slot,
+            stdlibRoot = stdlibDir,
+            arguments = !progArgsRef,
+            target = target,
+            jsonMode = jsonMode,
+            link = link,
+            served = servedFor drive (optionOr
+              []
+              (map (a => a.eaStdlibDecls) front.foDriven)) (_ =>
+              programFrom (frontOf CheckAll)),
+          }
+          let execute warnings =
+            let perfTCheck = now ()
+            let allocCheck = allocSnap ()
+            let opCheck = opSnap ()
+            emitPhase perfOn "check" (perfTCheck - perfTLoad) target
+            match programFrom front
+              Err msg => rejected msg
+              Ok executed =>
+                finishRun
+                  options
+                  executed
+                  (last mods)
+                  warnings
+                  runAbort
+                  runAbortJson
+                  (runEvalPerf
+                    perfOn
                     target
-                    pathMap
-                    mods
-                    analysis
-                  execute projWarns
+                    (PerfMarks perfT0 perfTCheck allocCheck opCheck))
+          -- A single file reports every warning. An import graph keeps the
+          -- project warning policy and reports paths relative to the root.
+          match mods
+            [_] =>
+              let tsrc = if isStdin then stdinText else readFileSafe target
+              let diags = flatMap snd front.foDiags
+              match (filter diagIsError diags, front.foDriven)
+                ([], Some analysis) =>
+                  let residual = analysis.eaElab.erResidual
+                  match isNone report.trChecked
+                    True => match jsonMode
+                      True =>
+                        rejectedJson
+                          (residualJsonTriples target pathMap residual)
+                      False =>
+                        rejected (residualOrGeneric pathMap target residual)
+                    False =>
+                      runTargetGate
+                        jsonMode
+                        (t => t)
+                        target
+                        pathMap
+                        mods
+                        analysis
+                      execute (allWarnTriples tsrc target diags)
+                (errs, _) => match jsonMode
+                  True => rejectedJson [(target, tsrc, diags)]
+                  False =>
+                    rejected
+                      (joinNl
+                        (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
+            _ => match front.foDriven
+              None => match jsonMode
+                True =>
+                  rejectedJson
+                    (map
+                      (relDiagTriple root)
+                      (resolveErrorJsonTriples front.foDiags))
+                False => rejected (ppDiagBuckets front.foDiags)
+              Some analysis =>
+                let residual = analysis.eaElab.erResidual
+                match locatedProjectDiags front.foDiags
+                  (Some errText, _, _) => match jsonMode
+                    True =>
+                      let jsonTriples =
+                        map
+                          (relDiagTriple root)
+                          (nonEmptyTriples (map readDiagSrc front.foDiags))
+                      rejectedJson jsonTriples
+                    False => rejected errText
+                  (None, projWarns, _) => match isNone report.trChecked
+                    True => match jsonMode
+                      True =>
+                        rejectedJson
+                          (map
+                            (relDiagTriple root)
+                            (residualJsonTriples target pathMap residual))
+                      False =>
+                        rejected (residualOrGeneric pathMap target residual)
+                    False =>
+                      runTargetGate
+                        jsonMode
+                        (relDiagTriple root)
+                        target
+                        pathMap
+                        mods
+                        analysis
+                      execute projWarns
