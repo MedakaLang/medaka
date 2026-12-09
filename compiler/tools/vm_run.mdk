@@ -59,7 +59,7 @@ import bytes as B
 import set as Elems
 import string as S
 import string.{join, replaceAll, stripPrefix}
-import list.{partitionResults, nub, lookup}
+import list.{partitionResults, nub, lookup, dropWhileEnd}
 import tools.vm_report.{VmReportSpec, prepareVmReport}
 
 export
@@ -941,12 +941,26 @@ runPreparedReporting (Some spec) arguments prepared =
 -- any loaded library module the plan does not place, in package order. The
 -- object's `needs` carries this order and the loader keeps it, so an
 -- initialiser runs after the modules it reads exactly as in a native program.
+--
+-- A plan places only the modules its drive typechecked. When a library module
+-- is checked from source and the modules it imports are served from their
+-- interface files, the plan places the importer alone, and putting it first
+-- would run its initialiser before theirs. The package's order is an
+-- initialisation order of every library module, so an unplaced module that
+-- precedes a placed one in it may be one the placed module reads: the whole
+-- list then takes the package's order.
 export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
   let placed = nub (wanted programOrder)
-  placed ++ filter (m => not (elem m placed)) (wanted libs)
+  let isPlaced m = elem m placed
+  let packaged = wanted libs
+  let throughLastPlaced = dropWhileEnd (m => not (isPlaced m)) packaged
+  if all isPlaced throughLastPlaced then
+    placed ++ filter (m => not (isPlaced m)) packaged
+  else
+    packaged
 
 -- Auto uses an applicable package. Require refuses a run that would need a
 -- closed object. Closed embeds all program and library code in bytecode.
