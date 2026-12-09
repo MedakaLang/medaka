@@ -8,7 +8,7 @@ int mdk_vm_link_constructor(unsigned, mdk_vm_constructor *);
 mdk_vm_word mdk_vm_construct(const mdk_vm_constructor *, const mdk_vm_word *);
 int mdk_vm_constructor_test(mdk_vm_word, const mdk_vm_constructor *);
 const char *mdk_vm_constructor_registry(mdk_vm_program *);
-int mdk_vm_constructor_field(const mdk_vm_program *, mdk_vm_word, uint32_t, mdk_vm_word *);
+int mdk_vm_project_field(const mdk_vm_program *, mdk_vm_word, uint32_t, mdk_vm_word *);
 uint32_t mdk_vm_switch_target(const mdk_vm_switch *, mdk_vm_word);
 
 #endif

@@ -757,9 +757,7 @@ field_get:
   {
     uint32_t field = OPERAND(0);
     value = stack.words[stack.word_count - 1];
-    /* A dictionary is tried last, so a tuple, cons or constructor cell reads as before. */
-    if (!mdk_vm_field(value, field, &value) &&
-        !mdk_vm_constructor_field(program, value, field, &value) &&
+    if (!mdk_vm_project_field(program, value, field, &value) &&
         !mdk_vm_dictionary_field(program, value, field, 0, &value)) {
       reason = "invalid field projection"; goto failed;
     }
