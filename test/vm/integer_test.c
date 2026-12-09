@@ -56,8 +56,22 @@ static int cached_boxes(void) {
          !mdk_vm_u64_bits(&recent, box(MDK_I64_TAG, UINT64_MAX), &bits);
 }
 
+static int repeated_small_results(void) {
+  mdk_vm_u64_cache recent = {0};
+  mdk_vm_word zero = mdk_vm_box_u64(&recent, 0);
+  mdk_vm_word one = mdk_vm_box_u64(&recent, 1);
+  if (!zero || !one || zero == one) return 0;
+  for (uint64_t bits = 2; bits < 130; ++bits)
+    if (!mdk_vm_box_u64(&recent, bits)) return 0;
+  GC_gcollect();
+  if (mdk_vm_box_u64(&recent, 0) != zero || mdk_vm_box_u64(&recent, 1) != one) return 0;
+  uint64_t bits;
+  return mdk_vm_u64_bits(&recent, zero, &bits) && bits == 0 &&
+         mdk_vm_u64_bits(&recent, one, &bits) && bits == 1;
+}
+
 int vm_integer_test(void) {
-  if (!cached_boxes()) goto fail;
+  if (!cached_boxes() || !repeated_small_results()) goto fail;
   const struct { unsigned op; int64_t input, expected; } cases[] = {
     {MDK_BC_U8_TRUNCATE, -1, 255}, {MDK_BC_U8_TRUNCATE, 256, 0},
     {MDK_BC_U16_TRUNCATE, -1, 65535}, {MDK_BC_U16_TRUNCATE, 65536, 0},

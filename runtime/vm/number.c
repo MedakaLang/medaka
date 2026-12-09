@@ -83,7 +83,13 @@ static size_t u64_slot(mdk_vm_word word) {
 }
 
 mdk_vm_word mdk_vm_box_u64(mdk_vm_u64_cache *recent, uint64_t bits) {
-  mdk_vm_word box = mdk_vm_number(MDK_BC_KIND_U64, bits);
+  mdk_vm_word *slot = recent && bits <= 1 ? &recent->zero_one[bits] : NULL;
+  mdk_vm_word box = slot ? *slot : 0;
+  const mdk_vm_word *cell = (const mdk_vm_word *)(uintptr_t)box;
+  if (!cell || cell[0] != MDK_U64_TAG || (uint64_t)cell[MDK_BOX_PAYLOAD_SLOT] != bits) {
+    box = mdk_vm_number(MDK_BC_KIND_U64, bits);
+    if (slot) *slot = box;
+  }
   if (recent && box) recent->boxes[u64_slot(box)] = box;
   return box;
 }

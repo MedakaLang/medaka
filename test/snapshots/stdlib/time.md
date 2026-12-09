@@ -1,5 +1,5 @@
 # META
-source_lines=542
+source_lines=585
 stages=DESUGAR,MARK
 # SOURCE
 {- | Durations, a UTC calendar, and the clock.
@@ -9,8 +9,9 @@ stages=DESUGAR,MARK
    and time in UTC, to the millisecond; `fromEpochSeconds` and
    `toEpochSeconds` convert to and from Unix time, `formatIso` and
    `parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
-   `durationBetween` do exact arithmetic with durations. There is no time
-   zone support: every `DateTime` is UTC.
+   `durationBetween` do exact arithmetic with durations, and `weekday` and
+   `dayOfYear` read the calendar. There is no time zone support: every
+   `DateTime` is UTC.
 
    `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
    and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
@@ -273,6 +274,48 @@ shiftDateTime d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
 export
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end = Duration (toEpochMillis end - toEpochMillis start)
+
+-- | A day of the week, in ISO 8601 order: Monday first, Sunday last.
+public export data Weekday =
+  | Monday
+  | Tuesday
+  | Wednesday
+  | Thursday
+  | Friday
+  | Saturday
+  | Sunday
+  deriving (Eq, Ord, Debug)
+
+{- | The day of the week of the date, by the proleptic Gregorian calendar.
+
+   The time of day does not matter.
+
+   > weekday (fromEpochSeconds 0)
+   Thursday
+   > weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
+   Tuesday -}
+export
+weekday : DateTime -> Weekday
+weekday dt = match floorMod (daysFromCivil dt.year dt.month dt.day) 7
+  0 => Thursday
+  1 => Friday
+  2 => Saturday
+  3 => Sunday
+  4 => Monday
+  5 => Tuesday
+  _ => Wednesday
+
+{- | The day of the year of the date, from 1 for January 1st to 365, or 366
+   on December 31st of a leap year.
+
+   > dayOfYear (fromEpochSeconds 0)
+   1
+   > dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
+   366 -}
+export
+dayOfYear : DateTime -> Int
+dayOfYear dt =
+  daysFromCivil dt.year dt.month dt.day - daysFromCivil dt.year 1 1 + 1
 
 -- Zero-pad a non-negative Int to two digits.
 pad2 : Int -> String
@@ -601,6 +644,14 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DFunDef false "shiftDateTime" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))
 (DFunDef false "durationBetween" ((PVar "start") (PVar "end")) (EApp (EVar "Duration") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "end")) (EApp (EVar "toEpochMillis") (EVar "start")))))
+(DData Public "Weekday" () ((variant "Monday" (ConPos)) (variant "Tuesday" (ConPos)) (variant "Wednesday" (ConPos)) (variant "Thursday" (ConPos)) (variant "Friday" (ConPos)) (variant "Saturday" (ConPos)) (variant "Sunday" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Weekday")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Monday") (PCon "Monday")) () (EVar "True")) (arm (PTuple (PCon "Tuesday") (PCon "Tuesday")) () (EVar "True")) (arm (PTuple (PCon "Wednesday") (PCon "Wednesday")) () (EVar "True")) (arm (PTuple (PCon "Thursday") (PCon "Thursday")) () (EVar "True")) (arm (PTuple (PCon "Friday") (PCon "Friday")) () (EVar "True")) (arm (PTuple (PCon "Saturday") (PCon "Saturday")) () (EVar "True")) (arm (PTuple (PCon "Sunday") (PCon "Sunday")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "Weekday")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Monday") (PCon "Monday")) () (EVar "Eq")) (arm (PTuple (PCon "Monday") (PCon "Tuesday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Wednesday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Tuesday") (PCon "Tuesday")) () (EVar "Eq")) (arm (PTuple (PCon "Tuesday") (PCon "Wednesday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Wednesday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Wednesday") (PCon "Wednesday")) () (EVar "Eq")) (arm (PTuple (PCon "Wednesday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Thursday")) () (EVar "Eq")) (arm (PTuple (PCon "Thursday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Friday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Friday")) () (EVar "Eq")) (arm (PTuple (PCon "Friday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Friday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Saturday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Friday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Saturday")) () (EVar "Eq")) (arm (PTuple (PCon "Saturday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Sunday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Friday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Saturday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Sunday")) () (EVar "Eq"))))))
+(DImpl true "Debug" ((TyCon "Weekday")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Monday") () (ELit (LString "Monday"))) (arm (PCon "Tuesday") () (ELit (LString "Tuesday"))) (arm (PCon "Wednesday") () (ELit (LString "Wednesday"))) (arm (PCon "Thursday") () (ELit (LString "Thursday"))) (arm (PCon "Friday") () (ELit (LString "Friday"))) (arm (PCon "Saturday") () (ELit (LString "Saturday"))) (arm (PCon "Sunday") () (ELit (LString "Sunday")))))))
+(DTypeSig true "weekday" (TyFun (TyCon "DateTime") (TyCon "Weekday")))
+(DFunDef false "weekday" ((PVar "dt")) (EMatch (EApp (EApp (EVar "floorMod") (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (EFieldAccess (EVar "dt") "month")) (EFieldAccess (EVar "dt") "day"))) (ELit (LInt 7))) (arm (PLit (LInt 0)) () (EVar "Thursday")) (arm (PLit (LInt 1)) () (EVar "Friday")) (arm (PLit (LInt 2)) () (EVar "Saturday")) (arm (PLit (LInt 3)) () (EVar "Sunday")) (arm (PLit (LInt 4)) () (EVar "Monday")) (arm (PLit (LInt 5)) () (EVar "Tuesday")) (arm PWild () (EVar "Wednesday"))))
+(DTypeSig true "dayOfYear" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "dayOfYear" ((PVar "dt")) (EBinOp "+" (EBinOp "-" (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (EFieldAccess (EVar "dt") "month")) (EFieldAccess (EVar "dt") "day")) (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1)))) (ELit (LInt 1))))
 (DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "pad2" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "++" (ELit (LString "0")) (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "pad4" (TyFun (TyCon "Int") (TyCon "String")))
@@ -702,6 +753,14 @@ prop "Monoid Duration: empty is a two-sided identity" (n : Int) =
 (DFunDef false "shiftDateTime" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))
 (DFunDef false "durationBetween" ((PVar "start") (PVar "end")) (EApp (EVar "Duration") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "end")) (EApp (EVar "toEpochMillis") (EVar "start")))))
+(DData Public "Weekday" () ((variant "Monday" (ConPos)) (variant "Tuesday" (ConPos)) (variant "Wednesday" (ConPos)) (variant "Thursday" (ConPos)) (variant "Friday" (ConPos)) (variant "Saturday" (ConPos)) (variant "Sunday" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Weekday")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Monday") (PCon "Monday")) () (EVar "True")) (arm (PTuple (PCon "Tuesday") (PCon "Tuesday")) () (EVar "True")) (arm (PTuple (PCon "Wednesday") (PCon "Wednesday")) () (EVar "True")) (arm (PTuple (PCon "Thursday") (PCon "Thursday")) () (EVar "True")) (arm (PTuple (PCon "Friday") (PCon "Friday")) () (EVar "True")) (arm (PTuple (PCon "Saturday") (PCon "Saturday")) () (EVar "True")) (arm (PTuple (PCon "Sunday") (PCon "Sunday")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Ord" ((TyCon "Weekday")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Monday") (PCon "Monday")) () (EVar "Eq")) (arm (PTuple (PCon "Monday") (PCon "Tuesday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Wednesday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Monday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Tuesday") (PCon "Tuesday")) () (EVar "Eq")) (arm (PTuple (PCon "Tuesday") (PCon "Wednesday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Tuesday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Wednesday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Wednesday") (PCon "Wednesday")) () (EVar "Eq")) (arm (PTuple (PCon "Wednesday") (PCon "Thursday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Wednesday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Thursday") (PCon "Thursday")) () (EVar "Eq")) (arm (PTuple (PCon "Thursday") (PCon "Friday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Thursday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Friday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Friday") (PCon "Friday")) () (EVar "Eq")) (arm (PTuple (PCon "Friday") (PCon "Saturday")) () (EVar "Lt")) (arm (PTuple (PCon "Friday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Saturday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Friday")) () (EVar "Gt")) (arm (PTuple (PCon "Saturday") (PCon "Saturday")) () (EVar "Eq")) (arm (PTuple (PCon "Saturday") (PCon "Sunday")) () (EVar "Lt")) (arm (PTuple (PCon "Sunday") (PCon "Monday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Tuesday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Wednesday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Thursday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Friday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Saturday")) () (EVar "Gt")) (arm (PTuple (PCon "Sunday") (PCon "Sunday")) () (EVar "Eq"))))))
+(DImpl true "Debug" ((TyCon "Weekday")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Monday") () (ELit (LString "Monday"))) (arm (PCon "Tuesday") () (ELit (LString "Tuesday"))) (arm (PCon "Wednesday") () (ELit (LString "Wednesday"))) (arm (PCon "Thursday") () (ELit (LString "Thursday"))) (arm (PCon "Friday") () (ELit (LString "Friday"))) (arm (PCon "Saturday") () (ELit (LString "Saturday"))) (arm (PCon "Sunday") () (ELit (LString "Sunday")))))))
+(DTypeSig true "weekday" (TyFun (TyCon "DateTime") (TyCon "Weekday")))
+(DFunDef false "weekday" ((PVar "dt")) (EMatch (EApp (EApp (EVar "floorMod") (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (EFieldAccess (EVar "dt") "month")) (EFieldAccess (EVar "dt") "day"))) (ELit (LInt 7))) (arm (PLit (LInt 0)) () (EVar "Thursday")) (arm (PLit (LInt 1)) () (EVar "Friday")) (arm (PLit (LInt 2)) () (EVar "Saturday")) (arm (PLit (LInt 3)) () (EVar "Sunday")) (arm (PLit (LInt 4)) () (EVar "Monday")) (arm (PLit (LInt 5)) () (EVar "Tuesday")) (arm PWild () (EVar "Wednesday"))))
+(DTypeSig true "dayOfYear" (TyFun (TyCon "DateTime") (TyCon "Int")))
+(DFunDef false "dayOfYear" ((PVar "dt")) (EBinOp "+" (EBinOp "-" (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (EFieldAccess (EVar "dt") "month")) (EFieldAccess (EVar "dt") "day")) (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "dt") "year")) (ELit (LInt 1))) (ELit (LInt 1)))) (ELit (LInt 1))))
 (DTypeSig false "pad2" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "pad2" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 10))) (EBinOp "++" (ELit (LString "0")) (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "intToString") (EVar "n"))))
 (DTypeSig false "pad4" (TyFun (TyCon "Int") (TyCon "String")))

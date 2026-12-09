@@ -1,0 +1,33 @@
+import csv
+import os
+from pathlib import Path
+import random
+import statistics
+import subprocess
+import sys
+
+work = Path(sys.argv[1])
+results = work / "factory-results"
+cli = Path(sys.argv[2]).resolve()
+env = {k:v for k,v in os.environ.items() if not k.startswith(("MEDAKA_", "GC_", "VM_FACTORY"))}
+env.update(MEDAKA_ROOT=str(results / "install"), GC_MARKERS="1", MEDAKA_STRICT="1", MEDAKA_VM_LINK="require")
+rng = random.Random(39178)
+samples = {}
+with (results / "counters.tsv").open("x", buffering=1) as stream:
+    out = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    out.writerow(("round", "program", "mode", "instructions", "cycles"))
+    for i in range(5):
+        order = [(case, mode) for case in ("four", "zero") for mode in ("on", "off")]
+        rng.shuffle(order)
+        for case, mode in order:
+            log = results / "counters.stat"
+            command = ["perf", "stat", "-o", log, "-x", ";", "-e", "instructions:u,cycles:u", "--", cli, "run", "--engine", "vm", results / (case + ".mdk")]
+            run = subprocess.run(command, cwd=results, env=dict(env, VM_FACTORY_MODE=mode), capture_output=True, check=True)
+            assert (run.stdout, run.stderr) == (b"hi\n", b""), run
+            counts = {row[2]: int(row[0]) for row in csv.reader(log.read_text().splitlines(), delimiter=";") if len(row) >= 3}
+            values = [counts[k] for k in ("instructions:u", "cycles:u")]
+            assert min(values) > 0
+            samples.setdefault((case, mode), []).append(values)
+            out.writerow((i+1, case, mode, *values))
+for key, pairs in sorted(samples.items()):
+    print(*key, *(statistics.median(column) for column in zip(*pairs)))

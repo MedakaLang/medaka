@@ -88,8 +88,11 @@ deeper than this measured ~75% rework.
    Z reads it"): it cites the design section or the grep it came from, or it
    is deleted.
    **A deletion names its victim.** A slice that deletes a check, a drive or a
-   re-check names, in §4, one program that only the deleted check rejects,
-   with base and head exit codes, or states that none could be built, which is
+   re-check, or removes or replaces an input some other check reads (bodies,
+   a table, a pass's output), names, in §4, one program that only that check
+   rejects, run through the removed part (a refusal reached via an imported
+   body), with base and head exit codes, or states that none could be built,
+   which is
    itself a finding. "No fixture changed" and "IR identical" are not evidence
    that nothing judged.
    ⚠️ **A slice that adds a file, a subcommand, a subsystem, or a helper must

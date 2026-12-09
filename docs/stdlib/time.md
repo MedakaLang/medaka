@@ -7,8 +7,9 @@ Durations, a UTC calendar, and the clock.
 and time in UTC, to the millisecond; `fromEpochSeconds` and
 `toEpochSeconds` convert to and from Unix time, `formatIso` and
 `parseIso` convert to and from ISO 8601 text, and `shiftDateTime` and
-`durationBetween` do exact arithmetic with durations. There is no time
-zone support: every `DateTime` is UTC.
+`durationBetween` do exact arithmetic with durations, and `weekday` and
+`dayOfYear` read the calendar. There is no time zone support: every
+`DateTime` is UTC.
 
 `now`, `nowEpochSeconds`, `nowEpochMillis`, `monotonic`, `elapsedSince`,
 and `sleep` read and wait on the host clock. `medaka run`, `medaka test`
@@ -303,6 +304,58 @@ For valid dates, `shiftDateTime (durationBetween start end) start` is
 ```medaka
 > durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
 Duration 90000
+```
+
+### `Weekday`
+
+```
+data Weekday
+  = Monday
+  | Tuesday
+  | Wednesday
+  | Thursday
+  | Friday
+  | Saturday
+  | Sunday
+```
+
+A day of the week, in ISO 8601 order: Monday first, Sunday last.
+
+Instances: `Eq`, `Ord`, `Debug`
+
+### `weekday`
+
+```
+weekday : DateTime -> Weekday
+weekday dt
+```
+
+The day of the week of the date, by the proleptic Gregorian calendar.
+
+The time of day does not matter.
+
+```medaka
+> weekday (fromEpochSeconds 0)
+Thursday
+> weekday (DateTime { year = 2000, month = 2, day = 29, hour = 12, minute = 0, second = 0, millisecond = 0 })
+Tuesday
+```
+
+### `dayOfYear`
+
+```
+dayOfYear : DateTime -> Int
+dayOfYear dt
+```
+
+The day of the year of the date, from 1 for January 1st to 365, or 366
+on December 31st of a leap year.
+
+```medaka
+> dayOfYear (fromEpochSeconds 0)
+1
+> dayOfYear (DateTime { year = 2024, month = 12, day = 31, hour = 0, minute = 0, second = 0, millisecond = 0 })
+366
 ```
 
 ### `formatIso`

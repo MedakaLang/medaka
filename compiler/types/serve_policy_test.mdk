@@ -9,7 +9,7 @@ import test.{
 import frontend.ast.{Decl, SiblingPair(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omInsert, omKeys}
 import support.util.{joinNl}
 import types.chain_key.{chainGraphKey}
 import types.effect_domain.{Param(..)}
@@ -27,7 +27,7 @@ import types.publish.{TcReport}
 import types.tc_state.{initialModuleCtx, raiseHighWaterTo}
 import types.serve_policy.{
   ServeOps(..), ServeState(..), StepKeys(..), graphPart, serveStateOf,
-  stepSource, fileServed, servable
+  headedModules, stepSource, fileServed, servable
 }
 import types.tc_types.{
   DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..), GraphRun(..),
@@ -452,3 +452,14 @@ test "a raised high-water starts the next serving drive above it" =
       "effect variables"
       (expectGreaterThan (high - 1) gctx.graphRun.effvarCounter.value),
   ]
+
+test "a module is headed only when every loaded module it imports is headed" =
+  let order = [
+    ("leaf", []),
+    ("subject", []),
+    ("ext", ["leaf", "unloaded"]),
+    ("dep", ["leaf", "subject"]),
+    ("above", ["dep"]),
+    ("entry", ["leaf"]),
+  ]
+  expectEqual ["ext", "leaf"] (omKeys (headedModules (/= "subject") order))

@@ -125,7 +125,8 @@ import tools.lint.{
 }
 import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
 import driver.interface_files.{
-  lastPreludeStaleLine, seedStdlibNotice, shippedInputs, stdlibModuleParser
+  lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
+  shippedInputs, stdlibModuleParser
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -570,9 +571,11 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       let files = CheckFiles {
         cfParse = stdlibModuleParser True note prelude,
         cfSeed =
-          owned loaded => match seedStdlibNotice prelude owned loaded
-            None => ()
-            Some msg => note msg,
+          owned loaded =>
+            let (served, notice) = seedCheckedNotice prelude owned loaded
+            option () note notice
+            served,
+        cfHeads = servedHeadsUnlessProfile,
       }
       let (json, hasErr) =
         checkJsonFile files False runtimeSrc coreSrc path stdlibDir
