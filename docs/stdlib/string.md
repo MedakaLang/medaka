@@ -155,7 +155,7 @@ toChars s
 
 The codepoints of a string, as an array.
 
-`array.toList` turns the result into a `List Char` when one is needed.
+The prelude's `toList` turns the result into a `List Char` when one is needed.
 
 ```medaka
 > arrayLength (toChars "héllo→")

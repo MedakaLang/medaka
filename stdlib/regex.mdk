@@ -26,8 +26,8 @@
 
    The syntax accepted is:
 
-   - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\xHH`, `\u{HEX}`: one literal
-     codepoint.
+   - `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
+     `\u{HEX}`: one literal codepoint.
    - `.`: any codepoint but `\n`, or any at all under `(?s)`.
    - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
      complements usable inside.
@@ -610,6 +610,12 @@ escapeCode st =
         Some 9
       else if c == 'r' then
         Some 13
+      else if c == 'f' then
+        Some 12
+      else if c == 'v' then
+        Some 11
+      else if c == 'a' then
+        Some 7
       else if c == 'x' then
         hexCode st 2
       else if c == 'u' then

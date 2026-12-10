@@ -28,8 +28,8 @@ because a plain string literal accepts only `\n`, `\t`, `\r`, `\0`, `\\`,
 
 The syntax accepted is:
 
-- `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\xHH`, `\u{HEX}`: one literal
-codepoint.
+- `x`, `\.`, `\\`, `\n`, `\t`, `\r`, `\f`, `\v`, `\a`, `\xHH`,
+`\u{HEX}`: one literal codepoint.
 - `.`: any codepoint but `\n`, or any at all under `(?s)`.
 - `[abc]`, `[a-z0-9]`, `[^...]`, with `\d`, `\w`, `\s` and their
 complements usable inside.

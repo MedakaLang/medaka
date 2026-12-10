@@ -29,7 +29,7 @@
 --
 -- The collection functions (`split`/`words`/`lines`/`concat`/`join`/`unlines`/
 -- `unwords`) are `List`-typed; `toChars` is the one `Array` function.  No
--- List/Array duals: `arrayFromList` and `array.toList` convert in one call.
+-- List/Array duals: `arrayFromList` and the prelude's `toList` convert in one call.
 
 import core.{Ordering(..), Option}
 import seq.{Seq, unfold}
@@ -145,7 +145,7 @@ fromChar c = charToStr c
 
 {- | The codepoints of a string, as an array.
 
-   `array.toList` turns the result into a `List Char` when one is needed.
+   The prelude's `toList` turns the result into a `List Char` when one is needed.
 
    > arrayLength (toChars "héllo→")
    6 -}

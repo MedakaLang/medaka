@@ -1,8 +1,9 @@
 # META
-source_lines=46
+source_lines=60
 stages=DESUGAR,MARK
 # SOURCE
--- Tests for the `^` anchor and alternation in `stdlib/regex.mdk`.
+-- Tests for the `^` anchor, alternation and the control-character escapes in
+-- `stdlib/regex.mdk`.
 --
 -- A `^` that is not on every path through the pattern must not restrict the
 -- search to the start of the subject, and alternation branches keep their
@@ -14,6 +15,19 @@ import test.{expectEqual}
 foundText : String -> String -> Option String
 foundText pattern subject =
   map (m => (m : Match).text) (find (mustCompile pattern) subject)
+
+-- # Escapes
+
+test "the f, v and a escapes are the form feed, the vertical tab and the bell" =
+  expectEqual
+    [Some "\u{0c}", Some "\u{0b}", Some "\u{07}", Some "\u{0b}", None]
+    [
+      foundText "\\f" "a\u{0c}b",
+      foundText "\\v" "a\u{0b}b",
+      foundText "\\a" "a\u{07}b",
+      foundText "[\\f\\v]" "a\u{0b}b",
+      foundText "[\\f\\v\\a]" "a b",
+    ]
 
 -- # Anchors
 
@@ -53,6 +67,7 @@ test "an empty last branch matches the empty string" =
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EVar "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
+(DTest false "the f, v and a escapes are the form feed, the vertical tab and the bell" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "\u{0c}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EApp (EVar "Some") (ELit (LString "\u{07}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EVar "None"))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\f"))) (ELit (LString "a\u{0c}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\v"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\a"))) (ELit (LString "a\u{07}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v]"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v\\a]"))) (ELit (LString "a b"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
 (DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))
@@ -68,6 +83,7 @@ test "an empty last branch matches the empty string" =
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EDictApp "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
+(DTest false "the f, v and a escapes are the form feed, the vertical tab and the bell" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "\u{0c}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EApp (EVar "Some") (ELit (LString "\u{07}"))) (EApp (EVar "Some") (ELit (LString "\u{0b}"))) (EVar "None"))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "\\f"))) (ELit (LString "a\u{0c}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\v"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "\\a"))) (ELit (LString "a\u{07}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v]"))) (ELit (LString "a\u{0b}b"))) (EApp (EApp (EVar "foundText") (ELit (LString "[\\f\\v\\a]"))) (ELit (LString "a b"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
 (DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))

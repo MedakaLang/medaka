@@ -1,4 +1,5 @@
--- Tests for the `^` anchor and alternation in `stdlib/regex.mdk`.
+-- Tests for the `^` anchor, alternation and the control-character escapes in
+-- `stdlib/regex.mdk`.
 --
 -- A `^` that is not on every path through the pattern must not restrict the
 -- search to the start of the subject, and alternation branches keep their
@@ -10,6 +11,19 @@ import test.{expectEqual}
 foundText : String -> String -> Option String
 foundText pattern subject =
   map (m => (m : Match).text) (find (mustCompile pattern) subject)
+
+-- # Escapes
+
+test "the f, v and a escapes are the form feed, the vertical tab and the bell" =
+  expectEqual
+    [Some "\u{0c}", Some "\u{0b}", Some "\u{07}", Some "\u{0b}", None]
+    [
+      foundText "\\f" "a\u{0c}b",
+      foundText "\\v" "a\u{0b}b",
+      foundText "\\a" "a\u{07}b",
+      foundText "[\\f\\v]" "a\u{0b}b",
+      foundText "[\\f\\v\\a]" "a b",
+    ]
 
 -- # Anchors
 
