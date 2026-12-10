@@ -290,7 +290,9 @@ enterLevel mctx _ =
 export
 exitLevel : ModuleCtx -> Unit -> Unit
 exitLevel mctx _ =
-  settleFieldReads mctx False
+  settleFieldReadsWhere
+    mctx
+    (refReadClosing (mctx.mcCells.currentLevel.value - 1))
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
   keepFieldReadsMonomorphic mctx
 
@@ -2151,24 +2153,53 @@ defaultPatLitVarsIn dyn quantified xs0 = go xs0
 -- empty throughout a program that has none.
 export
 settleFieldReads : ModuleCtx -> Bool -> Unit
-settleFieldReads mctx final = match mctx.mcCells.fieldReadsHeld.value
+settleFieldReads mctx final = settleFieldReadsWhere mctx (_ => final)
+
+-- [due] says a read whose receiver is still a variable is resolved all the same.
+settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
+settleFieldReadsWhere mctx due = match mctx.mcCells.fieldReadsHeld.value
   [] => ()
   held =>
     mctx.mcCells.fieldReadsHeld := []
-    let kept = settleFieldReadsGo final (reverseL held)
+    let kept = settleFieldReadsGo due (reverseL held)
     mctx.mcCells.fieldReadsHeld :=
       mctx.mcCells.fieldReadsHeld.value ++ reverseL kept
 
 -- [reads] oldest first; the ones still held, oldest first.
-settleFieldReadsGo : Bool -> List HeldFieldRead -> List HeldFieldRead
+settleFieldReadsGo : (HeldFieldRead -> Bool) ->
+  List HeldFieldRead ->
+  List HeldFieldRead
 settleFieldReadsGo _ [] = []
-settleFieldReadsGo final ((HeldFieldRead receiver result settle) :: rest) =
-  match normalize receiver
-    TVar _ if not final =>
-      HeldFieldRead receiver result settle :: settleFieldReadsGo final rest
-    _ =>
-      settle ()
-      settleFieldReadsGo final rest
+settleFieldReadsGo due (read :: rest) =
+  if heldReceiverKnown read || due read then
+    settleHeldFieldRead read
+    settleFieldReadsGo due rest
+  else
+    read :: settleFieldReadsGo due rest
+
+heldReceiverKnown : HeldFieldRead -> Bool
+heldReceiverKnown (HeldFieldRead receiver _ _ _) = match normalize receiver
+  TVar _ => False
+  _ => True
+
+settleHeldFieldRead : HeldFieldRead -> Unit
+settleHeldFieldRead (HeldFieldRead _ _ _ settle) = settle ()
+
+-- A `.value` read whose receiver is a variable of a level deeper than [level],
+-- the one a closing level returns to.  Only the binding that closes could have
+-- given that variable a type, so the read is what `.value` is on a receiver of
+-- no known type, the `Ref` read; it is resolved before the level closes, and
+-- the binding generalizes over the cell's contents as it always did.
+refReadClosing : Int -> HeldFieldRead -> Bool
+refReadClosing level (HeldFieldRead receiver _ isValue _) =
+  isValue && varDeeperThan level receiver
+
+varDeeperThan : Int -> Mono -> Bool
+varDeeperThan level t = match normalize t
+  TVar cell => match !cell
+    Unbound _ lvl => lvl > level
+    _ => False
+  _ => False
 
 -- Called when a level has closed.  The binding that closed it must not quantify
 -- a variable a held read will still be unified through, or the scheme would
@@ -2177,15 +2208,16 @@ settleFieldReadsGo final ((HeldFieldRead receiver result settle) :: rest) =
 -- binding is monomorphic in the record it reads, and its first use fixes which
 -- record that is.
 --
--- `exitLevel` resolves the reads whose receiver is known before it closes the
--- level, not here: a read resolved inside its level unifies with variables of
--- that level, which the binding may still generalize.
+-- `exitLevel` resolves the reads whose receiver is known, and the `.value`
+-- reads of `refReadClosing`, before it closes the level, not here: a read
+-- resolved inside its level unifies with variables of that level, which the
+-- binding may still generalize.
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
 keepFieldReadsMonomorphic mctx =
   each (lowerHeldFieldRead mctx) mctx.mcCells.fieldReadsHeld.value
 
 lowerHeldFieldRead : ModuleCtx -> HeldFieldRead -> Unit
-lowerHeldFieldRead mctx (HeldFieldRead receiver result _) =
+lowerHeldFieldRead mctx (HeldFieldRead receiver result _ _) =
   lowerToCurrent mctx receiver
   lowerToCurrent mctx result
 

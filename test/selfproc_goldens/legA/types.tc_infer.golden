@@ -43,7 +43,7 @@ exemptInPlaceIndexMutHeads : List String
 forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
-holdFieldRead : TcEnv -> Mono -> String -> EvId -> Mono
+holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
@@ -98,7 +98,7 @@ inferStmt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
 inferUnop : DynCtx -> String -> Mono -> Mono
 inferUnopE : TcEnv -> String -> Expr -> Ref Route -> Mono
-inferValueField : TcEnv -> Expr -> Mono
+inferValueField : TcEnv -> Expr -> EvId -> Mono
 inferVar : TcEnv -> String -> Mono
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
@@ -131,6 +131,7 @@ publishProducedResults : DynCtx -> BindingSummary -> List (Option Loc, Mono) -> 
 pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
+readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit

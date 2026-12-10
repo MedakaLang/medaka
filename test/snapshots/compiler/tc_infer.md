@@ -1,5 +1,5 @@
 # META
-source_lines=2999
+source_lines=3016
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -264,11 +264,13 @@ import types.tc_infer_records.{
   instantiateRecordUpdate,
   recordFieldMap,
   recordFieldNames,
+  receiverDeclaresField,
   recordUpdateWellTyped,
   resolveFieldRecord,
   stampedRecordHead,
   substRecordField,
   unknownRecordFresh,
+  valueReadWaits,
 }
 import frontend.ast.{
   Arm(..),
@@ -888,16 +890,15 @@ unifyFieldAssignIdx env rname ri subst fn val =
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
 -- the receiver is still an unbound var and the field is owned by several
--- records, the access is ambiguous.  `value` keeps the Ref-projection special case (no
--- record in compiler/stdlib declares a `value` field, so this matches the
--- oracle's structural `(Ref a).value → a`).
+-- records, the read waits for the receiver's type (`holdFieldRead`).  `value`
+-- is also the `Ref` read (`inferValueField`).
 inferFieldAccess : TcEnv -> Expr -> String -> EvId -> Mono
 inferFieldAccess env e fname ev
-  | fname == "value" = inferValueField env e
+  | fname == "value" = inferValueField env e ev
   | otherwise =
     let te = normalize (infer env e)
     if fieldReadWaits env.teDyn.dcModule te fname then
-      holdFieldRead env te fname ev
+      holdFieldRead env te False (t => readFieldOf env t fname ev)
     else
       readFieldOf env te fname ev
 
@@ -916,27 +917,42 @@ readFieldOf env te fname ev =
       -- constructor set has to be asked about.
       fieldSelectionWellTyped env.teDyn.dcModule te rname ri fname ft
 
--- A read whose receiver type is not known yet (`fieldReadWaits`) answers a fresh
--- variable and is held: `settleFieldReads` resolves it as `readFieldOf` would
--- have, once the receiver has its type or its binding is closed.  [env] keeps
--- the read's own span for whatever the resolution reports.
-holdFieldRead : TcEnv -> Mono -> String -> EvId -> Mono
-holdFieldRead env te fname ev =
+-- A read whose receiver type is not known yet (`fieldReadWaits`,
+-- `valueReadWaits`) answers a fresh variable and is held: `settleFieldReads`
+-- resolves it with [read], as the read would have been resolved on the spot,
+-- once the receiver has its type or its binding is closed.  [env] keeps the
+-- read's own span for whatever the resolution reports.
+holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
+holdFieldRead env te isValue read =
   let result = freshVar env.teDyn.dcModule ()
-  let settle _ =
-    unifyIn env.teDyn result (readFieldOf env (normalize te) fname ev)
+  let settle _ = unifyIn env.teDyn result (read (normalize te))
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
-    HeldFieldRead te result settle
+    HeldFieldRead te result isValue settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
   result
 
--- `cell.value` projects a Ref's contents.  Unify the receiver with `Ref a`
--- (forcing it, like the reference's `(Ref a).value → a` special case) and return
--- `a` — done by unification, not a structural match, so it also works when the
--- receiver's type is still an unsolved tyvar at this point (the self-hosted
--- typecheck infers function params as fresh vars, not yet pinned to their sig).
-inferValueField : TcEnv -> Expr -> Mono
-inferValueField env e = refStored env.teDyn (infer env e)
+-- `x.value` is two reads.  On a record that declares a field `value` it is
+-- that field.  On anything else it projects a `Ref`'s contents, by unifying the
+-- receiver with `Ref a`: a receiver that never gets a type is a `Ref`, as it
+-- was before a record's own `value` could be read.
+--
+-- A receiver that has no type yet waits for one only where some record in reach
+-- declares `value` (`valueReadWaits`); in every other module the read is the
+-- `Ref` read on the spot.
+inferValueField : TcEnv -> Expr -> EvId -> Mono
+inferValueField env e ev =
+  let te = normalize (infer env e)
+  if valueReadWaits env.teDyn.dcModule te then
+    holdFieldRead env te True (t => readValueOf env t ev)
+  else
+    readValueOf env te ev
+
+readValueOf : TcEnv -> Mono -> EvId -> Mono
+readValueOf env te ev =
+  if receiverDeclaresField env.teDyn.dcModule te "value" then
+    readFieldOf env te "value" ev
+  else
+    refStored env.teDyn te
 
 inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdate env base fields ev = match firstFieldName fields
@@ -1341,9 +1357,10 @@ inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
 
 -- #1739 half A: `!x` is Ref-DEREFERENCE, not boolean negation — `not` is the sole
 -- boolean negation (it is already a prelude fn).  The unify is the same one
--- `inferValueField` does for `x.value`, and deliberately so: the two spellings must
--- infer identically, since desugar-free lowering sends both to `CFieldAccess _
--- "value"`.  Unification rather than a structural match, so it also works when the
+-- `inferValueField` does for `x.value` on a `Ref`, and deliberately so: the two
+-- spellings of the `Ref` read must infer identically, since desugar-free lowering
+-- sends both to an unstamped `CFieldAccess _ "value"`.  `!x` is never a record's
+-- field.  Unification rather than a structural match, so it also works when the
 -- receiver is still an unsolved tyvar (a param not yet pinned to its signature).
 --
 -- The `Bool` arm is the REQUIRED diagnostic (user, 2026-07-10).  `!aBool` is the OLD
@@ -3020,7 +3037,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "bindingDeclaredAt" false) (mem "inferDeclaredDictAt" false) (mem "inferDictAtFound" false) (mem "inferMethodAtCell" false) (mem "inferNumLit" false) (mem "inferWideLit" false) (mem "instantiateVarTrackedId" false) (mem "instantiateVarTrackedWithSubst" false) (mem "isGrantOnlyEv" false) (mem "markNumlitOpTaint" false) (mem "maybeStandaloneValueMono" false) (mem "methodOmittedVars" false) (mem "recordBinopGoals" false) (mem "recordIfaceObligation" false) (mem "recordMethodObligationGuarded" false) (mem "recordMethodObligationOwned" false) (mem "recordNegatedLitRange" false) (mem "recordUnopSite" false) (mem "siteHeadCell" false) (mem "siteRouteCell" false) (mem "unboundVarFresh" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkAnnotTooGeneral" false) (mem "checkLetGroupBindsLocated" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
-(DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false))))
+(DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "ppMono" false))))
@@ -3162,13 +3179,15 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "unifyFieldAssignIdx" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "RecordSubst") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit"))))))))
 (DFunDef false "unifyFieldAssignIdx" ((PVar "env") (PVar "rname") (PVar "ri") (PVar "subst") (PVar "fn") (PVar "val")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EApp (EVar "recordFieldMap") (EVar "ri"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fn")) (EVar "rname")))) (arm (PCon "Some" (PVar "fm")) () (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprSpanLoc") (EVar "val"))) (EVar "env"))) (DoLet false false (PVar "vt") (EApp (EApp (EVar "infer") (EVar "at")) (EVar "val"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "at")) (EApp (EVar "Some") (EVar "val"))) (EApp (EApp (EApp (EVar "substRecordField") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "subst")) (EVar "fm"))) (EVar "vt")))))))
 (DTypeSig false "inferFieldAccess" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
-(DFunDef false "inferFieldAccess" ((PVar "env") (PVar "e") (PVar "fname") (PVar "ev")) (EIf (EBinOp "==" (EVar "fname") (ELit (LString "value"))) (EApp (EApp (EVar "inferValueField") (EVar "env")) (EVar "e")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EApp (EVar "fieldReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "inferFieldAccess" ((PVar "env") (PVar "e") (PVar "fname") (PVar "ev")) (EIf (EBinOp "==" (EVar "fname") (ELit (LString "value"))) (EApp (EApp (EApp (EVar "inferValueField") (EVar "env")) (EVar "e")) (EVar "ev")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EApp (EVar "fieldReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "False")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "t")) (EVar "fname")) (EVar "ev")))) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "readFieldOf" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
 (DFunDef false "readFieldOf" ((PVar "env") (PVar "te") (PVar "fname") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "resolveFieldRecord") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (arm (PCon "None") () (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (arm (PCon "Some" (PTuple (PVar "rname") (PVar "ri"))) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EApp (EApp (EVar "siteHeadCell") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "ev"))) (EApp (EApp (EVar "stampedRecordHead") (EVar "rname")) (EVar "ri")))) (DoLet false false (PVar "ft") (EApp (EApp (EApp (EApp (EApp (EVar "inferFieldOfRecord") (EFieldAccess (EVar "env") "teDyn")) (EVar "te")) (EVar "rname")) (EVar "ri")) (EVar "fname"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fieldSelectionWellTyped") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "rname")) (EVar "ri")) (EVar "fname")) (EVar "ft")))))))
-(DTypeSig false "holdFieldRead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
-(DFunDef false "holdFieldRead" ((PVar "env") (PVar "te") (PVar "fname") (PVar "ev")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false true (PVar "settle") (ELam (PWild) (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "result")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EApp (EVar "normalize") (EVar "te"))) (EVar "fname")) (EVar "ev"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld")) (EBinOp "::" (EApp (EApp (EApp (EVar "HeldFieldRead") (EVar "te")) (EVar "result")) (EVar "settle")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld") "value")))) (DoExpr (EVar "result"))))
-(DTypeSig false "inferValueField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Mono"))))
-(DFunDef false "inferValueField" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "refStored") (EFieldAccess (EVar "env") "teDyn")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))))
+(DTypeSig false "holdFieldRead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Mono") (TyCon "Mono")) (TyCon "Mono"))))))
+(DFunDef false "holdFieldRead" ((PVar "env") (PVar "te") (PVar "isValue") (PVar "read")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false true (PVar "settle") (ELam (PWild) (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "result")) (EApp (EVar "read") (EApp (EVar "normalize") (EVar "te")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeldFieldRead") (EVar "te")) (EVar "result")) (EVar "isValue")) (EVar "settle")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld") "value")))) (DoExpr (EVar "result"))))
+(DTypeSig false "inferValueField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "EvId") (TyCon "Mono")))))
+(DFunDef false "inferValueField" ((PVar "env") (PVar "e") (PVar "ev")) (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EVar "valueReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "True")) (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "readValueOf") (EVar "env")) (EVar "t")) (EVar "ev")))) (EApp (EApp (EApp (EVar "readValueOf") (EVar "env")) (EVar "te")) (EVar "ev"))))))
+(DTypeSig false "readValueOf" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "EvId") (TyCon "Mono")))))
+(DFunDef false "readValueOf" ((PVar "env") (PVar "te") (PVar "ev")) (EIf (EApp (EApp (EApp (EVar "receiverDeclaresField") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (ELit (LString "value"))) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (ELit (LString "value"))) (EVar "ev")) (EApp (EApp (EVar "refStored") (EFieldAccess (EVar "env") "teDyn")) (EVar "te"))))
 (DTypeSig false "inferRecordUpdate" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyFun (TyCon "EvId") (TyCon "Mono"))))))
 (DFunDef false "inferRecordUpdate" ((PVar "env") (PVar "base") (PVar "fields") (PVar "ev")) (EMatch (EApp (EVar "firstFieldName") (EVar "fields")) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "empty record update")))) (arm (PCon "Some" (PVar "fn")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecordUpdateField") (EVar "env")) (EVar "base")) (EVar "fields")) (EVar "fn")) (EVar "ev")))))
 (DTypeSig false "inferVariantUpdate" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Mono")))))))
@@ -3503,7 +3522,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "bindingDeclaredAt" false) (mem "inferDeclaredDictAt" false) (mem "inferDictAtFound" false) (mem "inferMethodAtCell" false) (mem "inferNumLit" false) (mem "inferWideLit" false) (mem "instantiateVarTrackedId" false) (mem "instantiateVarTrackedWithSubst" false) (mem "isGrantOnlyEv" false) (mem "markNumlitOpTaint" false) (mem "maybeStandaloneValueMono" false) (mem "methodOmittedVars" false) (mem "recordBinopGoals" false) (mem "recordIfaceObligation" false) (mem "recordMethodObligationGuarded" false) (mem "recordMethodObligationOwned" false) (mem "recordNegatedLitRange" false) (mem "recordUnopSite" false) (mem "siteHeadCell" false) (mem "siteRouteCell" false) (mem "unboundVarFresh" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "checkAnnotTooGeneral" false) (mem "checkLetGroupBindsLocated" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
-(DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false))))
+(DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordShared" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "normalize" false) (mem "ppMono" false))))
@@ -3645,13 +3664,15 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "unifyFieldAssignIdx" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "RecordSubst") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit"))))))))
 (DFunDef false "unifyFieldAssignIdx" ((PVar "env") (PVar "rname") (PVar "ri") (PVar "subst") (PVar "fn") (PVar "val")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EApp (EVar "recordFieldMap") (EVar "ri"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TUnknownField")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fn")) (EVar "rname")))) (arm (PCon "Some" (PVar "fm")) () (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EVar "exprSpanLoc") (EVar "val"))) (EVar "env"))) (DoLet false false (PVar "vt") (EApp (EApp (EVar "infer") (EVar "at")) (EVar "val"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "at")) (EApp (EVar "Some") (EVar "val"))) (EApp (EApp (EApp (EVar "substRecordField") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "subst")) (EVar "fm"))) (EVar "vt")))))))
 (DTypeSig false "inferFieldAccess" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
-(DFunDef false "inferFieldAccess" ((PVar "env") (PVar "e") (PVar "fname") (PVar "ev")) (EIf (EBinOp "==" (EVar "fname") (ELit (LString "value"))) (EApp (EApp (EVar "inferValueField") (EVar "env")) (EVar "e")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EApp (EVar "fieldReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "inferFieldAccess" ((PVar "env") (PVar "e") (PVar "fname") (PVar "ev")) (EIf (EBinOp "==" (EVar "fname") (ELit (LString "value"))) (EApp (EApp (EApp (EVar "inferValueField") (EVar "env")) (EVar "e")) (EVar "ev")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EApp (EVar "fieldReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "False")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "t")) (EVar "fname")) (EVar "ev")))) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (EVar "fname")) (EVar "ev"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "readFieldOf" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
 (DFunDef false "readFieldOf" ((PVar "env") (PVar "te") (PVar "fname") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "resolveFieldRecord") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "fname")) (arm (PCon "None") () (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (arm (PCon "Some" (PTuple (PVar "rname") (PVar "ri"))) () (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EApp (EApp (EVar "siteHeadCell") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "ev"))) (EApp (EApp (EVar "stampedRecordHead") (EVar "rname")) (EVar "ri")))) (DoLet false false (PVar "ft") (EApp (EApp (EApp (EApp (EApp (EVar "inferFieldOfRecord") (EFieldAccess (EVar "env") "teDyn")) (EVar "te")) (EVar "rname")) (EVar "ri")) (EVar "fname"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fieldSelectionWellTyped") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EVar "rname")) (EVar "ri")) (EVar "fname")) (EVar "ft")))))))
-(DTypeSig false "holdFieldRead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyCon "Mono"))))))
-(DFunDef false "holdFieldRead" ((PVar "env") (PVar "te") (PVar "fname") (PVar "ev")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false true (PVar "settle") (ELam (PWild) (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "result")) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EApp (EVar "normalize") (EVar "te"))) (EVar "fname")) (EVar "ev"))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld")) (EBinOp "::" (EApp (EApp (EApp (EVar "HeldFieldRead") (EVar "te")) (EVar "result")) (EVar "settle")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld") "value")))) (DoExpr (EVar "result"))))
-(DTypeSig false "inferValueField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Mono"))))
-(DFunDef false "inferValueField" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "refStored") (EFieldAccess (EVar "env") "teDyn")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))))
+(DTypeSig false "holdFieldRead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Mono") (TyCon "Mono")) (TyCon "Mono"))))))
+(DFunDef false "holdFieldRead" ((PVar "env") (PVar "te") (PVar "isValue") (PVar "read")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EVar "freshVar") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false true (PVar "settle") (ELam (PWild) (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "result")) (EApp (EVar "read") (EApp (EVar "normalize") (EVar "te")))))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "HeldFieldRead") (EVar "te")) (EVar "result")) (EVar "isValue")) (EVar "settle")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "fieldReadsHeld") "value")))) (DoExpr (EVar "result"))))
+(DTypeSig false "inferValueField" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "EvId") (TyCon "Mono")))))
+(DFunDef false "inferValueField" ((PVar "env") (PVar "e") (PVar "ev")) (EBlock (DoLet false false (PVar "te") (EApp (EVar "normalize") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e")))) (DoExpr (EIf (EApp (EApp (EVar "valueReadWaits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (EApp (EApp (EApp (EApp (EVar "holdFieldRead") (EVar "env")) (EVar "te")) (EVar "True")) (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "readValueOf") (EVar "env")) (EVar "t")) (EVar "ev")))) (EApp (EApp (EApp (EVar "readValueOf") (EVar "env")) (EVar "te")) (EVar "ev"))))))
+(DTypeSig false "readValueOf" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Mono") (TyFun (TyCon "EvId") (TyCon "Mono")))))
+(DFunDef false "readValueOf" ((PVar "env") (PVar "te") (PVar "ev")) (EIf (EApp (EApp (EApp (EVar "receiverDeclaresField") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "te")) (ELit (LString "value"))) (EApp (EApp (EApp (EApp (EVar "readFieldOf") (EVar "env")) (EVar "te")) (ELit (LString "value"))) (EVar "ev")) (EApp (EApp (EVar "refStored") (EFieldAccess (EVar "env") "teDyn")) (EVar "te"))))
 (DTypeSig false "inferRecordUpdate" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyFun (TyCon "EvId") (TyCon "Mono"))))))
 (DFunDef false "inferRecordUpdate" ((PVar "env") (PVar "base") (PVar "fields") (PVar "ev")) (EMatch (EApp (EVar "firstFieldName") (EVar "fields")) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "empty record update")))) (arm (PCon "Some" (PVar "fn")) () (EApp (EApp (EApp (EApp (EApp (EVar "inferRecordUpdateField") (EVar "env")) (EVar "base")) (EVar "fields")) (EVar "fn")) (EVar "ev")))))
 (DTypeSig false "inferVariantUpdate" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Mono")))))))

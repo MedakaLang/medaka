@@ -9505,8 +9505,7 @@ emitRecordRef prog env d name fields =
 
 -- field access `r.label`: cast to the record's ctor struct and struct.get the field
 -- at index (1 + its declared ordinal), both stamped by `core_ir_lower`.  The label
--- `value` is always a `Ref` read (the typechecker refuses `.value` on a record),
--- whatever ordinal it carries, as in llvm_emit's `emitFieldAccess`.
+-- `value` with no ordinal is the `Ref` read, as in llvm_emit's `emitFieldAccess`.
 emitFieldAccessRef : Prog ->
   Env ->
   Int ->
@@ -9516,7 +9515,7 @@ emitFieldAccessRef : Prog ->
   Int ->
   List String
 emitFieldAccessRef prog env d ex label recName ord =
-  if label == "value" then
+  if label == "value" && ord < 0 then
     -- a $refbox read: cast to $refbox and read the mutable field at slot 0.
     emitRefExpr prog env d ex
       ++ ["ref.cast (ref $refbox)", "struct.get $refbox 0"]

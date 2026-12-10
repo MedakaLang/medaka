@@ -231,11 +231,12 @@ lower facts (EBinOp op l r _) = lowerBinop facts op l r ""
 lower facts (EInfix op l r) =
   mkApp (CVar op AGlobal) [lower facts l, lower facts r]
 -- #1739 half A: `!x` lowers to the SAME Core IR node `x.value` does, rather than a
--- `CUnOp "!"` both backends would then need a new arm for.  `CFieldAccess _ "value"`
--- already carries Ref-read end-to-end (core_ir_eval, llvm_emit, wasm_emit), so the
--- repurpose costs zero emitter work — and cannot make the two spellings diverge.
--- The empty record-name stamp matches what `EFieldAccess e "value"` lowers with:
--- `inferValueField` never stamps a head, because a Ref is not a record.
+-- `CUnOp "!"` both backends would then need a new arm for.  An unstamped
+-- `CFieldAccess _ "value"` already carries Ref-read end-to-end (core_ir_eval,
+-- llvm_emit, wasm_emit), so the repurpose costs zero emitter work — and cannot make
+-- the two spellings diverge.  The empty record-name stamp matches what
+-- `EFieldAccess e "value"` lowers with on a `Ref`: `inferValueField` stamps a head
+-- only where the receiver is a record that declares `value`.
 lower facts (EUnOp "!" e _) = CFieldAccess (lower facts e) "value" "" (-1)
 lower facts (EUnOp op e _) = CUnOp op (lower facts e) noDeclLoc
 lower facts (ETuple es) = CTuple (map (lower facts) es)
@@ -2839,10 +2840,14 @@ labelOrdinalFrom _ _ [] = -1
 labelOrdinalFrom i label (l :: rest) =
   if l == label then i else labelOrdinalFrom (i + 1) label rest
 
--- `.value` is always the `Ref` read (the typechecker refuses it on a record), so
--- it stays unstamped even when some record declares a field `value`.
+-- `.value` is a record's field only where the typechecker stamped the read with
+-- a record that declares `value`.  Everywhere else it is the `Ref` read, which
+-- stays unstamped: no other record that declares `value` is looked for.
 stampFieldAccess : RecOrders -> CExpr -> String -> String -> CExpr
-stampFieldAccess _ ex "value" n = CFieldAccess ex "value" n (-1)
+stampFieldAccess fo ex "value" n = match recLabelsOf fo n
+  Some labels if contains "value" labels =>
+    CFieldAccess ex "value" n (labelOrdinal "value" labels)
+  _ => CFieldAccess ex "value" "" (-1)
 stampFieldAccess fo ex f n = match resolveRecord fo n f
   Some (name, labels) => CFieldAccess ex f name (labelOrdinal f labels)
   None => CFieldAccess ex f n (-1)

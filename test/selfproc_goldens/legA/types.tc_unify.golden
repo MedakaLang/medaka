@@ -68,6 +68,7 @@ generalizableEffvar : ModuleCtx -> Ref Effvar -> List Int
 generalize : ModuleCtx -> Mono -> Scheme
 generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
 generatedHead : Option String -> Bool
+heldReceiverKnown : HeldFieldRead -> Bool
 ifacesConstrainingVar : ModuleCtx -> Int -> List String
 importDeclNames : String -> Decl -> Bool
 importedCalleeHelp : DynCtx -> Option String
@@ -148,6 +149,7 @@ recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit
 recordObl : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> Unit
 recordOblAt : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> ScopeId -> Unit
 recordSchemeCallObligations : ModuleCtx -> Int -> List VecObl -> MethodInstantiationSubst -> Unit
+refReadClosing : Int -> HeldFieldRead -> Bool
 refStored : DynCtx -> Mono -> Mono
 reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -> Authority -> Unit
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
@@ -159,7 +161,9 @@ rowHasRigid : ModuleCtx -> EffRow -> Bool
 rowInto : DynCtx -> Bool -> EffRow -> EffRow -> Unit
 rowTailIsJoin : EffRow -> Bool
 settleFieldReads : ModuleCtx -> Bool -> Unit
-settleFieldReadsGo : Bool -> List HeldFieldRead -> List HeldFieldRead
+settleFieldReadsGo : (HeldFieldRead -> Bool) -> List HeldFieldRead -> List HeldFieldRead
+settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
+settleHeldFieldRead : HeldFieldRead -> Unit
 settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
@@ -206,6 +210,7 @@ unifyStructOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyValue : DynCtx -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
+varDeeperThan : Int -> Mono -> Bool
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit

@@ -1,5 +1,5 @@
 # META
-source_lines=4139
+source_lines=4144
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -235,11 +235,12 @@ lower facts (EBinOp op l r _) = lowerBinop facts op l r ""
 lower facts (EInfix op l r) =
   mkApp (CVar op AGlobal) [lower facts l, lower facts r]
 -- #1739 half A: `!x` lowers to the SAME Core IR node `x.value` does, rather than a
--- `CUnOp "!"` both backends would then need a new arm for.  `CFieldAccess _ "value"`
--- already carries Ref-read end-to-end (core_ir_eval, llvm_emit, wasm_emit), so the
--- repurpose costs zero emitter work — and cannot make the two spellings diverge.
--- The empty record-name stamp matches what `EFieldAccess e "value"` lowers with:
--- `inferValueField` never stamps a head, because a Ref is not a record.
+-- `CUnOp "!"` both backends would then need a new arm for.  An unstamped
+-- `CFieldAccess _ "value"` already carries Ref-read end-to-end (core_ir_eval,
+-- llvm_emit, wasm_emit), so the repurpose costs zero emitter work — and cannot make
+-- the two spellings diverge.  The empty record-name stamp matches what
+-- `EFieldAccess e "value"` lowers with on a `Ref`: `inferValueField` stamps a head
+-- only where the receiver is a record that declares `value`.
 lower facts (EUnOp "!" e _) = CFieldAccess (lower facts e) "value" "" (-1)
 lower facts (EUnOp op e _) = CUnOp op (lower facts e) noDeclLoc
 lower facts (ETuple es) = CTuple (map (lower facts) es)
@@ -2843,10 +2844,14 @@ labelOrdinalFrom _ _ [] = -1
 labelOrdinalFrom i label (l :: rest) =
   if l == label then i else labelOrdinalFrom (i + 1) label rest
 
--- `.value` is always the `Ref` read (the typechecker refuses it on a record), so
--- it stays unstamped even when some record declares a field `value`.
+-- `.value` is a record's field only where the typechecker stamped the read with
+-- a record that declares `value`.  Everywhere else it is the `Ref` read, which
+-- stays unstamped: no other record that declares `value` is looked for.
 stampFieldAccess : RecOrders -> CExpr -> String -> String -> CExpr
-stampFieldAccess _ ex "value" n = CFieldAccess ex "value" n (-1)
+stampFieldAccess fo ex "value" n = match recLabelsOf fo n
+  Some labels if contains "value" labels =>
+    CFieldAccess ex "value" n (labelOrdinal "value" labels)
+  _ => CFieldAccess ex "value" "" (-1)
 stampFieldAccess fo ex f n = match resolveRecord fo n f
   Some (name, labels) => CFieldAccess ex f name (labelOrdinal f labels)
   None => CFieldAccess ex f n (-1)
@@ -5019,7 +5024,7 @@ nodeTag _ = "?"
 (DFunDef false "labelOrdinalFrom" (PWild PWild (PList)) (EUnOp "-" (ELit (LInt 1))))
 (DFunDef false "labelOrdinalFrom" ((PVar "i") (PVar "label") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "label")) (EVar "i") (EApp (EApp (EApp (EVar "labelOrdinalFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "label")) (EVar "rest"))))
 (DTypeSig false "stampFieldAccess" (TyFun (TyCon "RecOrders") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "CExpr"))))))
-(DFunDef false "stampFieldAccess" (PWild (PVar "ex") (PLit (LString "value")) (PVar "n")) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (EVar "n")) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "stampFieldAccess" ((PVar "fo") (PVar "ex") (PLit (LString "value")) (PVar "n")) (EMatch (EApp (EApp (EVar "recLabelsOf") (EVar "fo")) (EVar "n")) (arm (PCon "Some" (PVar "labels")) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "value"))) (EVar "labels")))) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (EVar "n")) (EApp (EApp (EVar "labelOrdinal") (ELit (LString "value"))) (EVar "labels")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (ELit (LString ""))) (EUnOp "-" (ELit (LInt 1)))))))
 (DFunDef false "stampFieldAccess" ((PVar "fo") (PVar "ex") (PVar "f") (PVar "n")) (EMatch (EApp (EApp (EApp (EVar "resolveRecord") (EVar "fo")) (EVar "n")) (EVar "f")) (arm (PCon "Some" (PTuple (PVar "name") (PVar "labels"))) () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (EVar "f")) (EVar "name")) (EApp (EApp (EVar "labelOrdinal") (EVar "f")) (EVar "labels")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (EVar "f")) (EVar "n")) (EUnOp "-" (ELit (LInt 1)))))))
 (DTypeSig false "normalizeRecordOrder" (TyFun (TyCon "RecOrders") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "CExpr")))))
 (DFunDef false "normalizeRecordOrder" ((PVar "fo") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "recLabelsOf") (EVar "fo")) (EVar "name")) (arm (PCon "None") () (EApp (EApp (EVar "CRecord") (EVar "name")) (EVar "fields"))) (arm (PCon "Some" (PVar "labels")) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "map") (EVar "cFieldLabel")) (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "isPermutationOf") (EVar "written")) (EVar "labels"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EVar "fields")) (EIf (EBinOp "==" (EVar "written") (EVar "labels")) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "stampField") (EVar "labels"))) (EVar "fields"))) (EApp (EApp (EVar "bindFieldTemps") (EVar "fields")) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "recTempField") (EVar "labels"))) (EVar "labels")))))))))))
@@ -6292,7 +6297,7 @@ nodeTag _ = "?"
 (DFunDef false "labelOrdinalFrom" (PWild PWild (PList)) (EUnOp "-" (ELit (LInt 1))))
 (DFunDef false "labelOrdinalFrom" ((PVar "i") (PVar "label") (PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "label")) (EVar "i") (EApp (EApp (EApp (EVar "labelOrdinalFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "label")) (EVar "rest"))))
 (DTypeSig false "stampFieldAccess" (TyFun (TyCon "RecOrders") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "CExpr"))))))
-(DFunDef false "stampFieldAccess" (PWild (PVar "ex") (PLit (LString "value")) (PVar "n")) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (EVar "n")) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "stampFieldAccess" ((PVar "fo") (PVar "ex") (PLit (LString "value")) (PVar "n")) (EMatch (EApp (EApp (EVar "recLabelsOf") (EVar "fo")) (EVar "n")) (arm (PCon "Some" (PVar "labels")) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "value"))) (EVar "labels")))) (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (EVar "n")) (EApp (EApp (EVar "labelOrdinal") (ELit (LString "value"))) (EVar "labels")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (ELit (LString "value"))) (ELit (LString ""))) (EUnOp "-" (ELit (LInt 1)))))))
 (DFunDef false "stampFieldAccess" ((PVar "fo") (PVar "ex") (PVar "f") (PVar "n")) (EMatch (EApp (EApp (EApp (EVar "resolveRecord") (EVar "fo")) (EVar "n")) (EVar "f")) (arm (PCon "Some" (PTuple (PVar "name") (PVar "labels"))) () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (EVar "f")) (EVar "name")) (EApp (EApp (EVar "labelOrdinal") (EVar "f")) (EVar "labels")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "CFieldAccess") (EVar "ex")) (EVar "f")) (EVar "n")) (EUnOp "-" (ELit (LInt 1)))))))
 (DTypeSig false "normalizeRecordOrder" (TyFun (TyCon "RecOrders") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "CExpr")))))
 (DFunDef false "normalizeRecordOrder" ((PVar "fo") (PVar "name") (PVar "fields")) (EMatch (EApp (EApp (EVar "recLabelsOf") (EVar "fo")) (EVar "name")) (arm (PCon "None") () (EApp (EApp (EVar "CRecord") (EVar "name")) (EVar "fields"))) (arm (PCon "Some" (PVar "labels")) () (EBlock (DoLet false false (PVar "written") (EApp (EApp (EMethodRef "map") (EVar "cFieldLabel")) (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "isPermutationOf") (EVar "written")) (EVar "labels"))) (EApp (EApp (EVar "CRecord") (EVar "name")) (EVar "fields")) (EIf (EBinOp "==" (EVar "written") (EVar "labels")) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampField") (EVar "labels"))) (EVar "fields"))) (EApp (EApp (EVar "bindFieldTemps") (EVar "fields")) (EApp (EApp (EVar "CRecord") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "recTempField") (EVar "labels"))) (EVar "labels")))))))))))

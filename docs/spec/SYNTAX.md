@@ -1629,6 +1629,12 @@ type error. `setRef` may still be called directly.
 spelling of the same read (`!x` and `x.value` are the same operation), but `!`
 is the canonical one.
 
+A record may declare a field named `value`. On a value of that record type
+`r.value` is the record's field; `!r` is always the `Ref` read. The type of `r`
+may come from later in the same expression, as in `map (r => r.value) rows`.
+Where nothing gives `r` a type by the end of the declaration, or `r` is the
+parameter of a local function that is closed first, `r.value` is the `Ref` read.
+
 ⚠️ `!` is NOT boolean negation — `not` is, and it is the only spelling. Applying
 `!` to a `Bool` is a located error (`T-BANG-ON-BOOL`) naming `not`.
 

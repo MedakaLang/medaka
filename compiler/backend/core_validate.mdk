@@ -1284,18 +1284,19 @@ noteMethodContext (Ctx _ _ _ mctx _ _ binding _) name iface n (w@(Walk seen foun
       evs
       results
 
--- A field access is stamped, or reads a `Ref` cell through `.value`, which is
--- never stamped: an emitter reading a stamped `.value` as a record field would
--- cast the cell to whichever record declares a field `value`.
+-- A field access is stamped, or reads a `Ref` cell through `.value`, which
+-- names no record and carries no ordinal: an emitter given an ordinal for it
+-- would cast the cell to a record.  A `.value` that names a record is that
+-- record's own field and is stamped like any other.
 noteAccess : Ctx -> String -> String -> Int -> Walk -> Walk
-noteAccess ctx "value" name ord w =
+noteAccess ctx "value" "" ord w =
   if ord == -1 then
     w
   else
     noteRecordBad
       ctx
       "CFieldAccess"
-      "\{name}.value: a Ref read stamped with field ordinal \{intToString ord}"
+      ".value: a Ref read stamped with field ordinal \{intToString ord}"
       w
 noteAccess ctx label name ord w =
   if ord >= 0 then

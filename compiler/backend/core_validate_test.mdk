@@ -1733,23 +1733,36 @@ refValueSrc : String
 refValueSrc =
   "data Entry = Entry { name : String, value : Int }\nmain =\n  let e = Entry { name = \"k\", value = 42 }\n  let r = e\n  !r"
 
-test "(s) `.value` is the Ref read, never a record field" = expectEach [
-  (
-    "lowering leaves `!r` unstamped though a record declares `value`",
-    expectAll [
-      labelFail "native" (expectEqual [] (recordFindings refValueSrc)),
-      labelFail "wasm" (expectEqual [] (recordFindings refValueSrc)),
-    ],
-  ),
-  (
-    "a `.value` read stamped with a record ordinal is refused",
-    expectEqual
-      [
-        "record: CFieldAccess Entry.value: a Ref read stamped with field ordinal 1 [in main]",
-      ]
-      (validateRecords (unstamped (CFieldAccess zero "value" "Entry" 1))),
-  ),
-]
+test "(s) `.value` is the Ref read unless it names a record that declares the field" = expectEach
+  [
+    (
+      "lowering leaves `!r` unstamped though a record declares `value`",
+      expectAll [
+        labelFail "native" (expectEqual [] (recordFindings refValueSrc)),
+        labelFail "wasm" (expectEqual [] (recordFindings refValueSrc)),
+      ],
+    ),
+    (
+      "a `.value` read with an ordinal and no record is refused",
+      expectEqual
+        [
+          "record: CFieldAccess .value: a Ref read stamped with field ordinal 1 [in main]",
+        ]
+        (validateRecords (unstamped (CFieldAccess zero "value" "" 1))),
+    ),
+    (
+      "a `.value` read that names a record is that record's field",
+      expectEqual
+        []
+        (validateRecords (unstamped (CFieldAccess zero "value" "Entry" 1))),
+    ),
+    (
+      "a `.value` read that names a record needs its ordinal",
+      expectEqual
+        ["record: CFieldAccess Entry.value: unstamped field ordinal [in main]"]
+        (validateRecords (unstamped (CFieldAccess zero "value" "Entry" (-1)))),
+    ),
+  ]
 
 -- ── binder stamps ───────────────────────────────────────────────────────────
 

@@ -2241,9 +2241,11 @@ public export data ModuleCtx = ModuleCtx {
 -- `matchWarnings`, which the mint sets: the module id, and the `CheckRunSeed` (or, on a
 -- path that does not seed, the previous record's oracle and warnings).
 -- A field read `r.f` held for the type of `r`: the receiver's type, the read's
--- result variable, and the action that resolves the read against the receiver
--- as it then is and gives the result variable the field's type.
-public export data HeldFieldRead = HeldFieldRead Mono Mono (Unit -> Unit)
+-- result variable, whether the read is `.value`, and the action that resolves
+-- the read against the receiver as it then is and gives the result variable
+-- the field's type.  A `.value` read has an answer for a receiver that never
+-- gets a type, the `Ref` read; any other held read is then ambiguous.
+public export data HeldFieldRead = HeldFieldRead Mono Mono Bool (Unit -> Unit)
 
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,

@@ -43,6 +43,7 @@ paramRenaming : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List 
 pushCtorFieldConflict : ModuleCtx -> String -> String -> CtorFieldConflict -> Unit
 pushUnknownField : ModuleCtx -> String -> String -> Unit
 pushUnknownFieldMaybeSuggest : ModuleCtx -> String -> String -> List String -> Unit
+receiverDeclaresField : ModuleCtx -> Mono -> String -> Bool
 receiverTypeIdent : Mono -> Option Ident
 receiverTypeWord : Mono -> String -> String
 recordCandForType : Ident -> List (Ident, String, RecordInfo) -> Option RecordInfo
@@ -68,4 +69,5 @@ typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List (Stri
 unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono
 updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> Authority
+valueReadWaits : ModuleCtx -> Mono -> Bool
 visibleFieldDecls : ModuleCtx -> String -> List String -> List (String, RecordInfo)

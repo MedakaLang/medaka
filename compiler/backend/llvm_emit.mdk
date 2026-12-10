@@ -13776,7 +13776,8 @@ emitFieldAccess : Emit ->
   (String, LTy)
 emitFieldAccess e env ex label ord =
   let (w, _) = emitExpr e env ex
-  if label == "value" then
+  -- An unstamped `.value` is the `Ref` read, the cell's one word.
+  if label == "value" && ord < 0 then
     let f = loadField e w 0
     (f, LTInt)
   else
