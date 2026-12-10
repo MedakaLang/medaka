@@ -1,5 +1,5 @@
 # META
-source_lines=3876
+source_lines=3885
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -2560,7 +2560,16 @@ public export data DoCtx = DoCtx {
 --     the group's solver scope has closed, so the scoped report (located at the
 --     call) wins and the walk adds only what the solver did not see.
 public export data GroupCtx = GroupCtx {
-  gcPendingEscapes : Ref (List (String, Option Loc, String)),
+  gcPendingEscapes : Ref (List PendingEscape),
+}
+
+-- One finding of the escape walk: the member, where it is reported, the
+-- report, and the atoms its body performs beyond its signature's row.
+public export data PendingEscape = PendingEscape {
+  peMember : String,
+  peLoc : Option Loc,
+  peMessage : String,
+  peExtras : List Atom,
 }
 
 public export data DynCtx = DynCtx {
@@ -4077,7 +4086,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
-(DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))))) ())
+(DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape"))))))) ())
+(DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "dynFor" (TyFun (TyCon "ModuleCtx") (TyCon "DynCtx")))
 (DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcModule" (EVar "mctx")))))
@@ -4374,7 +4384,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "EnvBinding" () ((variant "EnvBinding" (ConNamed (field "ebValue" (TyCon "ValueScheme")) (field "ebMethodRow" (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))) (field "ebStandalone" (TyApp (TyCon "Option") (TyCon "ValueScheme")))))) ())
 (DData Public "TcEnv" () ((variant "TcEnv" (ConNamed (field "teVars" (TyApp (TyCon "OrdMap") (TyCon "EnvBinding"))) (field "teCtors" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "teAlphaLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "teIsLocal" (TyApp (TyCon "OrdMap") (TyCon "Bool"))) (field "teDyn" (TyCon "DynCtx"))))) ())
 (DData Public "DoCtx" () ((variant "DoCtx" (ConNamed (field "doLoc" (TyCon "Loc")) (field "doDeferred" (TyCon "Bool")) (field "doReported" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
-(DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))))))) ())
+(DData Public "GroupCtx" () ((variant "GroupCtx" (ConNamed (field "gcPendingEscapes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingEscape"))))))) ())
+(DData Public "PendingEscape" () ((variant "PendingEscape" (ConNamed (field "peMember" (TyCon "String")) (field "peLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "peMessage" (TyCon "String")) (field "peExtras" (TyApp (TyCon "List") (TyCon "Atom")))))) ())
 (DData Public "DynCtx" () ((variant "DynCtx" (ConNamed (field "dcJoin" (TyApp (TyCon "Option") (TyCon "JoinContext"))) (field "dcNonCovariant" (TyCon "Bool")) (field "dcDo" (TyApp (TyCon "Option") (TyCon "DoCtx"))) (field "dcMethodMismatch" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcCallee" (TyApp (TyCon "Option") (TyCon "String"))) (field "dcGroup" (TyApp (TyCon "Option") (TyCon "GroupCtx"))) (field "dcPerformSites" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "dcModule" (TyCon "ModuleCtx"))))) ())
 (DTypeSig true "dynFor" (TyFun (TyCon "ModuleCtx") (TyCon "DynCtx")))
 (DFunDef false "dynFor" ((PVar "mctx")) (ERecordCreate "DynCtx" ((fa "dcJoin" (EVar "None")) (fa "dcNonCovariant" (EVar "False")) (fa "dcDo" (EVar "None")) (fa "dcMethodMismatch" (EVar "None")) (fa "dcCallee" (EVar "None")) (fa "dcGroup" (EVar "None")) (fa "dcPerformSites" (EVar "None")) (fa "dcModule" (EVar "mctx")))))

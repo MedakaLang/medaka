@@ -134,6 +134,12 @@ pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeError mctx code msg =
   recordTypeError mctx (TcDiag code 1 mctx.mcLoc msg None None)
 
+-- `pushTypeError` with a `help:` line.
+export
+pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
+pushTypeErrorHelp mctx code msg help =
+  recordTypeError mctx (TcDiag code 1 mctx.mcLoc msg (Some help) None)
+
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  Same non-deduping semantics as `pushTypeError` — the
 -- deduping `pushTypeErrorOnceAt` is for obligation errors, which two checkers can

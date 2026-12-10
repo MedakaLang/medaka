@@ -834,6 +834,7 @@ closedRowEqCheck dyn l1 l2 = match (
     else
       pushTypeError dyn.dcModule TEffectLeak (closedRowMismatchMsg l1 l2)
 
+export
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   "performs <\{renderAtoms extras}> where only <\{renderAtoms bound}> is allowed\{ioJoinClause gctx (bound ++ extras)}"

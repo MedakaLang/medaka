@@ -1567,6 +1567,7 @@ processTopGroups env sigs defs names exported =
   let unsolvedIds = IdMap.unions (map snd unsolved)
   reportEffectSummaryFailures
     env.teDyn.dcModule
+    None
     (filterList (f => not (failureMentions unsolvedIds f)) failures)
   let _ =
     fold
@@ -1707,6 +1708,7 @@ processSCC outer sigs grouped0 members =
   let residuals =
     finishEffectSummaryScopeKeeping
       env.teDyn.dcModule
+      (Some groupCtx)
       (quantifiableAuthorities env2 grouped scopedMembers)
       (fold (acc member => memberEffectRoots member acc) Tip scopedMembers)
       (fold

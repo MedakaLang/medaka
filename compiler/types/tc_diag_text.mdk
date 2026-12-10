@@ -1339,6 +1339,15 @@ effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
 effectEscapeMsg name declared tail extras =
   "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
 
+-- The `help:` line of an effect that a binding performs beyond the closed
+-- row of its own signature.
+export
+signatureRowHelp : String -> List Atom -> List Atom -> String
+signatureRowHelp name [] extras =
+  "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
+signatureRowHelp name declared _ =
+  "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
 renderDeclaredRow : List Atom -> List String -> String
 renderDeclaredRow declared [] = "<\{renderAtoms declared}>"
 renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"

@@ -512,6 +512,47 @@ messagesFor source =
         (desugar (parseLocated (effectPrelude ++ source))))
   map tcMsg (filter (d => codeText (tcCode d) /= "T-TOPLEVEL-EFFECT") errors)
 
+-- The `help:` line of each error of [source], `None` for an error without.
+helpsFor : String -> List (Option String)
+helpsFor source =
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
+  map helpOf errors
+
+helpOf : TcDiag -> Option String
+helpOf (TcDiag _ _ _ _ help _) = help
+
+-- The bound a body exceeds is its signature's row only when the body itself
+-- performs the effect.  A callback slot and a constructor field carry the
+-- same row, and widening the signature would not admit what they refuse.
+test "an effect leak names the signature only when the binding's own body exceeds it" =
+  expectEqual
+    [
+      [
+        Some
+          "`f`'s signature declares no effects; write `<Audit>` before its result type, or leave the signature off",
+      ],
+      [
+        Some
+          "`f`'s signature declares <Other>, and a signature names every effect its body performs",
+      ],
+      [None],
+      [None],
+    ]
+    [
+      helpsFor "f : Unit -> Unit\nf () = emitAudit ()\n",
+      helpsFor "effect Other\nf : Unit -> <Other> Unit\nf () = emitAudit ()\n",
+      helpsFor
+        "callsIt : (Unit -> Unit) -> Unit\ncallsIt g = g ()\nf : Unit -> Unit\nf () = callsIt emitAudit\n",
+      helpsFor
+        "data Box = Box (Unit -> Unit)\nf : Unit -> Box\nf () = Box emitAudit\n",
+    ]
+
 moduleErrors : String -> String -> List String
 moduleErrors provider entry = moduleErrorsChain [
   ("provider", provider),
