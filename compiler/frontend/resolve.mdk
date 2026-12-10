@@ -256,6 +256,8 @@ public export data ResError =
   | PrivateNameAccess String String (Option Loc) (Option String)
   -- name, owning module; trailing `Option String` = the nearest name that module
   -- does export (same did-you-mean policy as UnboundVariable)
+  -- name, owning module: the module declares the name and does not export it
+  | UnexportedName String String (Option Loc)
   | NoExportedConstructors String String (Option Loc) (Option (String, TypeDeclKind))
   -- type, owning module; trailing option = the type's declaring module and
   -- the kind of declaration it has there (`typeDeclOf`), None when no surface
@@ -464,6 +466,7 @@ resErrorLoc (TypeAsInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
+resErrorLoc (UnexportedName _ _ l) = l
 resErrorLoc (NoExportedConstructors _ _ l _) = l
 resErrorLoc (NewtypeCtorNotExported _ _ l) = l
 resErrorLoc (PrivilegedReexport _ _ l) = l
@@ -3152,6 +3155,7 @@ resErrorSexp (MethodNotInInterface m i _) =
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
 resErrorSexp (PrivateNameAccess n m _ _) =
   "(PrivateNameAccess \{escStr n} \{escStr m})"
+resErrorSexp (UnexportedName n m _) = "(UnexportedName \{escStr n} \{escStr m})"
 resErrorSexp (NoExportedConstructors n m _ _) =
   "(NoExportedConstructors \{escStr n} \{escStr m})"
 resErrorSexp (NewtypeCtorNotExported n m _) =
@@ -3389,6 +3393,8 @@ ppResError (PrivateNameAccess n m _ s) = match s
     "module `\{m}` has no export `\{n}`; did you mean `\{sug}`?"
       ++ haskellNote n sug
   None => "module `\{m}` has no export `\{n}`"
+ppResError (UnexportedName n m _) =
+  "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
 ppResError (NoExportedConstructors n m _ via) = match via
   Some (d, DeclData) =>
     "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
@@ -3534,6 +3540,7 @@ resErrorCode (TypeAsInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
+resErrorCode (UnexportedName _ _ _) = RPrivateName
 resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
 resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
 resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
@@ -3690,21 +3697,23 @@ importNameErrors declarer (UseGroup _ members) exp =
 importNameErrors _ _ _ = []
 
 pubErr : ModuleExports -> String -> List ResError
-pubErr exp n =
-  if isPubExp exp n then
-    []
+pubErr exp n = if isPubExp exp n then [] else [notExported exp n None]
+
+-- The refusal of [n], a name `exp` does not export: that the module declares
+-- it, when it does, and otherwise the nearest name it exports.
+notExported : ModuleExports -> String -> Option Loc -> ResError
+notExported exp n loc =
+  if contains n (exp.unexportedNames ()) then
+    UnexportedName n exp.modId loc
   else
-    [PrivateNameAccess n exp.modId None (suggestExportName exp n)]
+    PrivateNameAccess n exp.modId loc (suggestExportName exp n)
 
 -- Like pubErr but carries the offending member's own source Loc (from a
 -- UseGroup member) so the diagnostic squiggles just that name, not the whole
 -- import statement (RESOLVER-DIAG-LOCATION-DESIGN.md F3 follow-up).
 pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
 pubErrLoc exp (n, loc) =
-  if isPubExp exp n then
-    []
-  else
-    [PrivateNameAccess n exp.modId (Some loc) (suggestExportName exp n)]
+  if isPubExp exp n then [] else [notExported exp n (Some loc)]
 
 expandMemberErrs : (String -> Option ModuleExports) ->
   ModuleExports ->
@@ -4250,6 +4259,7 @@ withResErrorLoc loc (PrivateNameAccess n m None s) =
   PrivateNameAccess n m (Some loc) s
 withResErrorLoc _ (PrivateNameAccess n m (Some l) s) =
   PrivateNameAccess n m (Some l) s
+withResErrorLoc loc (UnexportedName n m None) = UnexportedName n m (Some loc)
 withResErrorLoc loc (NoExportedConstructors n m None d) =
   NoExportedConstructors n m (Some loc) d
 withResErrorLoc _ e = e

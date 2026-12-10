@@ -234,6 +234,7 @@ modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 newtypeCtorRemedy : String
 noClasses : TrustClasses
+notExported : ModuleExports -> String -> Option Loc -> ResError
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
 oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)

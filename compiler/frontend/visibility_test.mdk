@@ -252,6 +252,22 @@ isFull view = expectEqual "full view" (viewWord view)
 isExported : ExportView -> Expectation
 isExported view = expectEqual "exported view" (viewWord view)
 
+withheldNames : ExportView -> List String
+withheldNames view = (subjectExports view).unexportedNames ()
+
+-- `Counter`'s and `Meters`' constructors are refused by their own rules, so
+-- neither is listed.  `step` is named by its signature and by its definition.
+test "the exported view lists the names its module declares and does not export" = expectEach
+  [
+    (
+      "a private value, type, constructor, interface and label",
+      expectEqual
+        ["step", "step", "Hidden", "Hidden", "Sized", "Beep"]
+        (withheldNames ExportedView),
+    ),
+    ("the full view withholds nothing", expectEqual [] (withheldNames FullView)),
+  ]
+
 test "only the importer whose subject a module is sees it in the full view" = expectEach
   [
     ("the subject itself", isFull (viewOf (Some "subj") "subj")),
