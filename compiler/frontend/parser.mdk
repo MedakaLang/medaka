@@ -1537,7 +1537,7 @@ parseBranch = ParserE (ctx pos =>
       parseOrElse branchBlock parseExpr)
     pos)
 
--- Same offside-block production as `parseBracketBlock`/`indentedBody` (#602).
+-- Same offside-block production as `parseBracketBlock` (#602).
 branchBlock : Parser Expr
 branchBlock = ParserE (ctx pos =>
   runPWith
@@ -3853,17 +3853,19 @@ implMethodRest _ _ _ = failP "expected `=` or `|` after the method head"
 guardArmsWhereOpt : List GuardArm -> Parser Expr
 guardArmsWhereOpt arms = defer
   t <- peekP
-  guardArmsWhereFor arms t
+  ownLineWhereFor (EGuards arms) t
 
-guardArmsWhereFor : List GuardArm -> Token -> Parser Expr
-guardArmsWhereFor arms TWhere = defer
+-- A `where` on its own line at the indentation of the block it closes (the
+-- guard arms, or a body's statements), scoping over all of it.
+ownLineWhereFor : Expr -> Token -> Parser Expr
+ownLineWhereFor body TWhere = defer
   advance
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
   skipNewlines
-  deferPure (ELetGroup (coalesceClauses binds) (EGuards arms))
-guardArmsWhereFor arms _ = deferPure (EGuards arms)
+  deferPure (ELetGroup (coalesceClauses binds) body)
+ownLineWhereFor body _ = deferPure body
 
 -- function guards: an INDENT block of `| guard, … = body` arms
 parseGuardArms : Parser (List GuardArm)
@@ -4483,18 +4485,21 @@ coalesceStep name site acc n ps b nsite rest
     LetBind name (reverseL acc) site noBinderId
       :: coalesceGo n nsite [FunClause ps b] rest
 
--- Same offside-block production as `parseBracketBlock` (#602: the two must not
--- fork into independently-maintained byte-identical copies — one backing decl
--- bodies, the other let/where RHS and lambda bodies — exactly the class of
--- silent-divergence hazard `rule-duplicate-body` exists to catch). Consolidated
--- to a single definition; both call sites keep their own name since each is
--- reached from a different grammar context.
+-- A decl body on the lines below its `=`: the offside block
+-- `parseBracketBlock` reads for a let/where RHS and a lambda body, which here
+-- a `where` on its own line may close.
 indentedBody : Parser Expr
 indentedBody = ParserE (ctx pos =>
   runPWith
     ctx
     (defer
-      parseBracketBlock)
+      expectTok TIndent
+      stmts <- parseStmts
+      unrecordSoleStmt stmts
+      t <- peekP
+      body <- ownLineWhereFor (blockOrExpr stmts) t
+      expectTok TDedent
+      deferPure body)
     pos)
 
 blockOrExpr : List DoStmt -> Expr

@@ -502,6 +502,18 @@ f x = g x
     g y = y * 2
 ```
 
+When the body begins on the line after `=`, the `where` sits at the
+indentation of the body's statements and scopes over all of them:
+
+```medaka
+area w h =
+  let total = scale w * scale h
+  total + border
+  where
+    scale n = n * 2
+    border = 4
+```
+
 A `where` on its own line may also scope over *all* arms of a guarded function
 (place it at the same indentation as the guards):
 

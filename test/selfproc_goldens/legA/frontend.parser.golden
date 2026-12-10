@@ -155,7 +155,6 @@ firstLexError : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
 flattenFieldPath : Expr -> Option (String, List String)
 guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
-guardArmsWhereFor : List GuardArm -> Token -> ParserE <> Expr
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
 guardFor : Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
@@ -305,6 +304,7 @@ orAlts : Pat -> List Pat
 orExprOf : Expr -> List Expr -> Expr
 orLevel : Int
 orPatOf : List Pat -> Pat
+ownLineWhereFor : Expr -> Token -> ParserE <> Expr
 paramsForCtor : String -> Expr -> List Pat
 paramsForHead : Expr -> Expr -> List Pat
 parenFor : Token -> ParserE <> Expr
