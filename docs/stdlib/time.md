@@ -368,13 +368,19 @@ formatIso dt
 The date and time in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ`, or
 `YYYY-MM-DDThh:mm:ss.mmmZ` when `millisecond` is not 0.
 
-The fraction, when present, is always three digits.
+The fraction, when present, is always three digits. A year from 0 to 9999
+is four digits; any other year is written with its sign and at least four
+digits. Year 0 is the year before year 1.
 
 ```medaka
 > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 0 })
 "2024-03-05T07:08:09Z"
 > formatIso (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second = 9, millisecond = 50 })
 "2024-03-05T07:08:09.050Z"
+> formatIso (fromEpochSeconds (0 - 63555753600))
+"-0044-01-01T00:00:00Z"
+> formatIso (fromEpochSeconds 253402300800)
+"+10000-01-01T00:00:00Z"
 ```
 
 ### `parseIso`
@@ -389,7 +395,8 @@ The date and time written in ISO 8601 form, `YYYY-MM-DDThh:mm:ssZ` or
 
 Exactly the form `formatIso` produces is accepted, and nothing else: no
 other time zone, no missing zero padding, no lowercase `'t'` or `'z'`, no
-extra trailing characters, and a fraction of a second only as three
+extra trailing characters, a sign on the year only where the year is
+below 0 or above 9999, and a fraction of a second only as three
 digits that are not all zero. A day the month does not have is refused,
 with leap years by the proleptic Gregorian calendar.
 
@@ -407,6 +414,10 @@ Some (DateTime { year = 2024, month = 3, day = 5, hour = 7, minute = 8, second =
 > parseIso "2024-03-05T07:08:09.000Z"
 None
 > parseIso "2023-02-29T00:00:00Z"
+None
+> map toEpochSeconds (parseIso "-0044-01-01T00:00:00Z")
+Some (-63555753600)
+> parseIso "+2024-03-05T07:08:09Z"
 None
 ```
 

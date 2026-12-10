@@ -1073,6 +1073,54 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "isoYear"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "isoYear"
+IDENT "y"
+EQUAL
+INDENT
+IF
+IDENT "y"
+LT
+INT 0
+THEN
+INDENT
+STRING "-"
+PLUSPLUS
+IDENT "pad4"
+LPAREN
+INT 0
+MINUS
+IDENT "y"
+RPAREN
+NEWLINE
+DEDENT
+ELSE
+IF
+IDENT "y"
+GT
+INT 9999
+THEN
+INDENT
+STRING "+"
+PLUSPLUS
+IDENT "intToString"
+IDENT "y"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "pad4"
+IDENT "y"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 EXPORT
 NEWLINE
 IDENT "formatIso"
@@ -1119,7 +1167,7 @@ NEWLINE
 DEDENT
 NEWLINE
 INTERP_OPEN ""
-IDENT "pad4"
+IDENT "isoYear"
 IDENT "dt"
 DOT
 IDENT "year"
@@ -1221,10 +1269,6 @@ RPAREN
 EQUAL
 INDENT
 IF
-IDENT "y"
-GEQ
-INT 0
-AND
 IDENT "mo"
 GEQ
 INT 1
@@ -1335,7 +1379,7 @@ IDENT "isoRe"
 EQUAL
 INDENT
 IDENT "mustCompile"
-STRING "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
+STRING "^([+-]?\\d{4,9})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{3}))?Z$"
 NEWLINE
 DEDENT
 NEWLINE
@@ -1760,6 +1804,36 @@ IDENT "fromEpochSeconds"
 LPAREN
 IDENT "sane"
 IDENT "n"
+RPAREN
+NEWLINE
+IDENT "parseIso"
+LPAREN
+IDENT "formatIso"
+IDENT "dt"
+RPAREN
+EQ_EQ
+UPPER "Some"
+IDENT "dt"
+NEWLINE
+DEDENT
+NEWLINE
+PROP
+STRING "parseIso inverts formatIso for a signed year"
+LPAREN
+IDENT "n"
+COLON
+UPPER "Int"
+RPAREN
+EQUAL
+INDENT
+LET
+IDENT "dt"
+EQUAL
+IDENT "fromEpochSeconds"
+LPAREN
+IDENT "n"
+MOD
+INT 400000000000
 RPAREN
 NEWLINE
 IDENT "parseIso"
