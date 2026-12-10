@@ -291,8 +291,19 @@ policyDiag policy entries analysis atoms labels lines =
   mkDiag
     SevError
     runPolicyCode
-    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{detail}\{printed}"
+    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}\{printed}"
     (entryLoc analysis.tiEntryDecls)
+
+-- A refused label the file names under `[package.capabilities]` and grants
+-- nowhere: the output of `medaka manifest` handed over as a policy.
+declaredText : RunPolicy -> List (String, EffParamTy) -> List String -> String
+declaredText policy entries labels =
+  let ungranted l =
+    contains l policy.declared && not (anyList (e => fst e == l) entries)
+  match filter ungranted labels
+    [] => ""
+    named =>
+      "; `[package.capabilities]` names \{joinWith ", " named}, and that table states what a program needs: a policy grants under `[agent.capabilities]`"
 
 -- What the policy says of the refused labels: its entries for them, and the
 -- labels it has none for.  `IO` is every host effect, so no entry names it

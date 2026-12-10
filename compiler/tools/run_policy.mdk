@@ -18,12 +18,17 @@
 -- `agent` other than `capabilities` is refused, because a policy that states
 -- a rule this reader does not apply must not be read as a policy without it.
 --
+-- `[package.capabilities]` is what a program states it needs (`medaka manifest`
+-- prints one) and grants nothing.  Its labels are kept so that a refusal of one
+-- can say the file states the need and not the grant.
+--
 -- A grant is kept as written and becomes policy entries (`policyEntries`) once
 -- the label's declared domain is known: an array is one set on a Set domain
 -- and one entry per element on any other.
 
 import toml.{Toml(..), TomlValue(..), parse}
 import string.{split}
+import list.{nub}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.effect_domain.{Param(..)}
@@ -43,6 +48,7 @@ public export data Grant =
 public export data RunPolicy = RunPolicy {
   file : String,
   grants : List (String, Grant),
+  declared : List String,
 } deriving (Eq, Debug)
 
 -- The policy the text of [file] states, or why it states none.
@@ -52,7 +58,21 @@ readPolicy file text = match parse text
   Err reason => Err "\{file}: \{reason}"
   Ok (Toml rows) => match grantsOf rows
     Err reason => Err "\{file}: \{reason}"
-    Ok grants => Ok RunPolicy { file = file, grants = M.entries grants }
+    Ok grants => Ok RunPolicy {
+      file = file,
+      grants = M.entries grants,
+      declared = declaredLabels rows,
+    }
+
+-- The labels [rows] name under `[package.capabilities]`, in the file's order.
+declaredLabels : List (String, TomlValue) -> List String
+declaredLabels rows =
+  nub
+    (filterMap
+      ((key, _) => match split "." key
+        "package" :: "capabilities" :: label :: _ => Some label
+        _ => None)
+      rows)
 
 grantsOf : List (String, TomlValue) -> Result String (M.Map String Grant)
 grantsOf rows0 = go rows0 empty

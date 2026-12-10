@@ -596,6 +596,11 @@ test "target_fixtures: a run under a policy starts what it grants and refuses th
       "data_only.toml"
       "reads_outside.mdk",
     policyCase "policy_nothing_refuses_stdout" [] "nothing.toml" "pure.mdk",
+    policyCase
+      "policy_manifest_table_grants_nothing"
+      []
+      "manifest.toml"
+      "pure.mdk",
   ]
 
 -- A policy file the run cannot hold itself to stops the run: one it cannot

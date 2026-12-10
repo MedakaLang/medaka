@@ -36,6 +36,15 @@ test "a policy file's other tables are not the policy" = expectAll [
       "[package]\nname = \"p\"\n\n[agent.capabilities]\nStdout = true\n\n[target]\nprofile = \"native\"\n"),
 ]
 
+test "a policy file keeps the labels a program's table names, and grants none of them" =
+  expectEqual
+    (Ok ([("Stdout", Whole)], ["FileRead", "Net"]))
+    (map
+      (policy => (policy.grants, policy.declared))
+      (readPolicy
+        "p.toml"
+        "[package.capabilities]\nFileRead = \"src/\"\n\n[package.capabilities.Net]\nHost = \"example.org\"\nMethod = \"GET\"\n\n[agent.capabilities]\nStdout = true\n"))
+
 test "a policy file that states what this reader does not apply is refused" = expectAll
   [
     expectErrContains
@@ -66,7 +75,11 @@ entriesOf : List (String, Grant) -> List String
 entriesOf grants =
   map
     ((label, p) => label ++ effParamSurface (s => "\"\{s}\"") p)
-    (policyEntries domains [] RunPolicy { file = "p.toml", grants = grants })
+    (policyEntries domains [] RunPolicy {
+      file = "p.toml",
+      grants = grants,
+      declared = [],
+    })
 
 test "an array is one set on a Set domain and one entry per element elsewhere" = expectAll
   [
