@@ -1,0 +1,5 @@
+import io.{getEnvOr}
+
+home = getEnvOr "HOME" "/"
+
+main = println home

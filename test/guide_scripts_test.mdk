@@ -134,6 +134,10 @@ rejections = [
     "this statement's value (`Result String Unit`) is discarded; only a `Unit` expression may stand alone as a statement",
   ),
   ("bad/effect_row", "performs <Stdout> where only <> is allowed"),
+  (
+    "bad/top_level_value",
+    "top-level value `home` performs <Env {\"HOME\"}> when it is initialised",
+  ),
   ("bad/bare_import", "unbound variable `walkDir`; add `import fs.{walkDir}`"),
   (
     "bad/show",

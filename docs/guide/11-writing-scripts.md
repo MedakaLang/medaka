@@ -257,7 +257,9 @@ Exec = ["printf", "sh"]
 `medaka run --policy` compares the policy with the effects of `main` before anything
 runs, so a script that would start any other program, or read a file, does not
 start at all. `medaka manifest run_compare.mdk` prints the effects of `main` in the
-same notation, which is the quickest way to write the policy. The comparison is why
+same notation, which is the quickest way to write the policy. It prints a single
+program as a string, `Exec = "printf"`, which means the same as the one-element
+list. The comparison is why
 `report` and `capture` below say `<Stdout>` and not `<IO>`: `IO` stands for every
 host effect, and this policy grants two.
 
@@ -300,6 +302,11 @@ run-a: same
 -delta
 Err "sh exited 3: oops\n"
 ```
+
+The captured output is a `String`, so bytes that are not UTF-8 arrive as U+FFFD.
+`runCommand` takes no working directory and no environment: give them to the
+program (`git -C dir status`), or to `sh -c` as the `cd d && cmd` row of the
+[table below](#python-and-shell-idioms-in-medaka) does.
 
 ### Turn JSON into a report
 
@@ -491,6 +498,10 @@ main = shout "a helper with a signature names its effects"
 a helper with a signature names its effects!
 ```
 
+A top-level value performs no effect, because it is initialised once, at startup.
+`home = getEnvOr "HOME" "/"` is rejected with `` top-level value `home` performs <Env {"HOME"}> when it is initialised ``.
+Make it a function of `()`, `home () = getEnvOr "HOME" "/"`, and call it as `home ()`.
+
 ### Imports
 
 A bare `import fs` binds no names; it only makes the module's instances available.
@@ -637,7 +648,10 @@ Ok ["a", "b"]
 
 ### Which engine
 
-Use `medaka run` to execute a script on the bytecode VM. For repeated runs of a
+Use `medaka run` to execute a script on the bytecode VM. The first run of a
+script, and the first after an edit to it or to a module it imports, prepares the
+program, which takes a few tenths of a second; later runs reuse that work and
+start in a few hundredths. `MEDAKA_NO_RUN_CACHE=1` turns the reuse off. For repeated runs of a
 compute-heavy script, `medaka build` produces a native executable. A script that
 starts a subprocess runs under `medaka run --policy <file>`, or as a native build.
 The [engines table](../stdlib/ENGINES.md) lists which operations each engine
