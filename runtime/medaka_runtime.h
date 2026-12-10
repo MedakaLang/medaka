@@ -76,6 +76,8 @@ void mdk_recover_enter(struct mdk_recover_scope *);
 void mdk_recover_leave(struct mdk_recover_scope *);
 
 _Noreturn void mdk_vm_stack_overflow(void);
+/* The abort of an execution a SIGINT stopped (`mdk_vm_interrupt_arm`). */
+_Noreturn void mdk_vm_interrupted(void);
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_int_overflow_source(long long, long long, long long,

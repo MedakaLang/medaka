@@ -177,17 +177,20 @@ long long mdk_vm_load_input(long long which, long long bytes, long long bindings
   mdk_vm_program *volatile program = NULL;
   mdk_recover_enter(&recover);
   if (setjmp(recover.resume)) {
+    mdk_vm_interrupt_disarm();
     mdk_vm_budget_abandon(executing);
     mdk_recover_leave(&recover);
     mdk_vm_program_destroy(program);
     return error(recover.text);
   }
+  mdk_vm_interrupt_arm();
   mdk_vm_fault fault;
   program = mdk_vm_session_load(handle->session, (mdk_vm_word *)(uintptr_t)bytes + 2,
                                 size, rows, count, &fault);
   GC_reachable_here((void *)(uintptr_t)bytes);
   GC_reachable_here((void *)(uintptr_t)bindings);
   long long result = program ? initialized_handle(program, handle->arguments) : fault_result("load", &fault);
+  mdk_vm_interrupt_disarm();
   mdk_recover_leave(&recover);
   if (program && program->init_state == MDK_VM_READY) {
     const char *refusal = mdk_vm_session_publish(handle->session, program);
@@ -235,11 +238,14 @@ long long mdk_vm_run_value(long long word, long long entry) {
   mdk_vm_budget *executing = mdk_vm_budget_checkpoint();
   mdk_recover_enter(&recover);
   if (setjmp(recover.resume)) {
+    mdk_vm_interrupt_disarm();
     mdk_vm_budget_abandon(executing);
     mdk_recover_leave(&recover);
     return error(recover.text);
   }
+  mdk_vm_interrupt_arm();
   long long failure = run_entry(word, entry, &result);
+  mdk_vm_interrupt_disarm();
   mdk_recover_leave(&recover);
   if (failure) return failure;
   program_handle *handle = (program_handle *)(uintptr_t)word;

@@ -28,7 +28,10 @@ typedef struct mdk_vm_budget {
   /* A repeated tail transfer at the same depth already owns its saved site. */
   const unsigned char *last_tail;
   size_t tail_depth;
-  uint64_t steps, start, deadline;
+  /* `limit` is the step count this execution may not pass. `deadline` is where
+     the next tick stops to ask (`mdk_vm_budget_extend`): the limit itself, or
+     sooner while an interrupt may be requested. */
+  uint64_t steps, start, deadline, limit;
   size_t word_base, frame_base, word_ceiling, frame_ceiling;
   size_t peak_words, peak_frames;
   mdk_vm_call_site *sites;
@@ -38,8 +41,11 @@ typedef struct mdk_vm_budget {
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);
 int mdk_vm_budget_initializing(const mdk_vm_program *);
 int mdk_vm_transfer_owns(const mdk_vm_word *, uint64_t);
+/* Moves a deadline that fell short of the limit. 0 at the limit. Does not
+   return when an interrupt was requested (`mdk_vm_interrupted`). */
+int mdk_vm_budget_extend(mdk_vm_budget *);
 static inline int mdk_vm_budget_tick(mdk_vm_budget *scope) {
-  if (scope->root->steps >= scope->deadline) return 0;
+  if (scope->root->steps >= scope->deadline && !mdk_vm_budget_extend(scope)) return 0;
   ++scope->root->steps;
   return 1;
 }
@@ -51,6 +57,12 @@ void mdk_vm_budget_leave(mdk_vm_budget *, mdk_vm_result *);
    execution entered since that checkpoint: their stacks are released. The
    caller restores the call scope itself (`mdk_recover_leave`). */
 mdk_vm_budget *mdk_vm_budget_checkpoint(void);
+/* Between the two, SIGINT stops the thread's running execution at its next
+   deadline with the abort `interrupted`, for a caller inside a recover scope.
+   The pairs nest; the outermost restores the signal's earlier disposition. A
+   signal that finds nothing running is dropped by the disarm. */
+void mdk_vm_interrupt_arm(void);
+void mdk_vm_interrupt_disarm(void);
 void mdk_vm_budget_abandon(mdk_vm_budget *checkpoint);
 
 #endif

@@ -174,6 +174,12 @@ and `:quit` exits. Nothing persists between sessions.
 
 A runtime error is the error of the line that caused it. The session reports it and goes
 on, with everything defined before that line still in place, as `double 4` shows above.
+
+Ctrl-C stops a line that is still running. The session reports `interrupted` and prompts
+again, with everything defined before that line still in place. A line that is waiting
+inside the runtime (a read, a sleep) is not stopped while it waits: it stops once it is
+running Medaka code again, or finishes if little was left to run. Pressing Ctrl-C a second
+time before then ends `medaka repl`, as it does at the prompt.
 Types, interfaces and `impl`s declared on one line serve the lines after it, and an
 `impl` may be entered on a line of its own.
 

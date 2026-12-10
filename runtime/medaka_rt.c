@@ -5945,6 +5945,12 @@ noreturn void mdk_vm_stack_overflow(void) {
   exit(1);
 }
 
+noreturn void mdk_vm_interrupted(void) {
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_verbatim("interrupted", 11);
+  exit(130);
+}
+
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
   if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
     mdk_flush_run_stdout_on_abort();

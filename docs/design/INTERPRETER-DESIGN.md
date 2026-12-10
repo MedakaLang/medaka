@@ -856,8 +856,11 @@ into one runtime session. A runtime error is the failing input's error and the s
 (`mdk_recover_enter`/`mdk_recover_leave`). Types, interfaces and instances an input declares
 serve the later inputs, an `impl` may be an input of its own, and a type declared again leaves
 the earlier type's values working. Stdlib imports work at the prompt, and a module of the
-working directory's project is compiled from source as a session input of its own. The rest of
-this section is not built: a running input cannot be interrupted, a module file edited after
+working directory's project is compiled from source as a session input of its own. SIGINT
+stops a running input at its next step deadline as the abort `interrupted`, which the recover
+scope takes like any other (`mdk_vm_interrupt_arm` in `runtime/vm/budget.c`); an input held in
+native code is not stopped until it returns to bytecode and reaches a deadline there, and a
+second signal before then ends the process. The rest of this section is not built: a module file edited after
 its import is read again only by `:reset` and a second import (there is no `:load` or
 `:reload`), and the session has no `:info`, no JSON protocol and no `medaka mcp` tool.
 

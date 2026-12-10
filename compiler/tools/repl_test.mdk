@@ -415,3 +415,37 @@ test "a reset session compiles an unchanged module it imports again" = withScrat
         expectEqual
           (Ok (0, "\{banner}> > 2 : Int\n> Session reset\n> > 3 : Int\n> ", ""))
           (replIn dir reimportSession))
+
+-- `spin` never returns. It writes `started` once it is running, which is when
+-- the test may send the signal: a SIGINT that arrived before the input ran
+-- would end the prompt, as it does for any process.
+interruptSession : String
+interruptSession =
+  """spin n = if n == 1000 && isOk (writeFile "started" "x") then spin (n + 2) else spin (n + 1)
+spin 0
+1 + 1
+"""
+
+-- The repl in [cwd] over [source], sent one SIGINT once the file `started`
+-- exists there: its exit code, stdout and stderr.
+replInterrupted : String ->
+  String ->
+  <Exec, Env "MEDAKA", Env "MEDAKA_ROOT"> Result String (Int, String, String)
+replInterrupted cwd source = boundedVerb "sh" [
+  "-c",
+  "bin=$(realpath \"$3\") || exit 97; if [ -n \"${MEDAKA_ROOT:-}\" ]; then MEDAKA_ROOT=$(realpath \"$MEDAKA_ROOT\"); export MEDAKA_ROOT; fi; cd \"$1\" || exit 98; printf '%s' \"$2\" > session.in; \"$bin\" repl < session.in > session.out 2> session.err & pid=$!; n=0; while [ ! -e started ] && [ \"$n\" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done; if [ ! -e started ]; then kill -9 \"$pid\"; exit 96; fi; kill -INT \"$pid\"; wait \"$pid\"; rc=$?; cat session.out; cat session.err >&2; exit \"$rc\"",
+  "medaka-repl-test",
+  cwd,
+  source,
+  medakaBin (),
+]
+
+test "an interrupt stops the running input and the session goes on" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok (
+        0,
+        "\{banner}> val spin : (Eq a, Num a) => a -> <FileWrite \"started\"> b\n> > 2 : Int\n> ",
+        "<repl>: interrupted\n",
+      ))
+      (replInterrupted dir interruptSession))
