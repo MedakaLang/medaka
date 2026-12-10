@@ -241,6 +241,10 @@ public export data ResError =
   -- trailing `Option String` = nearest in-scope TYPE name suggestion (same
   -- did-you-mean policy as UnboundVariable, candidates drawn from env.types)
   | UnknownType String (Option Loc) (Option String)
+  -- an unknown type that a module the file already `import`s exports: name,
+  -- exporting module ids (never empty).  The remedy is to select it from the
+  -- import, as `UnboundVariableExported` is for a value.
+  | UnknownTypeExported String (List String) (Option Loc)
   | UnknownEffect String (Option Loc)
   | UnknownField String (Option Loc)
   | FieldNotInRecord String String (Option Loc)
@@ -456,6 +460,7 @@ resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnknownConstructor _ l _) = l
 resErrorLoc (UnknownType _ l _) = l
+resErrorLoc (UnknownTypeExported _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
 resErrorLoc (UnknownField _ l) = l
 resErrorLoc (FieldNotInRecord _ _ l) = l
@@ -734,7 +739,7 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
           -- on a genuine import collision.  Exactly the ctor peer's guard in `checkPat`'s PCon arm.
           ambiguousTypeErrors env n (orElseLoc loc cur)
         else
-          [UnknownType n (orElseLoc loc cur) (suggestType env n)]
+          unknownTypeErrors env n (orElseLoc loc cur)
       (errs, bound)
     -- (helper below `checkType`) — accept the bare tuple type constructors
     -- `(,)`…`(,,,,)` (which the parser lowers to `TyCon "__tupleN__"`, arities 2–5)
@@ -1587,6 +1592,23 @@ suggestExportName exp n =
 -- edit distance, ≤ min(2, len/3), names shorter than 3 chars never suggest),
 -- candidates drawn from the in-scope type names (builtins + user
 -- `data`/`type`/`record` + imported) rather than value names.
+-- The error for [n], a type name nothing in scope answers: the import that
+-- would bind it when a module the file imports exports it, and otherwise the
+-- nearest type name in scope.
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError
+unknownTypeErrors env n loc = match dedup (modulesExportingType env n)
+  [] => [UnknownType n loc (suggestType env n)]
+  mods => [UnknownTypeExported n mods loc]
+
+-- module ids, of the modules this file imports, that export a type [n]
+modulesExportingType : Env -> String -> List String
+modulesExportingType env n =
+  filter
+    (mid => match env.exportsOf mid
+      Some exp => omHasKey n exp.typeSet
+      None => False)
+    (map fst env.importedModuleValues)
+
 suggestType : Env -> String -> Option String
 suggestType env n = match lookupAssoc n haskellTypeAliases
   Some sug => Some sug
@@ -3138,6 +3160,8 @@ resErrorSexp (UnknownConstructor n _ _) =
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
 -- UnboundVariable above) — keeps the resolve_modules gate's sexp stable.
 resErrorSexp (UnknownType n _ _) = "(UnknownType " ++ escStr n ++ ")"
+resErrorSexp (UnknownTypeExported n ms _) =
+  "(UnknownTypeExported \{escStr n} \{joinWith " " (map escStr ms)})"
 resErrorSexp (UnknownEffect n _) = "(UnknownEffect " ++ escStr n ++ ")"
 resErrorSexp (UnknownField n _) = "(UnknownField " ++ escStr n ++ ")"
 resErrorSexp (FieldNotInRecord f r _) =
@@ -3360,6 +3384,8 @@ ppResError (UnknownConstructor n _ s) = match s
   Some sug =>
     "unknown constructor `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
   None => "unknown constructor `\{n}`"
+ppResError (UnknownTypeExported n ms _) =
+  "unknown type `\{n}`; add \{importChoices n ms}"
 ppResError (UnknownType n _ s) = match s
   Some sug => "unknown type `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
   None => "unknown type `\{n}`"
@@ -3530,6 +3556,7 @@ resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
+resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
 resErrorCode (UnknownField _ _) = RUnknownField
 resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord

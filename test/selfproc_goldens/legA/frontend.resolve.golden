@@ -231,6 +231,7 @@ moduleErrorPair : ResolvedModule -> (String, List ResError)
 moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesExportingName : Env -> String -> List String
+modulesExportingType : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 newtypeCtorRemedy : String
 noClasses : TrustClasses
@@ -403,6 +404,7 @@ typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError
 unmergedDecl : (String -> String) -> (String, String, List String) -> List (String, String)
 unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
 unqualAliasTyName : List String -> String -> String

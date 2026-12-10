@@ -237,6 +237,11 @@ test "a signature with no binding is an orphan, bare, under an attribute, or exp
     ),
   ]
 
+test "an unknown type that an imported module exports is answered with the import" =
+  expectEqual
+    "unknown type `Date`; add `import model.{Date}`"
+    (ppResError (UnknownTypeExported "Date" ["model"] None))
+
 test "an import of a name its module declares and does not export says so" =
   expectEqual
     "module `secret` has no export `hidden`: `hidden` is declared there without `export`; add `export` to its declaration to import it"
