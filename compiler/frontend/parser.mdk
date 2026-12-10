@@ -2267,8 +2267,17 @@ effectBodyFor (TUpper _) = defer
 effectBodyFor (TIdent _) = defer
   v <- identNameP
   rest <- pipeTail
+  after <- peekP
+  rowVariablesEnd after
   deferPure ([], v :: rest)
 effectBodyFor _ = deferPure ([], [])
+
+-- `,` separates a row's labels; its variables are joined with `|`.
+rowVariablesEnd : Token -> Parser Unit
+rowVariablesEnd TComma =
+  failP
+    "unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"
+rowVariablesEnd _ = deferPure ()
 
 -- a row atom is a label with an optional parameter: `Foo` (the domain's top),
 -- `Net "a.com/*"` (a literal), `Env {"HOME"}` (a set), `Net Host="…" Method={…}`
@@ -2444,11 +2453,22 @@ tyArrowTail left = defer
   expectTok TArrow
   t <- peekP
   indented <- tyArrowSkipLayout t
+  next <- peekP
+  wrappedLineFollows next
   right <- parseTy
   deferWhen indented (defer
     skipNewlines
     expectTok TDedent)
   deferPure (TyFun left right)
+
+-- The lines a signature wraps onto form one block, at the indentation of the
+-- first of them. A line indented less ends that block, which leaves a
+-- line-final `->` before it without its right-hand type.
+wrappedLineFollows : Token -> Parser Unit
+wrappedLineFollows TDedent =
+  failP
+    "expected a type after `->`; the next line is indented less than the first wrapped line of this signature, so it does not continue it: indent every wrapped line at least that far"
+wrappedLineFollows _ = deferPure ()
 
 -- Skip NEWLINE or INDENT that can follow a trailing `->` in a type signature.
 -- Returns True if an INDENT was consumed (caller must then consume the matching DEDENT).
@@ -5228,25 +5248,7 @@ unexpectedLeftoverMsg src toks offs srcLen pos =
   let offset = locateOffset toks offs srcLen pos
   match leadingIndentAt src offset
     Some col if col > 0 => leadingIndentMsg (peekTok toks pos) base col
-    _ => trailingArrowLeftoverMsg (peekTok toks pos) base
-
--- #1718: a trailing-`->` type-signature continuation IS supported
--- (`tyArrowTail`/`tyArrowSkipLayout` above) as long as every wrapped line
--- indents at the same depth the first continuation established, or deeper.
--- A later line that dedents past that depth breaks the continuation, and the
--- resulting parse failure surfaces here — as a mid-line, non-leading `->`
--- reported leftover at the FIRST arrow of the signature — with no hint that
--- the true fault is a later line's indentation, not the arrow itself
--- (`expected type atom` / a bare `unexpected \`->\`` before this fix). This is
--- the trailing-side twin of #66's leading-`->` fix just above: name the real
--- cause instead of the token the parser happened to choke on. A leading `->`
--- is still never accepted at any indentation (#66), so — unlike the leading
--- case — there's no alternative form to point to; the fix is always to
--- re-indent the wrapped lines, which is what this message says.
-trailingArrowLeftoverMsg : Token -> String -> String
-trailingArrowLeftoverMsg TArrow base =
-  "\{base}; a later line of this type signature dedents past its first continuation line, so indent every wrapped line at least that far"
-trailingArrowLeftoverMsg _ base = base
+    _ => base
 
 -- `->` is deliberately absent from the leading-operator continuation set
 -- (LAYOUT-SEMANTICS.md §5 excludes arrows on both the leading and trailing

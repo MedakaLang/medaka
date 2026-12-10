@@ -479,6 +479,7 @@ reservedOrPatFail : Token -> ParserE <> Pat
 resultDecls : Array Token -> PR (List Decl) -> List Decl
 resultDeclsResult : ParseContext -> String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Int -> PR (List Decl) -> Result ParseError (List Decl)
 rngPatRest : Lit -> ParserE <> Lit -> Token -> ParserE <> Pat
+rowVariablesEnd : Token -> ParserE <> Unit
 sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
@@ -502,7 +503,6 @@ stringLitFor : Token -> ParserE <> String
 stringLitP : ParserE <> String
 stripLoc : Expr -> Expr
 stripLoc1 : Expr -> Expr
-trailingArrowLeftoverMsg : Token -> String -> String
 tupleCtorTailFor : Int -> Int -> Token -> ParserE <> Ty
 tupleCtorTyName : Int -> String
 tupleCtorTyOfArity : Option Loc -> Int -> ParserE <> Ty
@@ -547,3 +547,4 @@ widePatMsg : String -> ParseDiagnosticKind
 withAllFor : Int -> String -> Token -> ParserE <> UseMember
 withAllOrNot : Int -> String -> ParserE <> UseMember
 withBindSite : Loc -> (String, List Pat, Expr) -> (String, List Pat, Expr, Loc)
+wrappedLineFollows : Token -> ParserE <> Unit
