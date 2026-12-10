@@ -1496,8 +1496,15 @@ haskellValueAliases = [
 ]
 
 haskellCtorAliases : List (String, String)
-haskellCtorAliases =
-  [("Just", "Some"), ("Nothing", "None"), ("Left", "Err"), ("Right", "Ok")]
+haskellCtorAliases = [
+  ("Just", "Some"),
+  ("Nothing", "None"),
+  ("Left", "Err"),
+  ("Right", "Ok"),
+  ("LT", "Lt"),
+  ("EQ", "Eq"),
+  ("GT", "Gt"),
+]
 
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by

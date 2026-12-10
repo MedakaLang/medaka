@@ -2613,3 +2613,22 @@ data Job = Job { ticks : Int }
 data Slot = Idle | Running { label : Int }
 bump r = Running { r | label = 1, ticks = 2 }
 """)
+
+test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
+  expectEqual
+    [
+      "unbound variable `LT`; did you mean `Lt`? (Haskell's `LT` is `Lt` in Medaka)",
+      "unknown constructor `GT`; did you mean `Gt`? (Haskell's `GT` is `Gt` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+data Ordering = Lt | Eq | Gt
+flip Lt = LT
+flip GT = Lt
+flip o = o
+""")))

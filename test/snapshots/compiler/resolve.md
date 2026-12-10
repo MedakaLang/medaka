@@ -1,5 +1,5 @@
 # META
-source_lines=6269
+source_lines=6276
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1500,8 +1500,15 @@ haskellValueAliases = [
 ]
 
 haskellCtorAliases : List (String, String)
-haskellCtorAliases =
-  [("Just", "Some"), ("Nothing", "None"), ("Left", "Err"), ("Right", "Ok")]
+haskellCtorAliases = [
+  ("Just", "Some"),
+  ("Nothing", "None"),
+  ("Left", "Err"),
+  ("Right", "Ok"),
+  ("LT", "Lt"),
+  ("EQ", "Eq"),
+  ("GT", "Gt"),
+]
 
 -- Was `sug` produced by looking `bad` up in one of the three alias tables
 -- above (as opposed to falling out of generic edit-distance search)?  Used by
@@ -6573,7 +6580,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok")))))
+(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isHaskellAliasPair" ((PVar "bad") (PVar "sug")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellTypeAliases"))) (EVar "sug")) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellValueAliases"))) (EVar "sug"))) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellCtorAliases"))) (EVar "sug"))))
 (DTypeSig false "optStrEq" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -8071,7 +8078,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok")))))
+(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isHaskellAliasPair" ((PVar "bad") (PVar "sug")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellTypeAliases"))) (EVar "sug")) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellValueAliases"))) (EVar "sug"))) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellCtorAliases"))) (EVar "sug"))))
 (DTypeSig false "optStrEq" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
