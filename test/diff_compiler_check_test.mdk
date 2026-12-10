@@ -793,6 +793,18 @@ test "a module importing itself is located at that import" =
     ["check", "@m.mdk"]
     ["m.mdk:1:0: cyclic dependency: m → m", "1 | import m.*"]
 
+-- A script named after the standard-library module it imports reads itself.
+test "a file importing its own spelling is told which module the import missed" =
+  cycleTreeRun
+    "cycle_shadow"
+    [("json.mdk", "import json.{parse}\n\nmain = println \"x\"\n")]
+    ["check", "@json.mdk"]
+    [
+      "json.mdk:1:0: cyclic dependency: ",
+      "; `import json` reads this file, not `",
+      "/stdlib/json.mdk`: rename this file to import that module",
+    ]
+
 test "a cycle closed by a non-entry module is located in that module" =
   cycleTreeRun
     "cycle_nonentry"
