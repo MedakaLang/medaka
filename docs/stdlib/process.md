@@ -10,6 +10,9 @@ it to stop, and `closeStdin` ends its input. None of them waits: each
 reports what is true now. The `process_async` module adds the waiting
 forms, with deadlines and cancellation.
 
+`Process` and `LaunchTicket` are prelude types, in scope without an
+import. Each carries the program's path, the one its `Exec` effect names.
+
 The child inherits nothing. The program is an absolute path, run directly
 with no shell and no search of `PATH`. Its environment is exactly the
 `env` list, and each of its standard streams is either a pipe to this
@@ -37,6 +40,8 @@ data PipeChoice
 What one of the child's standard streams is connected to: `Piped` for a
 pipe this program reads or writes, `Null` for the null device.
 
+Instances: `Eq`, `Debug`
+
 ### `GroupChoice`
 
 ```
@@ -48,9 +53,15 @@ data GroupChoice
 Whether the child shares this program's process group.
 
 `OwnGroup` makes the child the leader of a new group. A `signal` then
-reaches every process in the group, and collecting the child's exit
-status kills whatever is left of the group first. A descendant that
-leaves the group is not covered.
+reaches every process in the group. The group ends with its leader: when
+the child's exit is collected, by `pollExit` or by a wait of
+`process_async`, whatever is left of the group is killed first, with no
+time to finish. So the program whose exit matters must be the child
+itself: a shell wrapper replaces itself with it, by the shell's exec, and
+does not run it as a command. A descendant that leaves the group is not
+covered.
+
+Instances: `Eq`, `Debug`
 
 ### `ProcessSignal`
 
@@ -62,6 +73,8 @@ data ProcessSignal
 
 The signals `signal` can deliver: `Terminate` asks the child to exit,
 and `Kill` ends it without asking.
+
+Instances: `Eq`, `Debug`
 
 ### `SpawnOptions`
 
@@ -81,6 +94,8 @@ The options are refused with `InvalidSpawn` when the program or `cwd` is
 not an absolute path, when any string holds a NUL character, when there
 are more than 256 arguments or 256 variables, or when the strings
 together come to 64 KiB or more.
+
+Instances: `Eq`, `Debug`
 
 ## Results
 
@@ -109,6 +124,8 @@ The step of an operation that failed, carried by `SpawnFailed` and
 the child, entering its working directory, and running the program.
 `LaunchHandshake` is reading the child's report of those steps. The rest
 name the operation on a running child.
+
+Instances: `Eq`, `Debug`
 
 ### `ProcessError`
 
@@ -152,6 +169,8 @@ failed.
 pending.
 - `ProcessBusy`: another operation on the same process is in progress.
 
+Instances: `Eq`, `Debug`
+
 ### `OutputStream`
 
 ```
@@ -161,6 +180,8 @@ data OutputStream
 ```
 
 The two streams a child writes: its standard output and standard error.
+
+Instances: `Eq`, `Debug`
 
 ### `ExitStatus`
 
@@ -172,6 +193,8 @@ data ExitStatus
 
 How a child ended: `Exited` with its exit code, or `Signalled` with the
 number of the signal that killed it and whether it left a core dump.
+
+Instances: `Eq`, `Debug`
 
 ### `StartError`
 
@@ -188,6 +211,8 @@ been cleaned up. `StartCleanupPending` hands back a ticket for a child
 that may still exist. Keep the ticket and pass it to `retryStart`,
 `checkStart` or `abortStart` until one of them settles it.
 
+Instances: `Debug`
+
 ### `LaunchProgress`
 
 ```
@@ -203,6 +228,8 @@ Where a launch stands, as `checkStart` and `abortStart` report it.
 `LaunchPending` means it has not settled: ask again. `LaunchStarted`
 carries the running process, which the caller now owns. `LaunchFailed`
 and `LaunchAborted` are final, and leave nothing to clean up.
+
+Instances: `Debug`
 
 ## Starting a process
 

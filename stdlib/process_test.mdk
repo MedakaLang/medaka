@@ -6,6 +6,7 @@ import process.{
   ProcessError(..),
   ProcessOperation(..),
   StartError(..),
+  LaunchProgress(..),
   ExitStatus(..),
   start,
   pollExit,
@@ -13,7 +14,7 @@ import process.{
   dispose,
   signal,
 }
-import test.{Expectation(..), expectTrue, fail, pass}
+import test.{Expectation(..), expectAll, expectEqual, expectTrue, fail, pass}
 
 options : SpawnOptions
 options = SpawnOptions {
@@ -76,6 +77,28 @@ test "native process retains an owner until stdin closes and exit is reaped" =
             Err _ => fail "close stdin failed"
           _ => fail "child was not live"
         _ => fail "owner container lost"
+
+test "a failed start prints as its constructors" =
+  match start "/medaka-no-such-image" options
+    Err e =>
+      expectEqual
+        "StartRejected (SpawnFailed ExecImage 2 \"child setup\")"
+        (debug e)
+    Ok _ => fail "missing image started"
+
+-- A ticket and a process have no text, so `()` stands for each.
+test "process results print as their constructors" = expectAll [
+  expectEqual
+    "StartCleanupPending StillRunning <ticket>"
+    (debug (StartCleanupPending StillRunning ())),
+  expectEqual "LaunchStarted <process>" (debug (LaunchStarted ())),
+  expectEqual
+    "LaunchFailed (WaitFailed 10 \"waitid\")"
+    (debug (LaunchFailed (WaitFailed 10 "waitid") : LaunchProgress Unit)),
+  expectEqual "Some (Signalled 9 False)" (debug (Some (Signalled 9 False))),
+  expectEqual "Piped" (debug options.stdin),
+  expectTrue (Exited 0 == Exited 0 && Exited 0 /= Signalled 0 False),
+]
 
 reap : Process p -> Int -> <Exec p> Bool
 reap _ 0 = False

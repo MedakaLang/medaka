@@ -8,6 +8,9 @@
    reports what is true now. The `process_async` module adds the waiting
    forms, with deadlines and cancellation.
 
+   `Process` and `LaunchTicket` are prelude types, in scope without an
+   import. Each carries the program's path, the one its `Exec` effect names.
+
    The child inherits nothing. The program is an absolute path, run directly
    with no shell and no search of `PATH`. Its environment is exactly the
    `env` list, and each of its standard streams is either a pipe to this
@@ -28,19 +31,23 @@ import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
 
 {- | What one of the child's standard streams is connected to: `Piped` for a
    pipe this program reads or writes, `Null` for the null device. -}
-public export data PipeChoice = Piped | Null
+public export data PipeChoice = Piped | Null deriving (Eq, Debug)
 
 {- | Whether the child shares this program's process group.
 
    `OwnGroup` makes the child the leader of a new group. A `signal` then
-   reaches every process in the group, and collecting the child's exit
-   status kills whatever is left of the group first. A descendant that
-   leaves the group is not covered. -}
-public export data GroupChoice = SameGroup | OwnGroup
+   reaches every process in the group. The group ends with its leader: when
+   the child's exit is collected, by `pollExit` or by a wait of
+   `process_async`, whatever is left of the group is killed first, with no
+   time to finish. So the program whose exit matters must be the child
+   itself: a shell wrapper replaces itself with it, by the shell's exec, and
+   does not run it as a command. A descendant that leaves the group is not
+   covered. -}
+public export data GroupChoice = SameGroup | OwnGroup deriving (Eq, Debug)
 
 {- | The signals `signal` can deliver: `Terminate` asks the child to exit,
    and `Kill` ends it without asking. -}
-public export data ProcessSignal = Terminate | Kill
+public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
 
 {- | How to start a child.
 
@@ -61,7 +68,7 @@ public export data SpawnOptions = SpawnOptions {
   stdout : PipeChoice,
   stderr : PipeChoice,
   group : GroupChoice,
-}
+} deriving (Eq, Debug)
 
 -- # Results
 
@@ -85,6 +92,7 @@ public export data ProcessOperation =
   | Read
   | Write
   | StreamLookup
+  deriving (Eq, Debug)
 
 {- | Why a process operation failed.
 
@@ -122,13 +130,17 @@ public export data ProcessError =
   | StreamFailed ProcessOperation Int String
   | SubmissionQueueFull
   | ProcessBusy
+  deriving (Eq, Debug)
 
 -- | The two streams a child writes: its standard output and standard error.
-public export data OutputStream = ChildStdout | ChildStderr
+public export data OutputStream = ChildStdout | ChildStderr deriving (Eq, Debug)
 
 {- | How a child ended: `Exited` with its exit code, or `Signalled` with the
    number of the signal that killed it and whether it left a core dump. -}
-public export data ExitStatus = Exited Int | Signalled Int Bool
+public export data ExitStatus =
+  | Exited Int
+  | Signalled Int Bool
+  deriving (Eq, Debug)
 
 {- | Why `start` produced no process.
 
@@ -150,6 +162,18 @@ public export data LaunchProgress process =
   | LaunchStarted process
   | LaunchFailed ProcessError
   | LaunchAborted
+
+-- A ticket and a process are claims on a child, with no text of their own.
+export impl Debug (StartError ticket) where
+  debug (StartRejected e) = "StartRejected \{derivedShowWrap (debug e)}"
+  debug (StartCleanupPending e _) =
+    "StartCleanupPending \{derivedShowWrap (debug e)} <ticket>"
+
+export impl Debug (LaunchProgress process) where
+  debug LaunchPending = "LaunchPending"
+  debug (LaunchStarted _) = "LaunchStarted <process>"
+  debug (LaunchFailed e) = "LaunchFailed \{derivedShowWrap (debug e)}"
+  debug LaunchAborted = "LaunchAborted"
 
 choice : PipeChoice -> Int
 choice Piped = 0
