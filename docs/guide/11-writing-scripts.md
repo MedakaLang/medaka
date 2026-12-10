@@ -646,6 +646,53 @@ main =
 Ok ["a", "b"]
 ```
 
+### Standard input and exit codes
+
+`readAll ()` returns the whole of standard input as one string, `exit n` ends the
+program with status `n`, and `io.eprintln` writes a line to standard error. A hook
+or a filter needs no more. This one reads a tool call as JSON and refuses a command
+by its exit code:
+
+```medaka
+import io.{eprintln}
+import json.{Json(..), atPath, parse}
+import string.{contains}
+
+-- A tool-call hook. The call arrives as one JSON document on standard input.
+-- Exit code 2 refuses the call, with the reason on standard error.
+refusal : String -> Option String
+refusal input = match parse input
+  Err _ => None
+  Ok call => match atPath ["tool_input", "command"] call
+    Ok (JString command) if contains "rm -rf" command =>
+      Some "refused: this hook lets no tool run `rm -rf`"
+    _ => None
+
+main = match refusal (readAll ())
+  None => println "allowed"
+  Some reason =>
+    eprintln reason
+    exit 2
+```
+
+```medaka-expect
+allowed
+```
+
+```
+$ echo '{"tool_input": {"command": "ls -l"}}' | medaka run rt_stdin.mdk
+allowed
+$ echo '{"tool_input": {"command": "rm -rf build"}}' | medaka run rt_stdin.mdk; echo "exit $?"
+refused: this hook lets no tool run `rm -rf`
+exit 2
+```
+
+A `String` is always valid UTF-8, so `readAll` puts U+FFFD in place of each input
+byte that is not. Python's `sys.stdin.read()` raises on such input instead. Where a
+script and its Python original must agree on JSON, two more differences matter:
+`json.get` returns the first member with a given key where a Python `dict` keeps the
+last, and `json.parse` refuses `NaN` and `Infinity`, which `json.loads` reads.
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a

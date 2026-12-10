@@ -65,8 +65,7 @@ inScratch body =
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
 
 -- The run under the policy file beside the program.
-runUnderPolicy =
-  "MEDAKA_STRICT=1 \"$0\" run --policy \"${1%.mdk}.toml\" \"$1\""
+runUnderPolicy = "MEDAKA_STRICT=1 \"$0\" run --policy \"${1%.mdk}.toml\" \"$1\""
 
 buildIn pre =
   "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && \{pre}./prog"
@@ -200,6 +199,7 @@ shownSources = [
   "rt_regex",
   "rt_replace",
   "rt_lines",
+  "rt_stdin",
   "limit_csv",
   "float_exponent",
   "tie",
@@ -222,6 +222,7 @@ shownOutputs = [
   "rt_regex",
   "rt_replace",
   "rt_lines",
+  "rt_stdin",
   "limit_csv_ok",
   "float_exponent",
   "float_exponent.py",
@@ -235,7 +236,7 @@ everyFile =
     ++ interpreted
     ++ built
     ++ map fst rejections
-    ++ ["stdin_empty", "limit_json"]
+    ++ ["stdin_empty", "stdin_bytes", "limit_json"]
 
 test "each interpreted program prints its recorded output under medaka run" =
   expectEach (map (n => (n, graded n (runIn ""))) interpreted)
@@ -313,6 +314,51 @@ test "medaka run - reads the program from stdin, and the program sees EOF" = exp
         "stdin_empty"
         "MEDAKA_STRICT=1 \"$0\" run - < \"$1\""),
   ]
+
+-- The prefix that puts `call` on the standard input of the program run.
+hookInput : String -> String
+hookInput call = "printf '%s' '\{call}' | "
+
+hookAllowed : String
+hookAllowed = "{\"tool_input\": {\"command\": \"ls -l\"}}"
+
+hookRefused : String
+hookRefused = "{\"tool_input\": {\"command\": \"rm -rf build\"}}"
+
+hookRefusal : Result String (Int, String, String)
+hookRefusal = Ok (2, "", "refused: this hook lets no tool run `rm -rf`\n")
+
+test "a script reads its standard input and ends with the exit code it chose" = expectAll
+  [
+    labelFail
+      "run, allowed"
+      (graded "rt_stdin" (runIn (hookInput hookAllowed))),
+    labelFail
+      "built, allowed"
+      (graded "rt_stdin" (buildIn (hookInput hookAllowed))),
+    labelFail
+      "run, input that is no JSON"
+      (graded "rt_stdin" (runIn (hookInput "not json"))),
+    labelFail
+      "run, refused"
+      (withBinAndFile "rt_stdin" (bin file =>
+        expectEqual
+          hookRefusal
+          (spawnBody bin file (runIn (hookInput hookRefused))))),
+    labelFail
+      "built, refused"
+      (withBinAndFile "rt_stdin" (bin file =>
+        expectEqual
+          hookRefusal
+          (spawnBody bin file (buildIn (hookInput hookRefused))))),
+  ]
+
+test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
+  "stdin_bytes"
+  (bin file =>
+    expectEqual
+      (Ok "\"a�b\"\n")
+      (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
 
 test "medaka run /dev/stdin does not run a program that arrives through a pipe" =
   rejected
@@ -561,6 +607,9 @@ test "the page covers each first-round-trip topic" = match pageText ()
         "medaka run - <<'EOF'",
         "MEDAKA_SEED",
         "medaka run /dev/stdin",
+        "`readAll ()`",
+        "`exit n`",
+        "U+FFFD",
         "recursion too deep",
       ]
       page

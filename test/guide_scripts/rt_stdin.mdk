@@ -1,0 +1,19 @@
+import io.{eprintln}
+import json.{Json(..), atPath, parse}
+import string.{contains}
+
+-- A tool-call hook. The call arrives as one JSON document on standard input.
+-- Exit code 2 refuses the call, with the reason on standard error.
+refusal : String -> Option String
+refusal input = match parse input
+  Err _ => None
+  Ok call => match atPath ["tool_input", "command"] call
+    Ok (JString command) if contains "rm -rf" command =>
+      Some "refused: this hook lets no tool run `rm -rf`"
+    _ => None
+
+main = match refusal (readAll ())
+  None => println "allowed"
+  Some reason =>
+    eprintln reason
+    exit 2
