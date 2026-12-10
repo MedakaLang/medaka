@@ -402,6 +402,9 @@ killed by signal 9
 The `process_async` module has the same operations as tasks that wait, with
 deadlines and cancellation.
 
+A data type that keeps a `Process p` in a field declares the parameter with the kind
+`Process` takes: `data Job (p : Authority Exec) = Job { child : Process p, name : String }`.
+
 ### Turn JSON into a report
 
 `json.parseLines` reads JSON Lines: one result per non-blank line, so a malformed
@@ -509,6 +512,9 @@ path,count,mean_ms
 
 To read a whole JSON document, use `json.parse` in place of `parseLines`. To write
 JSON Lines, `json.stringifyLines` is the other half of `parseLines`.
+
+A JSON array is a `JArray` holding an `Array`, not a list. `toList` gives its
+elements as a list: `names (JArray items) = map name (toList items)`.
 
 ## First round trips
 
@@ -745,6 +751,25 @@ main =
 ```medaka-expect
 ["a", "b", ""]
 Ok ["a", "b"]
+```
+
+### An empty list
+
+`xs == []` compares elements, so it needs `Eq` for the element type: on a list of
+records that do not derive it, the message is
+``no impl of Eq for Link; add `deriving Eq` to `Link` or write `impl Eq Link` ``.
+`isEmpty xs` asks the question of any list, and so does a `match` with a `[]` arm:
+
+```medaka
+data Link = Link { target : String }
+
+main =
+  let broken : List Link = []
+  println (isEmpty broken)
+```
+
+```medaka-expect
+True
 ```
 
 ### Checksums
