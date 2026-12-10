@@ -734,19 +734,30 @@ updateMultiCtorMsg fn tname rname others ctors =
 -- Distinct owner keys keep the owner-list message.  When one key holds two of the
 -- declarations, the key alone cannot tell them apart, so each is named by its type
 -- and declaring module, sorted so the text does not depend on import-clause order.
+--
+-- [own] is the module being checked.  The annotation the message shows names a
+-- type that module declares when one is a candidate: a record of an imported
+-- module can be one this module has no name for.
 export
 ambiguousFieldDeclsMsg : String ->
+  String ->
   List String ->
   List (String, RecordInfo) ->
   String
-ambiguousFieldDeclsMsg fname owners cands =
+ambiguousFieldDeclsMsg own fname owners cands =
   let keys = map fst cands
   if listLen (dedup keys) == listLen keys then
-    ambiguousFieldMsg fname owners
+    ambiguousFieldExampleMsg fname owners (ownedKeyOr (headL owners) own cands)
   else
     let tys = sortUniqS (map fieldDeclTypeName cands)
     let descrs = sortUniqS (map fieldDeclDescr cands)
     "ambiguous field `.\{fname}`: it is declared by \{joinWith " and by " descrs} and the record type is undetermined; annotate the record, as in `(r : \{headL tys}).\{fname}`"
+
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
+ownedKeyOr fallback own cands =
+  match filter ((_, ri) => recordOwnerModule ri == Some own) cands
+    (k, _) :: _ => k
+    [] => fallback
 
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldDeclTypeName (k, ri) = optionOr k (headTyconNameMono (recordResultMono ri))
@@ -801,7 +812,11 @@ missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 export
 ambiguousFieldMsg : String -> List String -> String
 ambiguousFieldMsg fname owners =
-  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{headL owners}).\{fname}`"
+  ambiguousFieldExampleMsg fname owners (headL owners)
+
+ambiguousFieldExampleMsg : String -> List String -> String -> String
+ambiguousFieldExampleMsg fname owners example =
+  "ambiguous field `.\{fname}`: it is declared by \{joinAnd (map backticked owners)} and the record type is undetermined; annotate the record, as in `(r : \{example}).\{fname}`"
 
 -- TYPECHECK-AUDIT D1: convert resolve-not-pre-screened error shapes (unknown
 -- record / constructor, unbound variable) from uncatchable interpreter panics

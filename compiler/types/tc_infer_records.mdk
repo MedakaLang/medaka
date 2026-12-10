@@ -777,7 +777,11 @@ resolveFieldUnknownReceiver mctx fname owners =
       pushTypeError
         mctx
         TAmbiguousField
-        (ambiguousFieldDeclsMsg fname owners cands)
+        (ambiguousFieldDeclsMsg
+          mctx.mcCells.currentModuleRef.value
+          fname
+          owners
+          cands)
       None
 
 -- The declarations under the owner keys that declare `fname`, reachable from this

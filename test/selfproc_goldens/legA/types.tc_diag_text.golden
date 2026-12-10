@@ -6,7 +6,8 @@ allDigitsFrom : Array Char -> Int -> Bool
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
 ambiguousAliasUseMsg : String -> Int -> List String -> String
-ambiguousFieldDeclsMsg : String -> List String -> List (String, RecordInfo) -> String
+ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
+ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldMsg : String -> List String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
@@ -142,6 +143,7 @@ ordinaryInPatternSlotMsg : String -> String -> String
 originPhrase : TyConOrigin -> String
 orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
+ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 partialExistentialUpdateMsg : String -> List String -> String
 patternDomainMsg : String -> String -> String
