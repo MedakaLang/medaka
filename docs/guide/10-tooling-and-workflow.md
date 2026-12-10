@@ -42,10 +42,10 @@ layout.
 
 ```
 $ medaka lint file.mdk
-warning: file.mdk:1:1: [rule-missing-signature] top-level 'double' has no type signature. Add a `double : …` declaration
+warning: file.mdk:1:0: [rule-missing-signature] top-level 'double' has no type signature. Add a `double : …` declaration
   |
 1 | double x = x + x
-  |  ^
+  | ^
 ```
 
 `lint` runs more than thirty rules over your source: missing signatures, dead code,

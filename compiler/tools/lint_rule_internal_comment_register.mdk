@@ -23,6 +23,7 @@ import tools.lint_core.{
   noFix,
 }
 import tools.lint_shared.{
+  lineLoc,
   ruleNameCommentDeadPath,
   ruleNameCommentDeictic,
   ruleNameCommentDraft,
@@ -153,7 +154,7 @@ lineFinding name line = Finding {
   rule = name,
   message = "comment line in the `\{name}` register",
   severity = SevWarning,
-  loc = Some (Loc "" line 1 line 1),
+  loc = Some (lineLoc "" line),
   fix = noFix,
 }
 

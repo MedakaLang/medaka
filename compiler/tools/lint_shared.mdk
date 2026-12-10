@@ -406,7 +406,7 @@ firstLoc e = findMap firstLoc (childExprs e)
 
 -- ── per-decl source locations (Task B) ─────────────────────────────────────────
 -- `Positions` carries one `DeclPos` per top-level decl, parallel to the decl
--- list.  We pair each decl with `Some (Loc … startLine 1 startLine 1)` so a rule
+-- list.  We pair each decl with `Some (Loc … startLine 0 startLine 0)` so a rule
 -- can stamp its finding with the decl's REAL start line (decls themselves carry
 -- no `Loc`).  This is the only location source the carat path (CLI) needs; the
 -- golden line format (`findingLine`) ignores it, so goldens stay location-stripped.
@@ -420,7 +420,13 @@ zipDeclLoc (d :: ds) [] = (d, None) :: zipDeclLoc ds []
 zipDeclLoc (d :: ds) (p :: ps) = (d, Some (declPosToLoc p)) :: zipDeclLoc ds ps
 
 declPosToLoc : DeclPos -> Loc
-declPosToLoc p = let l = declPosLine p in Loc "" l 1 l 1
+declPosToLoc p = lineLoc "" (declPosLine p)
+
+-- The location of a finding that has a line and no column: the start of the
+-- line, at column 0 as every other location counts.
+export
+lineLoc : String -> Int -> Loc
+lineLoc file line = Loc file line 0 line 0
 
 -- ── helpers used by two or more rules ───────────────────────────────────────────
 

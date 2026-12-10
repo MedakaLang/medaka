@@ -20,7 +20,7 @@ import tools.lint_core.{
   factDupClauses,
   noFix,
 }
-import tools.lint_shared.{ruleNameDuplicateBody, sortUniqS}
+import tools.lint_shared.{lineLoc, ruleNameDuplicateBody, sortUniqS}
 
 export
 rule : Rule
@@ -156,7 +156,7 @@ sameFileFinding grp occ =
     message =
       "function '\{sameFileOccName occ}' has a body structurally identical to '\{joinWith "', '" (map sameFileOccName others)}' in this same file — consolidate into one function",
     severity = SevWarning,
-    loc = Some (Loc "" (sameFileOccLine occ) 1 (sameFileOccLine occ) 1),
+    loc = Some (lineLoc "" (sameFileOccLine occ)),
     fix = noFix,
   }
 
