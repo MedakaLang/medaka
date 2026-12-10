@@ -1,5 +1,5 @@
 # META
-source_lines=11114
+source_lines=11130
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -5901,6 +5901,22 @@ emitStrExternRef prog env d "stringCountOccurrences" [n, h] =
     ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_count_occ" 2, "ref.i31"]
 emitStrExternRef prog _env _d "stringCountOccurrences" _ =
   gapLP prog "wasm W8c: stringCountOccurrences takes exactly two arguments"
+-- stringFindBytesFrom needle hay from : two $str and an i31 Int byte offset; the
+-- byte offset of the match, or -1, comes back as an i31 Int.
+emitStrExternRef prog env d "stringFindBytesFrom" [n, h, from] =
+  emitRefExpr prog env d n
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d h
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d from
+    ++ [
+      "ref.cast (ref i31)",
+      "i31.get_s",
+      rtCallW prog "mdk_str_find_from" 3,
+      "ref.i31",
+    ]
+emitStrExternRef prog _env _d "stringFindBytesFrom" _ =
+  gapLP prog "wasm: stringFindBytesFrom takes exactly three arguments"
 emitStrExternRef prog env d "stringLastIndexOf" [n, h] =
   emitRefExpr prog env d n
     ++ ["ref.cast (ref $str)"]
@@ -12099,6 +12115,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringEndsWith")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringEndsWith takes exactly two arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringCountOccurrences")) (PList (PVar "n") (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_count_occ"))) (ELit (LInt 2))) (ELit (LString "ref.i31")))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringCountOccurrences")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringCountOccurrences takes exactly two arguments"))))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringFindBytesFrom")) (PList (PVar "n") (PVar "h") (PVar "from"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "from"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_find_from"))) (ELit (LInt 3))) (ELit (LString "ref.i31")))))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringFindBytesFrom")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringFindBytesFrom takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringLastIndexOf")) (PList (PVar "n") (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_last_index_of"))) (ELit (LInt 2))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringLastIndexOf")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringLastIndexOf takes exactly two arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringToInt")) (PList (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_to_int"))) (ELit (LInt 1))))))
@@ -13852,6 +13870,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringEndsWith")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringEndsWith takes exactly two arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringCountOccurrences")) (PList (PVar "n") (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_count_occ"))) (ELit (LInt 2))) (ELit (LString "ref.i31")))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringCountOccurrences")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringCountOccurrences takes exactly two arguments"))))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringFindBytesFrom")) (PList (PVar "n") (PVar "h") (PVar "from"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "from"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_find_from"))) (ELit (LInt 3))) (ELit (LString "ref.i31")))))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringFindBytesFrom")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringFindBytesFrom takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringLastIndexOf")) (PList (PVar "n") (PVar "h"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "n")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "h"))) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_last_index_of"))) (ELit (LInt 2))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringLastIndexOf")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8c: stringLastIndexOf takes exactly two arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringToInt")) (PList (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_to_int"))) (ELit (LInt 1))))))

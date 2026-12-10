@@ -451,6 +451,7 @@ pStringCompare : Value a -> Value a -> <a> Value a
 pStringConcat : Value a -> <a> Value a
 pStringCountOccurrences : Value a -> Value a -> <a> Value a
 pStringEndsWith : Value a -> Value a -> <a> Value a
+pStringFindBytesFrom : Value a -> Value a -> Value a -> <a> Value a
 pStringFromChars : Value a -> <a> Value a
 pStringFromUtf8Bytes : Value a -> <a> Value a
 pStringIndexOf : Value a -> Value a -> <a> Value a

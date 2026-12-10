@@ -2297,6 +2297,16 @@ runtimeAbiRows = [
     },
   ),
   (
+    "stringFindBytesFrom",
+    CallableShape {
+      writtenValueArity = 3,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "String", "Int"],
+      resultHead = "Int",
+      canonicalSignature = "v1:String -> String -> Int -> Int",
+    },
+  ),
+  (
     "stringLastIndexOf",
     CallableShape {
       writtenValueArity = 2,

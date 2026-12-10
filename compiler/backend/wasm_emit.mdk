@@ -5897,6 +5897,22 @@ emitStrExternRef prog env d "stringCountOccurrences" [n, h] =
     ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_count_occ" 2, "ref.i31"]
 emitStrExternRef prog _env _d "stringCountOccurrences" _ =
   gapLP prog "wasm W8c: stringCountOccurrences takes exactly two arguments"
+-- stringFindBytesFrom needle hay from : two $str and an i31 Int byte offset; the
+-- byte offset of the match, or -1, comes back as an i31 Int.
+emitStrExternRef prog env d "stringFindBytesFrom" [n, h, from] =
+  emitRefExpr prog env d n
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d h
+    ++ ["ref.cast (ref $str)"]
+    ++ emitRefExpr prog env d from
+    ++ [
+      "ref.cast (ref i31)",
+      "i31.get_s",
+      rtCallW prog "mdk_str_find_from" 3,
+      "ref.i31",
+    ]
+emitStrExternRef prog _env _d "stringFindBytesFrom" _ =
+  gapLP prog "wasm: stringFindBytesFrom takes exactly three arguments"
 emitStrExternRef prog env d "stringLastIndexOf" [n, h] =
   emitRefExpr prog env d n
     ++ ["ref.cast (ref $str)"]

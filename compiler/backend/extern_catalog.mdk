@@ -568,6 +568,7 @@ wasmUseRows = [
   ("stringStartsWith", [UseStr, UseStrLeaf]),
   ("stringEndsWith", [UseStr, UseStrLeaf]),
   ("stringCountOccurrences", [UseStr, UseStrLeaf, UseStrSearch]),
+  ("stringFindBytesFrom", [UseStr, UseStrLeaf, UseStrSearch]),
   ("stringLastIndexOf", [UseStr, UseStrLeaf, UseStrSearch]),
   ("stringToInt", [UseStr, UseStrToInt]),
   ("stringReverse", [UseStr, UseStrReverse]),
@@ -1749,6 +1750,11 @@ catalogRows = [
   ExternRow
     "stringCountOccurrences"
     (CSymbol LlvmStr "mdk_string_count_occurrences")
+    (Inline WasmStr)
+    Interpreted,
+  ExternRow
+    "stringFindBytesFrom"
+    (CSymbol LlvmStrChar "mdk_string_find_bytes_from")
     (Inline WasmStr)
     Interpreted,
   ExternRow

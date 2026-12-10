@@ -1223,6 +1223,16 @@ static int call_stringEndsWith(const mdk_vm_word *args, mdk_vm_word *result, con
   return mdk_vm_native_tag(mdk_string_ends_with(args[0], args[1]), "Bool", result);
 }
 
+extern long long mdk_string_find_bytes_from(long long, long long, long long);
+static int call_stringFindBytesFrom(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "String")) return 0;
+  if (!mdk_vm_native_word(args[2], "Int")) return 0;
+  *result = mdk_string_find_bytes_from(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern long long mdk_string_from_chars(long long);
 static int call_stringFromChars(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1556,6 +1566,7 @@ static const mdk_vm_extern externs[] = {
   {"stringConcat", 1, call_stringConcat, 0},
   {"stringCountOccurrences", 2, call_stringCountOccurrences, 0},
   {"stringEndsWith", 2, call_stringEndsWith, 0},
+  {"stringFindBytesFrom", 3, call_stringFindBytesFrom, 0},
   {"stringFromChars", 1, call_stringFromChars, 0},
   {"stringFromUtf8Bytes", 1, call_stringFromUtf8Bytes, 0},
   {"stringIndexOf", 2, call_stringIndexOf, 0},

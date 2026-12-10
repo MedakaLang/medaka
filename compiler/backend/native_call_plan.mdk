@@ -194,6 +194,10 @@ nativeCallSpecs =
       nativeSpec "stringStartsWith" [PassWord, PassWord] TagInt,
       nativeSpec "stringEndsWith" [PassWord, PassWord] TagInt,
       nativeSpec "stringCountOccurrences" [PassWord, PassWord] TagInt,
+      nativeSpec
+        "stringFindBytesFrom"
+        [PassWord, PassWord, PassWord]
+        ReturnWord,
       nativeSpec "floatToString" [UnboxFloat] ReturnWord,
       nativeSpec "floatToFixed" [UntagInt, UnboxFloat] ReturnWord,
       nativeSpec "intBitsToFloat" [UntagInt] ReturnWord,

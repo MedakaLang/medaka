@@ -2061,6 +2061,7 @@ helperManifestWith _ _ _ "strSearchRuntimeLines" =
     [
       ("mdk_str_index_of", 2),
       ("mdk_str_count_occ", 2),
+      ("mdk_str_find_from", 3),
       ("mdk_str_last_index_of", 2),
       ("mdk_str_compare", 2),
     ]
@@ -2377,7 +2378,7 @@ helperNamedUses _ "floatRuntimeLines" =
 helperNamedUses _ "hashFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "randomFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "strSearchRuntimeLines" =
-  [(WasmType "C_Some", 4), (WasmType "str", 17), (WasmType "u8arr", 12)]
+  [(WasmType "C_Some", 4), (WasmType "str", 21), (WasmType "u8arr", 14)]
 helperNamedUses _ "strToIntRuntimeLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "strReverseRuntimeLines" =

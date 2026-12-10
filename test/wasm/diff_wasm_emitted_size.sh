@@ -169,7 +169,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # one for one.  Inlining the literal at the two uses measured 7060 again, so the
 # constant is the whole cost.  The F1-floor ratio ceiling stayed at 4652 then
 # (7062 * 1000 / 1518 = 4652.2); the next block raises it.
-MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_BYTES_CEIL=1620000   # measured 1610058 B; the bytes include absolute trap paths, so the ceiling keeps room
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -177,7 +177,11 @@ MODULES_BYTES_CEIL=1600000   # measured 1587089 B; the bytes include absolute tr
 # and an impl is kept whole, so every fixture that reaches them gains the walk's
 # functions: 7085 -> 7090 (+5).  The F1-floor ratio goes 4652 -> 4670.  Bytes
 # stay under their ceiling (1595118 B), so only the function count and its ratio move.
-MODULES_FUNCS_CEIL=7090   # measured, exact (7062 + 23 + 5, see the block above)
+# `split`, `replaceAll` and `lines` in `string` search with the byte-offset
+# extern `stringFindBytesFrom`, which lowers to the runtime function
+# `$mdk_str_find_from` in the string-search group: 7090 -> 7149 funcs (+59), and
+# 1595118 -> 1610058 B.  The F1-floor ratio goes 4670 -> 4709.
+MODULES_FUNCS_CEIL=7149   # measured, exact (7062 + 23 + 5 + 59, see the blocks above)
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -223,7 +227,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4670  # 7090 * 1000 / 1518 = 4670.6, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4709  # 7149 * 1000 / 1518 = 4709.5, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

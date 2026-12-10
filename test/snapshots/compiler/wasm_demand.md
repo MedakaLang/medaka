@@ -1,5 +1,5 @@
 # META
-source_lines=3064
+source_lines=3065
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -2065,6 +2065,7 @@ helperManifestWith _ _ _ "strSearchRuntimeLines" =
     [
       ("mdk_str_index_of", 2),
       ("mdk_str_count_occ", 2),
+      ("mdk_str_find_from", 3),
       ("mdk_str_last_index_of", 2),
       ("mdk_str_compare", 2),
     ]
@@ -2381,7 +2382,7 @@ helperNamedUses _ "floatRuntimeLines" =
 helperNamedUses _ "hashFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "randomFloatRuntimeLines" = [(WasmType "float", 2)]
 helperNamedUses _ "strSearchRuntimeLines" =
-  [(WasmType "C_Some", 4), (WasmType "str", 17), (WasmType "u8arr", 12)]
+  [(WasmType "C_Some", 4), (WasmType "str", 21), (WasmType "u8arr", 14)]
 helperNamedUses _ "strToIntRuntimeLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 2), (WasmType "u8arr", 3)]
 helperNamedUses _ "strReverseRuntimeLines" =
@@ -3570,7 +3571,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_int_to_float")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_float_to_int")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_round")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_float_to_str")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_float_fmt")) (ELit (LString "mdk_float_fmt_byte")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "hashFloatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_hash_float")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_hash_mix64")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "randomFloatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_random_float")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_next_u64")))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strSearchRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_count_occ")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_last_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_compare")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_cp_count")) (ELit (LString "mdk_bytes_match_at")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strSearchRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_count_occ")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_find_from")) (ELit (LInt 3))) (ETuple (ELit (LString "mdk_str_last_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_compare")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_cp_count")) (ELit (LString "mdk_bytes_match_at")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strToIntRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_to_int")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_box_int")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strReverseRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_reverse")) (ELit (LInt 1))))) (EListLit)))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strJoinRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_join")) (ELit (LInt 2))))) (EListLit)))
@@ -3647,7 +3648,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "hashFloatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "randomFloatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 2)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "strSearchRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 17))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 12)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "strSearchRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 21))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 14)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strToIntRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strReverseRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 5))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strJoinRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 11))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 8)))))
@@ -4510,7 +4511,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "floatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_int_to_float")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_float_to_int")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_round")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_float_to_str")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_float_fmt")) (ELit (LString "mdk_float_fmt_byte")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "hashFloatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_hash_float")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_hash_mix64")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "randomFloatRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_random_float")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_next_u64")))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strSearchRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_count_occ")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_last_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_compare")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_cp_count")) (ELit (LString "mdk_bytes_match_at")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strSearchRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_count_occ")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_find_from")) (ELit (LInt 3))) (ETuple (ELit (LString "mdk_str_last_index_of")) (ELit (LInt 2))) (ETuple (ELit (LString "mdk_str_compare")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_cp_count")) (ELit (LString "mdk_bytes_match_at")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strToIntRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_to_int")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_box_int")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strReverseRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_reverse")) (ELit (LInt 1))))) (EListLit)))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "strJoinRuntimeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_join")) (ELit (LInt 2))))) (EListLit)))
@@ -4587,7 +4588,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "floatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "hashFloatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 2)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "randomFloatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "float"))) (ELit (LInt 2)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "strSearchRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 17))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 12)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "strSearchRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 4))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 21))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 14)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strToIntRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 2))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strReverseRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 5))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strJoinRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 11))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 8)))))

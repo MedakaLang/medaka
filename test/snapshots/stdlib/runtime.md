@@ -1,5 +1,5 @@
 # META
-source_lines=1318
+source_lines=1324
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1133,6 +1133,12 @@ extern stringEndsWith : String -> String -> Bool
 export
 extern stringCountOccurrences : String -> String -> Int
 
+-- The byte offset of the first occurrence of the first string in the second
+-- at or after a byte offset, or -1. An empty needle is found at the offset.
+-- An offset outside [0, byte length] gives -1. Internal primitive for
+-- `string.mdk`.
+extern stringFindBytesFrom : String -> String -> Int -> Int
+
 -- | The position of the last occurrence of the first string in the second,
 -- or `None`. Occurrences may overlap; an empty needle is at the end.
 export
@@ -1545,6 +1551,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "stringStartsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringEndsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringCountOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DExtern false "stringFindBytesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DExtern true "stringLastIndexOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DExtern true "stringToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DExtern true "stringJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -1803,6 +1810,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern true "stringStartsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringEndsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DExtern true "stringCountOccurrences" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Int"))))
+(DExtern false "stringFindBytesFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DExtern true "stringLastIndexOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DExtern true "stringToInt" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DExtern true "stringJoin" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

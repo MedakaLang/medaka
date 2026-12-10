@@ -3321,6 +3321,23 @@ long long mdk_string_count_occurrences(long long needle, long long hay) {
   return count;
 }
 
+/* stringFindBytesFrom : String -> String -> Int -> Int.  The byte offset of the
+ * first occurrence of the needle at or after byte offset `from`, or -1; an empty
+ * needle is found at `from`, and a `from` outside [0, byte_len] gives -1.  UTF-8
+ * is self-synchronizing and both cells are well-formed, so a match of a
+ * non-empty needle starts on a codepoint boundary whatever `from` is.  The Int
+ * is taken and returned tagged. */
+long long mdk_string_find_bytes_from(long long needle, long long hay,
+                                     long long from_t) {
+  const char *nc = (const char *)needle, *hc = (const char *)hay;
+  long long nl = ((const long long *)nc)[1], hl = ((const long long *)hc)[1];
+  const char *nb = nc + 24, *hb = hc + 24;
+  long long from = from_t >> 1;
+  if (from < 0 || from > hl) return -1;   /* tagged -1 */
+  long long b = nl == 0 ? from : mdk_find_bytes(hb, hl, nb, nl, from);
+  return b < 0 ? -1 : (b * 2) | 1;
+}
+
 /* Overlapping occurrences are allowed; the last one wins.  An empty needle is
  * found at the end of the haystack, i.e. at its codepoint count. */
 long long mdk_string_last_index_of(long long needle, long long hay) {

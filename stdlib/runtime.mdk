@@ -1129,6 +1129,12 @@ extern stringEndsWith : String -> String -> Bool
 export
 extern stringCountOccurrences : String -> String -> Int
 
+-- The byte offset of the first occurrence of the first string in the second
+-- at or after a byte offset, or -1. An empty needle is found at the offset.
+-- An offset outside [0, byte length] gives -1. Internal primitive for
+-- `string.mdk`.
+extern stringFindBytesFrom : String -> String -> Int -> Int
+
 -- | The position of the last occurrence of the first string in the second,
 -- or `None`. Occurrences may overlap; an empty needle is at the end.
 export
