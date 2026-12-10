@@ -69,6 +69,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SEED_GZ="$ROOT/compiler/seed/emitter.ll.gz"
 DRIVER="$ROOT/compiler/entries/llvm_bootstrap_lex_main.mdk"
 RT="$ROOT/runtime/medaka_rt.c"
+PROCESS_RT="$ROOT/runtime/medaka_process.c"
+STDIO_RT="$ROOT/runtime/medaka_stdio.c"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 CORE="$ROOT/stdlib/core.mdk"
 SELFHOST="$ROOT/compiler"
@@ -139,7 +141,7 @@ assert_string_workers() {
 emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
 clang_ir() { # clang_ir <in.ll> <out-bin>  (errfile $WORK/$(basename out).cc.err)
   abi_matches "$1" > "$WORK/$(basename "$2").cc.err" || return 1
-  "$CC" -pthread $GC_CFLAGS "$1" "$RT" "$ROOT"/runtime/vm/*.c $GC_LIBS -lm -o "$2" 2>"$WORK/$(basename "$2").cc.err"
+  "$CC" -pthread $GC_CFLAGS "$1" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS -lm -o "$2" 2>"$WORK/$(basename "$2").cc.err"
 }
 
 # ── seed bootstrap (replaces the old `$MAIN run` interpreted emission) ──────────
