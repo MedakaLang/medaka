@@ -244,6 +244,7 @@ orElse pa pb = ParserE (ctx pos =>
 -- `mark`/`rewind`, and `reportedFailure` prefers it to a failure nearer the
 -- start.  Of two at one position the later is kept, as `orElse` keeps the
 -- later alternative.
+export
 noteDiscarded : ParseContext -> PFail -> Int -> Unit
 noteDiscarded ctx f q = match !ctx.pcDiscarded
   Some (_, held) if held > q => ()

@@ -1014,6 +1014,27 @@ test "a wrapped signature line indented less than the first names the indentatio
       (parseStatus dedented),
   ]
 
+test "an annotated lambda parameter without parentheses names the spelling" = expectAll
+  [
+    expectEqual
+      "error: unexpected `(`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f xs = filter (c : Int => any (y => y == c) xs) xs\n"),
+    expectEqual
+      "error: unexpected `+`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => x + 1)\n"),
+    expectEqual
+      "error: unexpected `.`. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f cs = map (c : Commit => c.files) cs\n"),
+    expectEqual
+      "error: expected a type. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+      (parseStatus "f = (x : Int => 1)\n"),
+    expectEqual
+      "ok"
+      (parseStatus "f xs = filter ((c : Int) => any (y => y == c) xs) xs\n"),
+    expectEqual "ok" (parseStatus "f = (minBound : Bounded a => a)\n"),
+    expectEqual "ok" (parseStatus "f = x => (x : Int)\n"),
+  ]
+
 test "row variables joined with a comma name the `|` spelling" = expectAll [
   expectEqual
     "ok"

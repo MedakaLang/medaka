@@ -1,5 +1,5 @@
 # META
-source_lines=5372
+source_lines=5425
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -16,7 +16,7 @@ import frontend.parse_engine.{
   sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
   recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
   unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
-  reportedFatal
+  reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -251,8 +251,61 @@ lamOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
 annotTail : Expr -> Parser Expr
 annotTail e = defer
   expectTok TColon
-  t <- parseTy
+  t <- annotTy
   deferPure (EAnnot e t)
+
+-- `parseTy` for an expression's annotation.  A `=>` after the type begins a
+-- constrained type, so `x : Int => body` reads `body` as a type, and the
+-- failure that follows is reported with the lambda spelling added.  It shows
+-- in one of three ways.  The body is no type: the annotation then ends before
+-- the `=>`, as in `parseTy`, and the reworded failure is kept for the parse
+-- that fails next.  The body fails inside a bracket, for good.  Or the body
+-- begins like a type and stops at a token that follows no annotation.
+annotTy : Parser Ty
+annotTy = ParserE (ctx pos => match runPWith ctx parseTyFun pos
+  POk lhs q => annotConstraint ctx lhs q (peekTok (contextTokens ctx) q)
+  r => r)
+
+annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
+annotConstraint ctx lhs q TFatArrow =
+  let saved = mark ctx
+  match runPWith ctx (constraintTail lhs) q
+    PErr f at =>
+      rewind saved
+      noteDiscarded ctx (annotatedParamFail f) at
+      POk lhs q
+    PFatal (FailExpect x t) at =>
+      rewind saved
+      let (said, far) = reportedFailure ctx (FailExpect x t) at
+      PFatal (annotatedParamFail said) far
+    PFatal f at =>
+      rewind saved
+      PFatal f at
+    POk t end => annotConstraintEnd t end (peekTok (contextTokens ctx) end)
+annotConstraint _ lhs q _ = POk lhs q
+
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
+annotConstraintEnd t end next
+  | followsNoAnnotation next =
+    PFatal (FailMsg (annotatedParamMsg (unexpectedTokenMsg next))) end
+  | otherwise = POk t end
+
+-- An operator, a field access, a literal, or a `(` the type did not take as
+-- an argument.  An annotation is the loosest expression, so what follows one
+-- closes or separates it.  `*`, `<` and `>` are left out: a kind and an effect
+-- row are written with them.
+followsNoAnnotation : Token -> Bool
+followsNoAnnotation (TPlus | TMinus | TSlash | TMod | TEqEq | TNeq | TLeq | TGeq | TAnd | TOr | TPlusPlus | TPipeRight | TDot) =
+  True
+followsNoAnnotation (TInt _ _ | TFloat _ | TString _ | TChar _ | TLParen) = True
+followsNoAnnotation _ = False
+
+annotatedParamFail : PFail -> PFail
+annotatedParamFail f = FailMsg (annotatedParamMsg (renderFail f))
+
+annotatedParamMsg : String -> String
+annotatedParamMsg said =
+  "\{said}. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 
 parseLam : Parser Expr
 parseLam = ParserE (ctx pos =>
@@ -5378,7 +5431,7 @@ parseResultWith mode src tokList offList =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -5427,7 +5480,22 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "lamOpt" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "lamOpt" ((PVar "e")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TFatArrow") () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "lamTail") (EVar "e"))) (EApp (EVar "deferPure") (EVar "e")))) (EVar "pos"))) (arm PWild () (EApp (EApp (EVar "POk") (EVar "e")) (EVar "pos")))))))
 (DTypeSig false "annotTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
-(DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "t")) (EApp (EVar "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
+(DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "annotTy")) (ELam ((PVar "t")) (EApp (EVar "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
+(DTypeSig false "annotTy" (TyApp (TyCon "Parser") (TyCon "Ty")))
+(DFunDef false "annotTy" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseTyFun")) (EVar "pos")) (arm (PCon "POk" (PVar "lhs") (PVar "q")) () (EApp (EApp (EApp (EApp (EVar "annotConstraint") (EVar "ctx")) (EVar "lhs")) (EVar "q")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (arm (PVar "r") () (EVar "r"))))))
+(DTypeSig false "annotConstraint" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Ty") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "PR") (TyCon "Ty")))))))
+(DFunDef false "annotConstraint" ((PVar "ctx") (PVar "lhs") (PVar "q") (PCon "TFatArrow")) (EBlock (DoLet false false (PVar "saved") (EApp (EVar "mark") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "constraintTail") (EVar "lhs"))) (EVar "q")) (arm (PCon "PErr" (PVar "f") (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EApp (EVar "annotatedParamFail") (EVar "f"))) (EVar "at"))) (DoExpr (EApp (EApp (EVar "POk") (EVar "lhs")) (EVar "q"))))) (arm (PCon "PFatal" (PCon "FailExpect" (PVar "x") (PVar "t")) (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoLet false false (PTuple (PVar "said") (PVar "far")) (EApp (EApp (EApp (EVar "reportedFailure") (EVar "ctx")) (EApp (EApp (EVar "FailExpect") (EVar "x")) (EVar "t"))) (EVar "at"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "annotatedParamFail") (EVar "said"))) (EVar "far"))))) (arm (PCon "PFatal" (PVar "f") (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "at"))))) (arm (PCon "POk" (PVar "t") (PVar "end")) () (EApp (EApp (EApp (EVar "annotConstraintEnd") (EVar "t")) (EVar "end")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "end"))))))))
+(DFunDef false "annotConstraint" (PWild (PVar "lhs") (PVar "q") PWild) (EApp (EApp (EVar "POk") (EVar "lhs")) (EVar "q")))
+(DTypeSig false "annotConstraintEnd" (TyFun (TyCon "Ty") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "PR") (TyCon "Ty"))))))
+(DFunDef false "annotConstraintEnd" ((PVar "t") (PVar "end") (PVar "next")) (EIf (EApp (EVar "followsNoAnnotation") (EVar "next")) (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (EApp (EVar "annotatedParamMsg") (EApp (EVar "unexpectedTokenMsg") (EVar "next"))))) (EVar "end")) (EIf (EVar "otherwise") (EApp (EApp (EVar "POk") (EVar "t")) (EVar "end")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "followsNoAnnotation" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "followsNoAnnotation" ((POr (PCon "TPlus") (PCon "TMinus") (PCon "TSlash") (PCon "TMod") (PCon "TEqEq") (PCon "TNeq") (PCon "TLeq") (PCon "TGeq") (PCon "TAnd") (PCon "TOr") (PCon "TPlusPlus") (PCon "TPipeRight") (PCon "TDot"))) (EVar "True"))
+(DFunDef false "followsNoAnnotation" ((POr (PCon "TInt" PWild PWild) (PCon "TFloat" PWild) (PCon "TString" PWild) (PCon "TChar" PWild) (PCon "TLParen"))) (EVar "True"))
+(DFunDef false "followsNoAnnotation" (PWild) (EVar "False"))
+(DTypeSig false "annotatedParamFail" (TyFun (TyCon "PFail") (TyCon "PFail")))
+(DFunDef false "annotatedParamFail" ((PVar "f")) (EApp (EVar "FailMsg") (EApp (EVar "annotatedParamMsg") (EApp (EVar "renderFail") (EVar "f")))))
+(DTypeSig false "annotatedParamMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "annotatedParamMsg" ((PVar "said")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ". The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"))))
 (DTypeSig false "parseLam" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseLam" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePipe")) (ELam ((PVar "e")) (EApp (EVar "lamOpt") (EVar "e"))))) (EVar "pos")))))
 (DTypeSig false "lamTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
@@ -6910,7 +6978,7 @@ parseResultWith mode src tokList offList =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -6959,7 +7027,22 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "lamOpt" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "lamOpt" ((PVar "e")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos")) (arm (PCon "TFatArrow") () (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "lamTail") (EVar "e"))) (EApp (EMethodRef "deferPure") (EVar "e")))) (EVar "pos"))) (arm PWild () (EApp (EApp (EVar "POk") (EVar "e")) (EVar "pos")))))))
 (DTypeSig false "annotTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))
-(DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "t")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
+(DFunDef false "annotTail" ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "annotTy")) (ELam ((PVar "t")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "EAnnot") (EVar "e")) (EVar "t"))))))))
+(DTypeSig false "annotTy" (TyApp (TyCon "Parser") (TyCon "Ty")))
+(DFunDef false "annotTy" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "parseTyFun")) (EVar "pos")) (arm (PCon "POk" (PVar "lhs") (PVar "q")) () (EApp (EApp (EApp (EApp (EVar "annotConstraint") (EVar "ctx")) (EVar "lhs")) (EVar "q")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q")))) (arm (PVar "r") () (EVar "r"))))))
+(DTypeSig false "annotConstraint" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Ty") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "PR") (TyCon "Ty")))))))
+(DFunDef false "annotConstraint" ((PVar "ctx") (PVar "lhs") (PVar "q") (PCon "TFatArrow")) (EBlock (DoLet false false (PVar "saved") (EApp (EVar "mark") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EVar "constraintTail") (EVar "lhs"))) (EVar "q")) (arm (PCon "PErr" (PVar "f") (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EApp (EVar "annotatedParamFail") (EVar "f"))) (EVar "at"))) (DoExpr (EApp (EApp (EVar "POk") (EVar "lhs")) (EVar "q"))))) (arm (PCon "PFatal" (PCon "FailExpect" (PVar "x") (PVar "t")) (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoLet false false (PTuple (PVar "said") (PVar "far")) (EApp (EApp (EApp (EVar "reportedFailure") (EVar "ctx")) (EApp (EApp (EVar "FailExpect") (EVar "x")) (EVar "t"))) (EVar "at"))) (DoExpr (EApp (EApp (EVar "PFatal") (EApp (EVar "annotatedParamFail") (EVar "said"))) (EVar "far"))))) (arm (PCon "PFatal" (PVar "f") (PVar "at")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EApp (EApp (EVar "PFatal") (EVar "f")) (EVar "at"))))) (arm (PCon "POk" (PVar "t") (PVar "end")) () (EApp (EApp (EApp (EVar "annotConstraintEnd") (EVar "t")) (EVar "end")) (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "end"))))))))
+(DFunDef false "annotConstraint" (PWild (PVar "lhs") (PVar "q") PWild) (EApp (EApp (EVar "POk") (EVar "lhs")) (EVar "q")))
+(DTypeSig false "annotConstraintEnd" (TyFun (TyCon "Ty") (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "PR") (TyCon "Ty"))))))
+(DFunDef false "annotConstraintEnd" ((PVar "t") (PVar "end") (PVar "next")) (EIf (EApp (EVar "followsNoAnnotation") (EVar "next")) (EApp (EApp (EVar "PFatal") (EApp (EVar "FailMsg") (EApp (EVar "annotatedParamMsg") (EApp (EVar "unexpectedTokenMsg") (EVar "next"))))) (EVar "end")) (EIf (EVar "otherwise") (EApp (EApp (EVar "POk") (EVar "t")) (EVar "end")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "followsNoAnnotation" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "followsNoAnnotation" ((POr (PCon "TPlus") (PCon "TMinus") (PCon "TSlash") (PCon "TMod") (PCon "TEqEq") (PCon "TNeq") (PCon "TLeq") (PCon "TGeq") (PCon "TAnd") (PCon "TOr") (PCon "TPlusPlus") (PCon "TPipeRight") (PCon "TDot"))) (EVar "True"))
+(DFunDef false "followsNoAnnotation" ((POr (PCon "TInt" PWild PWild) (PCon "TFloat" PWild) (PCon "TString" PWild) (PCon "TChar" PWild) (PCon "TLParen"))) (EVar "True"))
+(DFunDef false "followsNoAnnotation" (PWild) (EVar "False"))
+(DTypeSig false "annotatedParamFail" (TyFun (TyCon "PFail") (TyCon "PFail")))
+(DFunDef false "annotatedParamFail" ((PVar "f")) (EApp (EVar "FailMsg") (EApp (EVar "annotatedParamMsg") (EApp (EVar "renderFail") (EVar "f")))))
+(DTypeSig false "annotatedParamMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "annotatedParamMsg" ((PVar "said")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ". The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"))))
 (DTypeSig false "parseLam" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseLam" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parsePipe")) (ELam ((PVar "e")) (EApp (EVar "lamOpt") (EVar "e"))))) (EVar "pos")))))
 (DTypeSig false "lamTail" (TyFun (TyCon "Expr") (TyApp (TyCon "Parser") (TyCon "Expr"))))

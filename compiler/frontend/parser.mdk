@@ -12,7 +12,7 @@ import frontend.parse_engine.{
   sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
   recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
   unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
-  reportedFatal
+  reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -247,8 +247,61 @@ lamOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
 annotTail : Expr -> Parser Expr
 annotTail e = defer
   expectTok TColon
-  t <- parseTy
+  t <- annotTy
   deferPure (EAnnot e t)
+
+-- `parseTy` for an expression's annotation.  A `=>` after the type begins a
+-- constrained type, so `x : Int => body` reads `body` as a type, and the
+-- failure that follows is reported with the lambda spelling added.  It shows
+-- in one of three ways.  The body is no type: the annotation then ends before
+-- the `=>`, as in `parseTy`, and the reworded failure is kept for the parse
+-- that fails next.  The body fails inside a bracket, for good.  Or the body
+-- begins like a type and stops at a token that follows no annotation.
+annotTy : Parser Ty
+annotTy = ParserE (ctx pos => match runPWith ctx parseTyFun pos
+  POk lhs q => annotConstraint ctx lhs q (peekTok (contextTokens ctx) q)
+  r => r)
+
+annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
+annotConstraint ctx lhs q TFatArrow =
+  let saved = mark ctx
+  match runPWith ctx (constraintTail lhs) q
+    PErr f at =>
+      rewind saved
+      noteDiscarded ctx (annotatedParamFail f) at
+      POk lhs q
+    PFatal (FailExpect x t) at =>
+      rewind saved
+      let (said, far) = reportedFailure ctx (FailExpect x t) at
+      PFatal (annotatedParamFail said) far
+    PFatal f at =>
+      rewind saved
+      PFatal f at
+    POk t end => annotConstraintEnd t end (peekTok (contextTokens ctx) end)
+annotConstraint _ lhs q _ = POk lhs q
+
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
+annotConstraintEnd t end next
+  | followsNoAnnotation next =
+    PFatal (FailMsg (annotatedParamMsg (unexpectedTokenMsg next))) end
+  | otherwise = POk t end
+
+-- An operator, a field access, a literal, or a `(` the type did not take as
+-- an argument.  An annotation is the loosest expression, so what follows one
+-- closes or separates it.  `*`, `<` and `>` are left out: a kind and an effect
+-- row are written with them.
+followsNoAnnotation : Token -> Bool
+followsNoAnnotation (TPlus | TMinus | TSlash | TMod | TEqEq | TNeq | TLeq | TGeq | TAnd | TOr | TPlusPlus | TPipeRight | TDot) =
+  True
+followsNoAnnotation (TInt _ _ | TFloat _ | TString _ | TChar _ | TLParen) = True
+followsNoAnnotation _ = False
+
+annotatedParamFail : PFail -> PFail
+annotatedParamFail f = FailMsg (annotatedParamMsg (renderFail f))
+
+annotatedParamMsg : String -> String
+annotatedParamMsg said =
+  "\{said}. The `=>` after an annotation's type begins a constrained type, so what follows it is read as a type. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 
 parseLam : Parser Expr
 parseLam = ParserE (ctx pos =>

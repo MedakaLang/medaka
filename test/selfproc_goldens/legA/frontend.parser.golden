@@ -7,8 +7,13 @@ afterPublicFor : Int -> Token -> ParserE <> Decl
 aliasName : ParserE <> String
 aliasNameFor : Token -> ParserE <> String
 allNames : List EffParamTy -> List String -> Option (List String)
+annotConstraint : ParseContext -> Ty -> Int -> Token -> PR Ty
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
 annotOpt : Expr -> ParserE <> Expr
 annotTail : Expr -> ParserE <> Expr
+annotTy : ParserE <> Ty
+annotatedParamFail : PFail -> PFail
+annotatedParamMsg : String -> String
 anyField : List KvItem -> Bool
 anyKV : List KvItem -> Bool
 appArg : Expr -> ParserE <> Expr
@@ -153,6 +158,7 @@ finishSingletonArray : Expr -> ParserE <> Expr
 finishSingletonList : Expr -> ParserE <> Expr
 firstLexError : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
 flattenFieldPath : Expr -> Option (String, List String)
+followsNoAnnotation : Token -> Bool
 guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr

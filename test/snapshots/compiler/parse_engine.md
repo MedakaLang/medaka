@@ -1,5 +1,5 @@
 # META
-source_lines=394
+source_lines=395
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), describeToken, peekTok as tokenPeekTok}
@@ -248,6 +248,7 @@ orElse pa pb = ParserE (ctx pos =>
 -- `mark`/`rewind`, and `reportedFailure` prefers it to a failure nearer the
 -- start.  Of two at one position the later is kept, as `orElse` keeps the
 -- later alternative.
+export
 noteDiscarded : ParseContext -> PFail -> Int -> Unit
 noteDiscarded ctx f q = match !ctx.pcDiscarded
   Some (_, held) if held > q => ()
@@ -478,7 +479,7 @@ expectedTokenMsg t = describeToken t
 (DFunDef false "rewind" ((PCon "ParseMark" (PVar "ctx") (PVar "depth") (PVar "commas") (PVar "units"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EVar "commas"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EVar "units")))))
 (DTypeSig true "orElse" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "orElse" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "saved") (EApp (EVar "mark") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "ea") (PVar "qa")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "eb") (PVar "qb")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EApp (EApp (EVar "PErr") (EVar "ea")) (EVar "qa")) (EApp (EApp (EVar "PErr") (EVar "eb")) (EVar "qb"))))))))))))))))
-(DTypeSig false "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DTypeSig true "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "noteDiscarded" ((PVar "ctx") (PVar "f") (PVar "q")) (EMatch (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDiscarded")) (arm (PCon "Some" (PTuple PWild (PVar "held"))) ((GBool (EBinOp ">" (EVar "held") (EVar "q")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EApp (EVar "Some") (ETuple (EVar "f") (EVar "q")))))))
 (DTypeSig true "forgetDiscarded" (TyFun (TyCon "ParseContext") (TyCon "Unit")))
 (DFunDef false "forgetDiscarded" ((PVar "ctx")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EVar "None")))
@@ -615,7 +616,7 @@ expectedTokenMsg t = describeToken t
 (DFunDef false "rewind" ((PCon "ParseMark" (PVar "ctx") (PVar "depth") (PVar "commas") (PVar "units"))) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EVar "commas"))) (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EVar "units")))))
 (DTypeSig true "orElse#shadow" (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "orElse#shadow" ((PVar "pa") (PVar "pb")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "saved") (EApp (EVar "mark") (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pa")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild PWild)) () (EVar "r")) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "ea") (PVar "qa")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "pb")) (EVar "pos")) (arm (PAs "r" (PCon "POk" PWild (PVar "qb"))) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "qb") (EVar "pos")) (EBinOp ">" (EVar "qa") (EVar "pos"))) (EApp (EApp (EApp (EVar "noteDiscarded") (EVar "ctx")) (EVar "ea")) (EVar "qa")) (ELit LUnit))) (DoExpr (EVar "r")))) (arm (PAs "r" (PCon "PFatal" PWild PWild)) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EVar "r")))) (arm (PCon "PErr" (PVar "eb") (PVar "qb")) () (EBlock (DoExpr (EApp (EVar "rewind") (EVar "saved"))) (DoExpr (EIf (EBinOp ">" (EVar "qa") (EVar "qb")) (EApp (EApp (EVar "PErr") (EVar "ea")) (EVar "qa")) (EApp (EApp (EVar "PErr") (EVar "eb")) (EVar "qb"))))))))))))))))
-(DTypeSig false "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DTypeSig true "noteDiscarded" (TyFun (TyCon "ParseContext") (TyFun (TyCon "PFail") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "noteDiscarded" ((PVar "ctx") (PVar "f") (PVar "q")) (EMatch (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDiscarded")) (arm (PCon "Some" (PTuple PWild (PVar "held"))) ((GBool (EBinOp ">" (EVar "held") (EVar "q")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EApp (EVar "Some") (ETuple (EVar "f") (EVar "q")))))))
 (DTypeSig true "forgetDiscarded" (TyFun (TyCon "ParseContext") (TyCon "Unit")))
 (DFunDef false "forgetDiscarded" ((PVar "ctx")) (EApp (EApp (EVar "setRef") (EFieldAccess (EVar "ctx") "pcDiscarded")) (EVar "None")))
