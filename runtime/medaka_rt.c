@@ -591,6 +591,30 @@ static void *mdk_find_tail_vector(mdk_i64 ordinary, mdk_i64 arity) {
   return NULL;
 }
 
+/* Moves `count` words that may overlap. A caller stores its argument words
+   one at a time; a library copy reads them back as one wide load, which
+   cannot be forwarded from the narrow stores and waits for them to retire.
+   The usual counts are therefore read word by word, all before any write. */
+static inline void mdk_move_words(mdk_i64 *to, const mdk_i64 *from, mdk_i64 count) {
+  const volatile mdk_i64 *words = from;
+  switch (count) {
+    case 0: return;
+    case 1: to[0] = words[0]; return;
+    case 2: { mdk_i64 a = words[0], b = words[1]; to[0] = a; to[1] = b; return; }
+    case 3: {
+      mdk_i64 a = words[0], b = words[1], c = words[2];
+      to[0] = a; to[1] = b; to[2] = c;
+      return;
+    }
+    case 4: {
+      mdk_i64 a = words[0], b = words[1], c = words[2], d = words[3];
+      to[0] = a; to[1] = b; to[2] = c; to[3] = d;
+      return;
+    }
+    default: memmove(to, from, (size_t)count * sizeof(*to));
+  }
+}
+
 static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
                               struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
@@ -606,8 +630,8 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
         buf = (mdk_i64 *)mdk_alloc((long long)(8 * total));
       /* Residual arguments can overlap this buffer after an earlier flatten.
          Move them before overwriting its prefix with the saved arguments. */
-      if (argc) memmove(buf + nsup, argv, (size_t)argc * sizeof(*buf));
-      if (nsup) memcpy(buf, cell + MDK_PAP_ARGS_SLOT, (size_t)nsup * sizeof(*buf));
+      mdk_move_words(buf + nsup, argv, argc);
+      mdk_move_words(buf, cell + MDK_PAP_ARGS_SLOT, nsup);
       GC_reachable_here(owned);
       owned = buf == stackbuf ? NULL : buf;
       cw = orig;
