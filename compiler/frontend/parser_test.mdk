@@ -40,7 +40,7 @@ import frontend.parse_result as R
 import support.util.{joinWith}
 import frontend.parse_diagnostic.{renderParseDiagnostic}
 import string as S
-import tools.fmt.{formatParsed, formatSource}
+import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
 
 -- The rendered message of a recoverable failure, or the marker text for any
@@ -1106,6 +1106,14 @@ test "a where at the column of a match's arms ends the arms and scopes over the 
     expectEqual
       "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
       (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+  ]
+
+test "the guard of fmt --write says what the parser says of text that does not parse" = expectAll
+  [
+    expectEqual None (formattedParseFault "f n = n\n"),
+    expectEqual
+      (Some "unexpected `where`")
+      (formattedParseFault "f s =\n  g s\nwhere\n  g x = 1\n"),
   ]
 
 test "formatting an or-pattern is stable and keeps parentheses where needed" =

@@ -36,7 +36,7 @@ import tools.snapshot.{
   parseStages,
   SnapMode(..),
 }
-import tools.fmt.{formatSourceChecked, FmtMode(..)}
+import tools.fmt.{formatSourceChecked, formattedParseFault, FmtMode(..)}
 import tools.gate_cmd.{gateHelpText, runGateCmd}
 import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
@@ -1611,11 +1611,21 @@ fmtOneReport mode file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               (True, False)
-            None => match writeFile file formatted
-              Err msg =>
-                ePutStrLn "\{file}: \{hostText msg}"
+            None => match formattedParseFault formatted
+              Some fault =>
+                ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              Ok _ => (False, True)
+              None => match writeFile file formatted
+                Err msg =>
+                  ePutStrLn "\{file}: \{hostText msg}"
+                  (True, False)
+                Ok _ => (False, True)
+
+-- What `fmt --write` says in place of rewriting [file] with text that does
+-- not parse.
+fmtFaultLine : String -> String -> String
+fmtFaultLine file fault =
+  "\{file}: not rewritten: the formatted text does not parse (\{fault}). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout \{file}` prints the text"
 
 fmtArgSpec : ArgSpec
 fmtArgSpec = spec "fmt" [
@@ -1656,9 +1666,11 @@ fmtOne mode file = match readSourceE file
             putStrLn "already formatted"
           else match pinnedRefusal file
             Some refusal => dieMsg refusal
-            None => match writeFile file formatted
-              Err msg => dieMsg "\{file}: \{hostText msg}"
-              Ok _ => putStrLn "formatted 1 file"
+            None => match formattedParseFault formatted
+              Some fault => dieMsg (fmtFaultLine file fault)
+              None => match writeFile file formatted
+                Err msg => dieMsg "\{file}: \{hostText msg}"
+                Ok _ => putStrLn "formatted 1 file"
 
 -- ── codemod ────────────────────────────────────────────────────────────────
 -- `medaka codemod <name> [codemod-flags] [--write|--stdout] <paths...>`.
