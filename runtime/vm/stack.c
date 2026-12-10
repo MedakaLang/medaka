@@ -60,28 +60,28 @@ int mdk_vm_stack_resize(mdk_vm_stack *stack, size_t words) {
   return 1;
 }
 
-int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
-  if (stack->frame_count == stack->frame_capacity) {
-    if (stack->frame_count == stack->frame_limit) {
-      stack->limit_hit = 1;
-      return 0;
-    }
-    size_t capacity = capacity_for(stack->frame_capacity,
-                                  stack->frame_count + 1, stack->frame_limit);
-    mdk_vm_frame *frames = !stack->frames && capacity == FIRST_CAPACITY && spare_frame_count
-      ? spare_frames[--spare_frame_count]
-      : realloc(stack->frames, capacity * sizeof(*frames));
-    if (!frames) return 0;
-    stack->frames = frames;
-    stack->frame_capacity = capacity;
+int mdk_vm_stack_frame_room(mdk_vm_stack *stack) {
+  if (stack->frame_count < stack->frame_capacity) return 1;
+  if (stack->frame_count == stack->frame_limit) {
+    stack->limit_hit = 1;
+    return 0;
   }
-  mdk_vm_stack_frame_reserved(stack, frame);
+  size_t capacity = capacity_for(stack->frame_capacity,
+                                stack->frame_count + 1, stack->frame_limit);
+  mdk_vm_frame *frames = !stack->frames && capacity == FIRST_CAPACITY && spare_frame_count
+    ? spare_frames[--spare_frame_count]
+    : realloc(stack->frames, capacity * sizeof(*frames));
+  if (!frames) return 0;
+  stack->frames = frames;
+  stack->frame_capacity = capacity;
   return 1;
 }
 
 void mdk_vm_stack_destroy(mdk_vm_stack *stack) {
   if (stack->words && stack->word_capacity == FIRST_CAPACITY && spare_word_count < SPARES) {
-    memset(stack->words, 0, FIRST_CAPACITY * sizeof(*stack->words));
+    /* The block came in zero and no word past the peak was written. */
+    size_t used = stack->peak_words < FIRST_CAPACITY ? stack->peak_words : FIRST_CAPACITY;
+    memset(stack->words, 0, used * sizeof(*stack->words));
     spare_words[spare_word_count++] = stack->words;
   } else if (stack->words) {
     GC_free(stack->words);

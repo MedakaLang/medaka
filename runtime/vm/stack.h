@@ -100,6 +100,17 @@ static inline void mdk_vm_stack_frame_reserved(mdk_vm_stack *stack, mdk_vm_frame
   if (stack->frame_count > stack->peak_frames)
     stack->peak_frames = stack->frame_count;
 }
-int mdk_vm_stack_frame(mdk_vm_stack *, mdk_vm_frame);
+
+/* Room for one more frame: 0 at the frame limit and when no block is had. */
+int mdk_vm_stack_frame_room(mdk_vm_stack *);
+
+/* Always inline, so that a frame a caller builds from separate values is
+   stored from them. Passed in memory it is copied with wide loads, and each of
+   those waits for the narrow stores that built it, like the words above. */
+static inline __attribute__((always_inline)) int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
+  if (stack->frame_count == stack->frame_capacity && !mdk_vm_stack_frame_room(stack)) return 0;
+  mdk_vm_stack_frame_reserved(stack, frame);
+  return 1;
+}
 
 #endif
