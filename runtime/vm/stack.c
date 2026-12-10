@@ -3,8 +3,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A library function that takes a callback enters the interpreter once for
+   each call of it, and every entry needs a block of words the collector scans
+   and a block of frames. Allocating and releasing the word block takes the
+   collector's lock twice, which costs more than a short callback runs. So a
+   block of the first capacity, all a short execution uses, goes back to a few
+   spares of its thread and not to its allocator. A spare word block is still
+   scanned, so it is kept zero throughout. */
+enum { FIRST_CAPACITY = 64, SPARES = 4 };
+static _Thread_local mdk_vm_word *spare_words[SPARES];
+static _Thread_local unsigned spare_word_count;
+static _Thread_local mdk_vm_frame *spare_frames[SPARES];
+static _Thread_local unsigned spare_frame_count;
+
 static size_t capacity_for(size_t have, size_t need, size_t limit) {
-  size_t next = have ? have : (limit < 64 ? limit : 64);
+  size_t next = have ? have : (limit < FIRST_CAPACITY ? limit : FIRST_CAPACITY);
   while (next < need) next = next > limit / 2 ? limit : next * 2;
   return next;
 }
@@ -25,7 +38,9 @@ int mdk_vm_stack_reserve(mdk_vm_stack *stack, size_t need) {
     return 0;
   }
   size_t capacity = capacity_for(stack->word_capacity, need, stack->word_limit);
-  mdk_vm_word *words = GC_malloc_uncollectable(capacity * sizeof(*words));
+  mdk_vm_word *words = !stack->words && capacity == FIRST_CAPACITY && spare_word_count
+    ? spare_words[--spare_word_count]
+    : GC_malloc_uncollectable(capacity * sizeof(*words));
   if (!words) return 0;
   /* Uncollectable blocks are cleared and scanned even without an ordinary
      root. Both buffers stay live during the copy; frames retain only indices.
@@ -53,7 +68,9 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
     }
     size_t capacity = capacity_for(stack->frame_capacity,
                                   stack->frame_count + 1, stack->frame_limit);
-    mdk_vm_frame *frames = realloc(stack->frames, capacity * sizeof(*frames));
+    mdk_vm_frame *frames = !stack->frames && capacity == FIRST_CAPACITY && spare_frame_count
+      ? spare_frames[--spare_frame_count]
+      : realloc(stack->frames, capacity * sizeof(*frames));
     if (!frames) return 0;
     stack->frames = frames;
     stack->frame_capacity = capacity;
@@ -63,9 +80,15 @@ int mdk_vm_stack_frame(mdk_vm_stack *stack, mdk_vm_frame frame) {
 }
 
 void mdk_vm_stack_destroy(mdk_vm_stack *stack) {
-  if (stack->words) {
+  if (stack->words && stack->word_capacity == FIRST_CAPACITY && spare_word_count < SPARES) {
+    memset(stack->words, 0, FIRST_CAPACITY * sizeof(*stack->words));
+    spare_words[spare_word_count++] = stack->words;
+  } else if (stack->words) {
     GC_free(stack->words);
   }
-  free(stack->frames);
+  if (stack->frames && stack->frame_capacity == FIRST_CAPACITY && spare_frame_count < SPARES)
+    spare_frames[spare_frame_count++] = stack->frames;
+  else
+    free(stack->frames);
   memset(stack, 0, sizeof(*stack));
 }

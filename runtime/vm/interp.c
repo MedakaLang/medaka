@@ -89,9 +89,31 @@ static void reverse_words(mdk_vm_word *words, size_t count) {
   }
 }
 
+/* The root of a pointer result lives from the execution's return to the
+   caller's `mdk_vm_result_destroy`. One released root is kept per thread for
+   the next result, for the reason the stack keeps spare blocks; it is cleared,
+   since the collector still scans it. */
+static _Thread_local mdk_vm_word *spare_root;
+
+static mdk_vm_word *take_root(void) {
+  mdk_vm_word *root = spare_root;
+  if (!root) return GC_malloc_uncollectable(sizeof(*root));
+  spare_root = NULL;
+  return root;
+}
+
+static void release_root(mdk_vm_word *root) {
+  if (spare_root) {
+    GC_free(root);
+    return;
+  }
+  *root = 0;
+  spare_root = root;
+}
+
 void mdk_vm_result_destroy(mdk_vm_result *result) {
   if (!result) return;
-  if (result->root) GC_free(result->root);
+  if (result->root) release_root(result->root);
   memset(result, 0, sizeof(*result));
 }
 
@@ -1114,7 +1136,7 @@ return_value:
   if (!(value & 1)) {
     if (!mdk_vm_cell(value, 1) && !mdk_vm_dictionary(program, value)) { reason = "VM result is not a value"; goto failed; }
     if (stack.frame_count == 1) {
-      result_root = GC_malloc_uncollectable(sizeof(*result_root));
+      result_root = take_root();
       if (!result_root) { reason = "result root allocation failed"; goto failed; }
       *result_root = value;
     }
@@ -1157,7 +1179,7 @@ exhausted:
   reason = "VM instruction limit reached";
 failed:
   mdk_file_bound_restore(file_checkpoint);
-  if (result_root) GC_free(result_root);
+  if (result_root) release_root(result_root);
   mdk_vm_error(fault, owner, at, stack.limit_hit ? "VM stack limit reached" : reason);
   if (fault) fault->stack_limit = stack.limit_hit;
   mdk_vm_budget_leave(&budget, NULL);
