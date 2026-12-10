@@ -1,5 +1,5 @@
 # META
-source_lines=1123
+source_lines=1140
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -19,7 +19,7 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
   expectFalse, expectOkThen, expectTrue, fail, pass
 }
-import io.{ownerOnlyMode, runVerb}
+import io.{ownerOnlyMode, readLines, runVerb}
 import test_process.{makeSymlink, scratchDir, withScratchDir}
 
 -- `readFile` refuses a file that is not UTF-8 rather than decoding it lossily,
@@ -49,6 +49,23 @@ test "a dangling link names an entry and a trailing slash requires a directory" 
         expectTrue (pathEntryExists (dir ++ "/")),
         expectFalse (pathEntryExists (link ++ "\0")),
       ])
+
+-- Only one final newline is dropped: a blank last line is a line.
+test "readLines drops one final newline and the carriage return of each line" = withScratchDir
+  (dir =>
+    let linesOf text = do
+      let path = joinPath dir "lines.txt"
+      () <- writeFile path text
+      readLines path
+    expectAll [
+      expectEqual (Ok []) (linesOf ""),
+      expectEqual (Ok [""]) (linesOf "\n"),
+      expectEqual (Ok ["a"]) (linesOf "a"),
+      expectEqual (Ok ["a", "b"]) (linesOf "a\nb\n"),
+      expectEqual (Ok ["a", "b"]) (linesOf "a\r\nb\r\n"),
+      expectEqual (Ok ["a", "", "b", ""]) (linesOf "a\n\nb\n\n"),
+      expectEqual (Ok ["a", ""]) (linesOf "a\n\r"),
+    ])
 
 -- The token a host `Err` opens with, `"Ok"` for a success.
 codeOf : Result String a -> String
@@ -1135,10 +1152,11 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTest false "a dangling link names an entry and a trailing slash requires a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "missing"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/."))))) (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "dir") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "\0"))))))))))))))
+(DTest false "readLines drops one final newline and the carriage return of each line" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false true (PVar "linesOf") (ELam ((PVar "text")) (ELet false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "lines.txt"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "readLines") (EVar "path"))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "linesOf") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a"))))) (EApp (EVar "linesOf") (ELit (LString "a")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EVar "linesOf") (ELit (LString "a\nb\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EVar "linesOf") (ELit (LString "a\r\nb\r\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "")) (ELit (LString "b")) (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "a\n\nb\n\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "a\n\r")))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
 (DFunDef false "codeOf" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))
@@ -1339,10 +1357,11 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
-(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "runVerb" false))))
+(DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
 (DUse false (UseGroup ("test_process") ((mem "makeSymlink" false) (mem "scratchDir" false) (mem "withScratchDir" false))))
 (DTest false "readFile of a file that is not UTF-8 is an Err naming readFileBytes" (EMatch (EApp (EVar "scratchDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "no scratch directory: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "not-utf8.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 192)) (ELit (LInt 174)))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectErrContains") (EBinOp "++" (EBinOp "++" (ELit (LString "EILSEQ: ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not valid UTF-8 (use readFileBytes for raw bytes)")))) (EApp (EVar "readFile") (EVar "path"))))))))))
 (DTest false "a dangling link names an entry and a trailing slash requires a directory" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "link")))) (DoExpr (EMatch (EApp (EApp (EVar "makeSymlink") (ELit (LString "missing"))) (EVar "link")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "/."))))) (EApp (EVar "expectTrue") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "dir") (ELit (LString "/"))))) (EApp (EVar "expectFalse") (EApp (EVar "pathEntryExists") (EBinOp "++" (EVar "link") (ELit (LString "\0"))))))))))))))
+(DTest false "readLines drops one final newline and the carriage return of each line" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false true (PVar "linesOf") (ELam ((PVar "text")) (ELet false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "lines.txt"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "readLines") (EVar "path"))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit))) (EApp (EVar "linesOf") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a"))))) (EApp (EVar "linesOf") (ELit (LString "a")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EVar "linesOf") (ELit (LString "a\nb\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "b"))))) (EApp (EVar "linesOf") (ELit (LString "a\r\nb\r\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString "")) (ELit (LString "b")) (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "a\n\nb\n\n")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (ELit (LString "a")) (ELit (LString ""))))) (EApp (EVar "linesOf") (ELit (LString "a\n\r")))))))))))
 (DTypeSig false "codeOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a")) (TyCon "String")))
 (DFunDef false "codeOf" ((PCon "Ok" PWild)) (ELit (LString "Ok")))
 (DFunDef false "codeOf" ((PCon "Err" (PVar "e"))) (EApp (EVar "errCode") (EVar "e")))
