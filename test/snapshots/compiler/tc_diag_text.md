@@ -653,7 +653,7 @@ authorityTermAsTypeMsg p =
 export
 typeVarAsAuthorityMsg : String -> String -> String
 typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
@@ -1842,7 +1842,7 @@ orphanImplMsg iface head homes =
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -2347,7 +2347,7 @@ orphanImplMsg iface head homes =
 (DTypeSig true "authorityTermAsTypeMsg" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String")))
 (DFunDef false "authorityTermAsTypeMsg" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the authority term `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "` is written where a type goes; it belongs in an `Authority`-kinded type argument such as `Handle "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authTermsSurface") (EVar "escStr")) (EVar "p")))) (ELit (LString "`"))))
 (DTypeSig true "typeVarAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
+(DFunDef false "typeVarAsAuthorityMsg" ((PVar "n") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is a type variable, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; declare a parameter of the type as one in its head, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ")`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"))))
 (DTypeSig true "typeAsAuthorityMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeAsAuthorityMsg" ((PVar "ty") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "` is a type, but this slot is `Authority "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "`; write an authority here: a binder's name, a literal of the label's domain, or `*`"))))
 (DTypeSig true "typeInRowSlotMsg" (TyFun (TyCon "Ty") (TyCon "String")))

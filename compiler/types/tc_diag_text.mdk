@@ -649,7 +649,7 @@ authorityTermAsTypeMsg p =
 export
 typeVarAsAuthorityMsg : String -> String -> String
 typeVarAsAuthorityMsg n l =
-  "`\{n}` is a type variable, but this slot is `Authority \{l}`; write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
+  "`\{n}` is a type variable, but this slot is `Authority \{l}`; declare a parameter of the type as one in its head, `(\{n} : Authority \{l})`, or write an authority here: a binder's name, or a term such as `\"pattern/*\"` or `*`"
 
 export
 typeAsAuthorityMsg : String -> String -> String
