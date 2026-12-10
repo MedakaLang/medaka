@@ -1896,7 +1896,8 @@ test "graph: a bad import in the entry package is an unknown module though a dep
 -- cache, which each row sets through `MEDAKA_CACHE_DIR`: `sources/cache`, a
 -- committed cache holding `json5` and `leaky` at one commit, or
 -- `sources/nocache`, which does not exist.  No row runs `git` or reaches the
--- network, and the object cache is off so that no build writes into the tree.
+-- network, and the object cache and the run cache are off so that neither a
+-- build nor a run writes into the tree.
 
 sourcesDir : Unit -> <IO> String
 sourcesDir _ =
@@ -1907,8 +1908,11 @@ commit = "3f2a9c1e5b7d00112233445566778899aabbccdd"
 
 -- The variables of a row whose package cache is `sources/[cache]`.
 cacheEnv : String -> <IO> List String
-cacheEnv cache =
-  ["MEDAKA_CACHE_DIR=\{sourcesDir ()}/\{cache}", "MEDAKA_NO_OBJ_CACHE=1"]
+cacheEnv cache = [
+  "MEDAKA_CACHE_DIR=\{sourcesDir ()}/\{cache}",
+  "MEDAKA_NO_OBJ_CACHE=1",
+  "MEDAKA_NO_RUN_CACHE=1",
+]
 
 sourceEntry : String -> <IO> String
 sourceEntry rel = "\{sourcesDir ()}/\{rel}"
@@ -6579,7 +6583,9 @@ test "test door: the refusal is the same under the vm and eval engines" = withSc
       unsafeNeedles,
   ]))
 
--- A type error in a five-line test file: the probe has more lines than the file.
+-- A type error on the fifth line of a test file.  The probe built from the
+-- file has more lines than the file, so a position taken from the probe
+-- names a line the file does not have.
 typeErrorTestSource : String
 typeErrorTestSource =
   """
@@ -6590,7 +6596,7 @@ typeErrorTestSource =
   test "type error" = expectEqual "x" (twice 21)
   """
 
-test "test door: a build failure's position is the probe's, and the text says so" = withScratchDir
+test "test door: a type error in a test file is reported at the file's own line, before a probe is built" = withScratchDir
   (dir => needs (twiceApp dir [("c_test.mdk", typeErrorTestSource)]) (_ =>
     exitsWith
       1
@@ -6598,8 +6604,10 @@ test "test door: a build failure's position is the probe's, and the text says so
       "test c_test.mdk"
       ["test", "c_test.mdk"]
       (out => expectAll [
-        expectTextContainsAll ["c_test.mdk (in the generated probe,"] out,
-        labelFail "position" (expectFalse (contains "c_test.mdk:12:18" out)),
+        expectTextContainsAll
+          ["c_test.mdk:5:36: type mismatch: String vs Int"]
+          out,
+        labelFail "probe" (expectFalse (contains "generated probe" out)),
         labelFail "scratch" (expectFalse (contains "medaka_build_" out)),
       ])))
 
