@@ -936,36 +936,35 @@ replaceAll old new s = if old == "" then s else replaceAllGo old new s
 
 -- Collects the pieces between hits and the replacement, then joins them.
 replaceAllGo : String -> String -> String -> String
-replaceAllGo old new s = match indexOf old s
-  None => s
-  Some _ =>
-    stringConcat
-      (replaceAllGoFrom
-        s
-        (stringByteLength s)
-        old
-        (stringByteLength old)
-        (stringCodepointAtByte old 0)
-        new
-        0
-        [])
+replaceAllGo old new s =
+  stringConcat
+    (replaceAllGoFrom
+      s
+      (stringByteLength s)
+      old
+      (stringByteLength old)
+      new
+      0
+      [])
 
 -- `acc` holds the pieces so far, latest first. Offsets are byte offsets.
 replaceAllGoFrom : String ->
   Int ->
   String ->
   Int ->
-  Int ->
   String ->
   Int ->
   List String ->
   List String
-replaceAllGoFrom s n old ol first new start0 acc0 = go start0 acc0
+replaceAllGoFrom s n old ol new start0 acc0 = go start0 acc0
   where
     go start acc =
-      let i = sepFromByte s n old ol first start
-      if i >= n then
-        reverseStrings (stringSliceBytes start n s :: acc)
+      let i = stringFindBytesFrom old s start
+      if i < 0 then
+        if start == 0 then
+          [s]
+        else
+          reverseStrings (stringSliceBytes start n s :: acc)
       else
         go (i + ol) (new :: stringSliceBytes start i s :: acc)
 
@@ -1034,63 +1033,22 @@ split : String -> String -> List String
 split sep s =
   if sep == "" then
     [s]
-  else match indexOf sep s
-    None => [s]
-    Some _ =>
-      splitFrom
-        s
-        (stringByteLength s)
-        sep
-        (stringByteLength sep)
-        (stringCodepointAtByte sep 0)
-        0
+  else
+    splitFrom s (stringByteLength s) sep (stringByteLength sep) 0
 
 -- The pieces from byte `start`. Each piece is one byte slice of `s`, so the
 -- whole split copies each byte once and decodes nothing into an array:
 -- `stringSlice lo hi` walks the UTF-8 bytes from 0 to reach `lo`, so slicing
 -- by character position is quadratic in the number of pieces.
-splitFrom : String -> Int -> String -> Int -> Int -> Int -> List String
+splitFrom : String -> Int -> String -> Int -> Int -> List String
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-splitFrom s n sep sepLen first start =
-  let i = sepFromByte s n sep sepLen first start
-  if i >= n then
-    [stringSliceBytes start n s]
+splitFrom s n sep sepLen start =
+  let i = stringFindBytesFrom sep s start
+  if i < 0 then
+    [if start == 0 then s else stringSliceBytes start n s]
   else
-    stringSliceBytes start i s :: splitFrom s n sep sepLen first (i + sepLen)
-
--- The byte offset of the first occurrence of `sep` at or after byte `i`, or
--- `n`, the byte length of `s`, when there is none. `sepLen` is `sep`'s byte
--- length, at least 1, and `first` its first codepoint as
--- `stringCodepointAtByte` packs it. `i` is on a codepoint boundary.
-sepFromByte : String -> Int -> String -> Int -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sepFromByte s n sep sepLen first i
-  | i + sepLen > n = n
-  | otherwise =
-    let packed = stringCodepointAtByte s i
-    let width = packed % 8
-    if packed == first && sepAtByte s sep sepLen (i + width) width then
-      i
-    else
-      sepFromByte s n sep sepLen first (i + width)
-
--- Whether `sep` from its byte `k` on equals `s` from its byte `i` on. Both are
--- well-formed UTF-8, so codepoints that are equal in step are equal bytes, and
--- the caller's bound keeps `i` inside `s` while `k` is inside `sep`.
-sepAtByte : String -> String -> Int -> Int -> Int -> Bool
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sepAtByte s sep sepLen i k
-  | k >= sepLen = True
-  | otherwise =
-    let packed = stringCodepointAtByte s i
-    let width = packed % 8
-    if packed == stringCodepointAtByte sep k then
-      sepAtByte s sep sepLen (i + width) (k + width)
-    else
-      False
+    stringSliceBytes start i s :: splitFrom s n sep sepLen (i + sepLen)
 
 subChars : Array Char -> Int -> Int -> String
 subChars a lo hi =
@@ -1132,18 +1090,12 @@ linesFrom s n start =
   else
     stripCR (stringSliceBytes start e s) :: linesFrom s n (e + 1)
 
--- The byte offset of the first `\n` at or after byte `i`, or `n` when there
--- is none.  A `\n` byte in UTF-8 is always a whole character, so the scan steps
--- one codepoint at a time.
+-- The byte offset of the first `\n` at or after byte `i0`, or `n` when there
+-- is none.
 newlineFrom : String -> Int -> Int -> Int
-newlineFrom s n i0 = go i0
-  where
-    go i
-      | i >= n = n
-      | otherwise =
-        let packed = stringCodepointAtByte s i
-        let c = packed / 8
-        if c == 10 then i else go (i + packed - c * 8)
+newlineFrom s n i0 =
+  let i = stringFindBytesFrom "\n" s i0
+  if i < 0 then n else i
 
 {- | The line without one trailing `\r`.
 

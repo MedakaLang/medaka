@@ -1,5 +1,5 @@
 # META
-source_lines=1762
+source_lines=1714
 stages=DESUGAR,MARK
 # SOURCE
 {- | Operations on `String` and `Char`.
@@ -940,36 +940,35 @@ replaceAll old new s = if old == "" then s else replaceAllGo old new s
 
 -- Collects the pieces between hits and the replacement, then joins them.
 replaceAllGo : String -> String -> String -> String
-replaceAllGo old new s = match indexOf old s
-  None => s
-  Some _ =>
-    stringConcat
-      (replaceAllGoFrom
-        s
-        (stringByteLength s)
-        old
-        (stringByteLength old)
-        (stringCodepointAtByte old 0)
-        new
-        0
-        [])
+replaceAllGo old new s =
+  stringConcat
+    (replaceAllGoFrom
+      s
+      (stringByteLength s)
+      old
+      (stringByteLength old)
+      new
+      0
+      [])
 
 -- `acc` holds the pieces so far, latest first. Offsets are byte offsets.
 replaceAllGoFrom : String ->
   Int ->
   String ->
   Int ->
-  Int ->
   String ->
   Int ->
   List String ->
   List String
-replaceAllGoFrom s n old ol first new start0 acc0 = go start0 acc0
+replaceAllGoFrom s n old ol new start0 acc0 = go start0 acc0
   where
     go start acc =
-      let i = sepFromByte s n old ol first start
-      if i >= n then
-        reverseStrings (stringSliceBytes start n s :: acc)
+      let i = stringFindBytesFrom old s start
+      if i < 0 then
+        if start == 0 then
+          [s]
+        else
+          reverseStrings (stringSliceBytes start n s :: acc)
       else
         go (i + ol) (new :: stringSliceBytes start i s :: acc)
 
@@ -1038,63 +1037,22 @@ split : String -> String -> List String
 split sep s =
   if sep == "" then
     [s]
-  else match indexOf sep s
-    None => [s]
-    Some _ =>
-      splitFrom
-        s
-        (stringByteLength s)
-        sep
-        (stringByteLength sep)
-        (stringCodepointAtByte sep 0)
-        0
+  else
+    splitFrom s (stringByteLength s) sep (stringByteLength sep) 0
 
 -- The pieces from byte `start`. Each piece is one byte slice of `s`, so the
 -- whole split copies each byte once and decodes nothing into an array:
 -- `stringSlice lo hi` walks the UTF-8 bytes from 0 to reach `lo`, so slicing
 -- by character position is quadratic in the number of pieces.
-splitFrom : String -> Int -> String -> Int -> Int -> Int -> List String
+splitFrom : String -> Int -> String -> Int -> Int -> List String
 -- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-splitFrom s n sep sepLen first start =
-  let i = sepFromByte s n sep sepLen first start
-  if i >= n then
-    [stringSliceBytes start n s]
+splitFrom s n sep sepLen start =
+  let i = stringFindBytesFrom sep s start
+  if i < 0 then
+    [if start == 0 then s else stringSliceBytes start n s]
   else
-    stringSliceBytes start i s :: splitFrom s n sep sepLen first (i + sepLen)
-
--- The byte offset of the first occurrence of `sep` at or after byte `i`, or
--- `n`, the byte length of `s`, when there is none. `sepLen` is `sep`'s byte
--- length, at least 1, and `first` its first codepoint as
--- `stringCodepointAtByte` packs it. `i` is on a codepoint boundary.
-sepFromByte : String -> Int -> String -> Int -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sepFromByte s n sep sepLen first i
-  | i + sepLen > n = n
-  | otherwise =
-    let packed = stringCodepointAtByte s i
-    let width = packed % 8
-    if packed == first && sepAtByte s sep sepLen (i + width) width then
-      i
-    else
-      sepFromByte s n sep sepLen first (i + width)
-
--- Whether `sep` from its byte `k` on equals `s` from its byte `i` on. Both are
--- well-formed UTF-8, so codepoints that are equal in step are equal bytes, and
--- the caller's bound keeps `i` inside `s` while `k` is inside `sep`.
-sepAtByte : String -> String -> Int -> Int -> Int -> Bool
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sepAtByte s sep sepLen i k
-  | k >= sepLen = True
-  | otherwise =
-    let packed = stringCodepointAtByte s i
-    let width = packed % 8
-    if packed == stringCodepointAtByte sep k then
-      sepAtByte s sep sepLen (i + width) (k + width)
-    else
-      False
+    stringSliceBytes start i s :: splitFrom s n sep sepLen (i + sepLen)
 
 subChars : Array Char -> Int -> Int -> String
 subChars a lo hi =
@@ -1136,18 +1094,12 @@ linesFrom s n start =
   else
     stripCR (stringSliceBytes start e s) :: linesFrom s n (e + 1)
 
--- The byte offset of the first `\n` at or after byte `i`, or `n` when there
--- is none.  A `\n` byte in UTF-8 is always a whole character, so the scan steps
--- one codepoint at a time.
+-- The byte offset of the first `\n` at or after byte `i0`, or `n` when there
+-- is none.
 newlineFrom : String -> Int -> Int -> Int
-newlineFrom s n i0 = go i0
-  where
-    go i
-      | i >= n = n
-      | otherwise =
-        let packed = stringCodepointAtByte s i
-        let c = packed / 8
-        if c == 10 then i else go (i + packed - c * 8)
+newlineFrom s n i0 =
+  let i = stringFindBytesFrom "\n" s i0
+  if i < 0 then n else i
 
 {- | The line without one trailing `\r`.
 
@@ -1903,9 +1855,9 @@ propRows =
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "replaceAllGo" ((PVar "old") (PVar "new") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "old")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceAllGoFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "old")) (EApp (EVar "stringByteLength") (EVar "old"))) (EApp (EApp (EVar "stringCodepointAtByte") (EVar "old")) (ELit (LInt 0)))) (EVar "new")) (ELit (LInt 0))) (EListLit))))))
-(DTypeSig false "replaceAllGoFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "replaceAllGoFrom" ((PVar "s") (PVar "n") (PVar "old") (PVar "ol") (PVar "first") (PVar "new") (PVar "start0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "old")) (EVar "ol")) (EVar "first")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "reverseStrings") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")) (EVar "acc"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "ol"))) (EBinOp "::" (EVar "new") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EVar "acc")))))))))) (EApp (EApp (EVar "go") (EVar "start0")) (EVar "acc0"))))
+(DFunDef false "replaceAllGo" ((PVar "old") (PVar "new") (PVar "s")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceAllGoFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "old")) (EApp (EVar "stringByteLength") (EVar "old"))) (EVar "new")) (ELit (LInt 0))) (EListLit))))
+(DTypeSig false "replaceAllGoFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "replaceAllGoFrom" ((PVar "s") (PVar "n") (PVar "old") (PVar "ol") (PVar "new") (PVar "start0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "old")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EListLit (EVar "s")) (EApp (EVar "reverseStrings") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")) (EVar "acc")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "ol"))) (EBinOp "::" (EVar "new") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EVar "acc")))))))))) (EApp (EApp (EVar "go") (EVar "start0")) (EVar "acc0"))))
 (DTypeSig false "reverseStrings" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reverseStrings" ((PVar "xs")) (EApp (EApp (EVar "reverseStringsGo") (EVar "xs")) (EListLit)))
 (DTypeSig false "reverseStringsGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -1920,13 +1872,9 @@ propRows =
 (DTypeSig true "splitAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "splitAt" ((PVar "n") (PVar "s")) (ETuple (EApp (EApp (EVar "take") (EVar "n")) (EVar "s")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "s"))))
 (DTypeSig true "split" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "sep")) (EVar "s")) (arm (PCon "None") () (EListLit (EVar "s"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (EApp (EApp (EVar "stringCodepointAtByte") (EVar "sep")) (ELit (LInt 0)))) (ELit (LInt 0)))))))
-(DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "first") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
-(DTypeSig false "sepFromByte" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "sepFromByte" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "first") (PVar "i")) (EIf (EBinOp ">" (EBinOp "+" (EVar "i") (EVar "sepLen")) (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "width") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "packed") (EVar "first")) (EApp (EApp (EApp (EApp (EApp (EVar "sepAtByte") (EVar "s")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "width"))) (EVar "width"))) (EVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EBinOp "+" (EVar "i") (EVar "width")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "sepAtByte" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
-(DFunDef false "sepAtByte" ((PVar "s") (PVar "sep") (PVar "sepLen") (PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EVar "sepLen")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "width") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "sep")) (EVar "k"))) (EApp (EApp (EApp (EApp (EApp (EVar "sepAtByte") (EVar "s")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "width"))) (EBinOp "+" (EVar "k") (EVar "width"))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (ELit (LInt 0)))))
+(DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1934,7 +1882,7 @@ propRows =
 (DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "c") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LInt 10))) (EVar "i") (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "packed")) (EBinOp "*" (EVar "c") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripCR" ((PVar "line")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "\r"))) (EVar "line")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "line")) (ELit (LInt 1)))) (EVar "line")) (EVar "line")))
 (DTypeSig true "words" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2220,9 +2168,9 @@ propRows =
 (DTypeSig true "replaceAll" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "replaceAll" ((PVar "old") (PVar "new") (PVar "s")) (EIf (EBinOp "==" (EVar "old") (ELit (LString ""))) (EVar "s") (EApp (EApp (EApp (EVar "replaceAllGo") (EVar "old")) (EVar "new")) (EVar "s"))))
 (DTypeSig false "replaceAllGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "replaceAllGo" ((PVar "old") (PVar "new") (PVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "old")) (EVar "s")) (arm (PCon "None") () (EVar "s")) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceAllGoFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "old")) (EApp (EVar "stringByteLength") (EVar "old"))) (EApp (EApp (EVar "stringCodepointAtByte") (EVar "old")) (ELit (LInt 0)))) (EVar "new")) (ELit (LInt 0))) (EListLit))))))
-(DTypeSig false "replaceAllGoFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "replaceAllGoFrom" ((PVar "s") (PVar "n") (PVar "old") (PVar "ol") (PVar "first") (PVar "new") (PVar "start0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "old")) (EVar "ol")) (EVar "first")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EApp (EVar "reverseStrings") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")) (EVar "acc"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "ol"))) (EBinOp "::" (EVar "new") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EVar "acc")))))))))) (EApp (EApp (EVar "go") (EVar "start0")) (EVar "acc0"))))
+(DFunDef false "replaceAllGo" ((PVar "old") (PVar "new") (PVar "s")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceAllGoFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "old")) (EApp (EVar "stringByteLength") (EVar "old"))) (EVar "new")) (ELit (LInt 0))) (EListLit))))
+(DTypeSig false "replaceAllGoFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))))
+(DFunDef false "replaceAllGoFrom" ((PVar "s") (PVar "n") (PVar "old") (PVar "ol") (PVar "new") (PVar "start0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "start") (PVar "acc")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "old")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EListLit (EVar "s")) (EApp (EVar "reverseStrings") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")) (EVar "acc")))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "ol"))) (EBinOp "::" (EVar "new") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EVar "acc")))))))))) (EApp (EApp (EVar "go") (EVar "start0")) (EVar "acc0"))))
 (DTypeSig false "reverseStrings" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "reverseStrings" ((PVar "xs")) (EApp (EApp (EVar "reverseStringsGo") (EVar "xs")) (EListLit)))
 (DTypeSig false "reverseStringsGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -2237,13 +2185,9 @@ propRows =
 (DTypeSig true "splitAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "splitAt" ((PVar "n") (PVar "s")) (ETuple (EApp (EApp (EVar "take") (EVar "n")) (EVar "s")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "s"))))
 (DTypeSig true "split" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EMatch (EApp (EApp (EVar "indexOf") (EVar "sep")) (EVar "s")) (arm (PCon "None") () (EListLit (EVar "s"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (EApp (EApp (EVar "stringCodepointAtByte") (EVar "sep")) (ELit (LInt 0)))) (ELit (LInt 0)))))))
-(DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "first") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s"))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
-(DTypeSig false "sepFromByte" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "sepFromByte" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "first") (PVar "i")) (EIf (EBinOp ">" (EBinOp "+" (EVar "i") (EVar "sepLen")) (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "width") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "packed") (EVar "first")) (EApp (EApp (EApp (EApp (EApp (EVar "sepAtByte") (EVar "s")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "width"))) (EVar "width"))) (EVar "i") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "sepFromByte") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EVar "first")) (EBinOp "+" (EVar "i") (EVar "width")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "sepAtByte" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))))
-(DFunDef false "sepAtByte" ((PVar "s") (PVar "sep") (PVar "sepLen") (PVar "i") (PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EVar "sepLen")) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "width") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "sep")) (EVar "k"))) (EApp (EApp (EApp (EApp (EApp (EVar "sepAtByte") (EVar "s")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "width"))) (EBinOp "+" (EVar "k") (EVar "width"))) (EVar "False")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (ELit (LInt 0)))))
+(DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
+(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2251,7 +2195,7 @@ propRows =
 (DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "i"))) (DoLet false false (PVar "c") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LInt 10))) (EVar "i") (EApp (EVar "go") (EBinOp "-" (EBinOp "+" (EVar "i") (EVar "packed")) (EBinOp "*" (EVar "c") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stripCR" ((PVar "line")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "\r"))) (EVar "line")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "line")) (ELit (LInt 1)))) (EVar "line")) (EVar "line")))
 (DTypeSig true "words" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
