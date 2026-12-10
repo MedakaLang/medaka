@@ -127,7 +127,7 @@ static __attribute__((noinline)) const char *start_frame(const mdk_vm_program *p
         ? (mdk_vm_frame){MDK_VM_APPLY_FRAME, count, 0, count}
         : (mdk_vm_frame){entry, 0, 0, entry_words}))
     return "VM allocation failure";
-  if (count) memcpy(stack->words, arguments, (size_t)count * sizeof(*arguments));
+  mdk_vm_move_down(stack->words, arguments, count);
   /* A validated bytecode closure with all its arguments already has the
      callee's slot order. Charge the application before growing its locals,
      as the general apply continuation does. */
@@ -419,8 +419,7 @@ enter_frame:
     size_t words = (size_t)transfer.count + 1;
     if (words > stack.word_limit - base) goto stack_limited;
     if (!mdk_vm_stack_resize(&stack, base + words)) goto failed;
-    if (transfer.count) memcpy(stack.words + base, transfer.arguments,
-                                (size_t)transfer.count * sizeof(*stack.words));
+    mdk_vm_move_down(stack.words + base, transfer.arguments, transfer.count);
     stack.words[base + transfer.count] = transfer.value;
     *frame = (mdk_vm_frame){MDK_VM_APPLY_FRAME, transfer.count, base, base + transfer.count};
     GC_reachable_here(transfer.arguments);
@@ -445,8 +444,7 @@ enter_frame:
       reason = "invalid apply continuation"; goto failed;
     }
     value = stack.words[base + remaining];
-    if (remaining) memmove(stack.words + base + 1, stack.words + base,
-                            remaining * sizeof(*stack.words));
+    mdk_vm_move_up(stack.words + base + 1, stack.words + base, remaining);
     stack.words[base] = value;
     frame->operands = base;
     apply_count = (uint32_t)remaining;
@@ -974,7 +972,7 @@ tail_call:
     if (callee->slots == function->slots) {
       /* The next activation has the same layout. Its outgoing arguments
          start above all frame slots and can be copied without overlap. */
-      memcpy(stack.words + base, stack.words + source, arity * sizeof(*stack.words));
+      mdk_vm_move_down(stack.words + base, stack.words + source, arity);
       memset(stack.words + base + arity, 0, (source - base) * sizeof(*stack.words));
       stack.word_count = source;
       frame->function = owner = target;
@@ -986,8 +984,7 @@ tail_call:
     if (words > stack.word_limit - base) goto stack_limited;
     size_t end = base + words;
     if (end > stack.word_count && !mdk_vm_stack_resize(&stack, end)) goto failed;
-    if (arity)
-      memmove(stack.words + base, stack.words + source, (size_t)arity * sizeof(*stack.words));
+    mdk_vm_move_down(stack.words + base, stack.words + source, arity);
     if (!mdk_vm_stack_resize(&stack, end)) goto failed;
     if (callee->slots > arity)
       memset(stack.words + base + arity, 0, (callee->slots - arity) * sizeof(*stack.words));
@@ -1006,7 +1003,7 @@ call_native:
     if (opcode == MDK_BC_TAIL_EXACT) {
       if (base != frame->operands) { reason = "tail call leaves operands"; goto failed; }
       size_t words = (size_t)count + 1;
-      memmove(stack.words + frame->base, stack.words + base, words * sizeof(*stack.words));
+      mdk_vm_move_down(stack.words + frame->base, stack.words + base, words);
       mdk_vm_stack_shrink(&stack, frame->base + words);
       *frame = (mdk_vm_frame){MDK_VM_NATIVE_FRAME, 0, frame->base, stack.word_count};
     } else if (!mdk_vm_stack_frame(&stack,
@@ -1022,8 +1019,7 @@ apply_known:
     const mdk_vm_reference *ref = program->references + OPERAND(0);
     value = ref->kind == 1 ? ref->native : mdk_vm_closure_new(program, ref->function, NULL);
     if (!value || !mdk_vm_stack_push(&stack, value)) goto failed;
-    if (count) memmove(stack.words + source + 1, stack.words + source,
-                       (size_t)count * sizeof(*stack.words));
+    mdk_vm_move_up(stack.words + source + 1, stack.words + source, count);
     stack.words[source] = value;
     apply_count = count;
     opcode = opcode == MDK_BC_TAIL_EXACT ? MDK_BC_TAIL_DYNAMIC : MDK_BC_CALL_DYNAMIC;
@@ -1082,7 +1078,7 @@ dynamic_call:
     if (apply_count > info.arity) {
       size_t count = (size_t)apply_count + 1;
       uint32_t remaining = apply_count - info.arity;
-      if (source != base) memmove(stack.words + base, stack.words + source, count * sizeof(*stack.words));
+      if (source != base) mdk_vm_move_down(stack.words + base, stack.words + source, count);
       /* Rotate [closure, saturated args, surplus] to [surplus, closure, args].
          The continuation's words stay below the callee's cleanup boundary. */
       reverse_words(stack.words + base, (size_t)info.arity + 1);
@@ -1101,8 +1097,7 @@ dynamic_call:
     if (words > stack.word_limit - base) goto stack_limited;
     size_t end = base + words;
     if (end > stack.word_count && !mdk_vm_stack_resize(&stack, end)) goto failed;
-    if (apply_count)
-      memmove(stack.words + base, stack.words + source + 1, (size_t)apply_count * sizeof(*stack.words));
+    mdk_vm_move_down(stack.words + base, stack.words + source + 1, apply_count);
     if (slots > apply_count)
       memset(stack.words + base + apply_count, 0, (slots - apply_count) * sizeof(*stack.words));
     stack.words[end - 1] = callee_closure;

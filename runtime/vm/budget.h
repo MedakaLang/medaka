@@ -19,6 +19,8 @@ typedef struct program_return {
   uint32_t function;
 } program_return;
 
+enum { MDK_VM_FIRST_SITES = 4 };
+
 typedef struct mdk_vm_budget {
   struct mdk_call_scope source_scope;
   struct mdk_vm_budget *parent, *root;
@@ -36,6 +38,9 @@ typedef struct mdk_vm_budget {
   size_t peak_words, peak_frames;
   mdk_vm_call_site *sites;
   size_t site_count, site_capacity;
+  /* Last, and not cleared on entry: most executions save at most this many
+     sites at once, and so allocate none. */
+  mdk_vm_call_site first_sites[MDK_VM_FIRST_SITES];
 } mdk_vm_budget;
 
 int mdk_vm_budget_enter(mdk_vm_budget *, mdk_vm_stack *, const mdk_vm_program *, uint64_t);

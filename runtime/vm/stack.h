@@ -64,6 +64,37 @@ static inline int mdk_vm_stack_push(mdk_vm_stack *stack, mdk_vm_word word) {
   mdk_vm_stack_grow_reserved(stack, at + 1);
   return 1;
 }
+/* A wide load of words that were stored one at a time just before waits for
+   those stores to leave the store buffer, which costs several times the copy
+   itself. The words a call moves are such words, so a few of them move one
+   by one. The barrier keeps the compiler from merging the loads again. */
+#define MDK_VM_NARROW_LOADS() __asm__ volatile("" ::: "memory")
+enum { MDK_VM_FEW_WORDS = 8 };
+
+/* `to` may overlap `from` from below. */
+static inline void mdk_vm_move_down(mdk_vm_word *to, const mdk_vm_word *from, size_t count) {
+  if (count > MDK_VM_FEW_WORDS) {
+    memmove(to, from, count * sizeof(*to));
+    return;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    to[i] = from[i];
+    MDK_VM_NARROW_LOADS();
+  }
+}
+
+/* `to` may overlap `from` from above. */
+static inline void mdk_vm_move_up(mdk_vm_word *to, const mdk_vm_word *from, size_t count) {
+  if (count > MDK_VM_FEW_WORDS) {
+    memmove(to, from, count * sizeof(*to));
+    return;
+  }
+  for (size_t i = count; i-- > 0;) {
+    to[i] = from[i];
+    MDK_VM_NARROW_LOADS();
+  }
+}
+
 static inline void mdk_vm_stack_frame_reserved(mdk_vm_stack *stack, mdk_vm_frame frame) {
   stack->frames[stack->frame_count++] = frame;
   if (stack->frame_count > stack->peak_frames)

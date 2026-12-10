@@ -7,11 +7,35 @@
 
 extern void *mdk_alloc(long long);
 
+/* The addresses measured since the last collection: the size of the collector
+   block that starts there, or 0 when none does. A block that a value refers
+   to is neither freed nor moved, so its size stands until a collection may
+   have given its address to another block; the blocks this runtime frees by
+   hand (stacks, roots, tables) are never values. A static cell stays outside
+   the heap. The addresses are hidden, so a row keeps no block alive. */
+enum { MEASURED = 32 };
+static _Thread_local struct { GC_hidden_pointer address; size_t bytes; } measured[MEASURED];
+static _Thread_local GC_word measured_at;
+
+static size_t heap_bytes(const void *pointer) {
+  GC_word now = GC_get_gc_no();
+  GC_hidden_pointer address = GC_HIDE_POINTER(pointer);
+  unsigned slot = (unsigned)((uintptr_t)pointer >> 4) & (MEASURED - 1);
+  if (now != measured_at) {
+    memset(measured, 0, sizeof(measured));
+    measured_at = now;
+  } else if (measured[slot].address == address) return measured[slot].bytes;
+  size_t bytes = GC_base((void *)pointer) == pointer ? GC_size(pointer) : 0;
+  measured[slot].address = address;
+  measured[slot].bytes = bytes;
+  return bytes;
+}
+
 mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
   if (!value || (value & 1) || minimum_words > SIZE_MAX / sizeof(mdk_vm_word)) return NULL;
   void *pointer = (void *)(uintptr_t)value;
-  if (GC_base(pointer) != pointer || GC_size(pointer) < minimum_words * sizeof(mdk_vm_word))
-    return NULL;
+  size_t bytes = heap_bytes(pointer);
+  if (!bytes || bytes < minimum_words * sizeof(mdk_vm_word)) return NULL;
   return pointer;
 }
 
@@ -25,8 +49,8 @@ mdk_vm_word *mdk_vm_cell(mdk_vm_word value, size_t minimum_words) {
 }
 
 static size_t cell_bytes(const mdk_vm_word *cell) {
-  if (GC_base((void *)cell) == cell) return GC_size((void *)cell);
-  return (size_t)mdk_static_cell_bytes(cell);
+  size_t bytes = heap_bytes(cell);
+  return bytes ? bytes : (size_t)mdk_static_cell_bytes(cell);
 }
 
 size_t mdk_vm_storage_words(mdk_vm_word value) {
@@ -48,14 +72,14 @@ int mdk_vm_string(mdk_vm_word value) {
 int mdk_vm_byteblock(mdk_vm_word value, size_t *length) {
   mdk_vm_word *cell = mdk_vm_heap_cell(value, 2);
   if (!cell || cell[0] != MDK_BYTEBLOCK_TAG || cell[1] < 0 ||
-      (uint64_t)cell[1] > GC_size(cell) - 2 * sizeof(*cell)) return 0;
+      (uint64_t)cell[1] > heap_bytes(cell) - 2 * sizeof(*cell)) return 0;
   *length = (size_t)cell[1];
   return 1;
 }
 
 int mdk_vm_array(mdk_vm_word value, size_t *length) {
   mdk_vm_word *cell = mdk_vm_heap_cell(value, 1);
-  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > GC_size(cell) / sizeof(*cell) - 1)
+  if (!cell || cell[0] < 0 || (uint64_t)cell[0] > heap_bytes(cell) / sizeof(*cell) - 1)
     return 0;
   *length = (size_t)cell[0];
   return 1;
@@ -105,7 +129,7 @@ mdk_vm_word mdk_vm_make_cell(mdk_vm_word header, size_t count, const mdk_vm_word
   mdk_vm_word *cell = mdk_alloc((long long)((count + 1) * sizeof(*cell)));
   if (!cell) return 0;
   cell[0] = header;
-  if (count) memcpy(cell + 1, fields, count * sizeof(*cell));
+  mdk_vm_move_down(cell + 1, fields, count);
   return (mdk_vm_word)(uintptr_t)cell;
 }
 

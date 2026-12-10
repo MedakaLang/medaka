@@ -19,7 +19,7 @@ mdk_vm_word mdk_vm_closure_new(const mdk_vm_program *program, uint32_t target,
   cell[MDK_CLOSURE_VECTOR_SLOT] = (mdk_vm_word)(uintptr_t)mdk_vm_enter_closure;
   cell[MDK_CLOSURE_CAPTURE_START] = (mdk_vm_word)(uintptr_t)program;
   cell[MDK_CLOSURE_CAPTURE_START + 1] = target;
-  if (count) memcpy(cell + MDK_VM_CAPTURE_START, captures, count * sizeof(*cell));
+  mdk_vm_move_down(cell + MDK_VM_CAPTURE_START, captures, count);
   return (mdk_vm_word)(uintptr_t)cell;
 }
 
@@ -38,7 +38,7 @@ int mdk_vm_closure_target(mdk_vm_word value, const mdk_vm_program *current,
       (uint64_t)index >= program->function_count) return 0;
   const mdk_vm_function *function = program->functions + index;
   if (cell[0] != function->arguments ||
-      (function->captures && function->captures > GC_size(cell) / sizeof(*cell) - MDK_VM_CAPTURE_START)) return 0;
+      (function->captures && function->captures > mdk_vm_storage_words(value) - MDK_VM_CAPTURE_START)) return 0;
   *owner = program;
   *target = (uint32_t)index;
   return 1;

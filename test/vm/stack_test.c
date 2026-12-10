@@ -105,6 +105,23 @@ static int reuse_test(void) {
   return ok;
 }
 
+/* A few words move one at a time and many in one call; either way the
+   regions may overlap in the stated direction. */
+static int move_test(void) {
+  enum { MANY = 3 * MDK_VM_FEW_WORDS };
+  for (size_t count = 0; count <= MANY; ++count) {
+    mdk_vm_word down[MANY + 2], up[MANY + 2];
+    for (size_t i = 0; i < MANY + 2; ++i) down[i] = up[i] = (mdk_vm_word)(100 + i);
+    mdk_vm_move_down(down, down + 1, count);
+    mdk_vm_move_up(up + 1, up, count);
+    for (size_t i = 0; i < count; ++i)
+      if (down[i] != (mdk_vm_word)(101 + i) || up[i + 1] != (mdk_vm_word)(100 + i)) return 0;
+    if (down[count] != (mdk_vm_word)(100 + count) || up[0] != 100 ||
+        up[count + 1] != (mdk_vm_word)(101 + count)) return 0;
+  }
+  return 1;
+}
+
 int vm_stack_tests(void) {
   mdk_vm_stack stack;
   mdk_vm_frame frame = {7, 11, 13, 17};
@@ -123,7 +140,7 @@ int vm_stack_tests(void) {
       stack.frames[0].function != 7 || stack.frames[1].operands != 17)
     goto fail_stack;
   mdk_vm_stack_destroy(&stack);
-  if (!root_test() || !reuse_test()) goto fail;
+  if (!root_test() || !reuse_test() || !move_test()) goto fail;
   return 0;
 fail_stack:
   mdk_vm_stack_destroy(&stack);

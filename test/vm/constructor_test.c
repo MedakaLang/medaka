@@ -2,6 +2,7 @@
 #include "vm/opcodes.h"
 #include "vm/value.h"
 #include "vm/vm.h"
+#include <gc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -120,8 +121,29 @@ static int builder_projection(void) {
   return refused(o, "invalid planned type identity");
 }
 
+/* A cell's size is remembered between collections, and so is an address
+   that starts no block; a collection forgets both. */
+static int measured_cells(void) {
+  mdk_vm_word fields[3] = {3, 5, 7};
+  mdk_vm_word local[4] = {MDK_TUPLE_TAG, 3, 5, 7};
+  mdk_vm_word cell = mdk_vm_make_cell(MDK_TUPLE_TAG, 3, fields);
+  if (!cell) return 0;
+  mdk_vm_word inside = cell + (mdk_vm_word)sizeof(mdk_vm_word);
+  size_t words = mdk_vm_storage_words(cell);
+  for (int round = 0; round < 3; ++round) {
+    if (round == 2) GC_gcollect();
+    if (!mdk_vm_heap_cell(cell, 4) || mdk_vm_heap_cell(cell, words + 1) ||
+        mdk_vm_storage_words(cell) != words || !mdk_vm_tuple(cell, 3) ||
+        mdk_vm_heap_cell(inside, 1) || mdk_vm_cell(inside, 1) ||
+        mdk_vm_cell((mdk_vm_word)(uintptr_t)local, 1) ||
+        mdk_vm_storage_words((mdk_vm_word)(uintptr_t)local)) return 0;
+  }
+  GC_reachable_here((void *)(uintptr_t)cell);
+  return words >= 4;
+}
+
 int vm_constructor_tests(void) {
-  if (!builder_projection()) goto fail;
+  if (!builder_projection() || !measured_cells()) goto fail;
   const struct { const char *type, *name; unsigned ord, arity; mdk_vm_word header; } rows[] = {
     {"Option", "Some", 0, 1, MDK_TAG_SOME}, {"Option", "None", 1, 0, MDK_TAG_NONE},
     {"Result", "Ok", 0, 1, MDK_TAG_OK}, {"Result", "Err", 1, 1, MDK_TAG_ERR},
