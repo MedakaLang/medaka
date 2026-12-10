@@ -34,6 +34,14 @@ test "index links the type and the function to distinct anchors" =
     ["[`HmacKey`](m.md#hmackey)", "[`hmacKey`](m.md#hmackey-1)"]
     (renderIndex [collidingPage])
 
+test "the index gives a value's type and a type's declaration line after the link" =
+  expectTextContainsAll
+    [
+      "- [`HmacKey`](m.md#hmackey): `data HmacKey = HmacKey`\n",
+      "- [`hmacKey`](m.md#hmackey-1): `Int -> HmacKey`\n",
+    ]
+    (renderIndex [collidingPage])
+
 -- A function named like its module collides with the page title heading.
 titlePage : ModuleDoc
 titlePage = ModuleDoc "m" "" [DocEntry "m" "m : Int" "" "A value." KPlain 2] []

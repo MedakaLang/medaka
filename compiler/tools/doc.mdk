@@ -1783,7 +1783,8 @@ inventoryEntryJson moduleName (DocEntry name sig _ _ _ _) = jObject [
 ]
 
 -- Index page: one heading per module (linked to its page) with the module's
--- one-line summary, then a link to every function and type on the page.
+-- one-line summary, then a link to every function and type on the page, each
+-- followed by its type or the first line of its declaration.
 -- Instances are not listed: a reader looks a type up, not `Eq Int`.
 export
 renderIndex : List ModuleDoc -> String
@@ -1802,7 +1803,23 @@ renderIndexModule (ModuleDoc name header entries _) =
 
 renderIndexLink : String -> AnchorTable -> DocEntry -> String
 renderIndexLink moduleName tbl e = match e
-  DocEntry name _ _ _ _ _ => "- [`\{name}`](\{moduleName}.md#\{anchorOf tbl e})"
+  DocEntry name sig _ _ _ _ =>
+    "- [`\{name}`](\{moduleName}.md#\{anchorOf tbl e})\{indexSignature name sig}"
+
+-- What the index says of an entry after its link: a value's type, or the first
+-- line of a type's declaration.  A search of the index for a name is then
+-- answered with what the name is, with no page to open.
+indexSignature : String -> String -> String
+indexSignature name sig = match splitNl sig
+  [] => ""
+  first :: _ =>
+    let own = "\{name} : "
+    if first == "" then
+      ""
+    else if startsWith own first then
+      ": `\{dsub (dlen own) (dlen first) first}`"
+    else
+      ": `\{first}`"
 
 -- The first sentence of a prose block: up to and including the first `.`
 -- that ends a word, or the first line when there is none.  Newlines inside
