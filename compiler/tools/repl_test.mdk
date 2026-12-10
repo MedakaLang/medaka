@@ -138,6 +138,25 @@ test "a session under the require link policy runs against the linked standard l
     (Ok (0, "\{banner}> val a : Int\n> 42 : Int\n> ", ""))
     (promptWith ["MEDAKA_VM_LINK=require"] "a = 41\na + 1\n:q\n")
 
+-- The standard library's callers of these run natively from the linked
+-- package, so no check of the input's bytecode sees them.
+test "an input starts no subprocess and opens no socket, by any route, and the session goes on" =
+  let source =
+    "import io.{runCommandOk}\nrunCommand \"echo\" [\"hi\"]\nrunCommandOk \"echo\" [\"hi\"]\ngo x = runCommand \"echo\" [x]\ngo \"a\"\nimport net.{resolve}\nresolve \"localhost\"\n1 + 1\n"
+  let expected =
+    "\{banner}> > > > val go : String -> <Exec \"echo\"> Result String (Int, String, String)\n> > > > 2 : Int\n> "
+  let noSubprocess =
+    "<repl>: `medaka repl` does not start a subprocess; run a program that does under a policy that grants `Exec`, `medaka run --policy <file>`\n"
+  let noNetwork =
+    "<repl>: `medaka repl` does not use the network; build a program that does with `medaka build`\n"
+  expectEqual
+    (Ok (
+      0,
+      expected,
+      noSubprocess ++ noSubprocess ++ noSubprocess ++ noNetwork,
+    ))
+    (prompt source)
+
 test "an import at the prompt serves the inputs after it, and a session name shadows an imported one" =
   let source =
     "import list.{reverse}\nreverse [1, 2, 3]\nimport map as M\nm = M.fromList [(1, \"a\")]\nM.get 1 m\nreverse x = x\nreverse [1, 2]\nimport nosuchmodule\nm\n"

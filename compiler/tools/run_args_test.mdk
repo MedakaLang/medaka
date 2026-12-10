@@ -1,5 +1,6 @@
 import tools.run_args.{
-  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven
+  RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven,
+  runPolicyFlag
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, expectFalse,
@@ -582,3 +583,16 @@ test "run switch scan matrix" =
         [],
       ),
     ])
+
+test "a run names at most one policy, before the program file" = expectAll [
+  expectEqual (Ok None) (runPolicyFlag ["main.mdk", "--policy", "p.toml"]),
+  expectEqual
+    (Ok (Some "p.toml"))
+    (runPolicyFlag ["--json", "--policy", "p.toml", "main.mdk"]),
+  expectEqual
+    (Ok (Some "p.toml"))
+    (runPolicyFlag ["--policy=p.toml", "--engine", "vm", "main.mdk"]),
+  expectEqual
+    (Err "`--policy` is given more than once; give one policy file")
+    (runPolicyFlag ["--policy", "p.toml", "--policy=q.toml", "main.mdk"]),
+]

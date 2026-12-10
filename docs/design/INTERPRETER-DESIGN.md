@@ -823,6 +823,13 @@ After V4 there are four engines:
   refused until #4414 rules the exec gate, and the refusal message says "refused by
   policy" rather than "the engine lacks it". Widening silently would be a severity
   increase (`[W-QUIETER]`).
+  `medaka run --policy <file>` is the gate's opt-in form (`compiler/tools/run_policy.mdk`):
+  the file's `[agent.capabilities]` must admit the manifest of `main`, or the run is
+  refused before evaluation (`T-RUN-POLICY`), and under an admitting policy the VM
+  starts `runCommand` and `runCommandBatch`. Without a policy the set is refused as
+  before. A REPL session takes no policy and links the standard library's callers
+  natively, so the runtime withholds a subprocess, a socket and the stdio channel from
+  a session's inputs at the point of acquisition (`mdk_session_withheld`).
 - The interpreter-specific gates (`diff_compiler_eval_scaling.sh`, the `eval_*` fixture
   corpora, `profile_eval_main`) keep running on `eval`; `vm` gets its own scaling arm
   with a recursion-depth shape, which #1033 notes no arm has today.
@@ -1006,7 +1013,8 @@ named so overturning is cheap.
   baked fingerprint; OCaml's toplevel links its stdlib the same way. Alternative: a
   shared library, if binary size proves a problem.
 - **D7. Exec posture** is #4414's decision in the policy epic, not this design's; not
-  re-raised. The VM rewords the refusal as policy rather than an engine gap.
+  re-raised. The VM rewords the refusal as policy rather than an engine gap, and starts
+  a subprocess only under `medaka run --policy <file>`.
 - **D8. The REPL's agent surface is an MCP session tool over a JSON-lines protocol**
   (adopted; Q2, Q3). Jupyter's kernel protocol is the precedent; `medaka mcp` is already
   the repo's agent surface. The `repl --json` mode is the same protocol on stdio, not an

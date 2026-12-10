@@ -1,0 +1,4 @@
+# What the fixtures' honest script needs, and nothing else.
+[agent.capabilities]
+Stdout = true
+Exec = ["echo", "printf"]

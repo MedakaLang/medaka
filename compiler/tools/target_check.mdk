@@ -5,7 +5,8 @@ import types.capability_manifest.{
 }
 import types.capability_policy.{manifestAllowed}
 import driver.main_autoprint.{mainEntryKey}
-import tools.check_policy.{frozenAtomText}
+import tools.check_policy.{frozenAtomText, policyLabels}
+import tools.run_policy.{RunPolicy(..), policyEntries}
 -- compiler/tools/target_check.mdk — does a program fit a target profile?
 -- Three rules.  The entry's invocation summary, cut to the labels a profile
 -- gates, is judged by the same subsumption `check-policy` uses, and a refusal
@@ -18,6 +19,7 @@ import tools.check_policy.{frozenAtomText}
 import backend.emit_target.{Backend(..), profileColumn}
 import frontend.ast.{
   Decl(..),
+  EffParamTy,
   ExternBind(..),
   ExternDecl(..),
   LetBind(..),
@@ -28,7 +30,7 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs}
 import backend.core_validate.{unprovidedOn, isUnprovidedOn}
-import backend.extern_catalog.{GapKind(..), gapKindName}
+import backend.extern_catalog.{GapKind(..), gapKindName, policyHeld}
 import types.target_profile.{
   TargetProfile,
   buildable,
@@ -82,6 +84,20 @@ export
 targetNotProvidedCode : DiagCode
 targetNotProvidedCode = TTargetNotProvided
 
+export
+runPolicyCode : DiagCode
+runPolicyCode = TRunPolicy
+
+-- What a run is held to beyond its profile: the policy it was started under,
+-- and whether its engine is the VM, which starts the built-ins a policy
+-- admits (`policyHeld`); the tree evaluator binds none of them.
+public export data RunTerms = RunTerms { policy : Option RunPolicy, vm : Bool }
+
+-- A check or a build is held to its profile alone.
+export
+profileAlone : RunTerms
+profileAlone = RunTerms { policy = None, vm = True }
+
 -- The refusals of the program whose entry file is `file`; `[]` admits it.
 -- `paths` maps each module to its file, where a refused extern is located.  A
 -- program with no `main` of its own has no entry to judge, and that is a
@@ -98,7 +114,21 @@ targetRefusal : TargetProfile ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-targetRefusal profile file paths analysis =
+targetRefusal = runRefusal profileAlone
+
+-- `targetRefusal` for a run held to `terms` as well.  A policy is judged once
+-- the profile's capability rule admits the entry, and a policy that refuses
+-- it is the verdict: no built-in is judged for a program that will not start.
+-- A policy that admits it admits the built-ins held for one (`policyHeld`),
+-- on an engine that starts them.
+export
+runRefusal : RunTerms ->
+  TargetProfile ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  List Diag
+runRefusal terms profile file paths analysis =
   match lookupAssoc "main" analysis.tiSchemes
     None => [missingEntryDiag profile file]
     Some sch =>
@@ -107,7 +137,9 @@ targetRefusal profile file paths analysis =
         Some d => match bound
           [] => [d]
           ds => ds
-        None => bound ++ builtinRefusals profile file paths analysis
+        None => match policyRefusal terms analysis
+          Some d => bound ++ [d]
+          None => bound ++ builtinRefusals terms profile file paths analysis
 
 -- The file a target refusal is located in: a refused extern's module, else
 -- the entry.
@@ -195,6 +227,97 @@ manifestCapabilityRefusal profile analysis manifest =
           (dedup labels ++ ioLabels)
           lines)
 
+-- ── the policy rule ─────────────────────────────────────────────────────────
+-- Everything the entry performs, a label of the program's own included, must
+-- be granted by the policy the run was started under.  The demand is the
+-- entry's checked manifest, the one the capability rule read, and the
+-- comparison is `check-policy`'s.
+policyRefusal : RunTerms -> TargetInputs -> Option Diag
+policyRefusal terms analysis = do
+  policy <- terms.policy
+  let request = ManifestRequest {
+    entry = mainEntryKey analysis.tiModules,
+    protocol = ExecutedMain,
+  }
+  match (lookupManifest
+    request
+    analysis.tiOutputs.doManifestRequests
+    analysis.tiOutputs.doManifests)
+    Published manifest =>
+      let domains = analysis.tiOutputs.doEffectDomains
+      let entries = policyEntries domains manifest.atoms policy
+      match manifestAllowed domains manifest entries
+        PolicyAdmitted => None
+        PolicyRefused labels lines =>
+          Some
+            (policyDiag
+              policy
+              entries
+              analysis
+              manifest.atoms
+              (dedup labels)
+              lines)
+    _ =>
+      Some
+        (mkDiag
+          SevError
+          runPolicyCode
+          "missing checked ExecutedMain manifest"
+          (entryLoc analysis.tiEntryDecls))
+
+policyDiag : RunPolicy ->
+  List (String, EffParamTy) ->
+  TargetInputs ->
+  List FrozenAtom ->
+  List String ->
+  List String ->
+  Diag
+policyDiag policy entries analysis atoms labels lines =
+  let chain =
+    viaChain
+      (buildCallGraph analysis.tiEntryDecls)
+      (fnEffectsTable analysis.tiSchemes)
+      "main"
+      (firstOr "" labels)
+  let refused = filter (a => contains a.label labels) atoms
+  let route = match chain
+    _ :: _ :: _ => " via `\{joinWith " → " chain}`"
+    _ => ""
+  let detail = stringConcat (map (l => "; " ++ trim l) lines)
+  let printed = match analysis.tiAutoPrintCall
+    Some _ =>
+      "; `main` is a value other than `Unit`, so it is printed with `println`"
+    None => ""
+  mkDiag
+    SevError
+    runPolicyCode
+    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{detail}\{printed}"
+    (entryLoc analysis.tiEntryDecls)
+
+-- What the policy says of the refused labels: its entries for them, and the
+-- labels it has none for.  `IO` is every host effect, so no entry names it
+-- short of `IO` itself, and the remedy is the program's.
+grantedText : List (String, EffParamTy) -> List String -> String
+grantedText entries labels =
+  let held = filter (e => contains (fst e) labels) entries
+  let missing = filter (l => not (anyList (e => fst e == l) entries)) labels
+  let grants = match held
+    [] => []
+    _ => ["grants \{joinWith ", " (policyLabels held)}"]
+  let lacks = match filter (/= "IO") missing
+    [] => []
+    named => ["has no entry for \{joinWith ", " named}"]
+  let io =
+    if contains "IO" missing then
+      [
+        "`IO` stands for every host effect, so write the labels performed in its place",
+      ]
+    else
+      []
+  joinWith "; " (match grants ++ lacks
+    [] => io
+    said => "the policy \{joinWith " and " said}" :: io)
+
 -- ── the binding rule ────────────────────────────────────────────────────────
 -- Every user extern of every module that the program reaches (`dce`'s reach,
 -- over the whole program the drive read, each reference resolved to the
@@ -275,12 +398,13 @@ noBindingDiag profile path (ed, chain) =
 -- dispatch to it (`reachRootsOf`).  `stdlib/core.mdk` names no built-in that
 -- any column leaves unprovided (`core_validate_test`), so a program none of
 -- whose modules names one skips the reach.
-builtinRefusals : TargetProfile ->
+builtinRefusals : RunTerms ->
+  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-builtinRefusals profile file paths analysis =
+builtinRefusals terms profile file paths analysis =
   let column = profileColumn profile
   let named =
     anyList
@@ -295,7 +419,7 @@ builtinRefusals profile file paths analysis =
         analysis.tiCore
         analysis.tiModules
     filterMap
-      (unprovidedReached profile file paths analysis)
+      (unprovidedReached terms profile file paths analysis)
       (dedupBy (r => snd (fst r)) routes)
   else
     []
@@ -313,13 +437,33 @@ reachRootsOf EvalBackend = DispatchedRoots
 runtimeUnit : String
 runtimeUnit = "<runtime>"
 
-unprovidedReached : TargetProfile ->
+unprovidedReached : RunTerms ->
+  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
   ((String, String), List (String, String)) ->
   Option Diag
-unprovidedReached profile file paths analysis ((_, name), route) =
+unprovidedReached terms profile file paths analysis ((_, name), route)
+  | admittedByPolicy terms name = None
+  | otherwise = refusedBuiltin terms profile file paths analysis name route
+
+-- A built-in held for a policy runs once a policy admitted the entry, whose
+-- row holds the effect of every built-in it reaches, on the engine that
+-- starts it.
+admittedByPolicy : RunTerms -> String -> Bool
+admittedByPolicy terms name =
+  isSome terms.policy && terms.vm && contains name policyHeld
+
+refusedBuiltin : RunTerms ->
+  TargetProfile ->
+  String ->
+  List (String, String) ->
+  TargetInputs ->
+  String ->
+  List (String, String) ->
+  Option Diag
+refusedBuiltin terms profile file paths analysis name route =
   let column = profileColumn profile
   map
     ((kind, why) =>
@@ -327,7 +471,7 @@ unprovidedReached profile file paths analysis ((_, name), route) =
         mkDiag
           SevError
           targetNotProvidedCode
-          (deliberateMessage profile file paths analysis name why route)
+          (deliberateMessage terms profile file paths analysis name why route)
           (userFrameLoc paths analysis route)
       else
         mkDiag
@@ -344,7 +488,8 @@ deliberateRefusal EvalBackend GapPermanent name =
   not (isUnprovidedOn LlvmBackend name)
 deliberateRefusal _ _ _ = False
 
-deliberateMessage : TargetProfile ->
+deliberateMessage : RunTerms ->
+  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
@@ -352,16 +497,30 @@ deliberateMessage : TargetProfile ->
   String ->
   List (String, String) ->
   String
-deliberateMessage profile file paths analysis name why route =
+deliberateMessage terms profile file paths analysis name why route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
     Some _ => ""
     None =>
       "; no frame of your code is on the route, so this is located at the nearest frame"
-  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{why})\{located}\nhelp: \{deliberateHelp profile file}"
+  let (reason, help) =
+    if not (contains name policyHeld) then
+      (why, buildHelp profile file)
+    else match terms.policy
+      None => (why, "\{policyHelp file}, or \{buildHelp profile file}")
+      Some _ => (
+        "the tree evaluator starts no subprocess",
+        "run it on the default engine: leave `--engine eval` out",
+      )
+  "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{located}\nhelp: \{help}"
 
-deliberateHelp : TargetProfile -> String -> String
-deliberateHelp profile file
+policyHelp : String -> String
+policyHelp file =
+  let entry = if file == stdinEntry then "-" else file
+  "run it under a policy that grants it, `medaka run --policy <file> \{entry}`"
+
+buildHelp : TargetProfile -> String -> String
+buildHelp profile file
   | file == stdinEntry =
     "save the program to a file first, then build that file with `medaka build` and run the binary it makes"
   | otherwise = match runTargetOf profile

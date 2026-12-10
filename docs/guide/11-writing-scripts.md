@@ -8,8 +8,8 @@ time, what `medaka run` cannot do, and a sheet of Python and shell idioms with t
 Medaka spelling.
 
 Every program in this chapter is a real file, run by the test suite, and the text
-on this page is checked against those files. Where a program needs `medaka build`
-instead of `medaka run`, the page says so.
+on this page is checked against those files. Where a program needs a policy file
+beside it, or `medaka build` instead of `medaka run`, the page says so.
 
 ## Running a script
 
@@ -235,15 +235,32 @@ standard error, or an `Err` naming the exit code. `diff.unified n (labelA, textA
 (labelB, textB)` prints the difference between two texts in the format `diff -u`
 uses, with `n` lines of context, and prints nothing when the texts are equal.
 
-`medaka run` refuses a program that can reach `runCommand`, before it runs anything:
+`medaka run` starts a subprocess only when it is told which ones it may start.
+Without that it refuses a program that can reach `runCommand`, before it runs
+anything:
 
 ```
 $ medaka run run_compare.mdk
-error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)
-help: build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
+error: run_compare.mdk:…: the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+help: run it under a policy that grants it, `medaka run --policy <file> run_compare.mdk`, or build it with `medaka build run_compare.mdk -o <bin>`, then run `<bin>`
 ```
 
-Until the exec policy for `run` is settled, build the script and run the binary:
+A policy is a TOML file that lists the effects a run may perform. This one lets the
+script print, and start `printf` and `sh`:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["printf", "sh"]
+```
+
+`medaka run --policy` compares the policy with the effects of `main` before anything
+runs, so a script that would start any other program, or read a file, does not
+start at all. `medaka manifest run_compare.mdk` prints the effects of `main` in the
+same notation, which is the quickest way to write the policy. The comparison is why
+`report` and `capture` below say `<Stdout>` and not `<IO>`: `IO` stands for every
+host effect, and this policy grants two.
+
 
 ```medaka
 import diff.{unified}
@@ -252,14 +269,14 @@ import io.{runCommandOk}
 golden : String
 golden = "alpha\nbeta\ngamma\ndelta\n"
 
-report : String -> String -> <IO> Unit
+report : String -> String -> <Stdout> Unit
 report label out =
   if out == golden then
     println "\{label}: same"
   else
     print (unified 1 ("golden", golden) (label, out))
 
-capture : String -> String -> <Exec "printf", IO> Unit
+capture : String -> String -> <Exec "printf", Stdout> Unit
 capture label text =
   let (out, _) = resultOrPanic label (runCommandOk "printf" [text])
   report label out
@@ -271,8 +288,7 @@ main =
 ```
 
 ```
-$ medaka build run_compare.mdk -o run_compare
-$ ./run_compare
+$ medaka run --policy run_compare.toml run_compare.mdk
 run-a: same
 --- golden
 +++ run-b
@@ -622,9 +638,10 @@ Ok ["a", "b"]
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. For repeated runs of a
-compute-heavy script, `medaka build` produces a native executable. Scripts that
-spawn subprocesses need a native build. The [engines table](../stdlib/ENGINES.md)
-lists which operations each engine supports.
+compute-heavy script, `medaka build` produces a native executable. A script that
+starts a subprocess runs under `medaka run --policy <file>`, or as a native build.
+The [engines table](../stdlib/ENGINES.md) lists which operations each engine
+supports.
 
 ## Limits of `medaka run`
 
@@ -749,7 +766,15 @@ table is sorted by the middle column, which counts the scripts each idiom appear
 Where Python and shell spell the same thing differently, both are given. Each cell on
 the right is a line from a program that runs in the test suite, with the first set of
 definitions below in force. The cells that use `sh` or `runCommand` come from a second
-program that must be built, and its definitions follow the first.
+program, whose definitions follow the first and which runs under this policy:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["echo", "sh"]
+FileRead = true
+FileWrite = true
+```
 
 ```medaka-nocheck: setup only; the table that follows holds the cells that complete this program
 import diff.{unified}

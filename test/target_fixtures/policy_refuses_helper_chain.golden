@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/helper_chain.mdk:10:0: `main` performs <Exec "curl"> via `main → sync → fetch`, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; the policy grants Exec "echo", Exec "printf"
+  |
+10 | main =
+  | ^

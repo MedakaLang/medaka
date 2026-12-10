@@ -77,6 +77,8 @@ nativeCallSpecs =
       nativeSpec "readAll" [PassWord] ReturnWord,
       nativeSpec "readExactly" [PassWord] ReturnWord,
       nativeSpec "flushStdout" [PassWord] ReturnUnit,
+      nativeSpec "runCommand" [PassWord, PassWord] ReturnWord,
+      nativeSpec "runCommandBatch" [PassWord, PassWord, PassWord] ReturnWord,
       nativeSpec "panic" [PassWord] ReturnNever,
       nativeSpec "panicAt" [IgnoreSite, PassWord] ReturnNever,
       nativeSpec "indexError" [PassWord] ReturnNever,

@@ -600,6 +600,19 @@ interpNoHttpClient : String
 interpNoHttpClient =
   "the interpreter has no HTTP client; only the wasmgc/edge target lowers `fetchText`"
 
+-- The built-ins `medaka run` starts only under a policy that grants their
+-- effect (`--policy`).  The tree evaluator binds none of them, so its column
+-- withholds them; the VM binds them, and a run decides (`tools.target_check`).
+export
+policyHeld : List String
+policyHeld = ["runCommand", "runCommandBatch"]
+
+execHeld : Disposition Unit
+execHeld =
+  NotProvided
+    GapPermanent
+    "a subprocess is started only under a policy that grants `Exec`"
+
 processWasmUnavailable : Disposition WasmFamily
 processWasmUnavailable =
   NotProvided GapPermanent "process ownership is unavailable on wasm"
@@ -850,18 +863,14 @@ catalogRows = [
     (NotProvided
       GapPermanent
       "a subprocess has no WasmGC host equivalent: Exec is granted on native and run only, and no wasm profile grants it")
-    (NotProvided
-      GapPermanent
-      "implemented by llvm; running a subprocess from the interpreter waits on a security decision"),
+    execHeld,
   ExternRow
     "runCommandBatch"
     (CSymbol LlvmFile "mdk_run_command_batch")
     (NotProvided
       GapPermanent
       "a subprocess has no WasmGC host equivalent: Exec is granted on native and run only, and no wasm profile grants it")
-    (NotProvided
-      GapPermanent
-      "implemented by llvm; refused for the same reason as `runCommand`"),
+    execHeld,
   ExternRow
     "exit"
     (CSymbol LlvmAbort "mdk_exit")

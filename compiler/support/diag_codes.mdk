@@ -211,6 +211,7 @@ public export data DiagCode =
   | TRequiresDepth
   | TRequiresUnrouted
   | TResidual
+  | TRunPolicy
   | TSigOverExpansive
   | TTargetCapability
   | TTargetNoBinding
@@ -425,6 +426,7 @@ codeText TRequiresCycle = "T-REQUIRES-CYCLE"
 codeText TRequiresDepth = "T-REQUIRES-DEPTH"
 codeText TRequiresUnrouted = "T-REQUIRES-UNROUTED"
 codeText TResidual = "T-RESIDUAL"
+codeText TRunPolicy = "T-RUN-POLICY"
 codeText TSigOverExpansive = "T-SIG-OVER-EXPANSIVE"
 codeText TTargetCapability = "T-TARGET-CAPABILITY"
 codeText TTargetNoBinding = "T-TARGET-NO-BINDING"
@@ -523,7 +525,7 @@ allDiagCodes = [
   TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
   TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
   TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
+  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual, TRunPolicy,
   TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
   TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
   TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,

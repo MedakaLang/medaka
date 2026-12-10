@@ -78,6 +78,18 @@ void mdk_recover_leave(struct mdk_recover_scope *);
 _Noreturn void mdk_vm_stack_overflow(void);
 /* The abort of an execution a SIGINT stopped (`mdk_vm_interrupt_arm`). */
 _Noreturn void mdk_vm_interrupted(void);
+/* An input of a VM session acquires nothing `medaka run` withholds from a
+   program started without a policy: a subprocess, a socket, the stdio
+   channel.  A session has no policy, and the package it links runs the
+   standard library's callers of those natively, past any check of the input's
+   bytecode, so the acquiring runtime entries ask: `mdk_session_withheld`
+   aborts the input when one is executing and returns otherwise. */
+void mdk_session_input_enter(void);
+void mdk_session_input_leave(void);
+void mdk_session_withheld(const char *what, const char *instead);
+#define MDK_SESSION_EXEC_INSTEAD \
+  "run a program that does under a policy that grants `Exec`, `medaka run --policy <file>`"
+#define MDK_SESSION_BUILD_INSTEAD "build a program that does with `medaka build`"
 _Noreturn void mdk_div_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_mod_zero_source(const struct mdk_source_location *);
 _Noreturn void mdk_int_overflow_source(long long, long long, long long,

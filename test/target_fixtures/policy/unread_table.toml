@@ -1,0 +1,5 @@
+[agent.capabilities]
+Stdout = true
+
+[agent.conjunctions]
+ask_if = ["an outbound write with a read outside the worktree"]

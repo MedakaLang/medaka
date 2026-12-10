@@ -521,6 +521,7 @@ inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/source_stamp_test.mdk
 	./medaka test --native compiler/tools/run_cache_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk
+	./medaka test compiler/tools/run_policy_test.mdk
 	./medaka test compiler/tools/package_build_test.mdk
 	./medaka test compiler/tools/stdlib_fingerprint_test.mdk
 	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk

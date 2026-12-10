@@ -1,0 +1,6 @@
+exit=0
+--- stdout
+one
+two exit 0
+three exit 0
+--- stderr

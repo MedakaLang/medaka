@@ -25,7 +25,9 @@ is left out; so is any extern the compiler's backend table does not list.
 
 `real` is the extern's actual effect; `canned` is bound but does not
 perform the effect (a fixed value, a no-op or a captured buffer); `refused` is
-not bound, so the call is rejected or aborts.
+not bound, so the call is rejected or aborts; `policy` is performed only by
+`medaka run --policy <file>` when the policy grants it, and refused by
+`medaka run` without one and by `medaka repl`.
 
 ## Externs that differ
 
@@ -74,8 +76,8 @@ not bound, so the call is rejected or aborts.
 | `buildFingerprint` | refused | real | refused | real | refused | real |
 | `buildCommit` | refused | real | refused | real | refused | real |
 | `buildDate` | refused | real | refused | real | refused | real |
-| `runCommand` | refused | refused | refused | real | refused | refused |
-| `runCommandBatch` | refused | refused | refused | real | refused | refused |
+| `runCommand` | refused | refused | refused | real | refused | policy |
+| `runCommandBatch` | refused | refused | refused | real | refused | policy |
 | `exit` | refused | real | refused | real | real | real |
 | `stashRunStdout` | real | real | real | real | refused | real |
 | `enableRunStdoutFlush` | real | real | real | real | refused | real |

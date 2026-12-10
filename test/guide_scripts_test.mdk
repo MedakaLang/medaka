@@ -64,6 +64,10 @@ inScratch body =
 
 runIn pre = "\{pre}MEDAKA_STRICT=1 \"$0\" run \"$1\""
 
+-- The run under the policy file beside the program.
+runUnderPolicy =
+  "MEDAKA_STRICT=1 \"$0\" run --policy \"${1%.mdk}.toml\" \"$1\""
+
 buildIn pre =
   "MEDAKA_STRICT=1 \"$0\" build \"$1\" -o prog >/dev/null && \{pre}./prog"
 
@@ -110,7 +114,7 @@ pageText _ = match readFile "\{medakaRoot ()}/\{pageRel}"
 
 runCommandMessage : String
 runCommandMessage =
-  "the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)"
+  "the built-in `runCommand` is reached via `main → capture → runCommandOk → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)"
 
 overflowMessage : String
 overflowMessage =
@@ -165,7 +169,8 @@ interpreted = [
   "float_exponent",
 ]
 
--- Programs that reach `runCommand`, which `medaka run` refuses.
+-- Programs that reach `runCommand`: `medaka run` starts them only under the
+-- policy `<name>.toml`.
 built : List String
 built = ["run_compare", "cheat_proc"]
 
@@ -237,11 +242,32 @@ test "each program that starts a process builds and prints its recorded output" 
 test "programs run under medaka run print the same when built" =
   expectEach (map (n => (n, graded n (buildIn ""))) builtToo)
 
-test "medaka run refuses the program that reaches runCommand, and says to build" = expectAll
+test "each program that starts a process prints its recorded output under its policy" =
+  expectEach (map (n => (n, graded n runUnderPolicy)) built)
+
+test "medaka run refuses the program that reaches runCommand, and names the policy flag and the build" = expectAll
   [
     rejected "run_compare" (runIn "") runCommandMessage,
+    rejected
+      "run_compare"
+      (runIn "")
+      "run it under a policy that grants it, `medaka run --policy <file> ",
     rejected "run_compare" (runIn "") "then run `<bin>`",
   ]
+
+test "the page shows the policy of each program that starts a process" =
+  match pageText ()
+    Err e => fail e
+    Ok page =>
+      expectEach
+        (map
+          (n => (
+            n,
+            match readFile (fixture "\{n}.toml")
+              Err e => fail e
+              Ok policy => expectTextContainsAll [chomp policy] page,
+          ))
+          built)
 
 test "each rejected program fails with the message the page quotes" =
   expectEach (map ((n, needle) => (n, rejected n (runIn "") needle)) rejections)

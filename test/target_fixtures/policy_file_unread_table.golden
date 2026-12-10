@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: the policy <fixtures>/policy/unread_table.toml: `[agent.conjunctions]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`

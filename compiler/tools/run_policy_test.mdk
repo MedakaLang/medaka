@@ -1,0 +1,92 @@
+import tools.run_policy.{RunPolicy(..), Grant(..), readPolicy, policyEntries}
+import frontend.ast.{EffParamTy(..), effParamSurface}
+import types.effect_domain.{Param(..)}
+import test.{expectAll, expectEqual, expectErrContains}
+
+grantsIn : String -> Result String (List (String, Grant))
+grantsIn text = map (policy => policy.grants) (readPolicy "p.toml" text)
+
+test "a policy file grants each label under [agent.capabilities] as written" = expectAll
+  [
+    expectEqual
+      (Ok [
+        ("Exec", Elements ["git", "gh"]),
+        ("FileRead", Elements ["src/"]),
+        ("Stdout", Whole),
+      ])
+      (grantsIn
+        "[agent.capabilities]\nStdout = true\nFileRead = \"src/\"\nExec = [\"git\", \"gh\"]\n"),
+    expectEqual
+      (Ok [
+        (
+          "Net",
+          Axes [("Host", ["api.github.com"]), ("Method", ["GET", "POST"])],
+        ),
+        ("Stdout", Whole),
+      ])
+      (grantsIn
+        "[agent.capabilities]\nStdout = true\n\n[agent.capabilities.Net]\nHost = \"api.github.com\"\nMethod = [\"GET\", \"POST\"]\nPort = true\n"),
+  ]
+
+test "a policy file's other tables are not the policy" = expectAll [
+  expectEqual (Ok []) (grantsIn "[package]\nname = \"p\"\n"),
+  expectEqual
+    (Ok [("Stdout", Whole)])
+    (grantsIn
+      "[package]\nname = \"p\"\n\n[agent.capabilities]\nStdout = true\n\n[target]\nprofile = \"native\"\n"),
+]
+
+test "a policy file that states what this reader does not apply is refused" = expectAll
+  [
+    expectErrContains
+      "`[agent.conjunctions]` is not a table `medaka run --policy` reads"
+      (grantsIn
+        "[agent.capabilities]\nStdout = true\n[agent.conjunctions]\nask_if = [\"x\"]\n"),
+    expectErrContains
+      "`Exec = false` grants nothing"
+      (grantsIn "[agent.capabilities]\nExec = false\n"),
+    expectErrContains
+      "`Exec` is granted a number"
+      (grantsIn "[agent.capabilities]\nExec = 1\n"),
+    expectErrContains
+      "the axis `Port` of `Net` is not `true`, a string or an array of strings"
+      (grantsIn "[agent.capabilities.Net]\nPort = 443\n"),
+    expectErrContains "p.toml: " (grantsIn "[agent.capabilities\n"),
+  ]
+
+-- The domains of the labels the entries below are written against.
+domains : List (String, Param)
+domains = [
+  ("Env", PSet None),
+  ("Exec", PPrefix None),
+  ("Net", PProduct [("Host", PPrefix None), ("Method", PSet None)]),
+]
+
+entriesOf : List (String, Grant) -> List String
+entriesOf grants =
+  map
+    ((label, p) => label ++ effParamSurface (s => "\"\{s}\"") p)
+    (policyEntries domains [] RunPolicy { file = "p.toml", grants = grants })
+
+test "an array is one set on a Set domain and one entry per element elsewhere" = expectAll
+  [
+    expectEqual
+      ["Env {\"HOME\", \"PATH\"}"]
+      (entriesOf [("Env", Elements ["HOME", "PATH"])]),
+    expectEqual
+      ["Exec \"git\"", "Exec \"gh\""]
+      (entriesOf [("Exec", Elements ["git", "gh"])]),
+    expectEqual ["Stdout"] (entriesOf [("Stdout", Whole)]),
+    expectEqual [] (entriesOf [("Exec", Elements [])]),
+  ]
+
+test "a product's Set axis takes its elements together and any other axis one at a time" =
+  expectEqual
+    2
+    (length
+      (entriesOf [
+        (
+          "Net",
+          Axes [("Host", ["a.com", "b.com"]), ("Method", ["GET", "POST"])],
+        ),
+      ]))

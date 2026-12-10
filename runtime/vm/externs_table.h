@@ -1058,6 +1058,25 @@ static int call_round(const mdk_vm_word *args, mdk_vm_word *result, const struct
   return mdk_vm_native_box(mdk_round(arg_0), result);
 }
 
+extern long long mdk_run_command(long long, long long);
+static int call_runCommand(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "List")) return 0;
+  *result = mdk_run_command(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_run_command_batch(long long, long long, long long);
+static int call_runCommandBatch(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "List")) return 0;
+  *result = mdk_run_command_batch(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern void mdk_set_abort_report(long long, long long);
 static int call_setAbortReport(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1518,6 +1537,8 @@ static const mdk_vm_extern externs[] = {
   {"rename", 4, call_rename, 0},
   {"restoreRandomState", 1, call_restoreRandomState, 0},
   {"round", 1, call_round, 0},
+  {"runCommand", 2, call_runCommand, 0},
+  {"runCommandBatch", 3, call_runCommandBatch, 0},
   {"setAbortReport", 2, call_setAbortReport, 0},
   {"setSeed", 1, call_setSeed, 0},
   {"sha256Native", 1, call_sha256Native, 0},

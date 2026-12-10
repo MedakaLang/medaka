@@ -4704,6 +4704,7 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
  * reads back as an ordinary exit. */
 static int mdk_cmd_start(const char *prog, long long args_w, mdk_cmd_child *c,
                          long long *err) {
+  mdk_session_withheld("start a subprocess", MDK_SESSION_EXEC_INSTEAD);
   int argc = 0;
   char **argv = mdk_list_to_argv(args_w, &argc);
   argv[0] = (char *)prog;
@@ -5351,6 +5352,7 @@ __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
 
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
 long long mdk_net_resolve(long long host_cell) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
@@ -5373,6 +5375,7 @@ long long mdk_net_resolve(long long host_cell) {
 
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -5397,6 +5400,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
 
 /* netTcpListen : bindAddr -> port (0=ephemeral) -> Result String Int (listening fd). */
 long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *addr = (const char *)addr_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res;
@@ -5550,6 +5554,7 @@ static void mdk_pds_term_handler(int signum) {
  * Both ends are nonblocking and close-on-exec; a failed setup leaves the
  * process's prior SIGTERM disposition untouched. */
 long long mdk_pds_signal_start(long long unit) {
+  mdk_session_withheld("take over signal handling", MDK_SESSION_BUILD_INSTEAD);
   (void)unit;
   if (mdk_pds_term_read_fd >= 0)
     return mdk_err(mdk_str_cstr("pdsSignalStart: already installed"));
@@ -5648,6 +5653,7 @@ static int mdk_net_would_block(int e) {
  * completion — a caller cannot park on a descriptor it was never handed, so the
  * first address whose connect either succeeds or starts is the one returned. */
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+  mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   const char *host = (const char *)host_cell + 24;
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
@@ -5949,6 +5955,23 @@ noreturn void mdk_vm_interrupted(void) {
   mdk_flush_run_stdout_on_abort();
   mdk_abort_verbatim("interrupted", 11);
   exit(130);
+}
+
+static _Thread_local int mdk_session_inputs;
+
+void mdk_session_input_enter(void) { ++mdk_session_inputs; }
+
+void mdk_session_input_leave(void) {
+  if (mdk_session_inputs) --mdk_session_inputs;
+}
+
+void mdk_session_withheld(const char *what, const char *instead) {
+  if (!mdk_session_inputs) return;
+  char text[256];
+  int n = snprintf(text, sizeof text, "`medaka repl` does not %s; %s", what, instead);
+  mdk_flush_run_stdout_on_abort();
+  mdk_abort_verbatim(text, n < (int)sizeof text ? (size_t)n : sizeof text - 1);
+  exit(1);
 }
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {

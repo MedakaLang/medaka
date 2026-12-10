@@ -1,0 +1,156 @@
+-- The policy file `medaka run --policy <file>` reads: what the run may perform,
+-- written by whoever starts the program and not by the program.
+--
+-- The file is TOML.  Its `[agent.capabilities]` table has one key per effect
+-- label the run is granted:
+--
+--   [agent.capabilities]
+--   Stdout = true                 # the label's whole domain
+--   FileRead = "src/"             # one element of its domain
+--   Exec = ["git", "gh"]          # any of these
+--
+--   [agent.capabilities.Net]      # a product label, one key per axis
+--   Host = ["api.github.com"]
+--   Method = ["GET"]
+--
+-- A label with no key is not granted.  Every other table of the file is left
+-- alone, so the policy can live in a project's `medaka.toml`; a table under
+-- `agent` other than `capabilities` is refused, because a policy that states
+-- a rule this reader does not apply must not be read as a policy without it.
+--
+-- A grant is kept as written and becomes policy entries (`policyEntries`) once
+-- the label's declared domain is known: an array is one set on a Set domain
+-- and one entry per element on any other.
+
+import toml.{Toml(..), TomlValue(..), parse}
+import string.{split}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import types.capability_manifest.{FrozenAtom(..)}
+import types.effect_domain.{Param(..)}
+import types.effect_param_decode.{dtopIn}
+import types.effect_rows.{EffLabel(..)}
+import support.util.{lookupAssoc}
+import map as M
+
+-- What a policy grants one label: its whole domain, some of its elements, or
+-- some of the elements of each axis it names (an axis it leaves out is whole).
+public export data Grant =
+  | Whole
+  | Elements (List String)
+  | Axes (List (String, List String))
+  deriving (Eq, Debug)
+
+public export data RunPolicy = RunPolicy {
+  file : String,
+  grants : List (String, Grant),
+} deriving (Eq, Debug)
+
+-- The policy the text of [file] states, or why it states none.
+export
+readPolicy : String -> String -> Result String RunPolicy
+readPolicy file text = match parse text
+  Err reason => Err "\{file}: \{reason}"
+  Ok (Toml rows) => match grantsOf rows
+    Err reason => Err "\{file}: \{reason}"
+    Ok grants => Ok RunPolicy { file = file, grants = M.entries grants }
+
+grantsOf : List (String, TomlValue) -> Result String (M.Map String Grant)
+grantsOf rows0 = go rows0 empty
+  where
+    go [] grants = Ok grants
+    go ((key, value) :: rest) grants = match split "." key
+      ["agent", "capabilities", label] => do
+        grant <- labelGrant label value
+        if M.has label grants then
+          Err (twiceGranted label)
+        else
+          go rest (M.set label grant grants)
+      ["agent", "capabilities", label, axis] => do
+        elements <- axisElements label axis value
+        added <- withAxis label axis elements grants
+        go rest added
+      "agent" :: "capabilities" :: label :: _ =>
+        Err
+          "`[agent.capabilities.\{label}]` has a table inside it; an axis of `\{label}` is one key with a string or an array of strings"
+      "agent" :: table :: _ =>
+        Err
+          "`[agent.\{table}]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"
+      _ => go rest grants
+
+twiceGranted : String -> String
+twiceGranted label =
+  "`\{label}` is granted both as a key and as a table under `[agent.capabilities]`; write one of them"
+
+labelGrant : String -> TomlValue -> Result String Grant
+labelGrant _ (TBool True) = Ok Whole
+labelGrant _ (TString element) = Ok (Elements [element])
+labelGrant _ (TArray elements) = Ok (Elements elements)
+labelGrant label (TBool False) =
+  Err
+    "`\{label} = false` grants nothing; leave `\{label}` out of `[agent.capabilities]`"
+labelGrant label (TInt _) =
+  Err
+    "`\{label}` is granted a number; write `true`, a string or an array of strings"
+
+-- The elements of one axis; `None` for `axis = true`, the whole axis.
+axisElements : String ->
+  String ->
+  TomlValue ->
+  Result String (Option (List String))
+axisElements _ _ (TBool True) = Ok None
+axisElements _ _ (TString element) = Ok (Some [element])
+axisElements _ _ (TArray elements) = Ok (Some elements)
+axisElements label axis _ =
+  Err
+    "the axis `\{axis}` of `\{label}` is not `true`, a string or an array of strings"
+
+withAxis : String ->
+  String ->
+  Option (List String) ->
+  M.Map String Grant ->
+  Result String (M.Map String Grant)
+withAxis label axis elements grants =
+  let named = match elements
+    Some xs => [(axis, xs)]
+    None => []
+  match M.get label grants
+    None => Ok (M.set label (Axes named) grants)
+    Some (Axes axes) => Ok (M.set label (Axes (axes ++ named)) grants)
+    Some _ => Err (twiceGranted label)
+
+-- The policy as the comparison reads one (`types.capability_policy`): each
+-- grant written against the declared domain of its label.  [atoms] are the
+-- demand's, which name the module a label of the program's own is declared
+-- in; any other label is one of the language's.
+export
+policyEntries : List (String, Param) ->
+  List FrozenAtom ->
+  RunPolicy ->
+  List (String, EffParamTy)
+policyEntries domains atoms policy =
+  let top label = match find (a => (a : FrozenAtom).label == label) atoms
+    Some atom => atom.domainTop
+    None => dtopIn domains (EffLabel label OriginBuiltin)
+  flatMap
+    ((label, grant) => map (p => (label, p)) (written (top label) grant))
+    policy.grants
+
+written : Param -> Grant -> List EffParamTy
+written _ Whole = [EPTop]
+written (PSet _) (Elements elements) = [EPSet elements]
+written _ (Elements elements) = map EPLit elements
+written (PProduct schema) (Axes axes) = map EPProduct (alternatives schema axes)
+written _ (Axes axes) = [EPProduct (map ((axis, xs) => (axis, EPSet xs)) axes)]
+
+-- One product entry per choice of an element on each axis that is not a Set;
+-- a Set axis takes its elements together.
+alternatives : List (String, Param) ->
+  List (String, List String) ->
+  List (List (String, EffParamTy))
+alternatives _ [] = [[]]
+alternatives schema ((axis, elements) :: rest) =
+  let later = alternatives schema rest
+  let choices = match lookupAssoc axis schema
+    Some (PSet _) => [EPSet elements]
+    _ => map EPLit elements
+  flatMap (choice => map ((axis, choice) :: _) later) choices

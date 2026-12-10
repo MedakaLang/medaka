@@ -85,7 +85,7 @@ every engine implements all of them. The type checker does not know which engine
 you will use, so this is checked separately, before the program starts.
 
 The clearest case is running a subprocess. `runCommand` is implemented natively
-and deliberately left out of the interpreter:
+and by the VM, and `medaka run` starts a subprocess only when a policy says it may:
 
 ```medaka
 main = match runCommand "/bin/echo" ["hi"]
@@ -95,8 +95,8 @@ main = match runCommand "/bin/echo" ["hi"]
 
 ```
 $ medaka run echo.mdk
-error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (implemented by llvm; running a subprocess from the interpreter waits on a security decision)
-help: build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
+error: echo.mdk:1:0: the built-in `runCommand` is reached via `main → runCommand`, and `medaka run` refuses it on purpose (a subprocess is started only under a policy that grants `Exec`)
+help: run it under a policy that grants it, `medaka run --policy <file> echo.mdk`, or build it with `medaka build echo.mdk -o <bin>`, then run `<bin>`
   |
 1 | main = match runCommand "/bin/echo" ["hi"]
   | ^
@@ -106,15 +106,56 @@ The refusal comes before anything runs, and it names the chain of calls from
 `main` that reaches the primitive, so a `runCommand` buried in a library function
 is reported the same way. Built, the program prints `hi`.
 
+### Running under a policy
+
+A policy is a TOML file that lists the effects a run may perform, in the notation
+[`medaka manifest`](effects-3-labels.md#the-manifest) prints:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Exec = ["/bin/echo"]
+```
+
+```
+$ medaka run --policy policy.toml echo.mdk
+hi
+```
+
+A label granted `true` is granted whole. A string or an array of strings grants
+those values of the label's parameter, and a label with several parameters takes a
+table, `[agent.capabilities.Net]`, with one key for each. A label the file does not
+name is not granted. The file may hold other tables, so the policy can live in a
+project's `medaka.toml`.
+
+`medaka run --policy` compares the file with the row of `main` before the program
+starts, the comparison `--target` makes with a profile's grants. A program that
+performs anything the policy leaves out does not run, and the message names the
+effect and the calls that reach it:
+
+```
+$ medaka run --policy git.toml echo.mdk
+error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.toml` does not grant; the policy grants Exec "git"
+  |
+1 | main = match runCommand "/bin/echo" ["hi"]
+  | ^
+```
+
+An effect whose parameter is computed while the program runs has no value to
+compare, so `runCommand name []` needs `Exec = true`. `medaka repl` takes no policy
+and starts no subprocess.
+
 The [engines table](../stdlib/ENGINES.md) is the full account. It has a row for
 each extern that does not behave the same everywhere and a column for each way of
-running a program. A cell is one of three words:
+running a program. A cell is one of four words:
 
 - `real`: the operation does what its documentation says.
 - `canned`: the name is bound, but the effect is not performed. The call returns
   a fixed value, does nothing, or writes to a buffer.
 - `refused`: the name is not bound, and a program that reaches it is rejected or
   stopped.
+- `policy`: the operation is performed only by `medaka run --policy <file>`, when
+  the policy grants it. `medaka run` without a policy and `medaka repl` refuse it.
 
 Read **run (vm)** for bare `medaka run` and for plain `medaka repl`, and
 **run (eval)** for `medaka run --engine=eval`. The column
@@ -140,8 +181,8 @@ program is for, and which effect labels that host grants. The profiles are:
 
 `native` is accepted as a short name for `llvm/native-posix`, and `wasm` for
 `wasmgc/node`. The browser profile's files live in an in-memory file system, and
-the edge profile's `Net` is an HTTP `fetch`, not a socket. Subprocesses and raw
-sockets exist only natively.
+the edge profile's `Net` is an HTTP `fetch`, not a socket. Raw sockets exist only
+natively, and subprocesses natively and under `medaka run --policy`.
 
 Because a program's effects are in its type, whether it fits a profile is a
 question the compiler can answer without running anything. `--target` on

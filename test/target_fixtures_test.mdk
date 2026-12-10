@@ -542,3 +542,67 @@ test "target_fixtures: build judges the graph and site-root before any emitter s
     judgedCase "site_root_wasm_build" "site_root_wasm/main.mdk",
     judgedCase "site_root_native_build" "site_root_native/main.mdk",
   ]
+
+-- `medaka run <flags> --policy <policy> <fixture>`, both files under
+-- test/target_fixtures/policy, graded against `<stem>.golden`.
+policyCase : String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead> (String, Expectation)
+policyCase stem flags policy fixture =
+  targetCase
+    stem
+    "run"
+    (flags ++ ["--policy", "\{fixtureDir ()}/policy/\{policy}"])
+    "policy/\{fixture}"
+
+-- `T-RUN-POLICY`: a run started under a policy performs only what the policy
+-- grants.  A program whose `main` performs more is refused before any of it
+-- runs, with the effect and the calls that reach it; one the policy admits
+-- starts the subprocesses `run` refuses without a policy.
+test "target_fixtures: a run under a policy starts what it grants and refuses the rest before it runs" = expectEach
+  [
+    policyCase "policy_accepts_honest" [] "echo_stdout.toml" "honest.mdk",
+    targetCase "policy_absent_refuses_exec" "run" [] "policy/honest.mdk",
+    policyCase
+      "policy_tree_engine_refuses_exec"
+      ["--engine", "eval"]
+      "echo_stdout.toml"
+      "honest.mdk",
+    policyCase
+      "policy_refuses_helper_chain"
+      []
+      "echo_stdout.toml"
+      "helper_chain.mdk",
+    policyCase
+      "policy_json_refuses_helper_chain"
+      ["--json"]
+      "echo_stdout.toml"
+      "helper_chain.mdk",
+    policyCase
+      "policy_refuses_computed_program"
+      []
+      "env_echo.toml"
+      "computed.mdk",
+    policyCase
+      "policy_refuses_declared_io"
+      []
+      "echo_stdout.toml"
+      "io_declared.mdk",
+    policyCase
+      "policy_refuses_read_outside"
+      []
+      "data_only.toml"
+      "reads_outside.mdk",
+    policyCase "policy_nothing_refuses_stdout" [] "nothing.toml" "pure.mdk",
+  ]
+
+-- A policy file the run cannot hold itself to stops the run: one it cannot
+-- read, and one that states a rule this reader does not apply.
+test "target_fixtures: a policy file that cannot be applied stops the run" = expectEach
+  [
+    policyCase "policy_file_missing" [] "no_such.toml" "pure.mdk",
+    policyCase "policy_file_unread_table" [] "unread_table.toml" "pure.mdk",
+    policyCase "policy_file_false_grant" [] "false_grant.toml" "pure.mdk",
+  ]
