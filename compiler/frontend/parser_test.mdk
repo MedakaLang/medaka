@@ -979,6 +979,31 @@ test "a bar ending a line steers to parentheses and carries no if" =
     K3 => 1
 """)
 
+test "a signature's type may begin on the line after its colon" =
+  let wrapped =
+    """add3 :
+  Int ->
+  Int ->
+  Int
+add3 a b = a + b
+
+interface Shape a where
+  area :
+    a -> Float
+"""
+  let oneLine =
+    """add3 : Int -> Int -> Int
+add3 a b = a + b
+
+interface Shape a where
+  area : a -> Float
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus wrapped),
+    expectEqual (formatSource oneLine) (formatSource wrapped),
+    expectEqual "error: expected a type" (parseStatus "f :\n  = 3\n"),
+  ]
+
 test "formatting an or-pattern is stable and keeps parentheses where needed" =
   let src =
     """x = match n

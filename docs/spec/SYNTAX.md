@@ -272,6 +272,24 @@ p1 = 5 : Int  -- annotation in expression position
 p2 = let y : Int = 5 in y + 1  -- annotated let
 ```
 
+A signature wraps after an arrow, with the continuation lines indented, and its
+type may begin on the line after the `:`. `medaka fmt` starts the type on the
+`:` line and wraps only a signature too long for one line.
+
+```medaka-nocheck: accepted, but not fmt's canonical rendering
+between : Int ->
+  Int ->
+  Int ->
+  Bool
+between lo hi n = lo <= n && n <= hi
+inside :
+  Int ->
+  Int ->
+  Int ->
+  Bool
+inside lo hi n = lo < n && n < hi
+```
+
 Effect rows in signatures (see Effects):
 
 ```medaka

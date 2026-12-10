@@ -484,6 +484,8 @@ sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
 sectionTail : String -> Token -> ParserE <> Expr
 setLitToPat : String -> Option (List String) -> Pat
+sigTy : ParserE <> Ty
+sigTyLayout : Token -> ParserE <> Bool
 skipNewlines : ParserE <> Unit
 skipNlFor : Token -> ParserE <> Unit
 skipNoise : ParserE <> Unit

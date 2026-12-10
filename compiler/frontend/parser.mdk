@@ -2461,6 +2461,26 @@ tyArrowSkipLayout TIndent = defer
   deferPure True
 tyArrowSkipLayout _ = deferPure False
 
+-- The type of a declaration's signature, after its `:`.  One that begins on
+-- the next, deeper line arrives as an implicit block, because `:` cannot end a
+-- logical line (docs/spec/LAYOUT-SEMANTICS.md §4, rule I.b); a line-final `->`
+-- wraps the same way (`tyArrowTail`).
+sigTy : Parser Ty
+sigTy = defer
+  t <- peekP
+  indented <- sigTyLayout t
+  ty <- parseTy
+  deferWhen indented (defer
+    skipNewlines
+    expectTok TDedent)
+  deferPure ty
+
+sigTyLayout : Token -> Parser Bool
+sigTyLayout TIndent = defer
+  advance
+  deferPure True
+sigTyLayout _ = deferPure False
+
 parseTyApp : Parser Ty
 parseTyApp = ParserE (ctx pos =>
   runPWith
@@ -2927,7 +2947,7 @@ parseFunOrSig pub = defer
   match t
     TColon => defer
       advance
-      ty <- parseTy
+      ty <- sigTy
       skipNewlines
       deferPure (DTypeSig pub name ty site)
     TEqual => defer
@@ -3674,7 +3694,7 @@ ifaceMemberRest : String ->
   Parser IfaceMethod
 ifaceMemberRest name nameLoc _ TColon = defer
   advance
-  ty <- parseTy
+  ty <- sigTy
   deferPure (IfaceMethod name ty None nameLoc)
 ifaceMemberRest name nameLoc pats TEqual = defer
   advance
