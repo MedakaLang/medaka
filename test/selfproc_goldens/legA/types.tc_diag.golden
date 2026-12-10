@@ -3,6 +3,7 @@ boundaryOwnsOpen : ModuleCtx -> Map String Unit -> Int -> Bool
 erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
+helpText : String -> Option String
 noImplFoundMsgHinted : ModuleCtx -> String -> List Mono -> (String, Option String)
 noImplHint : ModuleCtx -> String -> List Mono -> Option String
 noImplHintFor : ModuleCtx -> String -> String -> Option String

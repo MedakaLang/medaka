@@ -138,7 +138,13 @@ pushTypeError mctx code msg =
 export
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelp mctx code msg help =
-  recordTypeError mctx (TcDiag code 1 mctx.mcLoc msg (Some help) None)
+  recordTypeError mctx (TcDiag code 1 mctx.mcLoc msg (helpText help) None)
+
+-- The help a diagnostic carries for [help].  A caller with nothing to add
+-- passes `""`, and every `Some` is rendered as a `help:` line.
+helpText : String -> Option String
+helpText "" = None
+helpText help = Some help
 
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  Same non-deduping semantics as `pushTypeError` — the
@@ -314,7 +320,7 @@ pushTypeErrorHelpFixAt mctx code loc msg help fix =
   recordUnlessSeen
     mctx
     (omHasKey msg mctx.mcCells.typeErrorMsgSetRef.value)
-    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (Some help) fix)
+    (TcDiag code 1 (orElseLoc loc mctx.mcLoc) msg (helpText help) fix)
 
 -- surface-site lookup: does [m] (a type appearing in a no-impl / mismatch error)
 -- equal a recorded tuple-call residual?  Compared by normalized rendering — the
