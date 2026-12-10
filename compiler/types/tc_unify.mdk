@@ -1673,8 +1673,16 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
           help
           None
-      None => match importedCalleeHelp dyn
-        Some help =>
+      None => match (argumentNote dyn a b, importedCalleeHelp dyn)
+        (Some note, Some help) =>
+          pushTypeErrorHelpFixAt
+            dyn.dcModule
+            TTypeMismatch
+            dyn.dcModule.mcLoc
+            "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
+            help
+            None
+        (None, Some help) =>
           pushTypeErrorHelpFixAt
             dyn.dcModule
             TTypeMismatch
@@ -1682,11 +1690,45 @@ typeMismatchReportRest dyn a b = match activeDo dyn
             "type mismatch: \{ppMono a} vs \{ppMono b}; \{help}"
             help
             None
-        None =>
+        (Some note, None) =>
+          pushTypeError
+            dyn.dcModule
+            TTypeMismatch
+            "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
+        (None, None) =>
           pushTypeError
             dyn.dcModule
             TTypeMismatch
             "type mismatch: \{ppMono a} vs \{ppMono b}"
+
+-- The mismatch is inside an argument and the slot it fills: the pair reported is
+-- a part of each (`List` and `Array`), which does not say what the argument is.
+-- Silent when the pair is the two whole types, which the head already names,
+-- and at a head desugar wrote, whose argument is not one the program wrote.
+argumentNote : DynCtx -> Mono -> Mono -> Option String
+argumentNote dyn a b = do
+  (slot, arg) <- dyn.dcArgument
+  let whole = (ppMono slot, ppMono arg)
+  let part = (ppMono a, ppMono b)
+  if generatedHead dyn.dcCallee
+    || whole == part
+    || whole == (snd part, fst part) then
+    None
+  else
+    Some (argumentText dyn.dcCallee (fst whole) (snd whole))
+
+-- Desugar's own references start with `$`, which no surface name can.
+generatedHead : Option String -> Bool
+generatedHead None = False
+generatedHead (Some name) = match splitOnChar '$' name
+  "" :: _ :: _ => True
+  _ => False
+
+argumentText : Option String -> String -> String -> String
+argumentText (Some name) slot arg =
+  "the argument is `\{arg}` where `\{name}` takes `\{slot}`"
+argumentText None slot arg =
+  "the argument is `\{arg}` where `\{slot}` is expected"
 
 -- The mismatch is at an application whose head is a selectively imported stdlib
 -- name: the import, not an unqualified `name` from some other module, chose the type.

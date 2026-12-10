@@ -3,6 +3,8 @@ ambiguousImportTyvarId : Int
 applicationRowTyped : DynCtx -> Mono -> Mono -> Mono -> EffRow
 appliedVarIfaces : ModuleCtx -> Mono -> Mono -> Option (Mono, Mono, List String)
 argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
+argumentNote : DynCtx -> Mono -> Mono -> Option String
+argumentText : Option String -> String -> String -> String
 atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
 atomNaming : String -> EffAtomTy -> List String
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
@@ -65,6 +67,7 @@ generalizableAuthvars : ModuleCtx -> List (Ref Authvar) -> List Int
 generalizableEffvar : ModuleCtx -> Ref Effvar -> List Int
 generalize : ModuleCtx -> Mono -> Scheme
 generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
+generatedHead : Option String -> Bool
 ifacesConstrainingVar : ModuleCtx -> Int -> List String
 importDeclNames : String -> Decl -> Bool
 importedCalleeHelp : DynCtx -> Option String

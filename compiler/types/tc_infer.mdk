@@ -1882,9 +1882,10 @@ applicationRow env appExpr ft xt result = match normalize ft
     let callee = match appSpineName appExpr
       Some name if not (lookupLocalFlag env name) => Some name
       _ => None
-    let calleeEnv = { env | teDyn = { env.teDyn | dcCallee = callee } }
-    argumentInto calleeEnv (appArgExpr appExpr) dom xt
-    bindFrom calleeEnv.teDyn result res
+    let calleeDyn = { env.teDyn | dcCallee = callee }
+    let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
+    argumentInto argEnv (appArgExpr appExpr) dom xt
+    bindFrom calleeDyn result res
     row
   _ =>
     let unknown = openRow env.teDyn.dcModule ()
