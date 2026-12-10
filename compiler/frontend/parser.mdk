@@ -1163,11 +1163,20 @@ parseRecordUpdate : Parser Expr
 parseRecordUpdate = defer
   expectTok TLBrace
   e <- parseExpr
-  expectTok TPipe
+  t <- peekP
+  recordUpdateBar t
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
   deferPure (ERecordUpdate e (map (desugarDottedField e) fields) unminted)
+
+-- The `|` of a record update.  `{ name = value }` is another language's record
+-- literal, and "expected `|`" does not say that a record names its constructor.
+recordUpdateBar : Token -> Parser Unit
+recordUpdateBar TEqual =
+  failP
+    "a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+recordUpdateBar _ = expectTok TPipe
 
 -- a record-update field `path = expr` (dotted path) or a pun `name`
 -- (a dotted-path update field).

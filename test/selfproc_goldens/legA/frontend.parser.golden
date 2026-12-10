@@ -479,6 +479,7 @@ recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField
 recordPatFields : ParserE <> (List RecPatField, Bool)
 recordPatFieldsFor : Token -> ParserE <> (List RecPatField, Bool)
 recordPatFieldsRest : RecPatField -> Token -> ParserE <> (List RecPatField, Bool)
+recordUpdateBar : Token -> ParserE <> Unit
 recordUpdateText : String -> List String -> String
 reservedIdentKeyword : Token -> Option String
 reservedKeywordMsg : String -> ParseDiagnosticKind

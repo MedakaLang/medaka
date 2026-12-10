@@ -1108,6 +1108,17 @@ test "a where at the column of a match's arms ends the arms and scopes over the 
       (parseStatus "f n = match n\n  where\n    g y = 1\n"),
   ]
 
+test "a brace-opened record with no base is answered with the constructor form" = expectAll
+  [
+    expectEqual
+      "error: a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
+      (parseStatus "main = { raw = 1 }\n"),
+    expectEqual "ok" (parseStatus "f r = { r | raw = 1 }\n"),
+    expectEqual
+      "error: unexpected `}`; expected `|`"
+      (parseStatus "main = { raw }\n"),
+  ]
+
 test "the guard of fmt --write says what the parser says of text that does not parse" = expectAll
   [
     expectEqual None (formattedParseFault "f n = n\n"),
