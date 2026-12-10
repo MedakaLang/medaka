@@ -723,6 +723,7 @@ void mdk_process_submission_init(void) {
 long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
                                   long long in, long long out, long long err, long long group) {
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
+  mdk_stdout_sync();
 #ifndef __linux__
   (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err; (void)group;
   return error_result(10, 0, "native process submission unsupported");
@@ -764,6 +765,7 @@ long long mdk_process_submit(long long program, long long argv, long long cwd, l
 long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
                                  long long in, long long out, long long err, long long group) {
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
+  mdk_stdout_sync();
   MdkSpawnSpec spec = {0};
   if ((group != 1 && group != 3) || !fill_spec(&spec, program, argv, cwd, env, in, out, err)) {
     free_spec(&spec); return start_error((MdkProcessError){0, 0, "invalid spawn options"}, NULL);

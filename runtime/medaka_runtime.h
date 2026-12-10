@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Hands what the program has printed on standard output to the OS. */
+void mdk_stdout_sync(void);
+
 /* Explicit locations belong to the calling program, independent of native file IDs. */
 struct mdk_source_location {
   const char *file;

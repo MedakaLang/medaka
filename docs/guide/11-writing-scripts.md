@@ -846,6 +846,14 @@ script and its Python original must agree on JSON, two more differences matter:
 `json.get` returns the first member with a given key where a Python `dict` keeps the
 last, and `json.parse` refuses `NaN` and `Infinity`, which `json.loads` reads.
 
+Standard output is buffered when it is a pipe or a file, and standard error is not.
+A script's lines still arrive in the order it wrote them: what waits in the buffer
+is written before a line goes to standard error, before a read of standard input,
+before `sleepMs` and before a child process starts. A long computation that prints
+progress with none of those in between can call `flushStdout ()` to show a line at
+once. When standard output cannot be written, as on a full disk, the script says so
+on standard error and exits with status 1.
+
 ### Which engine
 
 Use `medaka run` to execute a script on the bytecode VM. The first run of a

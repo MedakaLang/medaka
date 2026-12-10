@@ -1733,6 +1733,26 @@ static long long mdk_build_stdout_cap = 0;
    it is left for the fatal-signal path to replay. */
 static void mdk_build_stdout_flushed(void) { mdk_build_stdout_len = 0; }
 
+/* The first error a write to standard output met, or 0.  A program whose
+   output did not all arrive must not exit 0 (mdk_stdout_report_at_exit). */
+static int mdk_stdout_errno = 0;
+
+static void mdk_stdout_note_error(void) {
+  if (!mdk_stdout_errno) mdk_stdout_errno = errno ? errno : EIO;
+}
+
+/* Standard output is block buffered when it is not a terminal, so a line the
+   program printed could reach its reader after something the program did
+   later: a line on standard error, a prompt's answer, a pause, a child's own
+   output.  The runtime calls this before each of those (a write to standard
+   error, a read of standard input, a sleep, a poll, the start of a child),
+   as C++ ties cout to cin and cerr.  A program that only prints keeps its
+   full buffering. */
+void mdk_stdout_sync(void) {
+  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  mdk_build_stdout_flushed();
+}
+
 /* Set once by `medaka run`'s driver (mdk_enable_run_stdout_flush, below).  In
    that mode the only stdout bytes this process writes during the program are
    the ones eval.mdk flushes at once (pByteBlockWriteStdoutIO), and the run
@@ -1783,10 +1803,12 @@ static void mdk_fwrite_str(long long w, FILE *out, int nl) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   if (out == stdout) mdk_build_stdout_track(cell + 24, byte_len);
-  fwrite(cell + 24, 1, (size_t)byte_len, out);
+  else mdk_stdout_sync();
+  if (fwrite(cell + 24, 1, (size_t)byte_len, out) != (size_t)byte_len && out == stdout)
+    mdk_stdout_note_error();
   if (nl) {
     if (out == stdout) mdk_build_stdout_track("\n", 1);
-    fputc('\n', out);
+    if (fputc('\n', out) == EOF && out == stdout) mdk_stdout_note_error();
   }
 }
 
@@ -1800,7 +1822,7 @@ void mdk_byteblock_write_stdout(long long bb) {
   const char *cell = (const char *)bb;
   long long n = ((const long long *)cell)[1];
   mdk_build_stdout_track(cell + 16, n);
-  fwrite(cell + 16, 1, (size_t)n, stdout);
+  if (fwrite(cell + 16, 1, (size_t)n, stdout) != (size_t)n) mdk_stdout_note_error();
 }
 
 void mdk_putstr(long long w)    { mdk_fwrite_str(w, stdout, 0); }
@@ -1809,8 +1831,7 @@ void mdk_eputstr(long long w)   { mdk_fwrite_str(w, stderr, 0); }
 void mdk_eputstrln(long long w) { mdk_fwrite_str(w, stderr, 1); }
 void mdk_flushstdout(long long w) {
   (void)w;
-  fflush(stdout);
-  mdk_build_stdout_flushed();
+  mdk_stdout_sync();
 }
 void mdk_print_unit(void)       { printf("()\n"); }
 
@@ -4822,6 +4843,7 @@ static pid_t mdk_cmd_waitpid(pid_t pid, int *wstatus, int flags) {
 }
 
 long long mdk_run_command(long long prog_w, long long args_w) {
+  mdk_stdout_sync();
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
   mdk_cmd_child c;
@@ -4851,6 +4873,7 @@ long long mdk_run_command(long long prog_w, long long args_w) {
  * this call did not start keeps its exit status for whoever waits on it. */
 long long mdk_run_command_batch(long long prog_w, long long jobs_w,
                                 long long argvs_w) {
+  mdk_stdout_sync();
   const char *prog = (const char *)prog_w + 24;
   long long jobs = jobs_w >> 1;  /* tagged int */
   if (jobs < 1) jobs = 1;
@@ -5014,6 +5037,7 @@ int mdk_stdin_legacy_read = 0;
 /* readLine : Unit -> String — one line, newline stripped. */
 long long mdk_read_line(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_str_cstr(""); }
@@ -5024,6 +5048,7 @@ long long mdk_read_line(long long u) {
 /* readLineOpt : Unit -> Option String — Some line / None at EOF. */
 long long mdk_read_line_opt(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { free(line); return mdk_none(); }
@@ -5033,6 +5058,7 @@ long long mdk_read_line_opt(long long u) {
 
 /* readExactly : Int -> Option String — read exactly N bytes; None at EOF or short read. */
 long long mdk_read_exactly(long long n_tagged) {
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   long long n = n_tagged >> 1;  /* untag Int */
   if (n <= 0) return mdk_some(mdk_str_lit("", 0));
@@ -5052,6 +5078,7 @@ long long mdk_read_exactly(long long n_tagged) {
 /* readAll : Unit -> String — all of stdin. */
 long long mdk_read_all(long long u) {
   (void)u;
+  mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
   size_t cap = 4096, len = 0; char *buf = (char *)malloc(cap);
   if (!buf) mdk_gc_oom(cap);
@@ -5366,6 +5393,7 @@ long long mdk_monotonic_sec(long long u) { (void)u;
 /* sleepMs : Int -> <Clock> Unit — sleep N milliseconds via nanosleep.  `ms_t` is
  * the TAGGED Int (>>1 to untag), mirroring mdk_set_seed's ABI.  Returns nothing. */
 void mdk_sleep_ms(long long ms_t) {
+  mdk_stdout_sync();
   long long ms = ms_t >> 1;
   if (ms <= 0) return;
   struct timespec req;
@@ -5389,6 +5417,28 @@ void mdk_sleep_ms(long long ms_t) {
  * belt.  Runs before main via the constructor attribute. */
 __attribute__((constructor)) static void mdk_net_sigpipe_init(void) {
   signal(SIGPIPE, SIG_IGN);
+}
+
+/* Runs as the process exits, after every handler registered later and before
+   libc flushes its streams.  A program whose standard output did not all
+   arrive (a full device, a closed descriptor) reports it and exits 1, where
+   libc's own flush would fail in silence behind exit 0.  A reader that went
+   away (EPIPE; SIGPIPE is ignored above) is not this program's error, and
+   stays silent.  The report is written without the recover path: nothing is
+   left to resume. */
+static void mdk_stdout_report_at_exit(void) {
+  if (fflush(stdout) != 0) mdk_stdout_note_error();
+  if (!mdk_stdout_errno && !ferror(stdout)) return;
+  int failure = mdk_stdout_errno ? mdk_stdout_errno : EIO;
+  if (failure == EPIPE) return;
+  const char *why = strerror(failure);
+  mdk_abort_coded_report(0, NULL, "E-STDOUT-WRITE",
+                         "a write to standard output failed: ", why, strlen(why), NULL);
+  _exit(1);
+}
+
+__attribute__((constructor)) static void mdk_stdout_exit_init(void) {
+  atexit(mdk_stdout_report_at_exit);
 }
 
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
@@ -5641,6 +5691,7 @@ long long mdk_pds_signal_requested(long long unit) {
  * condition marks the fd readable AND writable so the parked task retries its
  * syscall and surfaces the error through the ordinary Result path. */
 long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_tagged) {
+  mdk_stdout_sync();
   const long long *fds = (const long long *)fds_arr;
   const long long *ints = (const long long *)ints_arr;
   long long n = fds[0];
