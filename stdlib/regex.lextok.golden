@@ -1,13 +1,5 @@
 NEWLINE
 IMPORT
-IDENT "array"
-DOT_LBRACE
-IDENT "sliceClamped"
-AS
-IDENT "sliceBytes"
-RBRACE
-NEWLINE
-IMPORT
 IDENT "bytes"
 DOT_LBRACE
 UPPER "Bytes"
@@ -82,6 +74,11 @@ COLON
 UPPER "List"
 UPPER "Bytes"
 COMMA
+IDENT "leading"
+COLON
+UPPER "Array"
+UPPER "Bool"
+COMMA
 RBRACE
 NEWLINE
 PUBLIC
@@ -106,6 +103,28 @@ UPPER "Eq"
 COMMA
 UPPER "Debug"
 RPAREN
+NEWLINE
+EXPORT
+IMPL
+UPPER "Display"
+UPPER "RegexError"
+WHERE
+INDENT
+IDENT "display"
+IDENT "e"
+EQUAL
+INTERP_OPEN ""
+IDENT "e"
+DOT
+IDENT "message"
+INTERP_MID " at position "
+IDENT "intToString"
+IDENT "e"
+DOT
+IDENT "position"
+INTERP_END ""
+NEWLINE
+DEDENT
 NEWLINE
 PUBLIC
 EXPORT
@@ -5022,7 +5041,7 @@ COMMA
 IDENT "codes"
 COLON
 UPPER "Array"
-UPPER "Int"
+UPPER "Char"
 COMMA
 IDENT "subjStart"
 COLON
@@ -5040,10 +5059,6 @@ IDENT "anchorEnd"
 COLON
 UPPER "Bool"
 COMMA
-IDENT "nslots"
-COLON
-UPPER "Int"
-COMMA
 IDENT "steps"
 COLON
 UPPER "Ref"
@@ -5059,6 +5074,24 @@ UPPER "Array"
 UPPER "Int"
 RPAREN
 RPAREN
+COMMA
+IDENT "leading"
+COLON
+UPPER "Array"
+UPPER "Bool"
+COMMA
+IDENT "blank"
+COLON
+UPPER "Array"
+UPPER "Int"
+COMMA
+IDENT "current"
+COLON
+UPPER "ThreadList"
+COMMA
+IDENT "next"
+COLON
+UPPER "ThreadList"
 COMMA
 RBRACE
 NEWLINE
@@ -5079,6 +5112,11 @@ LPAREN
 UPPER "Array"
 UPPER "Int"
 RPAREN
+COMMA
+IDENT "starts"
+COLON
+UPPER "Array"
+UPPER "Int"
 COMMA
 IDENT "live"
 COLON
@@ -5129,6 +5167,12 @@ EQUAL
 IDENT "arrayMake"
 IDENT "n"
 IDENT "noSlots"
+COMMA
+IDENT "starts"
+EQUAL
+IDENT "arrayMake"
+IDENT "n"
+INT 0
 COMMA
 IDENT "live"
 EQUAL
@@ -5205,6 +5249,8 @@ ARROW
 UPPER "Array"
 UPPER "Int"
 ARROW
+UPPER "Int"
+ARROW
 UPPER "Unit"
 NEWLINE
 IDENT "addThread"
@@ -5213,6 +5259,7 @@ IDENT "list"
 IDENT "pc"
 IDENT "pos"
 IDENT "slots"
+IDENT "start"
 EQUAL
 INDENT
 IDENT "vm"
@@ -5271,6 +5318,7 @@ IDENT "list"
 IDENT "x"
 IDENT "pos"
 IDENT "slots"
+IDENT "start"
 NEWLINE
 UPPER "ISplit"
 IDENT "x"
@@ -5283,6 +5331,7 @@ IDENT "list"
 IDENT "x"
 IDENT "pos"
 IDENT "slots"
+IDENT "start"
 NEWLINE
 IDENT "addThread"
 IDENT "vm"
@@ -5290,6 +5339,7 @@ IDENT "list"
 IDENT "y"
 IDENT "pos"
 IDENT "slots"
+IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5318,6 +5368,7 @@ INT 1
 RPAREN
 IDENT "pos"
 IDENT "written"
+IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5331,6 +5382,7 @@ IDENT "vm"
 IDENT "kind"
 IDENT "pos"
 THEN
+INDENT
 IDENT "addThread"
 IDENT "vm"
 IDENT "list"
@@ -5341,6 +5393,9 @@ INT 1
 RPAREN
 IDENT "pos"
 IDENT "slots"
+IDENT "start"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -5368,6 +5423,13 @@ IDENT "slots"
 IDENT "list"
 DOT
 IDENT "slots"
+NEWLINE
+IDENT "arraySetUnsafe"
+IDENT "i"
+IDENT "start"
+IDENT "list"
+DOT
+IDENT "starts"
 NEWLINE
 IDENT "list"
 DOT
@@ -5417,6 +5479,8 @@ IDENT "vm"
 DOT
 IDENT "multi"
 AND
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 LPAREN
 IDENT "pos"
@@ -5426,6 +5490,7 @@ RPAREN
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 EQ_EQ
 INT 10
 NEWLINE
@@ -5447,11 +5512,14 @@ IDENT "vm"
 DOT
 IDENT "multi"
 AND
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "pos"
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 EQ_EQ
 INT 10
 NEWLINE
@@ -5521,11 +5589,14 @@ IDENT "subjEnd"
 AND
 IDENT "isWordCode"
 LPAREN
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "i"
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -5549,14 +5620,6 @@ IDENT "vm"
 IDENT "clist"
 IDENT "nlist"
 IDENT "pos"
-IDENT "i0"
-EQUAL
-IDENT "go"
-IDENT "i0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
 IDENT "i"
 EQUAL
 INDENT
@@ -5593,6 +5656,15 @@ IDENT "clist"
 DOT
 IDENT "slots"
 NEWLINE
+LET
+IDENT "start"
+EQUAL
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "clist"
+DOT
+IDENT "starts"
+NEWLINE
 MATCH
 IDENT "arrayGetUnsafe"
 IDENT "pc"
@@ -5611,11 +5683,14 @@ IDENT "vm"
 DOT
 IDENT "subjEnd"
 AND
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "pos"
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 EQ_EQ
 IDENT "ch"
 THEN
@@ -5634,10 +5709,15 @@ PLUS
 INT 1
 RPAREN
 IDENT "slots"
+IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "go"
+IDENT "stepThreads"
+IDENT "vm"
+IDENT "clist"
+IDENT "nlist"
+IDENT "pos"
 LPAREN
 IDENT "i"
 PLUS
@@ -5662,11 +5742,14 @@ IDENT "setMatches"
 IDENT "rs"
 IDENT "negated"
 LPAREN
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "pos"
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 RPAREN
 THEN
 INDENT
@@ -5684,10 +5767,15 @@ PLUS
 INT 1
 RPAREN
 IDENT "slots"
+IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "go"
+IDENT "stepThreads"
+IDENT "vm"
+IDENT "clist"
+IDENT "nlist"
+IDENT "pos"
 LPAREN
 IDENT "i"
 PLUS
@@ -5710,11 +5798,14 @@ AND
 LPAREN
 IDENT "dotAll"
 OR
+IDENT "charCode"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "pos"
 IDENT "vm"
 DOT
 IDENT "codes"
+RPAREN
 NEQ
 INT 10
 RPAREN
@@ -5734,10 +5825,15 @@ PLUS
 INT 1
 RPAREN
 IDENT "slots"
+IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "go"
+IDENT "stepThreads"
+IDENT "vm"
+IDENT "clist"
+IDENT "nlist"
+IDENT "pos"
 LPAREN
 IDENT "i"
 PLUS
@@ -5761,7 +5857,11 @@ DOT
 IDENT "subjEnd"
 THEN
 INDENT
-IDENT "go"
+IDENT "stepThreads"
+IDENT "vm"
+IDENT "clist"
+IDENT "nlist"
+IDENT "pos"
 LPAREN
 IDENT "i"
 PLUS
@@ -5776,6 +5876,11 @@ IDENT "done"
 EQUAL
 IDENT "arrayCopy"
 IDENT "slots"
+NEWLINE
+IDENT "arraySetUnsafe"
+INT 0
+IDENT "start"
+IDENT "done"
 NEWLINE
 IDENT "arraySetUnsafe"
 INT 1
@@ -5795,16 +5900,16 @@ DEDENT
 NEWLINE
 UNDERSCORE
 FAT_ARROW
-IDENT "go"
+IDENT "stepThreads"
+IDENT "vm"
+IDENT "clist"
+IDENT "nlist"
+IDENT "pos"
 LPAREN
 IDENT "i"
 PLUS
 INT 1
 RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -5851,75 +5956,67 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-LET
-IDENT "slots"
-EQUAL
-IDENT "arrayMake"
-IDENT "vm"
-DOT
-IDENT "nslots"
-LPAREN
-MINUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "arraySetUnsafe"
-INT 0
-IDENT "pos"
-IDENT "slots"
-NEWLINE
 IDENT "addThread"
 IDENT "vm"
 IDENT "clist"
 INT 0
 IDENT "pos"
-IDENT "slots"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "vmSearch"
-COLON
-UPPER "Vm"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-ARROW
-UPPER "Option"
-LPAREN
-UPPER "Array"
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "vmSearch"
-IDENT "vm"
-IDENT "startAt"
-IDENT "anchorStart"
-EQUAL
-INDENT
-LET
-IDENT "n"
-EQUAL
-IDENT "arrayLength"
 IDENT "vm"
 DOT
-IDENT "prog"
+IDENT "blank"
+IDENT "pos"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "vmSearch"
+COLON
+UPPER "Vm"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+ARROW
+UPPER "Option"
+LPAREN
+UPPER "Array"
+UPPER "Int"
+RPAREN
+NEWLINE
+IDENT "vmSearch"
+IDENT "vm"
+IDENT "startAt"
+IDENT "anchorStart"
+EQUAL
+INDENT
+IDENT "vm"
+DOT
+IDENT "found"
+COLONEQ
+UPPER "None"
+NEWLINE
+IDENT "resetThreads"
+IDENT "vm"
+DOT
+IDENT "current"
+NEWLINE
+IDENT "resetThreads"
+IDENT "vm"
+DOT
+IDENT "next"
 NEWLINE
 IDENT "vmLoop"
 IDENT "vm"
 IDENT "startAt"
 IDENT "anchorStart"
 IDENT "startAt"
-LPAREN
-IDENT "newThreads"
-IDENT "n"
-RPAREN
-LPAREN
-IDENT "newThreads"
-IDENT "n"
-RPAREN
+IDENT "vm"
+DOT
+IDENT "current"
+IDENT "vm"
+DOT
+IDENT "next"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5955,11 +6052,46 @@ IDENT "vmLoop"
 IDENT "vm"
 IDENT "startAt"
 IDENT "anchorStart"
-IDENT "pos"
+IDENT "pos0"
 IDENT "clist"
 IDENT "nlist"
 EQUAL
 INDENT
+LET
+IDENT "pos"
+EQUAL
+INDENT
+IF
+BANG
+IDENT "clist"
+DOT
+IDENT "live"
+EQ_EQ
+INT 0
+AND
+IDENT "not"
+IDENT "anchorStart"
+AND
+IDENT "not"
+LPAREN
+IDENT "foundYet"
+IDENT "vm"
+RPAREN
+THEN
+INDENT
+IDENT "nextStart"
+IDENT "vm"
+IDENT "pos0"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "pos0"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "seedThread"
 IDENT "vm"
 IDENT "clist"
@@ -6035,40 +6167,317 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "nextStart"
+COLON
+UPPER "Vm"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "nextStart"
+IDENT "vm"
+IDENT "pos"
+EQUAL
+INDENT
+IF
+IDENT "arrayLength"
+IDENT "vm"
+DOT
+IDENT "leading"
+EQ_EQ
+INT 0
+OR
+IDENT "pos"
+GEQ
+IDENT "vm"
+DOT
+IDENT "subjEnd"
+OR
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "min"
+INT 128
+LPAREN
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "pos"
+IDENT "vm"
+DOT
+IDENT "codes"
+RPAREN
+RPAREN
+RPAREN
+IDENT "vm"
+DOT
+IDENT "leading"
+THEN
+INDENT
+IDENT "pos"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "nextStart"
+IDENT "vm"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "leadingCodes"
+COLON
+UPPER "Array"
+UPPER "Inst"
+ARROW
+UPPER "Array"
+UPPER "Bool"
+NEWLINE
+IDENT "leadingCodes"
+IDENT "prog"
+EQUAL
+INDENT
+LET
+IDENT "flags"
+EQUAL
+IDENT "arrayMake"
+INT 129
+UPPER "False"
+NEWLINE
+IF
+IDENT "leadingInto"
+IDENT "prog"
+LPAREN
+IDENT "arrayMake"
+LPAREN
+IDENT "arrayLength"
+IDENT "prog"
+RPAREN
+UPPER "False"
+RPAREN
+IDENT "flags"
+THEN
+INDENT
+IDENT "flags"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LARRAY
+RARRAY
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "leadingInto"
+COLON
+UPPER "Array"
+UPPER "Inst"
+ARROW
+UPPER "Array"
+UPPER "Bool"
+ARROW
+UPPER "Array"
+UPPER "Bool"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "leadingInto"
+IDENT "prog"
+IDENT "seen"
+IDENT "flags"
+EQUAL
+IDENT "go"
+INT 0
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "pc"
+EQUAL
+INDENT
+IF
+IDENT "arrayGetUnsafe"
+IDENT "pc"
+IDENT "seen"
+THEN
+INDENT
+UPPER "True"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "arraySetUnsafe"
+IDENT "pc"
+UPPER "True"
+IDENT "seen"
+NEWLINE
+MATCH
+IDENT "arrayGetUnsafe"
+IDENT "pc"
+IDENT "prog"
+INDENT
+UPPER "IChar"
+IDENT "c"
+FAT_ARROW
+INDENT
+IDENT "arraySetUnsafe"
+LPAREN
+IDENT "min"
+INT 128
+IDENT "c"
+RPAREN
+UPPER "True"
+IDENT "flags"
+NEWLINE
+UPPER "True"
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "ISet"
+IDENT "rs"
+IDENT "negated"
+FAT_ARROW
+INDENT
+IDENT "flagSet"
+IDENT "rs"
+IDENT "negated"
+IDENT "flags"
+NEWLINE
+UPPER "True"
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "IAny"
+UNDERSCORE
+FAT_ARROW
+UPPER "False"
+NEWLINE
+UPPER "IMatch"
+FAT_ARROW
+UPPER "False"
+NEWLINE
+UPPER "IJmp"
+IDENT "x"
+FAT_ARROW
+IDENT "go"
+IDENT "x"
+NEWLINE
+UPPER "ISplit"
+IDENT "x"
+IDENT "y"
+FAT_ARROW
+IDENT "go"
+IDENT "x"
+AND
+IDENT "go"
+IDENT "y"
+NEWLINE
+UPPER "ISave"
+UNDERSCORE
+FAT_ARROW
+IDENT "go"
+LPAREN
+IDENT "pc"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+UPPER "IAssert"
+UNDERSCORE
+FAT_ARROW
+IDENT "go"
+LPAREN
+IDENT "pc"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "flagSet"
+COLON
+UPPER "Array"
+UPPER "Int"
+ARROW
+UPPER "Bool"
+ARROW
+UPPER "Array"
+UPPER "Bool"
+ARROW
+UPPER "Unit"
+NEWLINE
+IDENT "flagSet"
+IDENT "rs"
+IDENT "negated"
+IDENT "flags"
+EQUAL
+INDENT
+IDENT "each"
+LPAREN
+IDENT "c"
+FAT_ARROW
+IF
+IDENT "setMatches"
+IDENT "rs"
+IDENT "negated"
+IDENT "c"
+THEN
+IDENT "arraySetUnsafe"
+IDENT "c"
+UPPER "True"
+IDENT "flags"
+RPAREN
+LBRACKET
+INT 0
+DOTDOT_EQ
+INT 127
+RBRACKET
+NEWLINE
+IF
+IDENT "negated"
+OR
+IDENT "any"
+LPAREN
+GEQ
+INT 128
+RPAREN
+IDENT "rs"
+THEN
+IDENT "arraySetUnsafe"
+INT 128
+UPPER "True"
+IDENT "flags"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "codesOf"
 COLON
 UPPER "String"
 ARROW
 UPPER "Array"
-UPPER "Int"
+UPPER "Char"
 NEWLINE
 IDENT "codesOf"
 IDENT "s"
 EQUAL
-INDENT
-LET
-IDENT "cs"
-EQUAL
 IDENT "toChars"
 IDENT "s"
-NEWLINE
-IDENT "arrayMakeWith"
-LPAREN
-IDENT "arrayLength"
-IDENT "cs"
-RPAREN
-LPAREN
-IDENT "i"
-FAT_ARROW
-IDENT "charCode"
-LPAREN
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "cs"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "searchFrom"
 COLON
@@ -6076,7 +6485,7 @@ UPPER "Regex"
 ARROW
 INDENT
 UPPER "Array"
-UPPER "Int"
+UPPER "Char"
 ARROW
 NEWLINE
 UPPER "Int"
@@ -6131,7 +6540,7 @@ UPPER "Regex"
 ARROW
 INDENT
 UPPER "Array"
-UPPER "Int"
+UPPER "Char"
 ARROW
 NEWLINE
 LPAREN
@@ -6165,20 +6574,72 @@ NEWLINE
 IDENT "searchWindow"
 IDENT "re"
 IDENT "codes"
-LPAREN
-IDENT "lo"
-COMMA
-IDENT "hi"
-RPAREN
+IDENT "window"
 IDENT "startAt"
 IDENT "anchorStart"
 IDENT "anchorEnd"
 IDENT "steps"
 EQUAL
 INDENT
-LET
-IDENT "vm"
+IDENT "vmSearch"
+LPAREN
+IDENT "newVm"
+IDENT "re"
+IDENT "codes"
+IDENT "window"
+IDENT "anchorEnd"
+IDENT "steps"
+RPAREN
+IDENT "startAt"
+LPAREN
+IDENT "anchorStart"
+OR
+IDENT "startsAtBol"
+IDENT "re"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "newVm"
+COLON
+UPPER "Regex"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+LPAREN
+UPPER "Int"
+COMMA
+UPPER "Int"
+RPAREN
+ARROW
+UPPER "Bool"
+ARROW
+UPPER "Ref"
+UPPER "Int"
+ARROW
+UPPER "Vm"
+NEWLINE
+IDENT "newVm"
+IDENT "re"
+IDENT "codes"
+LPAREN
+IDENT "lo"
+COMMA
+IDENT "hi"
+RPAREN
+IDENT "anchorEnd"
+IDENT "steps"
 EQUAL
+INDENT
+LET
+IDENT "n"
+EQUAL
+IDENT "arrayLength"
+IDENT "re"
+DOT
+IDENT "prog"
+NEWLINE
 UPPER "Vm"
 LBRACE
 IDENT "prog"
@@ -6209,18 +6670,6 @@ IDENT "anchorEnd"
 EQUAL
 IDENT "anchorEnd"
 COMMA
-IDENT "nslots"
-EQUAL
-INT 2
-STAR
-LPAREN
-IDENT "re"
-DOT
-IDENT "ngroups"
-PLUS
-INT 1
-RPAREN
-COMMA
 IDENT "steps"
 EQUAL
 IDENT "steps"
@@ -6230,17 +6679,42 @@ EQUAL
 UPPER "Ref"
 UPPER "None"
 COMMA
-RBRACE
-NEWLINE
-IDENT "vmSearch"
-IDENT "vm"
-IDENT "startAt"
-LPAREN
-IDENT "anchorStart"
-OR
-IDENT "startsAtBol"
+IDENT "leading"
+EQUAL
 IDENT "re"
+DOT
+IDENT "leading"
+COMMA
+IDENT "blank"
+EQUAL
+IDENT "arrayMake"
+LPAREN
+INT 2
+STAR
+LPAREN
+IDENT "re"
+DOT
+IDENT "ngroups"
+PLUS
+INT 1
 RPAREN
+RPAREN
+LPAREN
+MINUS
+INT 1
+RPAREN
+COMMA
+IDENT "current"
+EQUAL
+IDENT "newThreads"
+IDENT "n"
+COMMA
+IDENT "next"
+EQUAL
+IDENT "newThreads"
+IDENT "n"
+COMMA
+RBRACE
 NEWLINE
 DEDENT
 NEWLINE
@@ -6363,7 +6837,7 @@ LPAREN
 UPPER "Int"
 COMMA
 UPPER "Array"
-UPPER "Int"
+UPPER "Char"
 RPAREN
 NEWLINE
 IDENT "windowCodes"
@@ -6401,6 +6875,8 @@ RPAREN
 LPAREN
 IDENT "i"
 FAT_ARROW
+IDENT "byteChar"
+LPAREN
 UPPER "U8"
 DOT
 IDENT "toInt"
@@ -6410,6 +6886,64 @@ IDENT "lo"
 PLUS
 IDENT "i"
 RBRACKET
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "byteChar"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Char"
+NEWLINE
+IDENT "byteChar"
+IDENT "code"
+EQUAL
+IDENT "optionOr"
+CHAR " "
+LPAREN
+IDENT "charFromCode"
+IDENT "code"
+RPAREN
+NEWLINE
+IDENT "windowBytes"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Array"
+UPPER "Int"
+NEWLINE
+IDENT "windowBytes"
+IDENT "codes"
+IDENT "from"
+IDENT "to"
+EQUAL
+INDENT
+IDENT "arrayMakeWith"
+LPAREN
+IDENT "to"
+MINUS
+IDENT "from"
+RPAREN
+LPAREN
+IDENT "i"
+FAT_ARROW
+IDENT "charCode"
+LPAREN
+IDENT "arrayGetUnsafe"
+LPAREN
+IDENT "from"
+PLUS
+IDENT "i"
+RPAREN
+IDENT "codes"
 RPAREN
 RPAREN
 NEWLINE
@@ -7113,6 +7647,14 @@ IDENT "filterMap"
 IDENT "requiredAsBytes"
 IDENT "runs"
 COMMA
+IDENT "leading"
+EQUAL
+IDENT "leadingCodes"
+LPAREN
+IDENT "arrayFromList"
+IDENT "insts"
+RPAREN
+COMMA
 RBRACE
 NEWLINE
 DEDENT
@@ -7540,14 +8082,39 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
+LET
+IDENT "codes"
+EQUAL
+IDENT "codesOf"
+IDENT "s"
+NEWLINE
+LET
+IDENT "vm"
+EQUAL
+IDENT "newVm"
+IDENT "re"
+IDENT "codes"
+LPAREN
+INT 0
+COMMA
+IDENT "arrayLength"
+IDENT "codes"
+RPAREN
+UPPER "False"
+LPAREN
+UPPER "Ref"
+INT 0
+RPAREN
+NEWLINE
 IDENT "reverse"
 LPAREN
 IDENT "findAllGo"
 IDENT "re"
 IDENT "s"
+IDENT "vm"
 LPAREN
-IDENT "codesOf"
-IDENT "s"
+IDENT "startsAtBol"
+IDENT "re"
 RPAREN
 INT 0
 LPAREN
@@ -7570,8 +8137,10 @@ INDENT
 UPPER "String"
 ARROW
 NEWLINE
-UPPER "Array"
-UPPER "Int"
+UPPER "Vm"
+ARROW
+NEWLINE
+UPPER "Bool"
 ARROW
 NEWLINE
 UPPER "Int"
@@ -7592,7 +8161,8 @@ NEWLINE
 IDENT "findAllGo"
 IDENT "re"
 IDENT "s"
-IDENT "codes"
+IDENT "vm"
+IDENT "anchorStart"
 IDENT "pos0"
 IDENT "prevEnd0"
 IDENT "acc0"
@@ -7613,8 +8183,9 @@ INDENT
 IF
 IDENT "pos"
 GT
-IDENT "arrayLength"
-IDENT "codes"
+IDENT "vm"
+DOT
+IDENT "subjEnd"
 THEN
 INDENT
 IDENT "acc"
@@ -7622,16 +8193,10 @@ NEWLINE
 DEDENT
 ELSE
 MATCH
-IDENT "searchFrom"
-IDENT "re"
-IDENT "codes"
+IDENT "vmSearch"
+IDENT "vm"
 IDENT "pos"
-UPPER "False"
-UPPER "False"
-LPAREN
-UPPER "Ref"
-INT 0
-RPAREN
+IDENT "anchorStart"
 INDENT
 UPPER "None"
 FAT_ARROW
@@ -7842,7 +8407,8 @@ IDENT "to"
 FAT_ARROW
 IDENT "fromUtf8"
 LPAREN
-IDENT "sliceBytes"
+IDENT "windowBytes"
+IDENT "codes"
 LPAREN
 IDENT "from"
 MINUS
@@ -7853,7 +8419,6 @@ IDENT "to"
 MINUS
 IDENT "lo"
 RPAREN
-IDENT "codes"
 RPAREN
 RPAREN
 IDENT "re"
@@ -7960,6 +8525,13 @@ IDENT "re"
 IDENT "repl"
 IDENT "s"
 EQUAL
+INDENT
+IF
+IDENT "contains"
+STRING "$"
+IDENT "repl"
+THEN
+INDENT
 IDENT "replaceAllWith"
 IDENT "re"
 LPAREN
@@ -7970,6 +8542,22 @@ IDENT "repl"
 IDENT "m"
 RPAREN
 IDENT "s"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "replaceAllWith"
+IDENT "re"
+LPAREN
+UNDERSCORE
+FAT_ARROW
+IDENT "repl"
+RPAREN
+IDENT "s"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE

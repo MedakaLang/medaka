@@ -75,7 +75,7 @@ Why a pattern would not compile, and where.
 `position` is the codepoint offset in the pattern at which the parser
 gave up.
 
-Instances: `Eq`, `Debug`
+Instances: `Eq`, `Debug`, [`Display`](#display-regexerror)
 
 ### `Group`
 
@@ -421,4 +421,15 @@ subject. A subject with no match is returned whole.
 > split (mustCompile ",") ",a,"
 ["", "a", ""]
 ```
+
+## Instances
+
+### `Display RegexError`
+
+```
+impl Display RegexError
+```
+
+`display` renders the message and the position, as `mustCompile` words
+them.
 
