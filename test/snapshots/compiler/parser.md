@@ -1,5 +1,5 @@
 # META
-source_lines=5425
+source_lines=5427
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -2813,6 +2813,8 @@ parseTyParenAt s t _ = parseTyParenBody s t
 -- path.
 parseTyParenBody : Int -> Token -> Parser Ty
 parseTyParenBody s TComma = parseTupleCtorTail s 0
+parseTyParenBody _ TRParen =
+  failP "`()` is a value, not a type; its type is written `Unit`"
 -- `(e | e2)` in an Effect-kinded type-ARGUMENT slot is a bare row whose tail
 -- is a join (#821), the parenthesised spelling of `<e | e2>`: `f (e | e2) b`.
 -- Only a `|` right after the ident selects it, so `(e)` and `(e, f)` keep
@@ -6335,6 +6337,7 @@ parseResultWith mode src tokList offList =
 (DFunDef false "parseTyParenAt" ((PVar "s") (PVar "t") PWild) (EApp (EApp (EVar "parseTyParenBody") (EVar "s")) (EVar "t")))
 (DTypeSig false "parseTyParenBody" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
 (DFunDef false "parseTyParenBody" ((PVar "s") (PCon "TComma")) (EApp (EApp (EVar "parseTupleCtorTail") (EVar "s")) (ELit (LInt 0))))
+(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (ELit (LString "`()` is a value, not a type; its type is written `Unit`"))))
 (DFunDef false "parseTyParenBody" (PWild (PCon "TIdent" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EVar "parseTyParenIdent") (EVar "t2")))))
 (DFunDef false "parseTyParenBody" (PWild PWild) (EVar "parseTyParenTuple"))
 (DTypeSig false "parseTyParenIdent" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))
@@ -7882,6 +7885,7 @@ parseResultWith mode src tokList offList =
 (DFunDef false "parseTyParenAt" ((PVar "s") (PVar "t") PWild) (EApp (EApp (EVar "parseTyParenBody") (EVar "s")) (EVar "t")))
 (DTypeSig false "parseTyParenBody" (TyFun (TyCon "Int") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty")))))
 (DFunDef false "parseTyParenBody" ((PVar "s") (PCon "TComma")) (EApp (EApp (EVar "parseTupleCtorTail") (EVar "s")) (ELit (LInt 0))))
+(DFunDef false "parseTyParenBody" (PWild (PCon "TRParen")) (EApp (EVar "failP") (ELit (LString "`()` is a value, not a type; its type is written `Unit`"))))
 (DFunDef false "parseTyParenBody" (PWild (PCon "TIdent" PWild)) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "t2")) (EApp (EVar "parseTyParenIdent") (EVar "t2")))))
 (DFunDef false "parseTyParenBody" (PWild PWild) (EVar "parseTyParenTuple"))
 (DTypeSig false "parseTyParenIdent" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))

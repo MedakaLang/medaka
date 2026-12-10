@@ -1004,6 +1004,16 @@ interface Shape a where
     expectEqual "error: expected a type" (parseStatus "f :\n  = 3\n"),
   ]
 
+test "`()` where a type goes names `Unit`" = expectAll [
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "pwd : () -> String\npwd () = \"/\"\n"),
+  expectEqual
+    "error: `()` is a value, not a type; its type is written `Unit`"
+    (parseStatus "f : Int -> ()\nf _ = ()\n"),
+  expectEqual "ok" (parseStatus "f : Unit -> (Int, Int)\nf () = (1, 2)\n"),
+]
+
 test "a wrapped signature line indented less than the first names the indentation" =
   let dedented = "f : Int ->\n      String ->\n    Bool\nf x y = True\n"
   let aligned = "f : Int ->\n      String ->\n      Bool\nf x y = True\n"
