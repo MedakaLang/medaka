@@ -1674,3 +1674,10 @@ orphanImplMsg : String -> String -> List String -> String
 orphanImplMsg iface head homes =
   let named = if isEmptyL homes then "" else " (\{quotedNames homes})"
   "impl of `\{iface}` for `\{head}` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `\{iface}` or of one of the head's types\{named}, or wrap the type in a local `data`"
+
+-- The help a diagnostic carries for [help].  A caller with nothing to add
+-- passes `""`, and every `Some` is rendered as a `help:` line.
+export
+helpText : String -> Option String
+helpText "" = None
+helpText help = Some help

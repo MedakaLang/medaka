@@ -1,5 +1,5 @@
 # META
-source_lines=435
+source_lines=430
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -39,6 +39,7 @@ import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   derivableIface,
   findTupleCand,
+  helpText,
   locKey,
   msgAtKey,
   noImplAdvice,
@@ -143,12 +144,6 @@ export
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelp mctx code msg help =
   recordTypeError mctx (TcDiag code 1 mctx.mcLoc msg (helpText help) None)
-
--- The help a diagnostic carries for [help].  A caller with nothing to add
--- passes `""`, and every `Some` is rendered as a `help:` line.
-helpText : String -> Option String
-helpText "" = None
-helpText help = Some help
 
 -- Push one type-error message attributed to [loc] rather than the enclosing
 -- construct (#414).  Same non-deduping semantics as `pushTypeError` — the
@@ -450,7 +445,7 @@ pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "derivableIface" false) (mem "findTupleCand" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "writtenDiag" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "derivableIface" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "typeErrorsArmed" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "typeErrorsSticky") "value"))
 (DTypeSig true "recordTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
@@ -463,9 +458,6 @@ pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
 (DFunDef false "pushTypeError" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig true "pushTypeErrorHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorHelp" ((PVar "mctx") (PVar "code") (PVar "msg") (PVar "help")) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None"))))
-(DTypeSig false "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
-(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 (DTypeSig true "pushTypeErrorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "at")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value"))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))))))
 (DTypeSig true "pushTypeErrorOnce" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit")))))
@@ -518,7 +510,7 @@ pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "derivableIface" false) (mem "findTupleCand" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "writtenDiag" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "derivableIface" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "typeErrorsArmed" ((PVar "gctx") PWild) (EFieldAccess (EFieldAccess (EVar "gctx") "typeErrorsSticky") "value"))
 (DTypeSig true "recordTypeError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcDiag") (TyCon "Unit"))))
@@ -531,9 +523,6 @@ pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
 (DFunDef false "pushTypeError" ((PVar "mctx") (PVar "code") (PVar "msg")) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EVar "None")) (EVar "None"))))
 (DTypeSig true "pushTypeErrorHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorHelp" ((PVar "mctx") (PVar "code") (PVar "msg") (PVar "help")) (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "msg")) (EApp (EVar "helpText") (EVar "help"))) (EVar "None"))))
-(DTypeSig false "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
-(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 (DTypeSig true "pushTypeErrorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushTypeErrorAt" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "msg")) (EBlock (DoLet false false (PVar "at") (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "")))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "at")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value"))) (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrorKeySetRef") "value")))) (DoExpr (EApp (EApp (EVar "recordTypeError") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 1))) (EVar "at")) (EVar "msg")) (EVar "None")) (EVar "None")))))))))
 (DTypeSig true "pushTypeErrorOnce" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit")))))

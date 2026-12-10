@@ -91,6 +91,7 @@ firstMid : List String -> String
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> Mono -> String
 headL : List String -> String
+helpText : String -> Option String
 i64RangeText : String
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String

@@ -1,5 +1,5 @@
 # META
-source_lines=1676
+source_lines=1683
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1678,6 +1678,13 @@ orphanImplMsg : String -> String -> List String -> String
 orphanImplMsg iface head homes =
   let named = if isEmptyL homes then "" else " (\{quotedNames homes})"
   "impl of `\{iface}` for `\{head}` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `\{iface}` or of one of the head's types\{named}, or wrap the type in a local `data`"
+
+-- The help a diagnostic carries for [help].  A caller with nothing to add
+-- passes `""`, and every `Some` is rendered as a `help:` line.
+export
+helpText : String -> Option String
+helpText "" = None
+helpText help = Some help
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -2187,6 +2194,9 @@ orphanImplMsg iface head homes =
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"))))
 (DTypeSig true "orphanImplMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "orphanImplMsg" ((PVar "iface") (PVar "head") (PVar "homes")) (EBlock (DoLet false false (PVar "named") (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "homes")))) (ELit (LString ")"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` or of one of the head's types"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", or wrap the type in a local `data`"))))))
+(DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
+(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
@@ -2696,3 +2706,6 @@ orphanImplMsg iface head homes =
 (DFunDef false "cyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level value `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is initialised, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"))))
 (DTypeSig true "orphanImplMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "orphanImplMsg" ((PVar "iface") (PVar "head") (PVar "homes")) (EBlock (DoLet false false (PVar "named") (EIf (EApp (EVar "isEmptyL") (EVar "homes")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "homes")))) (ELit (LString ")"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl of `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` for `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` or of one of the head's types"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ", or wrap the type in a local `data`"))))))
+(DTypeSig true "helpText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "helpText" ((PLit (LString ""))) (EVar "None"))
+(DFunDef false "helpText" ((PVar "help")) (EApp (EVar "Some") (EVar "help")))
