@@ -476,10 +476,16 @@ test "medaka test type-checks its target: cells a-h" = inTree
           ["Testing \"addition commutes\" [eval] ... FAILED", "unknown op '+'"],
       ),
       (
-        "h native property compilation checks the exempt target",
-        runCase "\{dir}/h_exempt_via_prop.mdk" [] 1 [
-          "[native] ... FAILED", "could not build", "no impl of Num for String"
-        ],
+        "h a compiled engine typechecks the exempt prop target first",
+        gateCase
+          "\{dir}/h_exempt_via_prop.mdk"
+          []
+          1
+          [
+            "requires it to `medaka check` first", "no impl of Num for String",
+            "h_exempt_via_prop.mdk:"
+          ]
+          ["could not build", "in the generated probe", "Testing \""],
       ),
       (
         "e3 a scope fault in an exempt test module is refused, not run (eval)",
@@ -554,16 +560,16 @@ test "medaka test announces the exemption (issue #1680): cells i, k, l, y" = inT
           ],
       ),
       (
-        "y announcement on the native arm: the strict build, not the untyped run",
+        "y a compiled engine typechecks the exempt target first: no skip note, no build error",
         gateCase
           "\{dir}/e_exempt_via_testdecl.mdk"
           []
           1
+          ["requires it to `medaka check` first", "e_exempt_via_testdecl.mdk:"]
           [
-            "note: typechecking was skipped for",
-            "the native build typechecks it strictly"
-          ]
-          ["runs it untyped"],
+            "typechecking was skipped", "could not build",
+            "in the generated probe", "runs it untyped"
+          ],
       ),
     ],
   ])
@@ -899,8 +905,8 @@ test "an exempt module's record head is judged against the constructor it binds,
         "\{dir}/head/field_less.mdk"
         []
         1
-        ["unknown record type `R`", "0/1 passed"]
-        ["1/1 passed"],
+        ["unknown record type `R`", "requires it to `medaka check` first"]
+        ["passed", "could not build"],
     ),
     (
       "field_less, vm: the typechecker refuses p's positional head",
@@ -908,8 +914,8 @@ test "an exempt module's record head is judged against the constructor it binds,
         "\{dir}/head/field_less.mdk"
         ["--engines", "vm"]
         1
-        ["unknown record type `R`", "0/1 passed"]
-        ["1/1 passed"],
+        ["unknown record type `R`", "requires it to `medaka check` first"]
+        ["passed", "could not build"],
     ),
   ])
 

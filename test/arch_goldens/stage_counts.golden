@@ -100,8 +100,8 @@ build_startup4.typecheck.drive	1
 build_startup4.typecheck.module	1
 test_probe.exit	0
 test_probe.desugar	18
-test_probe.exhaust.guards	9
-test_probe.exhaust.oracle	13
+test_probe.exhaust.guards	15
+test_probe.exhaust.oracle	19
 test_probe.lex.pairs	4
 test_probe.lex.tokenize	2
 test_probe.lint.comments	1
@@ -351,8 +351,8 @@ test_arb_eval.typecheck.drive	4
 test_arb_eval.typecheck.module	4
 test_tonly_native.exit	0
 test_tonly_native.desugar	16
-test_tonly_native.exhaust.guards	7
-test_tonly_native.exhaust.oracle	9
+test_tonly_native.exhaust.guards	13
+test_tonly_native.exhaust.oracle	17
 test_tonly_native.lex.pairs	4
 test_tonly_native.lex.tokenize	2
 test_tonly_native.lint.comments	1
@@ -361,8 +361,8 @@ test_tonly_native.load.located	1
 test_tonly_native.parse.prescan	3
 test_tonly_native.read.source	14
 test_tonly_native.resolve	13
-test_tonly_native.typecheck.drive	1
-test_tonly_native.typecheck.module	1
+test_tonly_native.typecheck.drive	2
+test_tonly_native.typecheck.module	2
 test_doc_native.exit	0
 test_doc_native.desugar	7
 test_doc_native.exhaust.guards	3
