@@ -795,7 +795,14 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # scratch buffer on this route has a literal length, which decides make's
 # negative-length guard, so each caller allocates the MutBytes cell around
 # `mdk_byteblock_make` itself. 101 definitions.
-[ "$closure_grade" = '502766612 2949' ] || fail "emitted transitive closure drifted ($closure_grade)"
+# Re-derived for the literal-forwarding unfolding (`ForwardWithLiteral` in
+# compiler/ir/core_opt_unfold.mdk), symbol by symbol against the 101 above:
+# this list plus `mdk_u64__bitNot__rw`, sorted, grades as the earlier pin
+# `502766612 2949`. Out, and nothing in: that worker. `U64.bitNot x` is
+# `u64BitXor x 0xFFFFFFFFFFFFFFFF`, a wrapper that forwards its parameter and
+# one literal, so each caller now does the xor itself against the same static
+# U64 constant the worker read. 100 definitions.
+[ "$closure_grade" = '1211929026 2929' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -969,7 +976,12 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # constructor's allocation is not a call), `u32.toInt`, `u8.toInt` and the
 # `String` display of a public length-panic message. The `make` column counts
 # `arrayMake`, the extern that an `array.make` call unfolds to.
-[ "$control_grade" = '30398276 4593' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+# Re-derived for the literal-forwarding unfolding, row by row against the rows
+# above. The `mdk_u64__bitNot__rw` row (no branch, no call) left with its
+# closure symbol, and `mdk_lib_field__carryOut__rw`, the one body that still
+# called it, lost that call (1 -> 0) and moved in no other column. No other
+# row moved.
+[ "$control_grade" = '3746891095 4557' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1292,9 +1304,12 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # leaves (114 -> 113, nothing enters) with the same two sha256 rows as the
 # internal grade above (compressRounds__rw 43 -> 31 and extendSchedule 35 -> 21
 # branches, extendSchedule 44 -> 40 calls); no public-only row moved.
+# Re-derived for the literal-forwarding unfolding: `mdk_u64__bitNot__rw` leaves
+# (113 -> 112, nothing enters) and carryOut__rw loses its call to it (1 -> 0),
+# the same two rows as the internal grade above; no public-only row moved.
 # The public union is the internal grade's closure and control rows under the
 # same unfolding rule, with no row beyond the public-only rows above.
-if [ "$public_closure_grade" != '2982157665 3304' ] || [ "$public_control_grade" != '2043619077 5145' ]; then
+if [ "$public_closure_grade" != '3620102296 3284' ] || [ "$public_control_grade" != '4199337724 5109' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
