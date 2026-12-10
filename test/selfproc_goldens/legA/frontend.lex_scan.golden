@@ -14,6 +14,7 @@ collectNoUs : Array Char -> Int -> Int -> List Char
 consumeNl : Array Char -> Int -> Int -> Int -> (Int, Int)
 digitVal : Char -> Int
 digitsEnd : Array Char -> Int -> Int -> Int
+dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
 dotContinuesAccess : Array Char -> Int -> Int -> Bool
 emit : ScanCursor -> Int -> Int -> LexFrame -> Token -> Int -> Int -> RawTok
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok

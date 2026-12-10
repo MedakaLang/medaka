@@ -141,6 +141,7 @@ The tables below stay as narrative.
 | `P-GUARD-BAR-IN-MATCH` | live | `/` used for a MATCH-ARM guard, which uses `if` |
 | `P-GUARD-IF-IN-EQUATION` | live | `if` used for an EQUATION (function-clause) guard, which uses `/` |
 | `P-HS-CASE` | live | Haskell `case … of` (suggest `match e` with `pattern => body` arms) |
+| `P-HS-OPERATOR` | live | a Haskell operator Medaka spells another way: `!!`, `>>=`, `<$>`, `^` |
 | `P-HS-SIG` | live | Haskell `f :: T` type-signature syntax |
 | `P-MISSING-WHERE` | live | an `interface`/`impl` header with members indented below it but no `where` |
 | `P-NO-POW-OPERATOR` | live | `**` exponentiation |
@@ -546,6 +547,7 @@ kebab-case; never renumber (append only).
 | `P-HS-CASE` | Haskell `case … of` (suggest `match e` with `pattern => body` arms) |
 | `P-OCAML-MATCH-WITH` | OCaml `match e with` (caret on the `with`; suggest `match e` with indented `pattern => body` arms). A `with` after `let rec` keeps its own removal message |
 | `P-NO-POW-OPERATOR` | `**` exponentiation (caret on the first `*`; suggest `pow`). Two adjacent `*` tokens only; `* *` and `(*)` are untouched |
+| `P-HS-OPERATOR` | a Haskell operator with another spelling in Medaka, named with what to write: `xs !! i` (`xs[i]`), `m >>= f` (`andThen m f`), `f <$> xs` (`map f xs`), `x ^ y` (`pow x y`). `!!` only after an atom, where a deref takes one atom; `a + !!r` is a deref of a deref |
 | `P-HS-SIG` | Haskell `f :: T` type-signature syntax (`::` is cons; suggest `f : T`) |
 | `P-BRACE-BLOCK` | C-style `{ … }` brace block on `if` (suggest `then`/`else` + indentation) |
 | `P-FOR-WHILE` | foreign `for`/`while` loop (suggest recursion or list functions) |

@@ -972,10 +972,23 @@ singleOp ctx src _len pos depth id '@' =
   emit ctx pos depth id (atToken src pos) 1 0
 singleOp ctx _src _len pos _depth _id '\\' =
   lexErrorTok ctx pos (pos + 1) HsLambda
-singleOp ctx _src _len pos _depth _id '$' =
-  lexErrorTok ctx pos (pos + 1) HsDollar
+singleOp ctx src len pos _depth _id '$' =
+  lexErrorTok ctx pos (pos + 1) (dollarProblem src len pos)
+singleOp ctx _src _len pos _depth _id '^' =
+  lexErrorTok ctx pos (pos + 1) (HsOperator "^" "pow x y")
 singleOp ctx _src _len pos _depth _id c =
   lexErrorTok ctx pos (pos + 1) (UnexpectedCharacter (charToStr c))
+
+-- `<$>` is named whole: the advice for a lone `$` does not fit it.
+dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
+dollarProblem src len pos =
+  if pos > 0
+    && at src (pos - 1) == '<'
+    && pos + 1 < len
+    && at src (pos + 1) == '>' then
+    HsOperator "<$>" "map f xs"
+  else
+    HsDollar
 
 bracketTok : Array Char -> Int -> Token
 bracketTok src pos

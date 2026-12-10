@@ -78,6 +78,7 @@ public export data DiagCode =
   | PGuardBarInMatch
   | PGuardIfInEquation
   | PHsCase
+  | PHsOperator
   | PHsSig
   | PMissingWhere
   | PNoPowOperator
@@ -293,6 +294,7 @@ codeText PForWhile = "P-FOR-WHILE"
 codeText PGuardBarInMatch = "P-GUARD-BAR-IN-MATCH"
 codeText PGuardIfInEquation = "P-GUARD-IF-IN-EQUATION"
 codeText PHsCase = "P-HS-CASE"
+codeText PHsOperator = "P-HS-OPERATOR"
 codeText PHsSig = "P-HS-SIG"
 codeText PMissingWhere = "P-MISSING-WHERE"
 codeText PNoPowOperator = "P-NO-POW-OPERATOR"
@@ -492,7 +494,7 @@ allDiagCodes = [
   LFloatOverflow, LHsDollar, LHsLambda, LIntOverflow, LMalformedFloat,
   LMalformedRadix, LNestedInterpolation, LSemicolon, LUnterminatedComment,
   LUnterminatedString, PBadNeq, PBraceBlock, PDefKeyword, PDoEndsInBinding,
-  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsSig,
+  PForWhile, PGuardBarInMatch, PGuardIfInEquation, PHsCase, PHsOperator, PHsSig,
   PMissingWhere, PNoPowOperator, POcamlMatchWith, PParse, PRawStringAfterDot,
   PReservedKeyword, PUnexpectedEof, PWhereBodySameLine, RAbstractCtorImport,
   RAmbiguousCtor, RAmbiguousEffect, RAmbiguousInterface, RAmbiguousOccurrence,

@@ -484,6 +484,47 @@ matchWithMsg = MatchWith
 starStarMsg : ParseDiagnosticKind
 starStarMsg = NoPow
 
+-- A Haskell operator Medaka spells another way, in a shape no grammar rule
+-- accepts. `>>` wants an operand where `>>=` has `=`. A `!` in argument position
+-- takes one atom (`derefArg` in the parser), so `xs !! i` is not `xs` applied to
+-- a deref; a `!!` that begins an operand, as in `a + !!r`, is a deref of a deref
+-- and no hit.
+hsOperatorAt : Array Token -> Array Int -> Int -> Token -> Bool
+hsOperatorAt toks offs i TBang =
+  i > 0
+    && endsAtomTok (peekTok toks (i - 1))
+    && isBangTok (peekTok toks (i + 1))
+    && arrayGetUnsafe (i + 1) offs == arrayGetUnsafe i offs + 1
+hsOperatorAt toks offs i TRCompose =
+  isEqualTok (peekTok toks (i + 1))
+    && arrayGetUnsafe (i + 1) offs == arrayGetUnsafe i offs + 2
+hsOperatorAt _ _ _ _ = False
+
+hsOperatorMsg : Token -> ParseDiagnosticKind
+hsOperatorMsg TRCompose = HsOperator ">>=" "andThen m f"
+hsOperatorMsg _ = HsOperator "!!" "xs[i]"
+
+isBangTok : Token -> Bool
+isBangTok TBang = True
+isBangTok _ = False
+
+-- A token an atom can end with, so that what follows is in argument position.
+endsAtomTok : Token -> Bool
+endsAtomTok (TIdent _) = True
+endsAtomTok (TUpper _) = True
+endsAtomTok (TInt _ _) = True
+endsAtomTok (TWideInt _ _ _) = True
+endsAtomTok (TFloat _) = True
+endsAtomTok (TString _) = True
+endsAtomTok (TChar _) = True
+endsAtomTok (TByte _) = True
+endsAtomTok (TBool _) = True
+endsAtomTok (TInterpEnd _) = True
+endsAtomTok TRParen = True
+endsAtomTok TRBracket = True
+endsAtomTok TRBrace = True
+endsAtomTok _ = False
+
 -- `for` is a plain identifier, so a `for <pattern> in …` loop is recognised only
 -- when `for` starts a line and the same line continues with pattern tokens
 -- (idents, `_`, tuple punctuation) and then `in`, with no `=` before it.
@@ -642,6 +683,7 @@ data PrescanHits = {
   phWith : Int,
   phMatchWith : Int,
   phStarStar : Int,
+  phHsOperator : Int,
   phForLoop : Int,
   phHsSig : Int,
   phBlockComment : Int,
@@ -670,6 +712,7 @@ prescanNoHits = PrescanHits {
   phWith = 0 - 1,
   phMatchWith = 0 - 1,
   phStarStar = 0 - 1,
+  phHsOperator = 0 - 1,
   phForLoop = 0 - 1,
   phHsSig = 0 - 1,
   phBlockComment = 0 - 1,
@@ -752,6 +795,8 @@ prescanTokHit toks offs i t depth sb im h = match t
       { h | phStarStar = i }
     else
       h
+  TBang => prescanHsOperator toks offs i t h
+  TRCompose => prescanHsOperator toks offs i t h
   TWith =>
     if im then
       if h.phMatchWith < 0 then { h | phMatchWith = i } else h
@@ -768,6 +813,18 @@ prescanTokHit toks offs i t depth sb im h = match t
   TElse => prescanInlineLet toks i h
   TIdent s => prescanIdentHit toks i s depth sb h
   _ => h
+
+prescanHsOperator : Array Token ->
+  Array Int ->
+  Int ->
+  Token ->
+  PrescanHits ->
+  PrescanHits
+prescanHsOperator toks offs i t h =
+  if h.phHsOperator < 0 && hsOperatorAt toks offs i t then
+    { h | phHsOperator = i }
+  else
+    h
 
 prescanInlineLet : Array Token -> Int -> PrescanHits -> PrescanHits
 prescanInlineLet toks i h =
@@ -982,6 +1039,16 @@ prescanDiagnostic index toks offs ends srcLen =
             srcLen
             starStarMsg
             ssIdx)
+      else if hits.phHsOperator >= 0 then
+        Some
+          (locateTokenDiagnostic
+            index
+            toks
+            offs
+            (ends ())
+            srcLen
+            (hsOperatorMsg (peekTok toks hits.phHsOperator))
+            hits.phHsOperator)
       else if sigIdx >= 0 then
         Some
           (locateTokenDiagnostic
