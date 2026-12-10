@@ -170,6 +170,35 @@ test "split starts at the first matching codepoint and resumes after the whole s
     expectEqual ["前🐟"] (split "β" "前🐟"),
   ]
 
+test "split tells a separator from text that begins like it" = expectAll [
+  expectEqual ["è", ""] (split "é" "èé"),
+  expectEqual ["a", ""] (split "ab" "aab"),
+  expectEqual ["xa"] (split "ab" "xa"),
+  expectEqual ["a", "b"] (split "日" "a日b"),
+  expectEqual ["", "é", ""] (split "日本" "日本é日本"),
+  expectEqual ["日", "本"] (split "é" "日é本"),
+]
+
+-- Separators over `linePool`'s characters: one and two codepoints, of one,
+-- two and three bytes.
+sepPool : List String
+sepPool = ["a", "\n", "é", "日", "aa", "a\n", "éa", "日é", "\r日"]
+
+prop "the pieces of a split, joined with the separator, are the string" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => join sep (split sep s) == s) sepPool
+
+prop "split yields one more piece than there are separators" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "replaceAll is a split joined with the replacement" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => replaceAll sep "<>" s == join "<>" (split sep s)) sepPool
+
+test "replaceAll keeps the text around a needle that begins twice" =
+  expectEqual "aXX a" (replaceAll "ab" "X" "aabab a")
+
 test "splitAt 0 gives an empty head" = expectEqual ("", "日本") (splitAt 0 "日本")
 
 test "splitAt a negative count gives an empty head" =

@@ -1,5 +1,5 @@
 # META
-source_lines=1780
+source_lines=1809
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -173,6 +173,35 @@ test "split starts at the first matching codepoint and resumes after the whole s
     expectEqual ["前🐟"] (split "" "前🐟"),
     expectEqual ["前🐟"] (split "β" "前🐟"),
   ]
+
+test "split tells a separator from text that begins like it" = expectAll [
+  expectEqual ["è", ""] (split "é" "èé"),
+  expectEqual ["a", ""] (split "ab" "aab"),
+  expectEqual ["xa"] (split "ab" "xa"),
+  expectEqual ["a", "b"] (split "日" "a日b"),
+  expectEqual ["", "é", ""] (split "日本" "日本é日本"),
+  expectEqual ["日", "本"] (split "é" "日é本"),
+]
+
+-- Separators over `linePool`'s characters: one and two codepoints, of one,
+-- two and three bytes.
+sepPool : List String
+sepPool = ["a", "\n", "é", "日", "aa", "a\n", "éa", "日é", "\r日"]
+
+prop "the pieces of a split, joined with the separator, are the string" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => join sep (split sep s) == s) sepPool
+
+prop "split yields one more piece than there are separators" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => length (split sep s) == countOccurrences sep s + 1) sepPool
+
+prop "replaceAll is a split joined with the replacement" (ks : List Int) =
+  let s = lineSample ks
+  all (sep => replaceAll sep "<>" s == join "<>" (split sep s)) sepPool
+
+test "replaceAll keeps the text around a needle that begins twice" =
+  expectEqual "aXX a" (replaceAll "ab" "X" "aabab a")
 
 test "splitAt 0 gives an empty head" = expectEqual ("", "日本") (splitAt 0 "日本")
 
@@ -1825,6 +1854,13 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "drop counts codepoints across multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LString "日"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (ELit (LString "é日")))))
 (DTest false "drop of an empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (ELit (LString "")))))
 (DTest false "split starts at the first matching codepoint and resumes after the whole separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")) (ELit (LString "尾")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "βα"))) (ELit (LString "前🐟βα尾βα")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "")) (ELit (LString "a")))) (EApp (EApp (EVar "split") (ELit (LString "aa"))) (ELit (LString "aaaaa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前")) (ELit (LString "後")))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (ELit (LString "前\0後")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString ""))) (ELit (LString "前🐟")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString "β"))) (ELit (LString "前🐟")))))))
+(DTest false "split tells a separator from text that begins like it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "è")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "é"))) (ELit (LString "èé")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "ab"))) (ELit (LString "aab")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "xa")))) (EApp (EApp (EVar "split") (ELit (LString "ab"))) (ELit (LString "xa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EVar "split") (ELit (LString "日"))) (ELit (LString "a日b")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "é")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "日本"))) (ELit (LString "日本é日本")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "日")) (ELit (LString "本")))) (EApp (EApp (EVar "split") (ELit (LString "é"))) (ELit (LString "日é本")))))))
+(DTypeSig false "sepPool" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sepPool" () (EListLit (ELit (LString "a")) (ELit (LString "\n")) (ELit (LString "é")) (ELit (LString "日")) (ELit (LString "aa")) (ELit (LString "a\n")) (ELit (LString "éa")) (ELit (LString "日é")) (ELit (LString "\r日"))))
+(DProp false "the pieces of a split, joined with the separator, are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EVar "join") (EVar "sep")) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EVar "s")))) (EVar "sepPool")))))
+(DProp false "split yields one more piece than there are separators" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EVar "length") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EBinOp "+" (EApp (EApp (EVar "countOccurrences") (EVar "sep")) (EVar "s")) (ELit (LInt 1)))))) (EVar "sepPool")))))
+(DProp false "replaceAll is a split joined with the replacement" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EVar "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EApp (EVar "replaceAll") (EVar "sep")) (ELit (LString "<>"))) (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "<>"))) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")))))) (EVar "sepPool")))))
+(DTest false "replaceAll keeps the text around a needle that begins twice" (EApp (EApp (EVar "expectEqual") (ELit (LString "aXX a"))) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "ab"))) (ELit (LString "X"))) (ELit (LString "aabab a")))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
 (DTest false "splitAt a negative count gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "ab")))) (EApp (EApp (EVar "splitAt") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LString "ab")))))
 (DTest false "splitAt past the end gives an empty tail" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日")) (ELit (LString "")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 9))) (ELit (LString "é日")))))
@@ -2217,6 +2253,13 @@ prop "string toSeq yields the code points that toChars does" (s : String) =
 (DTest false "drop counts codepoints across multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LString "日"))) (EApp (EApp (EVar "drop") (ELit (LInt 1))) (ELit (LString "é日")))))
 (DTest false "drop of an empty string is empty" (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EApp (EVar "drop") (ELit (LInt 3))) (ELit (LString "")))))
 (DTest false "split starts at the first matching codepoint and resumes after the whole separator" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")) (ELit (LString "尾")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "βα"))) (ELit (LString "前🐟βα尾βα")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "")) (ELit (LString "a")))) (EApp (EApp (EVar "split") (ELit (LString "aa"))) (ELit (LString "aaaaa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前")) (ELit (LString "後")))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (ELit (LString "前\0後")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString ""))) (ELit (LString "前🐟")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "前🐟")))) (EApp (EApp (EVar "split") (ELit (LString "β"))) (ELit (LString "前🐟")))))))
+(DTest false "split tells a separator from text that begins like it" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "è")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "é"))) (ELit (LString "èé")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "ab"))) (ELit (LString "aab")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "xa")))) (EApp (EApp (EVar "split") (ELit (LString "ab"))) (ELit (LString "xa")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "a")) (ELit (LString "b")))) (EApp (EApp (EVar "split") (ELit (LString "日"))) (ELit (LString "a日b")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "")) (ELit (LString "é")) (ELit (LString "")))) (EApp (EApp (EVar "split") (ELit (LString "日本"))) (ELit (LString "日本é日本")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "日")) (ELit (LString "本")))) (EApp (EApp (EVar "split") (ELit (LString "é"))) (ELit (LString "日é本")))))))
+(DTypeSig false "sepPool" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sepPool" () (EListLit (ELit (LString "a")) (ELit (LString "\n")) (ELit (LString "é")) (ELit (LString "日")) (ELit (LString "aa")) (ELit (LString "a\n")) (ELit (LString "éa")) (ELit (LString "日é")) (ELit (LString "\r日"))))
+(DProp false "the pieces of a split, joined with the separator, are the string" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EVar "join") (EVar "sep")) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EVar "s")))) (EVar "sepPool")))))
+(DProp false "split yields one more piece than there are separators" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EMethodRef "length") (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s"))) (EBinOp "+" (EApp (EApp (EVar "countOccurrences") (EVar "sep")) (EVar "s")) (ELit (LInt 1)))))) (EVar "sepPool")))))
+(DProp false "replaceAll is a split joined with the replacement" ((pp "ks" (TyApp (TyCon "List") (TyCon "Int")))) (EBlock (DoLet false false (PVar "s") (EApp (EVar "lineSample") (EVar "ks"))) (DoExpr (EApp (EApp (EDictApp "all") (ELam ((PVar "sep")) (EBinOp "==" (EApp (EApp (EApp (EVar "replaceAll") (EVar "sep")) (ELit (LString "<>"))) (EVar "s")) (EApp (EApp (EVar "join") (ELit (LString "<>"))) (EApp (EApp (EVar "split") (EVar "sep")) (EVar "s")))))) (EVar "sepPool")))))
+(DTest false "replaceAll keeps the text around a needle that begins twice" (EApp (EApp (EVar "expectEqual") (ELit (LString "aXX a"))) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "ab"))) (ELit (LString "X"))) (ELit (LString "aabab a")))))
 (DTest false "splitAt 0 gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "日本")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 0))) (ELit (LString "日本")))))
 (DTest false "splitAt a negative count gives an empty head" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "")) (ELit (LString "ab")))) (EApp (EApp (EVar "splitAt") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (ELit (LString "ab")))))
 (DTest false "splitAt past the end gives an empty tail" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "é日")) (ELit (LString "")))) (EApp (EApp (EVar "splitAt") (ELit (LInt 9))) (ELit (LString "é日")))))

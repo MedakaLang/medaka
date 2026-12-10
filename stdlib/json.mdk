@@ -27,7 +27,7 @@
 
 import core.{Ordering(..), Debug, Display, Option, Result, map}
 import array
-import string.{contains, fromChars, isDigit, join, repeat, toInt}
+import string.{contains, isDigit, join, repeat, toInt}
 
 -- # The Json type
 
@@ -100,7 +100,7 @@ itemChunk = 32
 -- One chunk's result for the width loops below, by the state each resumes from.
 type PieceStep = WideStep (Int, List String) (List String)
 
-type StrStep = WideStep (Int, List Char) (Result String (String, Int))
+type StrStep = WideStep (Int, List String) (Result String (String, Int))
 
 type LineStep = WideStep (Int, Int, List (Result String Json)) (List (Result String Json))
 
@@ -375,27 +375,62 @@ skipWs : Array Char -> Int -> Int
 skipWs arr i = skipWsLimit arr i (arrayLength arr)
 
 -- String body (i points just past the opening quote). The state is the next
--- index and the chars read so far, last first.
+-- index and the pieces read so far, last first: each run of characters that
+-- stand for themselves as one string, each escape as a one-character string.
+-- A body with no escape is one run, copied once.
 parseStr : Array Char -> Int -> Result String (String, Int)
 parseStr arr i = wideFinish (parseStrStep arr) (parseStrGo arr i [] charChunk)
 
-parseStrStep : Array Char -> (Int, List Char) -> StrStep
+parseStrStep : Array Char -> (Int, List String) -> StrStep
 parseStrStep arr (i, acc) = parseStrGo arr i acc charChunk
 
-parseStrGo : Array Char -> Int -> List Char -> Int -> StrStep
+-- One run and what ends it, `k` times at most.
+parseStrGo : Array Char -> Int -> List String -> Int -> StrStep
 parseStrGo arr i acc k
-  | i >= arrayLength arr = WideDone (Err "unterminated string")
   | k == 0 = WideMore (i, acc)
-  | otherwise = parseStrChar arr i acc k (arrayGetUnsafe i arr)
+  | otherwise =
+    let n = arrayLength arr
+    let j = wideScan (plainUpTo arr n) i
+    if j >= n then
+      WideDone (Err "unterminated string")
+    else
+      parseStrStop arr i j acc k (arrayGetUnsafe j arr)
 
-parseStrChar : Array Char -> Int -> List Char -> Int -> Char -> StrStep
-parseStrChar arr i acc k c
-  | c == '"' = WideDone (Ok (fromChars (reverseWide acc), i + 1))
-  | c == '\\' = match parseEsc arr (i + 1)
-    Ok (e, j) => parseStrGo arr j (e :: acc) (k - 1)
+-- `c`, at `j`, ends the run that began at `i`.
+parseStrStop : Array Char -> Int -> Int -> List String -> Int -> Char -> StrStep
+parseStrStop arr i j acc k c
+  | c == '"' = WideDone (Ok (strPieces (runBefore arr i j acc), j + 1))
+  | c == '\\' = match parseEsc arr (j + 1)
+    Ok (e, next) =>
+      parseStrGo
+        arr
+        next
+        (stringFromChars [|e|] :: runBefore arr i j acc)
+        (k - 1)
     Err why => WideDone (Err why)
-  | c < ' ' = WideDone (Err "unescaped control character in string")
-  | otherwise = parseStrGo arr (i + 1) (c :: acc) (k - 1)
+  | otherwise = WideDone (Err "unescaped control character in string")
+
+-- The first index at or after `i` whose character does not stand for itself
+-- in a string body (a quote, a backslash, a control character), stopping at
+-- `lim`. At most `k` characters are passed; `charChunk` passed says the run
+-- may go on.
+plainUpTo : Array Char -> Int -> Int -> Int -> Int
+plainUpTo arr lim i0 k0 = go i0 k0
+  where
+    go i k
+      | k > 0 && i < lim && isPlain (arrayGetUnsafe i arr) = go (i + 1) (k - 1)
+      | otherwise = i
+
+isPlain : Char -> Bool
+isPlain c = c /= '"' && c /= '\\' && c >= ' '
+
+runBefore : Array Char -> Int -> Int -> List String -> List String
+runBefore arr i j acc = if j == i then acc else subString arr i j :: acc
+
+strPieces : List String -> String
+strPieces [] = ""
+strPieces [run] = run
+strPieces pieces = stringConcat (reverseWide pieces)
 
 -- The char an escape stands for and the index after it (`i` is just past the
 -- backslash).
@@ -1220,7 +1255,12 @@ parseLinesStep arr (start, lineNo, acc) =
 
 sliceChars : Array Char -> Int -> Int -> Array Char
 sliceChars arr start end =
-  arrayMakeWith (end - start) (k => arrayGetUnsafe (start + k) arr)
+  if end <= start then
+    [||]
+  else
+    let out = arrayMake (end - start) ' '
+    arrayBlit arr start out 0 (end - start)
+    out
 
 lineResult : Int -> Result String Json -> Result String Json
 lineResult _ (Ok j) = Ok j

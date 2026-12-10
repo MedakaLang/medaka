@@ -1,5 +1,5 @@
 # META
-source_lines=888
+source_lines=908
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -464,6 +464,26 @@ test "parse reads 30000 escapes in one string" = expectAll [
   expectEqual
     (Ok (JString (repeat 30000 "A")))
     (parse (quoted (repeat 30000 "\\u0041"))),
+]
+
+test "parse joins the runs and escapes of a string in order" = expectAll [
+  expectEqual (Ok (JString "")) (parse "\"\""),
+  expectEqual (Ok (JString "\n")) (parse "\"\\n\""),
+  expectEqual (Ok (JString "\n\tx")) (parse "\"\\n\\tx\""),
+  expectEqual (Ok (JString "ab\"cd\\")) (parse "\"ab\\\"cd\\\\\""),
+  expectEqual (Ok (JString "日\n本é")) (parse "\"日\\n本é\""),
+]
+
+test "parse reads 600 runs and escapes in turn" =
+  expectEqual
+    (Ok (JString (repeat 600 "ab\n")))
+    (parse (quoted (repeat 600 "ab\\n")))
+
+test "parse names what cuts a string short after an escape" = expectAll [
+  expectErrContains "unterminated string" (parse "\"a\\nb"),
+  expectErrContains "unterminated escape" (parse "\"a\\"),
+  expectErrContains "control character" (parse "\"a\\nb\tc\""),
+  expectErrContains "invalid escape" (parse "\"ab\\qc\""),
 ]
 
 test "parse skips 600000 spaces before a value" =
@@ -982,6 +1002,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse reads a string of 10002 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))))
 (DTest false "parse reads a string of 200000 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))))
 (DTest false "parse reads 30000 escapes in one string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\n")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "A")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\u0041")))))))))
+(DTest false "parse joins the runs and escapes of a string in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "\"\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "\n"))))) (EApp (EVar "parse") (ELit (LString "\"\\n\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "\n\tx"))))) (EApp (EVar "parse") (ELit (LString "\"\\n\\tx\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "ab\"cd\\"))))) (EApp (EVar "parse") (ELit (LString "\"ab\\\"cd\\\\\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "日\n本é"))))) (EApp (EVar "parse") (ELit (LString "\"日\\n本é\"")))))))
+(DTest false "parse reads 600 runs and escapes in turn" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 600))) (ELit (LString "ab\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 600))) (ELit (LString "ab\\n")))))))
+(DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
 (DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "invalid number")))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))
@@ -1179,6 +1202,9 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parse reads a string of 10002 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 10002))) (ELit (LString "a")))))))
 (DTest false "parse reads a string of 200000 characters" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 200000))) (ELit (LString "a")))))))
 (DTest false "parse reads 30000 escapes in one string" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\n")))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "A")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 30000))) (ELit (LString "\\u0041")))))))))
+(DTest false "parse joins the runs and escapes of a string in order" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString ""))))) (EApp (EVar "parse") (ELit (LString "\"\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "\n"))))) (EApp (EVar "parse") (ELit (LString "\"\\n\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "\n\tx"))))) (EApp (EVar "parse") (ELit (LString "\"\\n\\tx\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "ab\"cd\\"))))) (EApp (EVar "parse") (ELit (LString "\"ab\\\"cd\\\\\"")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (ELit (LString "日\n本é"))))) (EApp (EVar "parse") (ELit (LString "\"日\\n本é\"")))))))
+(DTest false "parse reads 600 runs and escapes in turn" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JString") (EApp (EApp (EVar "repeat") (ELit (LInt 600))) (ELit (LString "ab\n")))))) (EApp (EVar "parse") (EApp (EVar "quoted") (EApp (EApp (EVar "repeat") (ELit (LInt 600))) (ELit (LString "ab\\n")))))))
+(DTest false "parse names what cuts a string short after an escape" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated string"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "unterminated escape"))) (EApp (EVar "parse") (ELit (LString "\"a\\")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "control character"))) (EApp (EVar "parse") (ELit (LString "\"a\\nb\tc\"")))) (EApp (EApp (EVar "expectErrContains") (ELit (LString "invalid escape"))) (EApp (EVar "parse") (ELit (LString "\"ab\\qc\"")))))))
 (DTest false "parse skips 600000 spaces before a value" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (EApp (EApp (EVar "repeat") (ELit (LInt 600000))) (ELit (LString " "))) (ELit (LString "1")))))))
 (DTest false "parse skips 300000 spaces on both sides of an element" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "1")) (EApp (EApp (EVar "repeat") (ELit (LInt 300000))) (ELit (LString " "))) (ELit (LString "]")))))))
 (DTest false "parse reads a number of 100000 digits" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "invalid number")))) (EApp (EVar "parse") (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "7"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JFloat") (ELit (LFloat 0.0))) (EApp (EVar "JInt") (ELit (LInt 2))))))) (EApp (EVar "parse") (EApp (EVar "stringConcat") (EListLit (ELit (LString "[0.")) (EApp (EApp (EVar "repeat") (ELit (LInt 100000))) (ELit (LString "0"))) (ELit (LString "5,2]")))))))))

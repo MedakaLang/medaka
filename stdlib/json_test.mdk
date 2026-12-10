@@ -462,6 +462,26 @@ test "parse reads 30000 escapes in one string" = expectAll [
     (parse (quoted (repeat 30000 "\\u0041"))),
 ]
 
+test "parse joins the runs and escapes of a string in order" = expectAll [
+  expectEqual (Ok (JString "")) (parse "\"\""),
+  expectEqual (Ok (JString "\n")) (parse "\"\\n\""),
+  expectEqual (Ok (JString "\n\tx")) (parse "\"\\n\\tx\""),
+  expectEqual (Ok (JString "ab\"cd\\")) (parse "\"ab\\\"cd\\\\\""),
+  expectEqual (Ok (JString "日\n本é")) (parse "\"日\\n本é\""),
+]
+
+test "parse reads 600 runs and escapes in turn" =
+  expectEqual
+    (Ok (JString (repeat 600 "ab\n")))
+    (parse (quoted (repeat 600 "ab\\n")))
+
+test "parse names what cuts a string short after an escape" = expectAll [
+  expectErrContains "unterminated string" (parse "\"a\\nb"),
+  expectErrContains "unterminated escape" (parse "\"a\\"),
+  expectErrContains "control character" (parse "\"a\\nb\tc\""),
+  expectErrContains "invalid escape" (parse "\"ab\\qc\""),
+]
+
 test "parse skips 600000 spaces before a value" =
   expectEqual (Ok (JInt 1)) (parse (stringConcat [repeat 600000 " ", "1"]))
 

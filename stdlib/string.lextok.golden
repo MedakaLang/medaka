@@ -2367,39 +2367,25 @@ UPPER "Some"
 UNDERSCORE
 FAT_ARROW
 INDENT
-LET
-IDENT "a"
-EQUAL
-IDENT "toChars"
-IDENT "s"
-NEWLINE
-LET
-IDENT "n"
-EQUAL
-IDENT "arrayLength"
-IDENT "a"
-NEWLINE
-LET
-IDENT "oA"
-EQUAL
-IDENT "toChars"
-IDENT "old"
-NEWLINE
-LET
-IDENT "ol"
-EQUAL
-IDENT "arrayLength"
-IDENT "oA"
-NEWLINE
 IDENT "stringConcat"
 LPAREN
 IDENT "replaceAllGoFrom"
-IDENT "a"
-IDENT "n"
-IDENT "oA"
-IDENT "ol"
-IDENT "new"
+IDENT "s"
+LPAREN
+IDENT "stringByteLength"
+IDENT "s"
+RPAREN
+IDENT "old"
+LPAREN
+IDENT "stringByteLength"
+IDENT "old"
+RPAREN
+LPAREN
+IDENT "stringCodepointAtByte"
+IDENT "old"
 INT 0
+RPAREN
+IDENT "new"
 INT 0
 LBRACKET
 RBRACKET
@@ -2411,17 +2397,9 @@ DEDENT
 NEWLINE
 IDENT "replaceAllGoFrom"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
@@ -2429,6 +2407,12 @@ UPPER "String"
 ARROW
 NEWLINE
 UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
 ARROW
 NEWLINE
 UPPER "Int"
@@ -2444,56 +2428,57 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "replaceAllGoFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "oA"
+IDENT "old"
 IDENT "ol"
+IDENT "first"
 IDENT "new"
 IDENT "start0"
-IDENT "from0"
 IDENT "acc0"
 EQUAL
 IDENT "go"
 IDENT "start0"
-IDENT "from0"
 IDENT "acc0"
 INDENT
 WHERE
 INDENT
 IDENT "go"
 IDENT "start"
-IDENT "from"
 IDENT "acc"
 EQUAL
-MATCH
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "oA"
-IDENT "ol"
-IDENT "from"
 INDENT
-UPPER "None"
-FAT_ARROW
+LET
+IDENT "i"
+EQUAL
+IDENT "sepFromByte"
+IDENT "s"
+IDENT "n"
+IDENT "old"
+IDENT "ol"
+IDENT "first"
+IDENT "start"
+NEWLINE
+IF
+IDENT "i"
+GEQ
+IDENT "n"
+THEN
+INDENT
 IDENT "reverseStrings"
 LPAREN
-IDENT "subChars"
-IDENT "a"
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "n"
+IDENT "s"
 CONS
 IDENT "acc"
 RPAREN
 NEWLINE
-UPPER "Some"
-IDENT "i"
-FAT_ARROW
+DEDENT
+ELSE
+INDENT
 IDENT "go"
-LPAREN
-IDENT "i"
-PLUS
-IDENT "ol"
-RPAREN
 LPAREN
 IDENT "i"
 PLUS
@@ -2502,13 +2487,15 @@ RPAREN
 LPAREN
 IDENT "new"
 CONS
-IDENT "subChars"
-IDENT "a"
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "i"
+IDENT "s"
 CONS
 IDENT "acc"
 RPAREN
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2697,45 +2684,26 @@ IDENT "s"
 RBRACKET
 NEWLINE
 UPPER "Some"
-IDENT "first"
+UNDERSCORE
 FAT_ARROW
 INDENT
-LET
-IDENT "a"
-EQUAL
-IDENT "toChars"
-IDENT "s"
-NEWLINE
-LET
-IDENT "sepA"
-EQUAL
-IDENT "toChars"
-IDENT "sep"
-NEWLINE
-LET
-IDENT "width"
-EQUAL
-IDENT "arrayLength"
-IDENT "sepA"
-NEWLINE
-IDENT "subChars"
-IDENT "a"
-INT 0
-IDENT "first"
-CONS
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 LPAREN
-IDENT "arrayLength"
-IDENT "a"
+IDENT "stringByteLength"
+IDENT "s"
 RPAREN
-IDENT "sepA"
-IDENT "width"
+IDENT "sep"
 LPAREN
-IDENT "first"
-PLUS
-IDENT "width"
+IDENT "stringByteLength"
+IDENT "sep"
 RPAREN
+LPAREN
+IDENT "stringCodepointAtByte"
+IDENT "sep"
+INT 0
+RPAREN
+INT 0
 NEWLINE
 DEDENT
 NEWLINE
@@ -2745,13 +2713,13 @@ DEDENT
 NEWLINE
 IDENT "splitFrom"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
+ARROW
+UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
@@ -2761,42 +2729,52 @@ UPPER "List"
 UPPER "String"
 NEWLINE
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "sepA"
+IDENT "sep"
 IDENT "sepLen"
+IDENT "first"
 IDENT "start"
 EQUAL
-MATCH
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "start"
 INDENT
-UPPER "None"
-FAT_ARROW
+LET
+IDENT "i"
+EQUAL
+IDENT "sepFromByte"
+IDENT "s"
+IDENT "n"
+IDENT "sep"
+IDENT "sepLen"
+IDENT "first"
+IDENT "start"
+NEWLINE
+IF
+IDENT "i"
+GEQ
+IDENT "n"
+THEN
+INDENT
 LBRACKET
-IDENT "subChars"
-IDENT "a"
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "n"
+IDENT "s"
 RBRACKET
 NEWLINE
-UPPER "Some"
-IDENT "i"
-FAT_ARROW
-IDENT "subChars"
-IDENT "a"
+DEDENT
+ELSE
+INDENT
+IDENT "stringSliceBytes"
 IDENT "start"
 IDENT "i"
+IDENT "s"
 CONS
 IDENT "splitFrom"
-IDENT "a"
+IDENT "s"
 IDENT "n"
-IDENT "sepA"
+IDENT "sep"
 IDENT "sepLen"
+IDENT "first"
 LPAREN
 IDENT "i"
 PLUS
@@ -2805,28 +2783,30 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sepFrom"
+DEDENT
+NEWLINE
+IDENT "sepFromByte"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Option"
+UPPER "Int"
+ARROW
 UPPER "Int"
 NEWLINE
-IDENT "sepFrom"
-IDENT "a"
+IDENT "sepFromByte"
+IDENT "s"
 IDENT "n"
-IDENT "sepA"
+IDENT "sep"
 IDENT "sepLen"
+IDENT "first"
 IDENT "i"
 INDENT
 PIPE
@@ -2836,42 +2816,71 @@ IDENT "sepLen"
 GT
 IDENT "n"
 EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
-IDENT "sepLen"
-IDENT "i"
-INT 0
-EQUAL
-UPPER "Some"
-IDENT "i"
+IDENT "n"
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "sepFrom"
-IDENT "a"
-IDENT "n"
-IDENT "sepA"
+INDENT
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
+IDENT "i"
+NEWLINE
+LET
+IDENT "width"
+EQUAL
+IDENT "packed"
+MOD
+INT 8
+NEWLINE
+IF
+IDENT "packed"
+EQ_EQ
+IDENT "first"
+AND
+IDENT "sepAtByte"
+IDENT "s"
+IDENT "sep"
 IDENT "sepLen"
 LPAREN
 IDENT "i"
 PLUS
-INT 1
+IDENT "width"
+RPAREN
+IDENT "width"
+THEN
+INDENT
+IDENT "i"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+IDENT "sepFromByte"
+IDENT "s"
+IDENT "n"
+IDENT "sep"
+IDENT "sepLen"
+IDENT "first"
+LPAREN
+IDENT "i"
+PLUS
+IDENT "width"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sepAt"
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "sepAtByte"
 COLON
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
-UPPER "Array"
-UPPER "Char"
+UPPER "String"
 ARROW
 UPPER "Int"
 ARROW
@@ -2881,9 +2890,9 @@ UPPER "Int"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
+IDENT "sepAtByte"
+IDENT "s"
+IDENT "sep"
 IDENT "sepLen"
 IDENT "i"
 IDENT "k"
@@ -2896,36 +2905,54 @@ EQUAL
 UPPER "True"
 NEWLINE
 PIPE
-IDENT "arrayGetUnsafe"
-LPAREN
-IDENT "i"
-PLUS
-IDENT "k"
-RPAREN
-IDENT "a"
-EQ_EQ
-IDENT "arrayGetUnsafe"
-IDENT "k"
-IDENT "sepA"
+IDENT "otherwise"
 EQUAL
 INDENT
-IDENT "sepAt"
-IDENT "a"
-IDENT "sepA"
-IDENT "sepLen"
+LET
+IDENT "packed"
+EQUAL
+IDENT "stringCodepointAtByte"
+IDENT "s"
 IDENT "i"
+NEWLINE
+LET
+IDENT "width"
+EQUAL
+IDENT "packed"
+MOD
+INT 8
+NEWLINE
+IF
+IDENT "packed"
+EQ_EQ
+IDENT "stringCodepointAtByte"
+IDENT "sep"
+IDENT "k"
+THEN
+INDENT
+IDENT "sepAtByte"
+IDENT "s"
+IDENT "sep"
+IDENT "sepLen"
+LPAREN
+IDENT "i"
+PLUS
+IDENT "width"
+RPAREN
 LPAREN
 IDENT "k"
 PLUS
-INT 1
+IDENT "width"
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+ELSE
+INDENT
 UPPER "False"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2946,26 +2973,43 @@ IDENT "lo"
 IDENT "hi"
 EQUAL
 INDENT
-IDENT "stringFromChars"
-LPAREN
-IDENT "arrayMakeWith"
+IF
+IDENT "hi"
+LEQ
+IDENT "lo"
+THEN
+INDENT
+STRING ""
+NEWLINE
+DEDENT
+ELSE
+INDENT
+LET
+IDENT "out"
+EQUAL
+IDENT "arrayMake"
 LPAREN
 IDENT "hi"
 MINUS
 IDENT "lo"
 RPAREN
-LPAREN
-IDENT "i"
-FAT_ARROW
-IDENT "arrayGetUnsafe"
-LPAREN
-IDENT "lo"
-PLUS
-IDENT "i"
-RPAREN
+CHAR " "
+NEWLINE
+IDENT "arrayBlit"
 IDENT "a"
+IDENT "lo"
+IDENT "out"
+INT 0
+LPAREN
+IDENT "hi"
+MINUS
+IDENT "lo"
 RPAREN
-RPAREN
+NEWLINE
+IDENT "stringFromChars"
+IDENT "out"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
