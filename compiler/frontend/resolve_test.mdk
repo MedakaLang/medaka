@@ -581,6 +581,54 @@ test "a lambda parameter annotation is resolved as a written type" = expectEach
     ),
   ]
 
+-- The R-UNKNOWN-INTERFACE messages of [src].
+interfaceMessages : String -> List String
+interfaceMessages src =
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNKNOWN-INTERFACE")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+typeAsInterfaceMessage : String -> String
+typeAsInterfaceMessage n =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+
+test "a type where a constraint's interface goes is named as a type" = expectEach
+  [
+    (
+      "an annotated lambda parameter without parentheses",
+      expectEqual
+        [typeAsInterfaceMessage "Int"]
+        (interfaceMessages "f = (x : Int => x)\n"),
+    ),
+    (
+      "a type applied to arguments",
+      expectEqual
+        [typeAsInterfaceMessage "List"]
+        (interfaceMessages "f = (xs : List Int => xs)\n"),
+    ),
+    (
+      "a declared type, in a signature",
+      expectEqual
+        [typeAsInterfaceMessage "Box"]
+        (interfaceMessages "data Box = Box Int\nf : Box => a -> a\nf x = x\n"),
+    ),
+    (
+      "a name that is neither stays an unknown interface",
+      expectEqual
+        ["unknown interface `NoSuch`"]
+        (interfaceMessages "f : NoSuch a => a -> a\nf x = x\n"),
+    ),
+    (
+      "a declared interface is accepted",
+      expectEqual
+        []
+        (interfaceMessages
+          "interface Named a where\n  name : a -> Int\nf : Named a => a -> Int\nf x = name x\n"),
+    ),
+  ]
+
 -- ── desugar reaches a top-level `let rec` body ────────────────────────────
 
 letRecBodyText : String -> String

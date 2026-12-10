@@ -246,6 +246,8 @@ public export data ResError =
   | FieldNotInRecord String String (Option Loc)
   | DuplicateDefinition String String (Option Loc)
   | UnknownInterface String (Option Loc)
+  -- a constraint whose head names a type in scope and no interface
+  | TypeAsInterface String (Option Loc)
   | MethodNotInInterface String String (Option Loc)
   | ExternWithBody String (Option Loc)
   -- multi-module path (resolve_module): import validation against real exports
@@ -455,6 +457,7 @@ resErrorLoc (UnknownField _ l) = l
 resErrorLoc (FieldNotInRecord _ _ l) = l
 resErrorLoc (DuplicateDefinition _ _ l) = l
 resErrorLoc (UnknownInterface _ l) = l
+resErrorLoc (TypeAsInterface _ l) = l
 resErrorLoc (MethodNotInInterface _ _ l) = l
 resErrorLoc (ExternWithBody _ l) = l
 resErrorLoc (PrivateNameAccess _ _ l _) = l
@@ -925,6 +928,8 @@ checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
   (if contains iface env.interfaces then
       ambiguousIfaceErrors env iface (orElseLoc (firstTyLocList args) cur)
+    else if omHasKey iface env.types || omHasKey iface env.imported then
+      [TypeAsInterface iface cur]
     else
       [UnknownInterface iface cur])
     ++ flatMap (checkType cur env) args
@@ -3100,6 +3105,7 @@ resErrorSexp (DuplicateDefinition k n _) =
 resErrorSexp (InternalExternAccess n _ _) =
   "(InternalExternAccess " ++ escStr n ++ ")"
 resErrorSexp (UnknownInterface n _) = "(UnknownInterface " ++ escStr n ++ ")"
+resErrorSexp (TypeAsInterface n _) = "(TypeAsInterface " ++ escStr n ++ ")"
 resErrorSexp (MethodNotInInterface m i _) =
   "(MethodNotInInterface \{escStr m} \{escStr i})"
 resErrorSexp (ExternWithBody n _) = "(ExternWithBody " ++ escStr n ++ ")"
@@ -3330,6 +3336,8 @@ ppResError (DuplicateDefinition "prelude interface" n _) =
 ppResError (DuplicateDefinition k n _) =
   "duplicate definition of `\{n}`; rename this \{k}"
 ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
+ppResError (TypeAsInterface n _) =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
 ppResError (MethodNotInInterface m i _) =
   "interface `\{i}` has no method `\{m}`"
 ppResError (ExternWithBody n _) = "extern `\{n}` must not have a body"
@@ -3478,6 +3486,7 @@ resErrorCode (UnknownField _ _) = RUnknownField
 resErrorCode (FieldNotInRecord _ _ _) = RFieldNotInRecord
 resErrorCode (DuplicateDefinition _ _ _) = RDuplicateDef
 resErrorCode (UnknownInterface _ _) = RUnknownInterface
+resErrorCode (TypeAsInterface _ _) = RUnknownInterface
 resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
 resErrorCode (ExternWithBody _ _) = RExternWithBody
 resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
