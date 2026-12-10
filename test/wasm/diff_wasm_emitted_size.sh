@@ -169,7 +169,12 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # one for one.  Inlining the literal at the two uses measured 7060 again, so the
 # constant is the whole cost.  The F1-floor ratio ceiling stayed at 4652 then
 # (7062 * 1000 / 1518 = 4652.2); the next block raises it.
-MODULES_BYTES_CEIL=1620000   # measured 1610058 B; the bytes include absolute trap paths, so the ceiling keeps room
+# `debug` of a String or Char writes every control character as `\u{h}`, and
+# `$mdk_dbg_quote` reads a two-byte C1 control as one unit to do it.  The
+# function is in the string-leaf group every modules fixture carries, so the
+# corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
+# added, so the counts and the ratio stand.
+MODULES_BYTES_CEIL=1640000   # measured 1628268 B; the bytes include absolute trap paths, so the ceiling keeps room
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and

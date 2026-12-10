@@ -5324,46 +5324,63 @@ long long mdk_float_to_bytes64(double d) {
   return (long long)cell;
 }
 
-/* ── debug literal externs — quoted/escaped rendering, byte-exact, no oracle ───
- * Mirror escape_string_lit / escape_char_lit in lib/eval.ml (the same escapes the
- * lexer's read_string/read_char understand), so `debug` of a String/Char round-
- * trips to valid source.  Output is boxed via mdk_str_lit. */
+/* ── debug literal externs — quoted/escaped rendering, byte-exact ─────────────
+ * `debug` of a String or a Char is a literal the lexer reads back to the same
+ * value, and it holds no control character: one of those written raw would act
+ * on the terminal or the log it is printed to.  `\`, the quote, newline, tab,
+ * carriage return and NUL have their two-character escapes; every other control
+ * character (U+0001..U+001F, U+007F..U+009F) is `\u{h}` in lower-case hex with no
+ * leading zero.  The wasm runtime's $mdk_dbg_quote is the same rule.  Output is
+ * boxed via mdk_str_lit. */
 
-/* Append the escaped form of one byte to buf[*off], advancing *off. */
-static void mdk_escape_byte(char *buf, long long *off, unsigned char c, char quote) {
-  switch (c) {
-    case '\\': buf[(*off)++]='\\'; buf[(*off)++]='\\'; break;
-    case '\n': buf[(*off)++]='\\'; buf[(*off)++]='n';  break;
-    case '\t': buf[(*off)++]='\\'; buf[(*off)++]='t';  break;
-    case '\r': buf[(*off)++]='\\'; buf[(*off)++]='r';  break;
-    case '\0': buf[(*off)++]='\\'; buf[(*off)++]='0';  break;
-    default:
-      if (c == (unsigned char)quote) { buf[(*off)++]='\\'; buf[(*off)++]=(char)c; }
-      else buf[(*off)++]=(char)c;
+/* Writes the escaped form of bytes[0..n) to `buf` and returns its length; with a
+ * NULL `buf` it only measures. */
+static long long mdk_escape_bytes(char *buf, const unsigned char *bytes, long long n, char quote) {
+  static const char hex[] = "0123456789abcdef";
+  long long off = 0;
+#define MDK_ESC_PUT(ch) do { if (buf) buf[off] = (char)(ch); off++; } while (0)
+  for (long long i = 0; i < n; i++) {
+    unsigned c = bytes[i];
+    char brief = 0;
+    switch (c) {
+      case '\\': brief = '\\'; break;
+      case '\n': brief = 'n'; break;
+      case '\t': brief = 't'; break;
+      case '\r': brief = 'r'; break;
+      case '\0': brief = '0'; break;
+      default: if (c == (unsigned char)quote) brief = quote;
+    }
+    if (brief) { MDK_ESC_PUT('\\'); MDK_ESC_PUT(brief); continue; }
+    /* U+0080..U+009F is the byte 0xC2 and then the scalar's own low byte. */
+    if (c == 0xC2 && i + 1 < n && bytes[i + 1] >= 0x80 && bytes[i + 1] <= 0x9F) c = bytes[++i];
+    else if (c >= 0x20 && c != 0x7F) { MDK_ESC_PUT(c); continue; }
+    MDK_ESC_PUT('\\'); MDK_ESC_PUT('u'); MDK_ESC_PUT('{');
+    if (c >= 16) MDK_ESC_PUT(hex[c >> 4]);
+    MDK_ESC_PUT(hex[c & 15]); MDK_ESC_PUT('}');
   }
+#undef MDK_ESC_PUT
+  return off;
 }
 /* debugStringLit : String -> String  ->  "\"" + escape(bytes) + "\"" */
 long long mdk_debug_string_lit(long long w) {
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   const unsigned char *bytes = (const unsigned char *)(cell + 24);
-  char *buf = (char *)mdk_alloc_atomic(2 + 2 * byte_len + 1);  /* worst case 2 bytes/char */
-  long long off = 0;
-  buf[off++] = '"';
-  for (long long i = 0; i < byte_len; i++) mdk_escape_byte(buf, &off, bytes[i], '"');
-  buf[off++] = '"';
-  return mdk_str_lit(buf, off);
+  long long len = mdk_escape_bytes(NULL, bytes, byte_len, '"');
+  char *buf = (char *)mdk_alloc_atomic(len + 3);
+  buf[0] = '"';
+  mdk_escape_bytes(buf + 1, bytes, byte_len, '"');
+  buf[len + 1] = '"';
+  return mdk_str_lit(buf, len + 2);
 }
-/* debugCharLit : Char -> String  ->  "'" + escape(codepoint) + "'".  `cp` UNTAGGED.
- * Escape the control bytes like escape_char_lit; otherwise UTF-8-encode the cp. */
+/* debugCharLit : Char -> String  ->  "'" + escape(codepoint) + "'".  `cp` UNTAGGED. */
 long long mdk_debug_char_lit(long long cp) {
   char enc[4]; int n = mdk_utf8_encode(cp, enc);
-  char buf[16]; long long off = 0;
-  buf[off++] = '\'';
-  if (n == 1) mdk_escape_byte(buf, &off, (unsigned char)enc[0], '\'');
-  else for (int i = 0; i < n; i++) buf[off++] = enc[i];
-  buf[off++] = '\'';
-  return mdk_str_lit(buf, off);
+  char buf[16];
+  buf[0] = '\'';
+  long long len = mdk_escape_bytes(buf + 1, (const unsigned char *)enc, n, '\'');
+  buf[len + 1] = '\'';
+  return mdk_str_lit(buf, len + 2);
 }
 
 /* ── perf / instrumentation externs ────────────────────────────────────────────

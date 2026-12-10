@@ -1,5 +1,5 @@
 # META
-source_lines=1324
+source_lines=1326
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -839,11 +839,13 @@ extern floatToString : Float -> String
 -- ever called with `0` to `100` digits, by `string.toFixed`.
 extern floatToFixed : Int -> Float -> String
 
--- | A string as a quoted, escaped Medaka literal.
+-- | A string as a quoted, escaped Medaka literal. A control character is
+-- written as an escape, `\u{1b}` for one with no shorter form.
 export
 extern debugStringLit : String -> String
 
--- | A character as a quoted, escaped Medaka literal.
+-- | A character as a quoted, escaped Medaka literal, with a control
+-- character written as `debugStringLit` writes it.
 extern debugCharLit : Char -> String
 
 -- # Arrays
