@@ -1694,8 +1694,10 @@ parseMatch = defer
   scrut <- parseExpr
   expectTok TIndent
   arms <- parseArms matchPos
+  t <- peekP
+  e <- ownLineWhereFor (EMatch scrut arms) t
   expectTok TDedent
-  deferPure (EMatch scrut arms)
+  deferPure e
 
 parseArms : Int -> Parser (List Arm)
 parseArms matchPos = defer
@@ -1711,8 +1713,16 @@ armsCons : Int -> Parser (List Arm)
 armsCons matchPos = defer
   a <- parseArm matchPos
   skipNewlines
-  rest <- armsLoop matchPos
+  rest <- armsAfterFirst matchPos
   deferPure (a :: rest)
+
+-- After an arm, a `where` at the arms' column ends them: no pattern starts
+-- with it, and it scopes over the whole match (`ownLineWhereFor`).  This is
+-- the shape `fmt` gives a `where` under a body that is one match.
+armsAfterFirst : Int -> Parser (List Arm)
+armsAfterFirst matchPos = defer
+  t <- peekP
+  if t == TWhere then deferPure [] else armsLoop matchPos
 
 parseArm : Int -> Parser Arm
 parseArm matchPos = ParserE (ctx pos => match runPWith ctx parseArmPat pos

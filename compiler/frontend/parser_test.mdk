@@ -1082,6 +1082,32 @@ test "a where on its own line may close a body that begins on the line after =" 
       (parseStatus "f s =\n  g s\nwhere\n  g x = 1\n"),
   ]
 
+-- `fmt` writes a `where` under a body that is one match at the arms' column.
+test "a where at the column of a match's arms ends the arms and scopes over the match" =
+  let under =
+    """f n = match n
+  0 => g 1
+  _ => g n
+  where
+    g y = y * 2
+"""
+  let hung =
+    """f n =
+  match n
+    0 => g 1
+    _ => g n
+  where
+    g y = y * 2
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual
+      "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
+      (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+  ]
+
 test "formatting an or-pattern is stable and keeps parentheses where needed" =
   let src =
     """x = match n

@@ -28,6 +28,7 @@ armAltEnd : List Pat -> Token -> ParserE <> Pat
 armGuardFor : Token -> ParserE <> (List Guard)
 armGuardOpt : ParserE <> (List Guard)
 armPatAlts : List Pat -> Token -> ParserE <> Pat
+armsAfterFirst : Int -> ParserE <> (List Arm)
 armsCons : Int -> ParserE <> (List Arm)
 armsLoop : Int -> ParserE <> (List Arm)
 arrayAfterComma : Expr -> Token -> ParserE <> Expr
