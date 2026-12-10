@@ -28,6 +28,7 @@ import types.tc_types.{
   CDeclaredPrefix(..),
   CSlot(..),
   DynCtx(..),
+  HeldFieldRead(..),
   JoinContext(..),
   Kind(..),
   MethodInstantiationSubst(..),
@@ -289,7 +290,9 @@ enterLevel mctx _ =
 export
 exitLevel : ModuleCtx -> Unit -> Unit
 exitLevel mctx _ =
+  settleFieldReads mctx False
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
+  keepFieldReadsMonomorphic mctx
 
 -- #821: a rigid method effect variable (its cell id is in the current impl
 -- body's rigid set) must never be identified with another tail; two such tails
@@ -2137,6 +2140,54 @@ defaultPatLitVarsIn dyn quantified xs0 = go xs0
             unifyIn dyn (tconBuiltin "Int") a
         _ => ()
       go rest
+
+-- The held field reads (`HeldFieldRead`) are settled oldest first, so the read
+-- of a field's own field follows the read whose result it is.  One whose
+-- receiver is still a variable stays held unless [final]: then it is resolved
+-- as a read on an unknown receiver always was, by the record types that
+-- declare the field, which reports the ambiguity.
+--
+-- A read is held only where it would have been that ambiguity, so the list is
+-- empty throughout a program that has none.
+export
+settleFieldReads : ModuleCtx -> Bool -> Unit
+settleFieldReads mctx final = match mctx.mcCells.fieldReadsHeld.value
+  [] => ()
+  held =>
+    mctx.mcCells.fieldReadsHeld := []
+    let kept = settleFieldReadsGo final (reverseL held)
+    mctx.mcCells.fieldReadsHeld :=
+      mctx.mcCells.fieldReadsHeld.value ++ reverseL kept
+
+-- [reads] oldest first; the ones still held, oldest first.
+settleFieldReadsGo : Bool -> List HeldFieldRead -> List HeldFieldRead
+settleFieldReadsGo _ [] = []
+settleFieldReadsGo final ((HeldFieldRead receiver result settle) :: rest) =
+  match normalize receiver
+    TVar _ if not final =>
+      HeldFieldRead receiver result settle :: settleFieldReadsGo final rest
+    _ =>
+      settle ()
+      settleFieldReadsGo final rest
+
+-- Called when a level has closed.  The binding that closed it must not quantify
+-- a variable a held read will still be unified through, or the scheme would
+-- change under the uses already instantiated from it.  So the receiver and
+-- result of every read still held are lowered to the level now current: the
+-- binding is monomorphic in the record it reads, and its first use fixes which
+-- record that is.
+--
+-- `exitLevel` resolves the reads whose receiver is known before it closes the
+-- level, not here: a read resolved inside its level unifies with variables of
+-- that level, which the binding may still generalize.
+keepFieldReadsMonomorphic : ModuleCtx -> Unit
+keepFieldReadsMonomorphic mctx =
+  each (lowerHeldFieldRead mctx) mctx.mcCells.fieldReadsHeld.value
+
+lowerHeldFieldRead : ModuleCtx -> HeldFieldRead -> Unit
+lowerHeldFieldRead mctx (HeldFieldRead receiver result _) =
+  lowerToCurrent mctx receiver
+  lowerToCurrent mctx result
 
 export
 unifyAll : DynCtx -> Mono -> List Mono -> Unit

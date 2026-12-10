@@ -173,8 +173,8 @@ import types.tc_global.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, resolvePendingJoins, rowInto, unifyIn, unifyInto,
-  widenOpenedFor
+  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads, unifyIn,
+  unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
@@ -1117,6 +1117,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
+  settleFieldReads mctx True
   recordLiveRoots mctx ()
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
@@ -1703,6 +1704,10 @@ processSCC outer sigs grouped0 members =
   -- signed fn).  Registration/lookup now key by (name, binding-id), so a top-level
   -- `g`'s use keys (g, its-id) and can never match a where-helper `g`'s (g, 0) entry.
   inferMembers groupEnv sigs grouped scopedMembers
+  -- A field read still waiting for its receiver's type is resolved by the end
+  -- of the declaration it is written in: a later declaration does not choose
+  -- the record an earlier one reads.
+  settleFieldReads env.teDyn.dcModule True
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   let residuals =

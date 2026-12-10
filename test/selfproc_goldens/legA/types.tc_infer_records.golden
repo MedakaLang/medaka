@@ -19,6 +19,7 @@ fieldOwnerAnyReachable : ModuleCtx -> List String -> Bool
 fieldOwnerNames : ModuleCtx -> String -> List String
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachable : ModuleCtx -> String -> Bool
+fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
 fieldSelectionWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Mono -> Mono
 fieldTypeSame : Mono -> Mono -> Bool
 firstCtorSiblingWithholding : ModuleCtx -> HeadKey -> String -> String -> List String -> Option String

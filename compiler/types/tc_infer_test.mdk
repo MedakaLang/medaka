@@ -72,7 +72,9 @@ import types.tc_mono.{
   tconFrom,
   tconUnresolved,
 }
-import types.tc_unify.{captureScope, freshVar, closeScope, openScope}
+import types.tc_unify.{
+  captureScope, freshVar, closeScope, openScope, settleFieldReads
+}
 import types.tc_test_support.{
   at,
   boolM,
@@ -1514,7 +1516,7 @@ recShows extra src ty codes =
   let m = scopedWith (recordShapes ++ extra)
   let env = envWithData m (recordShapes ++ extra)
   withMain m src (e =>
-    let t = infer env e
+    let t = inferDeclared m env e
     expectEqual (ty, codes) (ppMono t, codesOf m))
 
 -- The same, with the messages.
@@ -1523,8 +1525,16 @@ recSays extra src ty messages =
   let m = scopedWith (recordShapes ++ extra)
   let env = envWithData m (recordShapes ++ extra)
   withMain m src (e =>
-    let t = infer env e
+    let t = inferDeclared m env e
     expectEqual (ty, messages) (ppMono t, messagesOf m))
+
+-- The type of [e] as the body of a top-level declaration, whose end resolves the
+-- field reads still waiting for their receiver's type.
+inferDeclared : ModuleCtx -> TcEnv -> Expr -> Mono
+inferDeclared m env e =
+  let t = infer env e
+  settleFieldReads m True
+  t
 
 -- Two records that both declare `shared`.
 twoShared : String
@@ -1803,6 +1813,64 @@ test "an ambiguous field at an unknown receiver names the records that declare i
   "a -> b"
   [
     "ambiguous field `.shared`: it is declared by `L` and `R` and the record type is undetermined; annotate the record, as in `(r : L).shared`",
+  ]
+
+test "a field two records declare is read off the record its receiver turns out to be" = expectAll
+  [
+    recShows twoShared "main = (r => r.shared) (L { shared = 1 })" "Int" [],
+    recShows twoShared "main = (r => r.shared) (R { shared = True })" "Bool" [],
+    recShows
+      twoShared
+      "main = (f x => f x) (r => r.shared) (R { shared = True })"
+      "Bool"
+      [],
+  ]
+
+test "a read of the field of a held read follows it" =
+  recShows
+    "data In = In { shared : Int, depth : Bool }\ndata Out = Out { shared : In }"
+    "main = (r => r.shared.depth) (Out { shared = In { shared = 1, depth = True } })"
+    "Bool"
+    []
+
+test "a local function that reads a shared field is fixed by its first use" = expectAll
+  [
+    recShows
+      twoShared
+      "main = let get r = r.shared in get (L { shared = 1 })"
+      "Int"
+      [],
+    recShows
+      twoShared
+      "main = let get r = r.shared in (get (L { shared = 1 }), get (R { shared = True }))"
+      "(Int, Int)"
+      ["T-TYPE-MISMATCH"],
+  ]
+
+-- `Crate` is parametric, and the match that shows `c` is one comes after the
+-- read, with no application between them.
+test "a held read resolved as its binding closes leaves the binding polymorphic" =
+  recShows
+    "data Crate a = Crate { shared : Int, held : a }\ndata Other = Other { shared : Bool }"
+    """
+main =
+  let pack c =
+    let n = c.shared
+    match c
+      Crate { held = h } => (n, h)
+  (pack (Crate { shared = 1, held = True }), pack (Crate { shared = 2, held = 'x' }))
+"""
+    "((Int, Bool), (Int, Char))"
+    []
+
+test "a held read reports its ambiguity once, at the end of its declaration" = expectAll
+  [
+    recShows twoShared "main = let get r = r.shared in True" "Bool" [
+      "T-AMBIGUOUS-FIELD",
+    ],
+    recShows twoShared "main = (r => r.shared, True)" "(a -> b, Bool)" [
+      "T-AMBIGUOUS-FIELD",
+    ],
   ]
 
 test "a field type that differs only in its effect row is rejected by code" = recShows
