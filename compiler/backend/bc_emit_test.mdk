@@ -413,6 +413,37 @@ test "cons and String append preserve operand order" = expectAll [
       (instructions object 0)),
 ]
 
+-- The sequence-append instructions in all functions of the object.
+appendCount : BytecodeObject -> Int
+appendCount object =
+  sum
+    (map
+      (index =>
+        count
+          ((Instruction opcode _) => opcode == 100)
+          (instructions object index))
+      [0..=length (object : BytecodeObject).functions - 1])
+
+test "a list literal appended to a list is consed onto it" = expectAll [
+  withObject "main = [1, 2] ++ (3 :: [])\n" (object =>
+    expectEqual
+      [
+        Instruction 0 [0],
+        Instruction 0 [1],
+        Instruction 0 [2],
+        Instruction 14 [],
+        Instruction 13 [],
+        Instruction 13 [],
+        Instruction 13 [],
+        Instruction 35 [],
+      ]
+      (instructions object 0)),
+  withObject "join xs ys = xs ++ ys\nmain = join [1] [2]\n" (object =>
+    expectEqual 1 (appendCount object)),
+  withObject "main = [] ++ (3 :: [])\n" (object =>
+    expectEqual 1 (appendCount object)),
+]
+
 test "trap sites are interned by full range with a synthetic sentinel" =
   let state = newState ()
   let a = sourceSite state (Loc "first.mdk" 3 7 3 10)

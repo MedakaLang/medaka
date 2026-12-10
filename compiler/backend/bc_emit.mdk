@@ -569,10 +569,19 @@ emitFramed state output node = match node.source
   CBinPrim "++" _ _ tag _ => do
     leftNode <- child output node LeftOperand
     rightNode <- child output node RightOperand
-    (opcode, operands) <- appendFramed state tag leftNode rightNode
-    emitChild state output node LeftOperand
-    emitChild state output node RightOperand
-    Ok (instruction output opcode operands)
+    match leftNode.source
+      -- `[a, b] ++ r` is `a :: b :: r`. The sequence instruction walks both
+      -- operands before it appends, which makes `[x] ++ acc` in a loop cost
+      -- the length of `acc` each time.
+      CList (_ :: _) => do
+        emitMany state output leftNode.children
+        emitExpr state output rightNode
+        Ok (consValues output (length leftNode.children))
+      _ => do
+        (opcode, operands) <- appendFramed state tag leftNode rightNode
+        emitChild state output node LeftOperand
+        emitChild state output node RightOperand
+        Ok (instruction output opcode operands)
   CBinPrim op _ _ tag site => do
     leftNode <- child output node LeftOperand
     rightNode <- child output node RightOperand
