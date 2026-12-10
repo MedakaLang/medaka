@@ -55,12 +55,14 @@ stat p =
     ((sz, d, f, m) => FileStat { size = sz, isDir = d, isFile = f, mtime = m })
     (statFile p)
 
-{- | Whether a path exists and is a directory. -}
+{- | Whether a path is a directory, or `Err` when the path cannot be
+   examined, for instance because it does not exist. -}
 export
 isDir : (path : String) -> <FileRead path> Result String Bool
 isDir p = map (st => st.isDir) (stat p)
 
-{- | Whether a path exists and is a regular file. -}
+{- | Whether a path is a regular file, or `Err` when the path cannot be
+   examined, for instance because it does not exist. -}
 export
 isFile : (path : String) -> <FileRead path> Result String Bool
 isFile p = map (st => st.isFile) (stat p)

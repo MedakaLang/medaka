@@ -59,7 +59,8 @@ isDir : (path : String) -> <FileRead path> Result String Bool
 isDir p
 ```
 
-Whether a path exists and is a directory.
+Whether a path is a directory, or `Err` when the path cannot be
+examined, for instance because it does not exist.
 
 ### `isFile`
 
@@ -68,7 +69,8 @@ isFile : (path : String) -> <FileRead path> Result String Bool
 isFile p
 ```
 
-Whether a path exists and is a regular file.
+Whether a path is a regular file, or `Err` when the path cannot be
+examined, for instance because it does not exist.
 
 ### `fileSize`
 
