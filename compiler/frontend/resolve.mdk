@@ -1194,8 +1194,8 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
   [alias, bare] if lookupValue env scope bare
     && not (localBinding env scope bare) =>
     [UnboundQualifiedElsewhere n alias bare cur]
-  _ => match modulesExportingName env n
-    m :: _ => [UnboundVariableExported n [m] cur]
+  _ => match dedup (modulesExportingName env n)
+    mods@(_ :: _) => [UnboundVariableExported n mods cur]
     [] =>
       if isImportedModuleName env n then
         [UnboundVariableIsModule n cur]
@@ -1208,7 +1208,10 @@ unboundVarErrors cur env scope n = match splitOnChar '.' n
 -- `UnboundVariable` whose name a module of `exports` exports becomes the
 -- import hint, naming every such module, ahead of any edit-distance guess.
 -- `exports` is (module id, exported value names) for modules this file does
--- not import, so the import arm of `unboundVarErrors` cannot have fired.
+-- not import, so the import arm of `unboundVarErrors` cannot have fired for
+-- them.  Where it fired for a module the file does import, the others follow
+-- it: an import made for another name says nothing about which module this
+-- one was meant to come from.
 export
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withStdlibExports [] errs = errs
@@ -1219,6 +1222,12 @@ hintFromExports exports (UnboundVariable n l s) =
   match sortUniqS (flatMap (matchesExport n) exports)
     [] => UnboundVariable n l s
     mods => UnboundVariableExported n mods l
+hintFromExports exports (UnboundVariableExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnboundVariableExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
 hintFromExports _ e = e
 
 -- The names `withStdlibExports` could hint, deduplicated.  Empty means the
@@ -1232,6 +1241,7 @@ hintableName : ResError -> List String
 hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
   [_] => [n]
   _ => []
+hintableName (UnboundVariableExported n _ _) = [n]
 hintableName _ = []
 
 -- The value names a module's own declarations export: the direct half of
@@ -1473,6 +1483,8 @@ haskellValueAliases = [
   ("foldl", "fold"),
   ("error", "panic"),
   ("undefined", "panic"),
+  ("id", "identity"),
+  ("null", "isEmpty"),
 ]
 
 haskellCtorAliases : List (String, String)
