@@ -1,5 +1,5 @@
 # META
-source_lines=60
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the `^` anchor, alternation and the control-character escapes in
@@ -9,7 +9,19 @@ stages=DESUGAR,MARK
 -- search to the start of the subject, and alternation branches keep their
 -- source order.
 
-import regex.{Match, find, mustCompile}
+import bytes as B
+import regex.{
+  Match,
+  Regex,
+  codesOf,
+  find,
+  findAll,
+  findBytes,
+  isMatch,
+  mkMatch,
+  mustCompile,
+  searchFrom,
+}
 import test.{expectEqual}
 
 foundText : String -> String -> Option String
@@ -62,8 +74,114 @@ test "a nested alternation keeps source priority" =
 
 test "an empty last branch matches the empty string" =
   expectEqual (Some "") (foundText "a|b|" "x")
+
+-- # The required literal
+
+requiredOf : String -> List String
+requiredOf pattern = (mustCompile pattern).required
+
+test "the required literals are the runs of characters every match contains" =
+  expectEqual
+    [
+      ["a", "bc", "d"],
+      ["abc"],
+      [],
+      [],
+      ["ab"],
+      ["call ", "@"],
+      ["a"],
+      [],
+      ["ab"],
+    ]
+    [
+      requiredOf "a+bc.*d",
+      requiredOf "^abc$",
+      requiredOf "a|b",
+      requiredOf "(?i)abc",
+      requiredOf "x*(ab)+c?",
+      requiredOf "^(.*call [^@]*@)x?",
+      requiredOf "a?a",
+      requiredOf "a*",
+      requiredOf "a\\bb",
+    ]
+
+test "a subject without the required literal does not match" =
+  expectEqual
+    [None, Some "abcd", Some "bc", None, Some "xabab"]
+    [
+      foundText "a+bc.*d" "aaxd",
+      foundText "a+bc.*d" "xabcd",
+      foundText "bc" "abcd",
+      foundText "x(ab)+" "xa",
+      foundText "x(ab)+" "xababa",
+    ]
+
+matchStart : Regex -> B.Bytes -> Int -> Int -> Option Int
+matchStart re bytes lo hi =
+  map (m => (m : Match).start) (findBytes re bytes lo hi)
+
+test "a byte subject is searched for the literals' codes, in order, inside the window" =
+  expectEqual
+    [Some 1, Some 4, None, None, None, None, Some 0]
+    [
+      matchStart
+        (mustCompile "é")
+        (B.fromArrayAssumeByteDomain [|97, 233|])
+        0
+        2,
+      matchStart (mustCompile "bc") (B.encodeUtf8 "abcabc") 3 6,
+      matchStart (mustCompile "bc") (B.encodeUtf8 "abcx") 0 2,
+      matchStart (mustCompile "→") (B.encodeUtf8 "→") 0 3,
+      matchStart (mustCompile "é") (B.encodeUtf8 "é") 0 2,
+      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ab") 0 2,
+      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ba") 0 2,
+    ]
+
+-- Every string over `a`, `b` and `c` of exactly `n` characters.
+subjectsOf : Int -> List String
+subjectsOf 0 = [""]
+subjectsOf n =
+  flatMap (s => ["a" ++ s, "b" ++ s, "c" ++ s]) (subjectsOf (n - 1))
+
+-- The match the VM alone finds, with no look for the required literal first.
+unfiltered : Regex -> String -> Option Match
+unfiltered re s =
+  map (mkMatch re s) (searchFrom re (codesOf s) 0 False False (Ref 0))
+
+disagreements : String -> List (String, String)
+disagreements pattern =
+  let re = mustCompile pattern
+  map
+    (s => (pattern, s))
+    (filter
+      (s =>
+        find re s /= unfiltered re s
+          || isMatch re s /= isSome (unfiltered re s)
+          || isEmpty (findAll re s) && isSome (unfiltered re s))
+      (flatMap subjectsOf [0..=6]))
+
+test "looking for the required literal first changes no answer" =
+  expectEqual
+    []
+    (flatMap disagreements [
+      "ab",
+      "a+bc",
+      "^abc",
+      "bc$",
+      "(ab)+c",
+      "a.c",
+      "ab|bc",
+      "c(a|b)a",
+      "a?bb*",
+      "(a)(b)c",
+      "b.*a",
+      "a+b+c",
+      "\\bab",
+      "cab*",
+    ])
 # DESUGAR
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "find" false) (mem "mustCompile" false))))
+(DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "isMatch" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EVar "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
@@ -78,8 +196,24 @@ test "an empty last branch matches the empty string" =
 (DTest false "a wide alternation finds its branch in source order" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "w4")))) (EApp (EApp (EVar "foundText") (ELit (LString "w0|w1|w2|w3|w4|w5"))) (ELit (LString "xxw4w5")))))
 (DTest false "a nested alternation keeps source priority" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "a")))) (EApp (EApp (EVar "foundText") (ELit (LString "(a|ab)|abc"))) (ELit (LString "abc")))))
 (DTest false "an empty last branch matches the empty string" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "")))) (EApp (EApp (EVar "foundText") (ELit (LString "a|b|"))) (ELit (LString "x")))))
+(DTypeSig false "requiredOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "requiredOf" ((PVar "pattern")) (EFieldAccess (EApp (EVar "mustCompile") (EVar "pattern")) "required"))
+(DTest false "the required literals are the runs of characters every match contains" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "bc")) (ELit (LString "d"))) (EListLit (ELit (LString "abc"))) (EListLit) (EListLit) (EListLit (ELit (LString "ab"))) (EListLit (ELit (LString "call ")) (ELit (LString "@"))) (EListLit (ELit (LString "a"))) (EListLit) (EListLit (ELit (LString "ab"))))) (EListLit (EApp (EVar "requiredOf") (ELit (LString "a+bc.*d"))) (EApp (EVar "requiredOf") (ELit (LString "^abc$"))) (EApp (EVar "requiredOf") (ELit (LString "a|b"))) (EApp (EVar "requiredOf") (ELit (LString "(?i)abc"))) (EApp (EVar "requiredOf") (ELit (LString "x*(ab)+c?"))) (EApp (EVar "requiredOf") (ELit (LString "^(.*call [^@]*@)x?"))) (EApp (EVar "requiredOf") (ELit (LString "a?a"))) (EApp (EVar "requiredOf") (ELit (LString "a*"))) (EApp (EVar "requiredOf") (ELit (LString "a\\bb"))))))
+(DTest false "a subject without the required literal does not match" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EApp (EVar "Some") (ELit (LString "abcd"))) (EApp (EVar "Some") (ELit (LString "bc"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "xabab"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "a+bc.*d"))) (ELit (LString "aaxd"))) (EApp (EApp (EVar "foundText") (ELit (LString "a+bc.*d"))) (ELit (LString "xabcd"))) (EApp (EApp (EVar "foundText") (ELit (LString "bc"))) (ELit (LString "abcd"))) (EApp (EApp (EVar "foundText") (ELit (LString "x(ab)+"))) (ELit (LString "xa"))) (EApp (EApp (EVar "foundText") (ELit (LString "x(ab)+"))) (ELit (LString "xababa"))))))
+(DTypeSig false "matchStart" (TyFun (TyCon "Regex") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "matchStart" ((PVar "re") (PVar "bytes") (PVar "lo") (PVar "hi")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "start"))) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi"))))
+(DTest false "a byte subject is searched for the literals' codes, in order, inside the window" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 4))) (EVar "None") (EVar "None") (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LInt 0))))) (EListLit (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "é")))) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 97)) (ELit (LInt 233))))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "bc")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "abcabc")))) (ELit (LInt 3))) (ELit (LInt 6))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "bc")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "abcx")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "→")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "→")))) (ELit (LInt 0))) (ELit (LInt 3))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "é")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "é")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "b.*a")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "ab")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "b.*a")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "ba")))) (ELit (LInt 0))) (ELit (LInt 2))))))
+(DTypeSig false "subjectsOf" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "subjectsOf" ((PLit (LInt 0))) (EListLit (ELit (LString ""))))
+(DFunDef false "subjectsOf" ((PVar "n")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EListLit (EBinOp "++" (ELit (LString "a")) (EVar "s")) (EBinOp "++" (ELit (LString "b")) (EVar "s")) (EBinOp "++" (ELit (LString "c")) (EVar "s"))))) (EApp (EVar "subjectsOf") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))
+(DTypeSig false "unfiltered" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
+(DFunDef false "unfiltered" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))))
+(DTypeSig false "disagreements" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "disagreements" ((PVar "pattern")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "pattern"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "pattern") (EVar "s")))) (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "find") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))) (EBinOp "/=" (EApp (EApp (EVar "isMatch") (EVar "re")) (EVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))) (EBinOp "&&" (EApp (EVar "isEmpty") (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))))) (EApp (EApp (EVar "flatMap") (EVar "subjectsOf")) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true)))))))
+(DTest false "looking for the required literal first changes no answer" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "flatMap") (EVar "disagreements")) (EListLit (ELit (LString "ab")) (ELit (LString "a+bc")) (ELit (LString "^abc")) (ELit (LString "bc$")) (ELit (LString "(ab)+c")) (ELit (LString "a.c")) (ELit (LString "ab|bc")) (ELit (LString "c(a|b)a")) (ELit (LString "a?bb*")) (ELit (LString "(a)(b)c")) (ELit (LString "b.*a")) (ELit (LString "a+b+c")) (ELit (LString "\\bab")) (ELit (LString "cab*"))))))
 # MARK
-(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "find" false) (mem "mustCompile" false))))
+(DUse false (UseAlias ("bytes") "B"))
+(DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "find" false) (mem "findAll" false) (mem "findBytes" false) (mem "isMatch" false) (mem "mkMatch" false) (mem "mustCompile" false) (mem "searchFrom" false))))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false))))
 (DTypeSig false "foundText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "foundText" ((PVar "pattern") (PVar "subject")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "text"))) (EApp (EApp (EDictApp "find") (EApp (EVar "mustCompile") (EVar "pattern"))) (EVar "subject"))))
@@ -94,3 +228,18 @@ test "an empty last branch matches the empty string" =
 (DTest false "a wide alternation finds its branch in source order" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "w4")))) (EApp (EApp (EVar "foundText") (ELit (LString "w0|w1|w2|w3|w4|w5"))) (ELit (LString "xxw4w5")))))
 (DTest false "a nested alternation keeps source priority" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "a")))) (EApp (EApp (EVar "foundText") (ELit (LString "(a|ab)|abc"))) (ELit (LString "abc")))))
 (DTest false "an empty last branch matches the empty string" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "")))) (EApp (EApp (EVar "foundText") (ELit (LString "a|b|"))) (ELit (LString "x")))))
+(DTypeSig false "requiredOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "requiredOf" ((PVar "pattern")) (EFieldAccess (EApp (EVar "mustCompile") (EVar "pattern")) "required"))
+(DTest false "the required literals are the runs of characters every match contains" (EApp (EApp (EVar "expectEqual") (EListLit (EListLit (ELit (LString "a")) (ELit (LString "bc")) (ELit (LString "d"))) (EListLit (ELit (LString "abc"))) (EListLit) (EListLit) (EListLit (ELit (LString "ab"))) (EListLit (ELit (LString "call ")) (ELit (LString "@"))) (EListLit (ELit (LString "a"))) (EListLit) (EListLit (ELit (LString "ab"))))) (EListLit (EApp (EVar "requiredOf") (ELit (LString "a+bc.*d"))) (EApp (EVar "requiredOf") (ELit (LString "^abc$"))) (EApp (EVar "requiredOf") (ELit (LString "a|b"))) (EApp (EVar "requiredOf") (ELit (LString "(?i)abc"))) (EApp (EVar "requiredOf") (ELit (LString "x*(ab)+c?"))) (EApp (EVar "requiredOf") (ELit (LString "^(.*call [^@]*@)x?"))) (EApp (EVar "requiredOf") (ELit (LString "a?a"))) (EApp (EVar "requiredOf") (ELit (LString "a*"))) (EApp (EVar "requiredOf") (ELit (LString "a\\bb"))))))
+(DTest false "a subject without the required literal does not match" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EApp (EVar "Some") (ELit (LString "abcd"))) (EApp (EVar "Some") (ELit (LString "bc"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "xabab"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "a+bc.*d"))) (ELit (LString "aaxd"))) (EApp (EApp (EVar "foundText") (ELit (LString "a+bc.*d"))) (ELit (LString "xabcd"))) (EApp (EApp (EVar "foundText") (ELit (LString "bc"))) (ELit (LString "abcd"))) (EApp (EApp (EVar "foundText") (ELit (LString "x(ab)+"))) (ELit (LString "xa"))) (EApp (EApp (EVar "foundText") (ELit (LString "x(ab)+"))) (ELit (LString "xababa"))))))
+(DTypeSig false "matchStart" (TyFun (TyCon "Regex") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DFunDef false "matchStart" ((PVar "re") (PVar "bytes") (PVar "lo") (PVar "hi")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EAnnot (EVar "m") (TyCon "Match")) "start"))) (EApp (EApp (EApp (EApp (EVar "findBytes") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi"))))
+(DTest false "a byte subject is searched for the literals' codes, in order, inside the window" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 4))) (EVar "None") (EVar "None") (EVar "None") (EVar "None") (EApp (EVar "Some") (ELit (LInt 0))))) (EListLit (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "é")))) (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 97)) (ELit (LInt 233))))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "bc")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "abcabc")))) (ELit (LInt 3))) (ELit (LInt 6))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "bc")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "abcx")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "→")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "→")))) (ELit (LInt 0))) (ELit (LInt 3))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "é")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "é")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "b.*a")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "ab")))) (ELit (LInt 0))) (ELit (LInt 2))) (EApp (EApp (EApp (EApp (EVar "matchStart") (EApp (EVar "mustCompile") (ELit (LString "b.*a")))) (EApp (EVar "B.encodeUtf8") (ELit (LString "ba")))) (ELit (LInt 0))) (ELit (LInt 2))))))
+(DTypeSig false "subjectsOf" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "subjectsOf" ((PLit (LInt 0))) (EListLit (ELit (LString ""))))
+(DFunDef false "subjectsOf" ((PVar "n")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EListLit (EBinOp "++" (ELit (LString "a")) (EVar "s")) (EBinOp "++" (ELit (LString "b")) (EVar "s")) (EBinOp "++" (ELit (LString "c")) (EVar "s"))))) (EApp (EVar "subjectsOf") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))
+(DTypeSig false "unfiltered" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
+(DFunDef false "unfiltered" ((PVar "re") (PVar "s")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))))
+(DTypeSig false "disagreements" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "disagreements" ((PVar "pattern")) (EBlock (DoLet false false (PVar "re") (EApp (EVar "mustCompile") (EVar "pattern"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "pattern") (EVar "s")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EApp (EDictApp "find") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))) (EBinOp "/=" (EApp (EApp (EVar "isMatch") (EVar "re")) (EVar "s")) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))) (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "findAll") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EVar "unfiltered") (EVar "re")) (EVar "s"))))))) (EApp (EApp (EDictApp "flatMap") (EVar "subjectsOf")) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true)))))))
+(DTest false "looking for the required literal first changes no answer" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EDictApp "flatMap") (EVar "disagreements")) (EListLit (ELit (LString "ab")) (ELit (LString "a+bc")) (ELit (LString "^abc")) (ELit (LString "bc$")) (ELit (LString "(ab)+c")) (ELit (LString "a.c")) (ELit (LString "ab|bc")) (ELit (LString "c(a|b)a")) (ELit (LString "a?bb*")) (ELit (LString "(a)(b)c")) (ELit (LString "b.*a")) (ELit (LString "a+b+c")) (ELit (LString "\\bab")) (ELit (LString "cab*"))))))

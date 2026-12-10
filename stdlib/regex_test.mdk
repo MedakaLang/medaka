@@ -5,7 +5,19 @@
 -- search to the start of the subject, and alternation branches keep their
 -- source order.
 
-import regex.{Match, find, mustCompile}
+import bytes as B
+import regex.{
+  Match,
+  Regex,
+  codesOf,
+  find,
+  findAll,
+  findBytes,
+  isMatch,
+  mkMatch,
+  mustCompile,
+  searchFrom,
+}
 import test.{expectEqual}
 
 foundText : String -> String -> Option String
@@ -58,3 +70,108 @@ test "a nested alternation keeps source priority" =
 
 test "an empty last branch matches the empty string" =
   expectEqual (Some "") (foundText "a|b|" "x")
+
+-- # The required literal
+
+requiredOf : String -> List String
+requiredOf pattern = (mustCompile pattern).required
+
+test "the required literals are the runs of characters every match contains" =
+  expectEqual
+    [
+      ["a", "bc", "d"],
+      ["abc"],
+      [],
+      [],
+      ["ab"],
+      ["call ", "@"],
+      ["a"],
+      [],
+      ["ab"],
+    ]
+    [
+      requiredOf "a+bc.*d",
+      requiredOf "^abc$",
+      requiredOf "a|b",
+      requiredOf "(?i)abc",
+      requiredOf "x*(ab)+c?",
+      requiredOf "^(.*call [^@]*@)x?",
+      requiredOf "a?a",
+      requiredOf "a*",
+      requiredOf "a\\bb",
+    ]
+
+test "a subject without the required literal does not match" =
+  expectEqual
+    [None, Some "abcd", Some "bc", None, Some "xabab"]
+    [
+      foundText "a+bc.*d" "aaxd",
+      foundText "a+bc.*d" "xabcd",
+      foundText "bc" "abcd",
+      foundText "x(ab)+" "xa",
+      foundText "x(ab)+" "xababa",
+    ]
+
+matchStart : Regex -> B.Bytes -> Int -> Int -> Option Int
+matchStart re bytes lo hi =
+  map (m => (m : Match).start) (findBytes re bytes lo hi)
+
+test "a byte subject is searched for the literals' codes, in order, inside the window" =
+  expectEqual
+    [Some 1, Some 4, None, None, None, None, Some 0]
+    [
+      matchStart
+        (mustCompile "é")
+        (B.fromArrayAssumeByteDomain [|97, 233|])
+        0
+        2,
+      matchStart (mustCompile "bc") (B.encodeUtf8 "abcabc") 3 6,
+      matchStart (mustCompile "bc") (B.encodeUtf8 "abcx") 0 2,
+      matchStart (mustCompile "→") (B.encodeUtf8 "→") 0 3,
+      matchStart (mustCompile "é") (B.encodeUtf8 "é") 0 2,
+      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ab") 0 2,
+      matchStart (mustCompile "b.*a") (B.encodeUtf8 "ba") 0 2,
+    ]
+
+-- Every string over `a`, `b` and `c` of exactly `n` characters.
+subjectsOf : Int -> List String
+subjectsOf 0 = [""]
+subjectsOf n =
+  flatMap (s => ["a" ++ s, "b" ++ s, "c" ++ s]) (subjectsOf (n - 1))
+
+-- The match the VM alone finds, with no look for the required literal first.
+unfiltered : Regex -> String -> Option Match
+unfiltered re s =
+  map (mkMatch re s) (searchFrom re (codesOf s) 0 False False (Ref 0))
+
+disagreements : String -> List (String, String)
+disagreements pattern =
+  let re = mustCompile pattern
+  map
+    (s => (pattern, s))
+    (filter
+      (s =>
+        find re s /= unfiltered re s
+          || isMatch re s /= isSome (unfiltered re s)
+          || isEmpty (findAll re s) && isSome (unfiltered re s))
+      (flatMap subjectsOf [0..=6]))
+
+test "looking for the required literal first changes no answer" =
+  expectEqual
+    []
+    (flatMap disagreements [
+      "ab",
+      "a+bc",
+      "^abc",
+      "bc$",
+      "(ab)+c",
+      "a.c",
+      "ab|bc",
+      "c(a|b)a",
+      "a?bb*",
+      "(a)(b)c",
+      "b.*a",
+      "a+b+c",
+      "\\bab",
+      "cab*",
+    ])

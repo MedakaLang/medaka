@@ -61,7 +61,9 @@ import array.{sliceClamped as sliceBytes}
 import bytes.{Bytes}
 import bytes as B
 import list.{get, reverse}
-import string.{fromChars, fromUtf8, isDigit, repeat, sliceClamped, toChars}
+import string.{
+  contains, fromChars, fromUtf8, isDigit, repeat, sliceClamped, toChars
+}
 import u8 as U8
 
 -- # Types
@@ -75,6 +77,8 @@ export data Regex = Regex {
   prog : Array Inst,
   ngroups : Int,
   multiline : Bool,
+  required : List String,
+  requiredBytes : List Bytes,
 }
 
 {- | Why a pattern would not compile, and where.
@@ -233,6 +237,46 @@ nodeSize (NStar _ b) = 2 + nodeSize b
 nodeSize (NPlus _ b) = 1 + nodeSize b
 nodeSize (NOpt _ b) = 1 + nodeSize b
 nodeSize (NGroup _ b) = 2 + nodeSize b
+
+-- The literal runs every match contains, in pattern order: a subject that
+-- lacks one cannot match, which a substring search settles without starting
+-- the VM. The walk carries the finished runs and the run still open, all
+-- reversed. An assertion consumes nothing, so it leaves a run open; `x+`
+-- holds one whole `x`, after which the run ends.
+requiredRuns : Node -> List (List Int)
+requiredRuns node =
+  let (runs, _) = closeRun (literalRuns node ([], []))
+  reverse runs
+
+literalRuns : Node -> (List (List Int), List Int) -> (List (List Int), List Int)
+literalRuns NEmpty acc = acc
+literalRuns (NAssert _) acc = acc
+literalRuns (NChar c) (runs, open) = (runs, c :: open)
+literalRuns (NCat a b) acc = literalRuns b (literalRuns a acc)
+literalRuns (NGroup _ body) acc = literalRuns body acc
+literalRuns (NPlus _ body) acc = closeRun (literalRuns body acc)
+literalRuns _ acc = closeRun acc
+
+closeRun : (List (List Int), List Int) -> (List (List Int), List Int)
+closeRun (runs, []) = (runs, [])
+closeRun (runs, open) = (reverse open :: runs, [])
+
+-- A code that is no character (a surrogate written as an escape) gives no
+-- string literal.
+requiredAsString : List Int -> Option String
+requiredAsString codes =
+  let chars = filterMap charFromCode codes
+  if length chars == length codes then Some (fromChars chars) else None
+
+-- A byte subject is matched code against byte, so the literal searched for
+-- in one is the codes themselves and not their UTF-8 encoding. A code above
+-- 255 gives no byte literal.
+requiredAsBytes : List Int -> Option Bytes
+requiredAsBytes codes =
+  if all (< 256) codes then
+    Some (B.fromArrayAssumeByteDomain (arrayFromList codes))
+  else
+    None
 
 -- Parser
 
@@ -1173,11 +1217,28 @@ groupsOfWith textOf re slots k =
 mkMatch : Regex -> String -> Array Int -> Match
 mkMatch re s slots = mkMatchWith (lo hi => sliceClamped lo hi s) re slots
 
+-- Whether the subject lacks the literal every match contains.
+lacksRequired : Regex -> String -> Bool
+lacksRequired re s = any (lit => not (contains lit s)) re.required
+
+-- The runs are looked for one after the other, each past the end of the one
+-- before, which is the order a match holds them in.
+lacksRequiredBytes : Regex -> Bytes -> Int -> Int -> Bool
+lacksRequiredBytes re bytes start end = lacksFrom start re.requiredBytes
+  where
+    lacksFrom _ [] = False
+    lacksFrom from (lit :: rest) = match B.indexOfWithin from end lit bytes
+      None => True
+      Some at => lacksFrom (at + B.length lit) rest
+
 matchOnce : Regex -> String -> Int -> Bool -> Bool -> Option Match
 matchOnce re s startAt anchorStart anchorEnd =
-  map
-    (mkMatch re s)
-    (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
+  if lacksRequired re s then
+    None
+  else
+    map
+      (mkMatch re s)
+      (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
 
 -- # Compiling a pattern
 
@@ -1217,11 +1278,14 @@ finishCompile st node pattern multi = match !st.perr
           position = 0,
         }
       else
+        let runs = requiredRuns node
         Ok Regex {
           src = pattern,
           prog = arrayFromList insts,
           ngroups = !st.ngroups,
           multiline = multi,
+          required = filterMap requiredAsString runs,
+          requiredBytes = filterMap requiredAsBytes runs,
         }
 
 -- > compile "["
@@ -1337,7 +1401,9 @@ isMeta c =
    False -}
 export
 isMatch : Regex -> String -> Bool
-isMatch re s = isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
+isMatch re s =
+  not (lacksRequired re s)
+    && isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
 
 {- | Whether the pattern matches the whole subject.
 
@@ -1350,7 +1416,9 @@ isMatch re s = isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
    False -}
 export
 isFullMatch : Regex -> String -> Bool
-isFullMatch re s = isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
+isFullMatch re s =
+  not (lacksRequired re s)
+    && isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
 
 {- | The leftmost match, or `None` when the pattern does not match.
 
@@ -1414,7 +1482,11 @@ fullMatch re s = matchOnce re s 0 True True
    ["", "1", ""] -}
 export
 findAll : Regex -> String -> List Match
-findAll re s = reverse (findAllGo re s (codesOf s) 0 (-1) [])
+findAll re s =
+  if lacksRequired re s then
+    []
+  else
+    reverse (findAllGo re s (codesOf s) 0 (-1) [])
 
 -- An empty match advances the cursor one codepoint, and one sitting exactly
 -- where the previous match ended is dropped, so `a*` over "abc" reports "a"
@@ -1476,8 +1548,11 @@ findAllGo re s codes pos0 prevEnd0 acc0 = go pos0 prevEnd0 acc0
 export
 isFullMatchBytes : Regex -> Bytes -> Int -> Int -> Bool
 isFullMatchBytes re bytes start end =
-  let (_, codes) = windowCodes bytes start end
-  isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
+  if lacksRequiredBytes re bytes start end then
+    False
+  else
+    let (_, codes) = windowCodes bytes start end
+    isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
@@ -1520,14 +1595,17 @@ isFullMatchBytes re bytes start end =
 export
 findBytes : Regex -> Bytes -> Int -> Int -> Option Match
 findBytes re bytes start end =
-  let (lo, codes) = windowCodes bytes start end
-  map
-    (slots =>
-      mkMatchWith
-        (from to => fromUtf8 (sliceBytes (from - lo) (to - lo) codes))
-        re
-        (shiftSlots lo slots))
-    (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+  if lacksRequiredBytes re bytes start end then
+    None
+  else
+    let (lo, codes) = windowCodes bytes start end
+    map
+      (slots =>
+        mkMatchWith
+          (from to => fromUtf8 (sliceBytes (from - lo) (to - lo) codes))
+          re
+          (shiftSlots lo slots))
+      (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
 
 -- Offsets are into the whole buffer when the window starts past 0, and so
 -- are a group's; a group that did not take part is still `None`.
