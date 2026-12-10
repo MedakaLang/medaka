@@ -269,6 +269,10 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_VM_SLOT_CONST_INT] = &&slot_const_int,
     [MDK_VM_SLOT_INT_BRANCH] = &&slot_int_branch,
     [MDK_VM_SLOT_INT_CALL] = &&slot_int_call,
+    [MDK_VM_SLOT_MOVE] = &&slot_move, [MDK_VM_SLOT_PAIR] = &&slot_pair,
+    [MDK_VM_SLOT_FIELD] = &&slot_field, [MDK_VM_SLOT_FIELD_STORE] = &&slot_field,
+    [MDK_VM_SLOT_TEST_BRANCH] = &&slot_test_branch,
+    [MDK_VM_SLOT_SLOT_INT] = &&slot_slot_int, [MDK_VM_SLOT_INT_RIGHT] = &&slot_int_right,
     [MDK_BC_CONST] = &&constant,
     [MDK_BC_WITH_FILE_READ] = &&file_bound,
     [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
@@ -651,6 +655,109 @@ slot_const_int:
     value = arithmetic(opcode, value, right, int_source(program, function->code + at, words));
   }
   goto push;
+/* The sequences below begin with a slot load and run the instructions after
+   it too, when none of them can fault, reach a limit or grow the stack: then
+   the skipped instructions are counted and the words they would have pushed
+   set the peak, as if each had run. Otherwise only the load runs, and the
+   instructions after it run on their own, so a limit or a fault is reported
+   where the unfused code reports it. */
+#define SKIPPED(instructions, words) do { \
+    budget.root->steps += (instructions); \
+    if (stack.word_count + (words) > stack.peak_words) stack.peak_words = stack.word_count + (words); \
+  } while (0)
+#define CAN_SKIP(instructions, words) \
+  (stack.word_capacity - stack.word_count >= (words) && \
+   budget.deadline - budget.root->steps >= (instructions))
+slot_move:
+  value = stack.words[frame->base + OPERAND(0)];
+  if (CAN_SKIP(1, 1)) {
+    stack.words[frame->base + mdk_vm_u32(function->code + pc + 1)] = value;
+    SKIPPED(1, 1);
+    pc += 5;
+    goto next_instruction;
+  }
+  goto push;
+slot_pair:
+  value = stack.words[frame->base + OPERAND(0)];
+  if (CAN_SKIP(1, 2)) {
+    size_t top = stack.word_count;
+    stack.words[top] = value;
+    stack.words[top + 1] = stack.words[frame->base + mdk_vm_u32(function->code + pc + 1)];
+    mdk_vm_stack_grow_reserved(&stack, top + 2);
+    budget.root->steps += 1;
+    pc += 5;
+    goto next_instruction;
+  }
+  goto push;
+slot_field:
+  value = stack.words[frame->base + OPERAND(0)];
+  {
+    unsigned skipped = opcode == MDK_VM_SLOT_FIELD_STORE ? 2 : 1;
+    mdk_vm_word field;
+    if (CAN_SKIP(skipped, 1) &&
+        mdk_vm_project_field(program, value, mdk_vm_u32(function->code + pc + 1), &field)) {
+      SKIPPED(skipped, 1);
+      if (skipped == 2) {
+        stack.words[frame->base + mdk_vm_u32(function->code + pc + 6)] = field;
+        pc += 10;
+        goto next_instruction;
+      }
+      value = field;
+      pc += 5;
+    }
+  }
+  goto push;
+slot_test_branch:
+  value = stack.words[frame->base + OPERAND(0)];
+  if (CAN_SKIP(2, 1)) {
+    const unsigned char *test = function->code + pc;
+    uint32_t branch = pc + 5;
+    int holds;
+    switch (*test) {
+      case MDK_BC_TEST_NIL: holds = value == mdk_nil(); branch = pc + 1; break;
+      case MDK_BC_TEST_CONS: holds = mdk_vm_cons(value); branch = pc + 1; break;
+      case MDK_BC_TEST_UNIT: holds = value == 1; branch = pc + 1; break;
+      case MDK_BC_TEST_TUPLE: holds = mdk_vm_tuple(value, mdk_vm_u32(test + 1)); break;
+      case MDK_BC_TEST_LITERAL: holds = value == program->constants[mdk_vm_u32(test + 1)].value; break;
+      default:
+        holds = mdk_vm_constructor_test(value,
+            program->references[program->constants[mdk_vm_u32(test + 1)].reference].constructor);
+    }
+    SKIPPED(2, 1);
+    pc = holds ? branch + 5 : mdk_vm_u32(function->code + branch + 1);
+    goto next_instruction;
+  }
+  goto push;
+slot_slot_int:
+  value = stack.words[frame->base + OPERAND(0)];
+  {
+    mdk_vm_word right = stack.words[frame->base + mdk_vm_u32(function->code + pc + 1)];
+    if ((value & right & 1) && CAN_SKIP(2, 2)) {
+      at = pc + 5;
+      opcode = function->code[at];
+      unsigned words = (function->layout[at] - 1u) & 3u;
+      SKIPPED(2, 2);
+      pc = at + 1 + 4 * words;
+      value = arithmetic(opcode, value, right, int_source(program, function->code + at, words));
+    }
+  }
+  goto push;
+slot_int_right:
+  value = stack.words[frame->base + OPERAND(0)];
+  if (stack.word_count > frame->operands && (value & stack.words[stack.word_count - 1] & 1) &&
+      CAN_SKIP(1, 1)) {
+    at = pc;
+    opcode = function->code[at];
+    unsigned words = (function->layout[at] - 1u) & 3u;
+    SKIPPED(1, 1);
+    pc = at + 1 + 4 * words;
+    value = arithmetic(opcode, stack.words[stack.word_count - 1], value,
+                       int_source(program, function->code + at, words));
+    goto replace_top;
+  }
+  goto push;
+#undef CAN_SKIP
+#undef SKIPPED
 store_slot:
   stack.words[frame->base + OPERAND(0)] = pop(&stack);
   goto next_instruction;
