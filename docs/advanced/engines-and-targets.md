@@ -109,7 +109,9 @@ is reported the same way. Built, the program prints `hi`.
 ### Running under a policy
 
 A policy is a TOML file that lists the effects a run may perform, in the notation
-[`medaka manifest`](effects-3-labels.md#the-manifest) prints:
+[`medaka manifest`](effects-3-labels.md#the-manifest) prints, under a heading of
+its own. The manifest's `[package.capabilities]` states what a program needs; a
+policy's `[agent.capabilities]` states what a run is granted:
 
 ```toml
 [agent.capabilities]

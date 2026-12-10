@@ -257,7 +257,10 @@ Exec = ["printf", "sh"]
 `medaka run --policy` compares the policy with the effects of `main` before anything
 runs, so a script that would start any other program, or read a file, does not
 start at all. `medaka manifest run_compare.mdk` prints the effects of `main` in the
-same notation, which is the quickest way to write the policy. It prints a single
+same notation, which is the quickest way to write the policy: copy its lines under
+the heading `[agent.capabilities]`. The manifest's own heading is
+`[package.capabilities]`, what a program needs, and a policy that keeps it grants
+nothing. It prints a single
 program as a string, `Exec = "printf"`, which means the same as the one-element
 list. The comparison is why
 `report` and `capture` below say `<Stdout>` and not `<IO>`: `IO` stands for every
@@ -616,13 +619,19 @@ Most of what scripts need is not in the prelude. Where the common names live:
 
 - `string`: `trim`, `padLeft`, `padRight`, `repeat`, `lines`, `split`, `join`,
   `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`.
-- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`.
+- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`, `zip`.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countBy`, `groupByKey`, `entries`.
 - The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
   `length`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
   `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
+
+The [library index](../stdlib/index.md) lists every name of every module with its
+type, one to a line, so a search of that one file for a name or for part of a type
+(`zip`, `-> Array Char`) says where the function lives and how it is called. Search
+it before writing a helper. `string.toChars` gives an `Array Char`; the prelude's
+`toList` turns it into a list.
 
 ```medaka
 import fs as F
