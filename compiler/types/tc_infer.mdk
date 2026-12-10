@@ -869,13 +869,28 @@ unifyFieldAssignIdx : TcEnv ->
   Expr ->
   Unit
 unifyFieldAssignIdx env rname ri subst fn val =
+  flowFieldAssign env rname ri subst fn val None
+
+-- One supplied field into its slot.  The value's type is inferred here unless
+-- it was inferred before the record was picked (`holdRecordUpdate`).
+flowFieldAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  String ->
+  Expr ->
+  Option Mono ->
+  Unit
+flowFieldAssign env rname ri subst fn val known =
   match omLookup fn (recordFieldMap ri)
     None =>
       pushTypeError env.teDyn.dcModule TUnknownField (unknownFieldMsg fn rname)
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
-      let vt = infer at val
+      let vt = match known
+        Some t => t
+        None => infer at val
       argumentIntoOrd
         True
         at
@@ -923,7 +938,7 @@ holdFieldRead env te isValue read =
   let result = freshVar env.teDyn.dcModule ()
   let settle _ = unifyIn env.teDyn result (read (normalize te))
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
-    HeldFieldRead te result isValue settle
+    HeldFieldRead te [result] isValue settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
   result
 
@@ -981,7 +996,9 @@ inferRecordUpdateField : TcEnv ->
   Mono
 inferRecordUpdateField env base fields fn ev =
   let bt = normalize (infer env base)
-  match resolveFieldRecord env.teDyn.dcModule bt fn
+  if fieldReadWaits env.teDyn.dcModule bt fn then
+    holdRecordUpdate env bt fields fn ev
+  else match resolveFieldRecord env.teDyn.dcModule bt fn
     None => freshVar env.teDyn.dcModule ()
     Some (rname, ri) =>
       -- stamp the RESOLVED receiver record onto the node (bug #38): both emitters
@@ -990,6 +1007,57 @@ inferRecordUpdateField env base fields fn ev =
       -- two records share a field name at different indices).
       siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
       inferRecordUpdatePicked rname bt env fields ri
+
+-- An update whose base has no type yet, where several records declare its
+-- first field (`fieldReadWaits`), is held as a read is (`holdFieldRead`).  The
+-- assigned values are inferred where they stand; `settleRecordUpdate` picks
+-- the record once the base has its type and flows each value into its field.
+-- An update has its base's type, so that is the answer here.
+holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+holdRecordUpdate env bt fields fn ev =
+  let typed = map (inferFieldAssign env) fields
+  let settle _ = settleRecordUpdate env (normalize bt) typed fn ev
+  env.teDyn.dcModule.mcCells.fieldReadsHeld :=
+    HeldFieldRead bt (map snd typed) False settle
+      :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
+  bt
+
+inferFieldAssign : TcEnv -> FieldAssign -> (FieldAssign, Mono)
+inferFieldAssign env (FieldAssign fn val) =
+  (FieldAssign fn val, infer (envAtIfSome (exprSpanLoc val) env) val)
+
+-- `inferRecordUpdateField` for a held update, over values already inferred.
+-- A base that still has no type is reported by `resolveFieldRecord`, as the
+-- update on the spot would have been.
+settleRecordUpdate : TcEnv ->
+  Mono ->
+  List (FieldAssign, Mono) ->
+  String ->
+  EvId ->
+  Unit
+settleRecordUpdate env bt typed fn ev =
+  match resolveFieldRecord env.teDyn.dcModule bt fn
+    None => ()
+    Some (rname, ri) =>
+      siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
+      let sr =
+        instantiateRecordUpdate
+          env.teDyn.dcModule
+          rname
+          ri
+          (assignedFieldNames (map fst typed))
+      unifyIn env.teDyn bt (snd sr)
+      recordUpdateWellTyped env.teDyn.dcModule bt rname ri fn
+      each (flowTypedAssign env rname ri (fst sr)) typed
+
+flowTypedAssign : TcEnv ->
+  String ->
+  RecordInfo ->
+  RecordSubst ->
+  (FieldAssign, Mono) ->
+  Unit
+flowTypedAssign env rname ri subst (FieldAssign fn val, vt) =
+  flowFieldAssign env rname ri subst fn val (Some vt)
 
 inferRecordUpdatePicked : String ->
   Mono ->

@@ -1920,6 +1920,67 @@ main =
     "((Int, Bool), (Int, Char))"
     []
 
+-- `count` is the second field of `Lc` and the first of `Rc`.
+twoCounted : String
+twoCounted =
+  """
+data Lc = Lc { kept : Bool, count : Int }
+data Rc = Rc { count : Char }
+"""
+
+test "an update of a field two records declare is of the record its base turns out to be" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = (r => { r | count = 2 }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y' }) (Rc { count = 'x' })"
+      "Rc"
+      [],
+    recShows
+      twoCounted
+      "main = (f x => f x) (r => { r | count = r.count, kept = False }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+  ]
+
+test "a held update checks its values against the record it settles on" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y' }) (Lc { kept = True, count = 1 })"
+      "Lc"
+      ["T-TYPE-MISMATCH"],
+    recShows
+      twoCounted
+      "main = (r => { r | count = 'y', kept = True }) (Rc { count = 'x' })"
+      "Rc"
+      ["T-UNKNOWN-FIELD"],
+  ]
+
+test "a local function that updates a shared field is fixed by its first use" = expectAll
+  [
+    recShows
+      twoCounted
+      "main = let set r = { r | count = 0 } in set (Lc { kept = True, count = 1 })"
+      "Lc"
+      [],
+    recShows
+      twoCounted
+      "main = let set r v = { r | count = v } in (set (Rc { count = 'x' }) 'y', set (Rc { count = 'x' }) True)"
+      "(Rc, Rc)"
+      ["T-TYPE-MISMATCH"],
+  ]
+
+test "a held update reports its ambiguity at the end of its declaration" = recShows
+  twoCounted
+  "main = r => { r | count = 0 }"
+  "a -> a"
+  ["T-AMBIGUOUS-FIELD"]
+
 test "a held read reports its ambiguity once, at the end of its declaration" = expectAll
   [
     recShows twoShared "main = let get r = r.shared in True" "Bool" [

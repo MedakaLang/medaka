@@ -2240,12 +2240,14 @@ public export data ModuleCtx = ModuleCtx {
 -- writes each before any read, except `currentModuleRef`, `matchOracle` and
 -- `matchWarnings`, which the mint sets: the module id, and the `CheckRunSeed` (or, on a
 -- path that does not seed, the previous record's oracle and warnings).
--- A field read `r.f` held for the type of `r`: the receiver's type, the read's
--- result variable, whether the read is `.value`, and the action that resolves
--- the read against the receiver as it then is and gives the result variable
--- the field's type.  A `.value` read has an answer for a receiver that never
--- gets a type, the `Ref` read; any other held read is then ambiguous.
-public export data HeldFieldRead = HeldFieldRead Mono Mono Bool (Unit -> Unit)
+-- A field read `r.f`, or a record update `{ r | f = v }`, held for the type of
+-- `r`: the receiver's type, the types its resolution unifies through (a read's
+-- result variable; an update's assigned values), whether it is a `.value`
+-- read, and the action that resolves it against the receiver as it then is.
+-- A `.value` read has an answer for a receiver that never gets a type, the
+-- `Ref` read; anything else held is then ambiguous.
+public export data HeldFieldRead =
+  HeldFieldRead Mono (List Mono) Bool (Unit -> Unit)
 
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,
@@ -2328,7 +2330,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
-  fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads whose receiver type was unknown at the read while several record types declare the field, newest first (`settleFieldReads`)
+  fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
   numlitUntainted : Ref (List (Mono, Loc)),

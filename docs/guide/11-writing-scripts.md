@@ -684,9 +684,12 @@ main =
 
 `regex` uses RE2. Write patterns as raw strings, `r"\d+"`, instead of doubling every
 backslash. A replacement template names groups `$1`, `$2`, not `\1`: a backslash
-followed by a digit is kept as literal text. A record field access inside a lambda
-needs the type said out loud, because `Match` and `Group` both have a `text` field.
-Without `(m : R.Match)`, the compiler says `` ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text` ``.
+followed by a digit is kept as literal text. `Match` and `Group` both have a `text`
+field; a lambda that reads it takes its record from what the lambda is applied to.
+Where nothing in the declaration says which record is meant, as in a top-level
+`textOf m = m.text` with no signature, the compiler says
+`` ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text` ``.
+A signature or an annotation such as `(m : R.Match).text` settles it.
 
 ```medaka
 import regex as R
@@ -695,8 +698,7 @@ main =
   let re = R.mustCompile r"(\w+)@(\w+)"
   println (R.replaceAll re "$2/$1" "user@host, ann@site")
   println (R.replaceAll re r"\2/\1" "user@host")
-  println
-    (debug (map (m => (m : R.Match).text) (R.findAll re "user@host, ann@site")))
+  println (debug (map (m => m.text) (R.findAll re "user@host, ann@site")))
 ```
 
 ```medaka-expect
