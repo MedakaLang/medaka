@@ -1,5 +1,5 @@
 # META
-source_lines=6313
+source_lines=6321
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1501,6 +1501,14 @@ haskellValueAliases = [
   ("mempty", "empty"),
   ("foldr", "foldRight"),
   ("foldl", "fold"),
+  ("concatMap", "flatMap"),
+  ("mapM_", "each"),
+  ("forM_", "each"),
+  ("traverse_", "each"),
+  ("fromMaybe", "optionOr"),
+  ("isJust", "isSome"),
+  ("isNothing", "isNone"),
+  ("print", "println"),
   ("error", "panic"),
   ("undefined", "panic"),
   ("id", "identity"),
@@ -6617,7 +6625,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
+(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -8130,7 +8138,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
 (DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
+(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty")))))
 (DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))

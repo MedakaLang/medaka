@@ -142,7 +142,10 @@ rejections = [
     "bad/show",
     "unbound variable `show`; did you mean `debug`? (Haskell's `show` is `debug` in Medaka)",
   ),
-  ("bad/concat_map", "unbound variable `concatMap`"),
+  (
+    "bad/concat_map",
+    "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+  ),
   (
     "bad/match_text",
     "ambiguous field `.text`: it is declared by `Group` and `Match` and the record type is undetermined; annotate the record, as in `(r : Group).text`",

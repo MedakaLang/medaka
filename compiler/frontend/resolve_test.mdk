@@ -2624,6 +2624,27 @@ data Slot = Idle | Running { label : Int }
 bump r = Running { r | label = 1, ticks = 2 }
 """)
 
+test "a Haskell function the prelude names otherwise is answered with its name" =
+  expectEqual
+    [
+      "unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka)",
+      "unbound variable `mapM_`; did you mean `each`? (Haskell's `mapM_` is `each` in Medaka)",
+      "unbound variable `fromMaybe`; did you mean `optionOr`? (Haskell's `fromMaybe` is `optionOr` in Medaka)",
+      "unbound variable `isJust`; did you mean `isSome`? (Haskell's `isJust` is `isSome` in Medaka)",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (parse
+          """
+a xs = concatMap (x => [x]) xs
+b xs = mapM_ (x => x) xs
+c o = fromMaybe 0 o
+d o = isJust o
+""")))
+
 test "an ordering constructor in Haskell's spelling is answered with Medaka's" =
   expectEqual
     [
