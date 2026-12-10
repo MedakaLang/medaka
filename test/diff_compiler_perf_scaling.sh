@@ -5313,12 +5313,16 @@ fi
 
 fi   # end PERF_ONLY unit: tomlent
 if want stdout; then   # PERF_ONLY unit: stdout
-# ── stdout — N `putStrLn` calls under `medaka run`, which buffers the output (#4491) ──
+# ── stdout — N `putStrLn` calls under the tree evaluator, which buffers the output (#4491) ──
 #
 # What it grades: the GROWTH of run's captured-stdout buffer. A linear buffer reads ~2.0x per
 # doubling; re-copying the whole buffer per print reads ~4x. The per-PR arm is ALLOCATION (one
 # run per size); the TIME arm (min-of-K, heap pinned, under TIME_FLOOR it SKIPs) runs where
 # TIME_ARM=1. The printed line count is asserted by the program's own counter.
+#
+# The engine is named: the buffer is the tree evaluator's. Under the default VM a print goes
+# through the C runtime's stdio and the whole loop allocates 32 bytes a print, the range's
+# cells, so there is no buffer there to grade and N=4000 is under the 1 MB floor.
 STDOUT_N="${PERF_STDOUT_N:-4000}"
 so1="$STDOUT_N"; so2=$((STDOUT_N * 2))
 gen_stdout() {
@@ -5341,7 +5345,7 @@ stdout_runs() {
   : > "$2"
   _i=0
   while [ "$_i" -lt "$sok" ]; do
-    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$SOMEDAKA" run "$1" 2>/dev/null | grep '^stdout ' >> "$2"
+    GC_INITIAL_HEAP_SIZE="$TIME_HEAP" "$SOMEDAKA" run --engine=eval "$1" 2>/dev/null | grep '^stdout ' >> "$2"
     _i=$((_i+1))
   done
 }
