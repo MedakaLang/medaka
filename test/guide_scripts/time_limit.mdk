@@ -1,0 +1,58 @@
+import bytes as B
+import list.{reverse}
+import process.{
+  ExitStatus(..), GroupChoice(..), OutputStream(..), PipeChoice(..),
+  ProcessSignal(..), SpawnOptions(..), dispose, pollExit, signal, start, tryRead
+}
+
+options : List String -> SpawnOptions
+options argv = SpawnOptions {
+  argv = argv,
+  cwd = "/",
+  env = [("PATH", "/usr/bin:/bin")],
+  stdin = Null,
+  stdout = Piped,
+  stderr = Null,
+  group = OwnGroup,
+}
+
+-- What the child has written since the last call, in front of `chunks`.
+output : Process p -> List B.Bytes -> <Exec p> List B.Bytes
+output child chunks = match tryRead child ChildStdout 65536
+  Ok (Some bytes) if not (B.isEmpty bytes) => output child (bytes :: chunks)
+  _ => chunks
+
+-- Asks every 10 ms whether the child has exited, for `ticks` times, then
+-- kills its group and goes on asking.
+supervise : Process p ->
+  Int ->
+  List B.Bytes ->
+  <Exec p, Clock> (String, List B.Bytes)
+supervise child ticks chunks =
+  let read = output child chunks
+  match pollExit child
+    Ok (Some (Exited code)) => ("exit \{code}", output child read)
+    Ok (Some (Signalled n _)) => ("killed by signal \{n}", output child read)
+    Ok None =>
+      let _ = if ticks == 0 then signal child Kill else Ok ()
+      sleepMs 10
+      supervise child (ticks - 1) read
+    Err _ => ("lost", read)
+
+limited : (program : String) ->
+  List String ->
+  Int ->
+  <Exec program, Clock, Stdout> Unit
+limited program argv ticks = match start program (options argv)
+  Err _ => println "did not start"
+  Ok child =>
+    let (how, chunks) = supervise child ticks []
+    print (B.decodeUtf8Lossy (B.concat (reverse chunks)))
+    println how
+    match dispose child
+      Ok () => ()
+      Err _ => println "the child's handle was not released"
+
+main =
+  limited "/bin/sh" ["-c", "echo quick"] 500
+  limited "/bin/sh" ["-c", "echo slow; sleep 30; echo never"] 20

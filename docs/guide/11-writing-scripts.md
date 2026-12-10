@@ -86,7 +86,7 @@ A failing property prints two seeds: the property seed (`--seed`, which generate
 cases) and the run seed (`MEDAKA_SEED`, which feeds any draws the body makes). Rerun
 with both when the body draws.
 
-## Four worked examples
+## Worked examples
 
 The programs below start by writing their own input files, so each one runs from an
 empty directory. In a real script you would read files that already exist.
@@ -307,6 +307,100 @@ The captured output is a `String`, so bytes that are not UTF-8 arrive as U+FFFD.
 `runCommand` takes no working directory and no environment: give them to the
 program (`git -C dir status`), or to `sh -c` as the `cd d && cmd` row of the
 [table below](#python-and-shell-idioms-in-medaka) does.
+
+### Give a command a time limit
+
+`runCommand` waits for as long as the program runs. The `process` module starts a
+child and returns a handle at once: `pollExit` asks whether the child has exited,
+`tryRead` takes what it has written so far, and `signal` stops it. None of them
+waits, so the script decides how long to go on asking. A child started with
+`group = OwnGroup` leads a process group of its own, and `signal` then reaches
+whatever the child started as well.
+
+The program is an absolute path, run with no shell and no search of `PATH`, and the
+child gets exactly the working directory and the environment its options name.
+
+```medaka
+import bytes as B
+import list.{reverse}
+import process.{
+  ExitStatus(..), GroupChoice(..), OutputStream(..), PipeChoice(..),
+  ProcessSignal(..), SpawnOptions(..), dispose, pollExit, signal, start, tryRead
+}
+
+options : List String -> SpawnOptions
+options argv = SpawnOptions {
+  argv = argv,
+  cwd = "/",
+  env = [("PATH", "/usr/bin:/bin")],
+  stdin = Null,
+  stdout = Piped,
+  stderr = Null,
+  group = OwnGroup,
+}
+
+-- What the child has written since the last call, in front of `chunks`.
+output : Process p -> List B.Bytes -> <Exec p> List B.Bytes
+output child chunks = match tryRead child ChildStdout 65536
+  Ok (Some bytes) if not (B.isEmpty bytes) => output child (bytes :: chunks)
+  _ => chunks
+
+-- Asks every 10 ms whether the child has exited, for `ticks` times, then
+-- kills its group and goes on asking.
+supervise : Process p ->
+  Int ->
+  List B.Bytes ->
+  <Exec p, Clock> (String, List B.Bytes)
+supervise child ticks chunks =
+  let read = output child chunks
+  match pollExit child
+    Ok (Some (Exited code)) => ("exit \{code}", output child read)
+    Ok (Some (Signalled n _)) => ("killed by signal \{n}", output child read)
+    Ok None =>
+      let _ = if ticks == 0 then signal child Kill else Ok ()
+      sleepMs 10
+      supervise child (ticks - 1) read
+    Err _ => ("lost", read)
+
+limited : (program : String) ->
+  List String ->
+  Int ->
+  <Exec program, Clock, Stdout> Unit
+limited program argv ticks = match start program (options argv)
+  Err _ => println "did not start"
+  Ok child =>
+    let (how, chunks) = supervise child ticks []
+    print (B.decodeUtf8Lossy (B.concat (reverse chunks)))
+    println how
+    match dispose child
+      Ok () => ()
+      Err _ => println "the child's handle was not released"
+
+main =
+  limited "/bin/sh" ["-c", "echo quick"] 500
+  limited "/bin/sh" ["-c", "echo slow; sleep 30; echo never"] 20
+```
+
+`process` works on Linux, under a policy that grants `Exec` for the program or in a
+native build:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Clock = true
+Exec = ["/bin/sh"]
+```
+
+```
+$ medaka run --policy time_limit.toml time_limit.mdk
+quick
+exit 0
+slow
+killed by signal 9
+```
+
+The `process_async` module has the same operations as tasks that wait, with
+deadlines and cancellation.
 
 ### Turn JSON into a report
 

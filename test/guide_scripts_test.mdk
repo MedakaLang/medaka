@@ -178,6 +178,16 @@ interpreted = [
 built : List String
 built = ["run_compare", "cheat_proc"]
 
+-- Programs that supervise a child with the `process` module, which works on
+-- Linux alone.
+supervising : List String
+supervising = ["time_limit"]
+
+-- `body` on Linux; elsewhere the program's recorded output.
+onLinux : String -> String
+onLinux body =
+  "if [ \"$(uname)\" != Linux ]; then cat \"${1%.mdk}.out\"; else \{body}; fi"
+
 -- Interpreted programs that must also agree when built.
 builtToo : List String
 builtToo = ["cheat", "census", "json_report", "edit_file", "rt_imports", "tie"]
@@ -190,6 +200,7 @@ shownSources = [
   "edit_file",
   "census",
   "run_compare",
+  "time_limit",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -214,6 +225,7 @@ shownOutputs = [
   "edit_file",
   "census",
   "run_compare",
+  "time_limit",
   "json_report",
   "rt_sequencing",
   "rt_results",
@@ -238,6 +250,7 @@ everyFile =
   shownSources
     ++ interpreted
     ++ built
+    ++ supervising
     ++ map fst rejections
     ++ ["stdin_empty", "stdin_bytes", "limit_json"]
 
@@ -252,6 +265,15 @@ test "programs run under medaka run print the same when built" =
 
 test "each program that starts a process prints its recorded output under its policy" =
   expectEach (map (n => (n, graded n runUnderPolicy)) built)
+
+test "each program that supervises a child prints its recorded output under its policy and when built" =
+  expectEach
+    (flatMap
+      (n => [
+        ("\{n} under its policy", graded n (onLinux runUnderPolicy)),
+        ("\{n} built", graded n (onLinux (buildIn ""))),
+      ])
+      supervising)
 
 test "medaka run refuses the program that reaches runCommand, and names the policy flag and the build" = expectAll
   [
@@ -275,7 +297,7 @@ test "the page shows the policy of each program that starts a process" =
               Err e => fail e
               Ok policy => expectTextContainsAll [chomp policy] page,
           ))
-          built)
+          (built ++ supervising))
 
 test "each rejected program fails with the message the page quotes" =
   expectEach (map ((n, needle) => (n, rejected n (runIn "") needle)) rejections)
