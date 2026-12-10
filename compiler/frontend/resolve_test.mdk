@@ -2579,3 +2579,37 @@ test "a diagnostic finds the first located expression in source order" =
       (firstLine (EBlock [DoExpr plain, DoExpr left, DoExpr right])),
     expectNone (firstLine (EListLit [plain, plain])),
   ]
+
+-- `C { e | f = v }` updates fields of the constructor `C`. Each source is
+-- resolved on its own, with no runtime or prelude decls, so only this rule's
+-- messages are kept.
+fieldMessages : String -> List String
+fieldMessages src =
+  let errs = resolveProgram [] [] (parse src)
+  map
+    ppResError
+    (filterList
+      (e => codeText (resErrorCode e) == "R-FIELD-NOT-IN-RECORD")
+      errs)
+
+test "an update of a constructor with positional arguments is one report that names the parentheses" =
+  expectEqual
+    [
+      "`Running` has no named fields, so `Running { … | … }` has nothing to update; to apply `Running` to an updated record, put the update in parentheses: `Running ({ … | … })`",
+    ]
+    (fieldMessages
+      """
+data Job = Job { label : Int, ticks : Int }
+data Slot = Idle | Running Job
+bump r = Running { r | label = 1, ticks = 2 }
+""")
+
+test "an update of a constructor with named fields reports each field that is not its own" =
+  expectEqual
+    ["no field `ticks` in `Running`"]
+    (fieldMessages
+      """
+data Job = Job { ticks : Int }
+data Slot = Idle | Running { label : Int }
+bump r = Running { r | label = 1, ticks = 2 }
+""")
