@@ -1,5 +1,5 @@
 # META
-source_lines=1657
+source_lines=1661
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -889,16 +889,20 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
+-- `length` of a string is not a walk over its characters: the `string` module
+-- has the function, under the name the prelude's `length` already holds.
 export
-containerArgHint : String -> String
-containerArgHint "String" =
+containerArgHint : Option String -> String -> String
+containerArgHint (Some "length") "String" =
+  "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
-containerArgHint argTy = "convert the `\{argTy}` to a `List` first"
+containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",
 -- which is right for a genuine container-consuming HOF (`map`, `filter`, …) but
@@ -1912,10 +1916,11 @@ orphanImplMsg iface head homes =
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
-(DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
-(DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))
@@ -2416,10 +2421,11 @@ orphanImplMsg iface head homes =
 (DFunDef false "calleeLabel" ((PCon "Some" (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "calleeLabel" ((PCon "None")) (ELit (LString "this function")))
 (DTypeSig true "containerArgMsg" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "containerArgHint") (EVar "argTy")))) (ELit (LString ""))))
-(DTypeSig true "containerArgHint" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "containerArgHint" ((PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
-(DFunDef false "containerArgHint" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
+(DFunDef false "containerArgMsg" ((PVar "fn") (PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "calleeLabel") (EVar "fn")))) (ELit (LString " expects a container such as `List` here but got `"))) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "containerArgHint") (EVar "fn")) (EVar "argTy")))) (ELit (LString ""))))
+(DTypeSig true "containerArgHint" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "containerArgHint" ((PCon "Some" (PLit (LString "length"))) (PLit (LString "String"))) (ELit (LString "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`")))
+(DFunDef false "containerArgHint" (PWild (PLit (LString "String"))) (ELit (LString "to work over the string's characters, convert it with `string.toChars` first")))
+(DFunDef false "containerArgHint" (PWild (PVar "argTy")) (EBinOp "++" (EBinOp "++" (ELit (LString "convert the `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "` to a `List` first"))))
 (DTypeSig true "doBindArgMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "doBindArgMsg" ((PVar "argTy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `")) (EApp (EVar "$core.display") (EVar "argTy"))) (ELit (LString "`; "))) (EApp (EVar "$core.display") (EApp (EVar "doBindArgHint") (EVar "argTy")))) (ELit (LString ""))))
 (DTypeSig true "doBindArgHint" (TyFun (TyCon "String") (TyCon "String")))

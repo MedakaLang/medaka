@@ -1797,7 +1797,7 @@ inferApp env appExpr ft xt =
           else if isThenable then
             thenableArgHint scalarTy
           else
-            containerArgHint scalarTy
+            containerArgHint (appSpineName appExpr) scalarTy
         pushTypeErrorHelpFixAt
           env.teDyn.dcModule
           TTypeMismatch

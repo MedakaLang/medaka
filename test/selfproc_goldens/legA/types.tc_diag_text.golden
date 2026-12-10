@@ -48,7 +48,7 @@ cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
-containerArgHint : String -> String
+containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String

@@ -885,16 +885,20 @@ calleeLabel None = "this function"
 export
 containerArgMsg : Option String -> String -> String
 containerArgMsg fn argTy =
-  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint argTy}"
+  "\{calleeLabel fn} expects a container such as `List` here but got `\{argTy}`; \{containerArgHint fn argTy}"
 
 -- Actionable-fix hint appended to `containerArgMsg`.  Special-cases `String`
 -- (the most common scalar handed to `map`): a String's characters are reachable
 -- via `string.toChars`, so name that conversion rather than a generic one.
+-- `length` of a string is not a walk over its characters: the `string` module
+-- has the function, under the name the prelude's `length` already holds.
 export
-containerArgHint : String -> String
-containerArgHint "String" =
+containerArgHint : Option String -> String -> String
+containerArgHint (Some "length") "String" =
+  "a string's length is the `string` module's own `length`: write `import string as S`, then `S.length`"
+containerArgHint _ "String" =
   "to work over the string's characters, convert it with `string.toChars` first"
-containerArgHint argTy = "convert the `\{argTy}` to a `List` first"
+containerArgHint _ argTy = "convert the `\{argTy}` to a `List` first"
 
 -- #894: `containerArgMsg` above hard-codes "a container (like List or Array)",
 -- which is right for a genuine container-consuming HOF (`map`, `filter`, …) but
