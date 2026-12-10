@@ -43,10 +43,13 @@ struct MdkProcess {
   int stop_requested;
   /* Nonzero only for an owned group: the leader's pid, pinned by its unreaped zombie. */
   pid_t pgid;
+  /* The address of owner_mark: no block this file did not allocate holds it. */
+  const void *mark;
 #ifdef MDK_PROCESS_TESTING
   pid_t test_pid;
 #endif
 };
+static const char owner_mark;
 static pthread_mutex_t process_lock = PTHREAD_MUTEX_INITIALIZER;
 static MdkProcess *process_roots;
 #ifdef MDK_PROCESS_TESTING
@@ -320,6 +323,7 @@ cleanup:
 static MdkProcess *new_owner(void) {
   MdkProcess *p = mdk_alloc(sizeof(*p));
   memset(p, 0, sizeof(*p));
+  p->mark = &owner_mark;
   p->pidfd = p->error_fd = -1;
   for (int i = 0; i < 3; ++i) p->streams[i] = -1;
   return p;
@@ -685,6 +689,18 @@ int mdk_process_test_abort(long long word) {
 }
 #endif
 #endif
+
+/* The typechecker lets only a producer below make a Process or a LaunchTicket.
+   The bytecode VM does not take that on trust: before a guest's word reaches
+   an entry below as one, it asks whether the word is the start of a collector
+   block large enough to be an owner and carrying the mark. A disposed owner
+   still is one; each entry answers for its state. */
+int mdk_process_owner(long long word) {
+  if (!word || (word & 7)) return 0;
+  void *block = (void *)word;
+  return GC_base(block) == block && GC_size(block) >= sizeof(MdkProcess) &&
+         ((const MdkProcess *)block)->mark == &owner_mark;
+}
 
 void mdk_process_submission_init(void) {
 #ifdef __linux__

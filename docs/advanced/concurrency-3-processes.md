@@ -13,9 +13,10 @@ This chapter builds on [tasks](concurrency-1-tasks.md): reading from a child and
 waiting for it are operations that park, with a time limit, like the socket
 operations of the [previous chapter](concurrency-2-sockets.md).
 
-Child processes work in a program built with `medaka build`, on Linux. On
-another platform every operation answers with an `Unsupported` error, and
-`medaka run` refuses a program that reaches them.
+Child processes work on Linux, in a program built with `medaka build` and under
+`medaka run --policy <file>` when the policy grants `Exec` for the program.
+Without a policy `medaka run` refuses a program that reaches them, and on
+another platform every operation answers with an `Unsupported` error.
 
 ## Starting a child
 

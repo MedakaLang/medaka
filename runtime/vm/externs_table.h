@@ -814,6 +814,16 @@ static int call_intToString(const mdk_vm_word *args, mdk_vm_word *result, const 
   return 1;
 }
 
+extern long long mdk_io_poll(long long, long long, long long);
+static int call_ioPoll(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_array(args[0], 0)) return 0;
+  if (!mdk_vm_native_array(args[1], 0)) return 0;
+  if (!mdk_vm_native_word(args[2], "Int")) return 0;
+  *result = mdk_io_poll(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern long long mdk_list_dir(long long, long long);
 static int call_listDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -896,6 +906,22 @@ static int call_pathEntryExists(const mdk_vm_word *args, mdk_vm_word *result, co
   return mdk_vm_native_tag(mdk_path_entry_exists(args[0], args[1]), "Bool", result);
 }
 
+extern long long mdk_pds_signal_requested(long long);
+static int call_pdsSignalRequested(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_pds_signal_requested(args[0]);
+  return 1;
+}
+
+extern long long mdk_pds_signal_start(long long);
+static int call_pdsSignalStart(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_pds_signal_start(args[0]);
+  return 1;
+}
+
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -904,6 +930,125 @@ static int call_pow(const mdk_vm_word *args, mdk_vm_word *result, const struct m
   double arg_1;
   if (!mdk_vm_native_float(args[1], &arg_1)) return 0;
   return mdk_vm_native_box(mdk_pow(arg_0, arg_1), result);
+}
+
+extern long long mdk_process_abort_start(long long);
+static int call_processAbortStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "LaunchTicket")) return 0;
+  *result = mdk_process_abort_start(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_check_start(long long);
+static int call_processCheckStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "LaunchTicket")) return 0;
+  *result = mdk_process_check_start(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_close_stdin(long long);
+static int call_processCloseStdinRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  *result = mdk_process_close_stdin(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_dispose(long long);
+static int call_processDisposeRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  *result = mdk_process_dispose(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_poll_exit(long long);
+static int call_processPollExitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  *result = mdk_process_poll_exit(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_retry_start(long long);
+static int call_processRetryStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "LaunchTicket")) return 0;
+  *result = mdk_process_retry_start(args[0]);
+  return 1;
+}
+
+extern long long mdk_process_signal(long long, long long);
+static int call_processSignalRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = mdk_process_signal(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_process_start_group(long long, long long, long long, long long, long long, long long, long long, long long);
+static int call_processStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  if (!mdk_vm_native_word(args[2], "String")) return 0;
+  if (!mdk_vm_native_word(args[3], "List")) return 0;
+  if (!mdk_vm_native_word(args[4], "Int")) return 0;
+  if (!mdk_vm_native_word(args[5], "Int")) return 0;
+  if (!mdk_vm_native_word(args[6], "Int")) return 0;
+  if (!mdk_vm_native_word(args[7], "Int")) return 0;
+  if (!mdk_vm_native_pairs(args[3])) return 0;
+  *result = mdk_process_start_group(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+  return 1;
+}
+
+extern long long mdk_process_stream_fd(long long, long long);
+static int call_processStreamFdRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  *result = mdk_process_stream_fd(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_process_submit_group(long long, long long, long long, long long, long long, long long, long long, long long);
+static int call_processSubmitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  if (!mdk_vm_native_word(args[2], "String")) return 0;
+  if (!mdk_vm_native_word(args[3], "List")) return 0;
+  if (!mdk_vm_native_word(args[4], "Int")) return 0;
+  if (!mdk_vm_native_word(args[5], "Int")) return 0;
+  if (!mdk_vm_native_word(args[6], "Int")) return 0;
+  if (!mdk_vm_native_word(args[7], "Int")) return 0;
+  if (!mdk_vm_native_pairs(args[3])) return 0;
+  *result = mdk_process_submit_group(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+  return 1;
+}
+
+extern long long mdk_process_try_read(long long, long long, long long);
+static int call_processTryReadRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  if (!mdk_vm_native_word(args[1], "Int")) return 0;
+  if (!mdk_vm_native_word(args[2], "Int")) return 0;
+  *result = mdk_process_try_read(args[0], args[1], args[2]);
+  return 1;
+}
+
+extern long long mdk_process_try_write(long long, long long, long long, long long);
+static int call_processTryWriteRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Process")) return 0;
+  if (!mdk_vm_native_word(args[1], "ByteBlock")) return 0;
+  if (!mdk_vm_native_word(args[2], "Int")) return 0;
+  if (!mdk_vm_native_word(args[3], "Int")) return 0;
+  *result = mdk_process_try_write(args[0], args[1], args[2], args[3]);
+  return 1;
 }
 
 extern void mdk_putstr(long long);
@@ -1518,6 +1663,7 @@ static const mdk_vm_extern externs[] = {
   {"intShiftLeft", 2, call_intShiftLeft, 0},
   {"intShiftRight", 2, call_intShiftRight, 0},
   {"intToString", 1, call_intToString, 0},
+  {"ioPoll", 3, call_ioPoll, 0},
   {"listDir", 2, call_listDir, 0},
   {"log", 1, call_log, 0},
   {"log10", 1, call_log10, 0},
@@ -1528,7 +1674,21 @@ static const mdk_vm_extern externs[] = {
   {"panic", 1, call_panic, 0},
   {"panicAt", 2, call_panicAt, 1},
   {"pathEntryExists", 2, call_pathEntryExists, 0},
+  {"pdsSignalRequested", 1, call_pdsSignalRequested, 0},
+  {"pdsSignalStart", 1, call_pdsSignalStart, 0},
   {"pow", 2, call_pow, 0},
+  {"processAbortStartRaw", 1, call_processAbortStartRaw, 0},
+  {"processCheckStartRaw", 1, call_processCheckStartRaw, 0},
+  {"processCloseStdinRaw", 1, call_processCloseStdinRaw, 0},
+  {"processDisposeRaw", 1, call_processDisposeRaw, 0},
+  {"processPollExitRaw", 1, call_processPollExitRaw, 0},
+  {"processRetryStartRaw", 1, call_processRetryStartRaw, 0},
+  {"processSignalRaw", 2, call_processSignalRaw, 0},
+  {"processStartRaw", 8, call_processStartRaw, 0},
+  {"processStreamFdRaw", 2, call_processStreamFdRaw, 0},
+  {"processSubmitRaw", 8, call_processSubmitRaw, 0},
+  {"processTryReadRaw", 3, call_processTryReadRaw, 0},
+  {"processTryWriteRaw", 4, call_processTryWriteRaw, 0},
   {"putStr", 1, call_putStr, 0},
   {"putStrLn", 1, call_putStrLn, 0},
   {"randomBool", 1, call_randomBool, 0},

@@ -499,7 +499,7 @@ test "VM CLI traps preserve prior output and coded errors" = expectAll [
   trapCase "exit 7" 7 [],
 ]
 
--- The target policy refuses `ioPoll` for every engine, so it is the probe of a
+-- No engine of `medaka run` binds `netResolve`, so it is the probe of a
 -- refusal before the first effect.
 test "VM CLI rejects unavailable operations before effects" = withScratchDir
   (dir =>
@@ -509,7 +509,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
       """
     main =
       putStrLn "must not run"
-      println (display (ioPoll [|1|] [|1|] 0))
+      println (debug (netResolve "localhost"))
     """)
       Err reason => fail reason
       Ok () =>
@@ -517,7 +517,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["ioPoll", "does not provide"] err,
+            expectTextContainsAll ["netResolve", "does not provide"] err,
           ]
           Err reason => fail reason)
 
@@ -1145,7 +1145,7 @@ test "VM JSON refusals precede program effects" = withScratchDir (dir =>
     """
 main =
   putStrLn "must not run"
-  println (display (ioPoll [|1|] [|1|] 0))
+  println (debug (netResolve "localhost"))
 """)
     Err reason => fail reason
     Ok () =>
@@ -1156,7 +1156,7 @@ main =
         Ok (code, out, err) => expectAll [
           expectEqual 1 code,
           expectEqual "" out,
-          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "ioPoll"] err,
+          expectTextContainsAll ["T-TARGET-NOT-PROVIDED", "netResolve"] err,
           expectOkThen (_ => pass) (parse err),
         ])
 

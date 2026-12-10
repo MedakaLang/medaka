@@ -164,7 +164,10 @@ test "optional submission startup preserves standalone, archive, cached and inst
       ]
       "submission linkage controls passed")
 
-test "typed submission preserves Exec grants and explicitly refuses eval and wasm" = withScratchDir
+runPolicy : Unit -> <Env {"MEDAKA_ROOT"}> String
+runPolicy () = underRoot "test/process_runtime_fixtures/run_true.toml"
+
+test "typed submission preserves Exec grants, runs under a policy and is refused without one and on wasm" = withScratchDir
   (dir =>
     let source = underRoot "test/process_runtime_fixtures/submission_typed.mdk"
     let compiler = underRoot "medaka"
@@ -189,12 +192,16 @@ test "typed submission preserves Exec grants and explicitly refuses eval and was
         "Exec",
       expectSpawnFails
         compiler
-        ["run", "--engine=eval", source]
-        "process ownership is unavailable in eval",
+        ["run", source]
+        "a subprocess is started only under a policy that grants `Exec`",
       expectSpawnFails
         compiler
-        ["run", "--engine=vm", source]
-        "process ownership is unavailable in eval",
+        ["run", "--engine=eval", "--policy", runPolicy (), source]
+        "the tree evaluator starts no subprocess",
+      expectSpawnOkLine
+        compiler
+        ["run", "--policy", runPolicy (), source]
+        "submitted native passed",
       expectSpawnFails
         compiler
         ["check", "--target", "wasm", source]
@@ -281,6 +288,10 @@ test "async launch retains grants and supports cross-module result inspection" =
       expectSpawnOk compiler ["check", source],
       expectSpawnOk compiler ["build", source, "-o", binary],
       expectSpawnOkLine binary [] "adapter native passed",
+      expectSpawnOkLine
+        compiler
+        ["run", "--policy", runPolicy (), source]
+        "adapter native passed",
       expectSpawnOk compiler [
         "check-policy", source, "--allow", "Clock,Exec=/bin/true,Stdout",
         "--fn", "launch"

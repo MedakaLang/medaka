@@ -19,9 +19,10 @@ To run a command and collect its output in one call, `runCommand` and
 `io.runCommandOk` are simpler. Use this module when the child is long
 lived, or when the program talks to it while it runs.
 
-The operations work in a program built with `medaka build` on Linux. On
-another platform they answer `Unsupported`, and `medaka run` refuses a
-program that reaches them.
+The operations work on Linux, in a program built with `medaka build` and
+under `medaka run --policy <file>` when the policy grants `Exec` for the
+program. Without a policy `medaka run` refuses a program that reaches
+them, and on another platform they answer `Unsupported`.
 
 ## Spawn options
 

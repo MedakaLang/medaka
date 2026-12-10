@@ -97,18 +97,18 @@ refusedOnRun = [
     "vmRunScalar",
     "internal native VM entry; the evaluator has no program handle",
   ),
-  ("processTryReadRaw", execReason),
-  ("processTryWriteRaw", execReason),
-  ("processStreamFdRaw", execReason),
-  ("processSubmitRaw", execReason),
-  ("processStartRaw", execReason),
-  ("processSignalRaw", execReason),
-  ("processRetryStartRaw", execReason),
-  ("processCheckStartRaw", execReason),
-  ("processAbortStartRaw", execReason),
-  ("processPollExitRaw", execReason),
-  ("processCloseStdinRaw", execReason),
-  ("processDisposeRaw", execReason),
+  ("processTryReadRaw", policyReason),
+  ("processTryWriteRaw", policyReason),
+  ("processStreamFdRaw", policyReason),
+  ("processSubmitRaw", policyReason),
+  ("processStartRaw", policyReason),
+  ("processSignalRaw", policyReason),
+  ("processRetryStartRaw", policyReason),
+  ("processCheckStartRaw", policyReason),
+  ("processAbortStartRaw", policyReason),
+  ("processPollExitRaw", policyReason),
+  ("processCloseStdinRaw", policyReason),
+  ("processDisposeRaw", policyReason),
   ("runCommand", policyReason),
   ("runCommandBatch", policyReason),
   (
@@ -128,9 +128,9 @@ refusedOnRun = [
   ("netClose", netReason),
   ("netCloseListener", netReason),
   ("netSetTimeout", netReason),
-  ("pdsSignalStart", netReason),
-  ("pdsSignalRequested", netReason),
-  ("ioPoll", netReason),
+  ("pdsSignalStart", vmOnlyReason),
+  ("pdsSignalRequested", vmOnlyReason),
+  ("ioPoll", vmOnlyReason),
   ("netSetNonblock", netReason),
   ("netSetNonblockListener", netReason),
   ("netTryAccept", netReason),
@@ -144,9 +144,9 @@ refusedOnRun = [
   ("netTrySendBytesFrom", netReason),
 ]
 
-execReason : String
-execReason =
-  "`run` refuses subprocess execution on purpose; `medaka build` provides it"
+vmOnlyReason : String
+vmOnlyReason =
+  "the tree evaluator has no binding for it; `run` starts it on the VM, and `medaka build` provides it"
 
 policyReason : String
 policyReason =
@@ -157,8 +157,7 @@ stdioReason =
   "`run` refuses the process stdio byte channel on purpose: the channel takes over the descriptors that carry `run`'s own output; `medaka build` provides it"
 
 netReason : String
-netReason =
-  "`run` does not bind the socket and poll externs; `medaka build` does"
+netReason = "`run` does not bind the socket externs; `medaka build` does"
 
 -- Does the declared type end in a non-empty effect row?
 hasEffect : Ty -> Bool

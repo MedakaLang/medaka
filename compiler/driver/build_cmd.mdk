@@ -2380,7 +2380,9 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
           ([optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags)
           (objCacheDir ())
           tmpDir
-        Ok (process :: stdio :: vm)
+        -- A linker reads archives left to right, and the VM's extern
+        -- adapters call into the process runtime.
+        Ok (vm ++ [process, stdio])
       let objInputs runtimes =
         if preludeObj == "" then
           [llPath, rtInput] ++ runtimes

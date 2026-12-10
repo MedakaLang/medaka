@@ -30,7 +30,7 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs}
 import backend.core_validate.{unprovidedOn, isUnprovidedOn}
-import backend.extern_catalog.{GapKind(..), gapKindName, policyHeld}
+import backend.extern_catalog.{GapKind(..), gapKindName, policyHeld, vmBound}
 import types.target_profile.{
   TargetProfile,
   buildable,
@@ -445,15 +445,20 @@ unprovidedReached : RunTerms ->
   ((String, String), List (String, String)) ->
   Option Diag
 unprovidedReached terms profile file paths analysis ((_, name), route)
-  | admittedByPolicy terms name = None
+  | startedOnVm terms (profileColumn profile) name = None
   | otherwise = refusedBuiltin terms profile file paths analysis name route
 
--- A built-in held for a policy runs once a policy admitted the entry, whose
--- row holds the effect of every built-in it reaches, on the engine that
--- starts it.
-admittedByPolicy : RunTerms -> String -> Bool
-admittedByPolicy terms name =
-  isSome terms.policy && terms.vm && contains name policyHeld
+-- What the VM starts though the interpreter's column, which judges a run,
+-- leaves it unprovided.  A built-in held for a policy runs once a policy
+-- admitted the entry, whose row holds the effect of every built-in it reaches;
+-- one the VM alone binds (`vmBound`) runs on it under the profile's own
+-- grants.  No other column is a run's.
+startedOnVm : RunTerms -> Backend -> String -> Bool
+startedOnVm terms EvalBackend name =
+  terms.vm
+    && (contains name vmBound
+      || isSome terms.policy && contains name policyHeld)
+startedOnVm _ _ _ = False
 
 refusedBuiltin : RunTerms ->
   TargetProfile ->
@@ -570,7 +575,11 @@ gapCause GapUnported = "its lowering for this backend is not written yet"
 -- target, except for a gap the compiler owes (`GapBug`), which no choice of
 -- target remedies.
 gapAdvice : TargetProfile -> Backend -> GapKind -> String -> String
-gapAdvice profile EvalBackend _ name = runAdvice profile name
+gapAdvice profile EvalBackend _ name =
+  if contains name vmBound then
+    "; run it on the default engine: leave `--engine eval` out"
+  else
+    runAdvice profile name
 gapAdvice _ _ GapBug _ = ""
 gapAdvice _ _ _ name =
   if emitterProvides name then "; choose a target that provides it" else ""

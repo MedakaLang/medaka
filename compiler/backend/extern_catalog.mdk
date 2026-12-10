@@ -606,7 +606,25 @@ interpNoHttpClient =
 -- withholds them; the VM binds them, and a run decides (`tools.target_check`).
 export
 policyHeld : List String
-policyHeld = ["runCommand", "runCommandBatch"]
+policyHeld = [
+  "runCommand", "runCommandBatch", "processSubmitRaw", "processStartRaw",
+  "processRetryStartRaw", "processCheckStartRaw", "processAbortStartRaw",
+  "processPollExitRaw", "processCloseStdinRaw", "processDisposeRaw",
+  "processSignalRaw", "processTryReadRaw", "processTryWriteRaw",
+  "processStreamFdRaw"
+]
+
+-- The built-ins `medaka run` starts on the VM with no policy asked: the run
+-- profile grants their effect, and the tree evaluator has no binding for them.
+export
+vmBound : List String
+vmBound = ["ioPoll", "pdsSignalStart", "pdsSignalRequested"]
+
+vmBoundOnly : Disposition Unit
+vmBoundOnly =
+  NotProvided
+    GapBug
+    "the tree evaluator has no binding for it; the VM, `medaka run`'s default engine, has one"
 
 execHeld : Disposition Unit
 execHeld =
@@ -617,10 +635,6 @@ execHeld =
 processWasmUnavailable : Disposition WasmFamily
 processWasmUnavailable =
   NotProvided GapPermanent "process ownership is unavailable on wasm"
-
-processEvalUnavailable : Disposition Unit
-processEvalUnavailable =
-  NotProvided GapPermanent "process ownership is unavailable in eval"
 
 stdioWasmUnavailable : Disposition WasmFamily
 stdioWasmUnavailable =
@@ -1007,62 +1021,62 @@ catalogRows = [
     "processSubmitRaw"
     (CSymbol LlvmNet "mdk_process_submit_group")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processStartRaw"
     (CSymbol LlvmNet "mdk_process_start_group")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processRetryStartRaw"
     (CSymbol LlvmNet "mdk_process_retry_start")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processCheckStartRaw"
     (CSymbol LlvmNet "mdk_process_check_start")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processAbortStartRaw"
     (CSymbol LlvmNet "mdk_process_abort_start")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processPollExitRaw"
     (CSymbol LlvmNet "mdk_process_poll_exit")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processCloseStdinRaw"
     (CSymbol LlvmNet "mdk_process_close_stdin")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processDisposeRaw"
     (CSymbol LlvmNet "mdk_process_dispose")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processSignalRaw"
     (CSymbol LlvmNet "mdk_process_signal")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processTryReadRaw"
     (CSymbol LlvmNet "mdk_process_try_read")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processTryWriteRaw"
     (CSymbol LlvmNet "mdk_process_try_write")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "processStreamFdRaw"
     (CSymbol LlvmNet "mdk_process_stream_fd")
     processWasmUnavailable
-    processEvalUnavailable,
+    execHeld,
   ExternRow
     "stdioOpenRaw"
     (CSymbol LlvmNet "mdk_stdio_open")
@@ -1164,25 +1178,21 @@ catalogRows = [
     (NotProvided
       GapPermanent
       "POSIX SIGTERM self-pipe and fd readiness are native-only; wasm_emit rejects the net family")
-    (NotProvided
-      GapBug
-      "the interpreter has no signal host binding yet, though the run profile grants Signal (TARGETS-DESIGN §8.1)"),
+    vmBoundOnly,
   ExternRow
     "pdsSignalRequested"
     (CSymbol LlvmNet "mdk_pds_signal_requested")
     (NotProvided
       GapPermanent
       "POSIX SIGTERM state is native-only; wasm_emit rejects the net family")
-    (NotProvided
-      GapBug
-      "the interpreter has no signal host binding yet, though the run profile grants Signal (TARGETS-DESIGN §8.1)"),
+    vmBoundOnly,
   ExternRow
     "ioPoll"
     (CSymbol LlvmNet "mdk_io_poll")
     (TrapStub
       WasmLeaf
       "bound to a coded runtime trap, not a value: E-WASM-NO-BINDING after evaluating its arguments; the Net/Stdin readiness bindings are #3666")
-    (NotProvided GapBug interpLlvmOnly),
+    vmBoundOnly,
   ExternRow
     "netSetNonblock"
     (CSymbol LlvmNet "mdk_net_set_nonblock")

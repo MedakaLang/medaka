@@ -14,8 +14,8 @@ first, then the deadline.
 `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
 through its pipes, `waitUntil` waits for it to exit, and `terminateUntil`
 stops it. The `process` module holds the types they share and the forms
-that do not wait. Like `process`, this works only in a program built with
-`medaka build`.
+that do not wait. Like `process`, this works in a program built with
+`medaka build` and under `medaka run --policy <file>`.
 
 ## Deadlines and cancellation
 
