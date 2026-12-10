@@ -7,28 +7,71 @@
 
 extern void *mdk_alloc(long long);
 
-/* The addresses measured since the last collection: the size of the collector
-   block that starts there, or 0 when none does. A block that a value refers
+/* What was measured since the last collection. A block that a value refers
    to is neither freed nor moved, so its size stands until a collection may
    have given its address to another block; the blocks this runtime frees by
    hand (stacks, roots, tables) are never values. A static cell stays outside
-   the heap. The addresses are hidden, so a row keeps no block alive. */
-enum { MEASURED = 32 };
+   the heap.
+
+   `measured` holds addresses: the size of the collector block that starts
+   there, or 0 when none does. The addresses are hidden, so a row keeps no
+   block alive.
+
+   `pages` holds 4 KiB pages of small blocks. The collector cuts one of its
+   heap blocks, a power-of-two number of such pages, into blocks of one size
+   from the start, so on a page that holds a block of `bytes` at offset
+   `phase`, modulo `bytes`, every address at that phase whose block ends
+   inside the page starts a block of `bytes`: the answer GC_base and GC_size
+   give there. A heap block of small blocks returns to the collector only in
+   a collection, by hand or not, which is why SMALL stops at half of the
+   smallest heap block.
+
+   `inverse` is 2^24 / bytes rounded up. For an offset below 2^12 and at most
+   2^11 bytes, the product of the offset and the rounding error stays below
+   2^24, so `offset * inverse >> 24` is the exact quotient and the remainder
+   costs no division. */
+enum { MEASURED = 32, PAGES = 1024, PAGE = 4096, SMALL = 2048, INVERSE_BITS = 24 };
+typedef struct { uintptr_t page; uint16_t bytes, phase; uint32_t inverse; } known_page;
 static _Thread_local struct { GC_hidden_pointer address; size_t bytes; } measured[MEASURED];
+static _Thread_local known_page pages[PAGES];
 static _Thread_local GC_word measured_at;
 
-static size_t heap_bytes(const void *pointer) {
-  GC_word now = GC_get_gc_no();
+static inline uint32_t page_phase(const known_page *known, uint32_t offset) {
+  uint32_t blocks = (uint32_t)(((uint64_t)offset * known->inverse) >> INVERSE_BITS);
+  return offset - blocks * known->bytes;
+}
+
+/* The collector's answer, for an address the page table does not settle. */
+static __attribute__((noinline)) size_t measure(const void *pointer, GC_word now) {
   GC_hidden_pointer address = GC_HIDE_POINTER(pointer);
   unsigned slot = (unsigned)((uintptr_t)pointer >> 4) & (MEASURED - 1);
   if (now != measured_at) {
     memset(measured, 0, sizeof(measured));
+    memset(pages, 0, sizeof(pages));
     measured_at = now;
   } else if (measured[slot].address == address) return measured[slot].bytes;
   size_t bytes = GC_base((void *)pointer) == pointer ? GC_size(pointer) : 0;
+  if (bytes && bytes <= SMALL) {
+    known_page *known = &pages[((uintptr_t)pointer / PAGE) & (PAGES - 1)];
+    known->page = (uintptr_t)pointer / PAGE;
+    known->bytes = (uint16_t)bytes;
+    known->inverse = (uint32_t)((((uint64_t)1 << INVERSE_BITS) + bytes - 1) / bytes);
+    known->phase = (uint16_t)page_phase(known, (uint32_t)((uintptr_t)pointer % PAGE));
+  }
   measured[slot].address = address;
   measured[slot].bytes = bytes;
   return bytes;
+}
+
+static inline size_t heap_bytes(const void *pointer) {
+  GC_word now = GC_get_gc_no();
+  uintptr_t page = (uintptr_t)pointer / PAGE;
+  uint32_t offset = (uint32_t)((uintptr_t)pointer % PAGE);
+  const known_page *known = &pages[page & (PAGES - 1)];
+  if (now == measured_at && known->bytes && known->page == page &&
+      offset + known->bytes <= PAGE && page_phase(known, offset) == known->phase)
+    return known->bytes;
+  return measure(pointer, now);
 }
 
 mdk_vm_word *mdk_vm_heap_cell(mdk_vm_word value, size_t minimum_words) {
