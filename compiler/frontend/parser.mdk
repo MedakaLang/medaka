@@ -11,7 +11,8 @@ import frontend.parse_engine.{
   fatalP, fatalProblemAtP, fatalAtP, failProblem, orElse as parseOrElse, many,
   sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
   recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
-  unexpectedTokenMsg
+  unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
+  reportedFatal
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -5003,18 +5004,21 @@ parseSourcePairsWithIndex src tokList offPairs index =
                 (stringLength src)
                 pos))
         PErr f pos =>
+          let (said, at) = reportedFailure ctx f pos
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem said) at))
         PFatal f pos =>
+          let (said, at) = reportedFatal ctx f pos
           Err
             (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem f) pos))
+              (mkLocated src index toks offs (ends ()) (failProblem said) at))
 
 export
 parseDeclAt : ParseContext -> Int -> PR Decl
 parseDeclAt ctx pos =
   let saved = mark ctx
+  forgetDiscarded ctx
   match runPWith ctx parseDecl pos
     r@(POk _ _) => r
     r =>
@@ -5080,10 +5084,12 @@ resultDeclsResult : ParseContext ->
   Int ->
   PR (List Decl) ->
   Result ParseError (List Decl)
-resultDeclsResult _ src index toks offs ends _ (PErr f pos) =
-  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
-resultDeclsResult _ src index toks offs ends _ (PFatal f pos) =
-  Err (mkLocated src index toks offs (ends ()) (failProblem f) pos)
+resultDeclsResult ctx src index toks offs ends _ (PErr f pos) =
+  let (said, at) = reportedFailure ctx f pos
+  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
+resultDeclsResult ctx src index toks offs ends _ (PFatal f pos) =
+  let (said, at) = reportedFatal ctx f pos
+  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
 resultDeclsResult ctx src index toks offs ends srcLen (POk ds pos)
   | isEofTok (peekTok toks pos) = Ok ds
   | otherwise =
@@ -5099,14 +5105,17 @@ deepenLeftover : ParseContext ->
   Int ->
   ParseError
 deepenLeftover ctx src index toks offs ends srcLen pos =
+  -- What the parse that stopped at [pos] gave up on past it: an argument or
+  -- a statement that failed further on is why the declaration ended here.
+  let before = discardedBeyond ctx pos
   let saved = mark ctx
+  forgetDiscarded ctx
   let result = runPWith ctx parseDecl pos
   rewind saved
-  match result
-    PFatal f pos2 => mkLocated src index toks offs ends (failProblem f) pos2
-    PErr f pos2 if pos2 > pos =>
-      mkLocated src index toks offs ends (failProblem f) pos2
-    _ =>
+  let located (f, at) = mkLocated src index toks offs ends (failProblem f) at
+  let leftover _ = match before
+    Some found => located found
+    None =>
       mkLocated
         src
         index
@@ -5115,6 +5124,15 @@ deepenLeftover ctx src index toks offs ends srcLen pos =
         ends
         (GenericParse (unexpectedLeftoverMsg src toks offs srcLen pos))
         pos
+  match result
+    PFatal f pos2 => located (reportedFatal ctx f pos2)
+    PErr f pos2 =>
+      let deepest = reportedFailure ctx f pos2
+      let further = match before
+        Some found => snd found > snd deepest
+        None => False
+      if snd deepest > pos && not further then located deepest else leftover ()
+    POk _ _ => leftover ()
 
 mkLocated : String ->
   (Unit -> SourceIndex) ->

@@ -43,12 +43,19 @@ matchContinuationHint toks offs lines matchPos armPos =
       col <- anchor
       matchCandidate input armPos col left
 
--- At a `.` glued to a raw string literal (`p.r"x"`), the token index of that
--- literal; the lexer reads `r"` after a `.` as the literal's prefix, never as a
--- field `r` applied to a string.
+-- At a `.` glued to a raw string literal (`p.r"x"`), or at that literal, the
+-- token index of the literal; the lexer reads `r"` after a `.` as the
+-- literal's prefix, never as a field `r` applied to a string.  A parse stops
+-- at the `.` when it gives the field access up and at the literal when it
+-- reports the field name it wanted there.
 export
 rawLiteralAfterDot : String -> Array Token -> Array Int -> Int -> Option Int
-rawLiteralAfterDot src toks offs pos =
+rawLiteralAfterDot src toks offs pos = match rawLiteralAt src toks offs pos
+  None => rawLiteralAt src toks offs (pos - 1)
+  found => found
+
+rawLiteralAt : String -> Array Token -> Array Int -> Int -> Option Int
+rawLiteralAt src toks offs pos =
   if pos < 0 || pos + 1 >= arrayLength offs then
     None
   else match (peekTok toks pos, peekTok toks (pos + 1))

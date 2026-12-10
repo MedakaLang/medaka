@@ -422,6 +422,83 @@ test "missing operand after an astral character is located at EOF" =
     (Some (2, 0, "expected an expression after the binary operator"))
     (parseVerdict "main = (\"🐟\" +\n")
 
+-- ── The furthest failure a loop or an optional construct gave up on ───────
+-- A statement or an argument that fails past its first token is dropped by
+-- the loop holding it, and the block or the call then fails where the item
+-- began.  Reverting the memo reports each row of the last test at the item's
+-- first token: the `let`, the `if` or the `[`.
+
+-- A context over `twoToks`, for a parser run that leaves the memo to read.
+twoTokCtx : Unit -> E.ParseContext
+twoTokCtx () = E.newParseContext "y x" twoToks (arrayFromList [(0, 1), (2, 3)])
+
+nothing : Parser Unit
+nothing = ParserE (_ pos => POk () pos)
+
+oneTok : Parser Unit
+oneTok = ParserE (_ pos => POk () (pos + 1))
+
+-- The position of the failure [p] left behind when run at token 0.
+notedBy : Parser a -> Option Int
+notedBy p =
+  let ctx = twoTokCtx ()
+  let end = failPos (runPWith ctx p 0)
+  if end > 0 then None else map snd (E.discardedBeyond ctx 0)
+
+test "a repetition remembers the item that failed past its first token" =
+  expectEqual (Some 1, None) (notedBy (E.many far), notedBy (E.many near))
+
+-- `orElse p (pure x)` is an optional `p`; an alternative that consumed input
+-- is another reading of the same tokens, and its rival's failure says nothing
+-- about it.
+test "an alternative is remembered only when nothing was parsed in its place" =
+  expectEqual
+    (Some 1, None)
+    (notedBy (E.orElse far nothing), notedBy (E.orElse far oneTok))
+
+test "the remembered failure is reported only when it lies further on" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 2)
+    (
+      ran,
+      snd (E.reportedFailure ctx (FailMsg "at the start") 0),
+      snd (E.reportedFailure ctx (FailMsg "past it") 2),
+    )
+
+-- A commit point hands on the failure it was given; a diagnosis written for
+-- the construct is kept where it was raised.
+test "a committed failure gives way to a deeper one, a written diagnosis does not" =
+  let ctx = twoTokCtx ()
+  let ran = failPos (runPWith ctx (E.many far) 0)
+  expectEqual
+    (-1, 1, 0)
+    (
+      ran,
+      snd (E.reportedFatal ctx (FailExpect (TIdent "y") TRParen) 0),
+      snd (E.reportedFatal ctx (FailMsg "a written diagnosis") 0),
+    )
+
+test "a failure inside a statement or an argument is reported where it lies" =
+  expectEqual
+    [
+      Some (2, 16, "expected an expression"),
+      Some (5, 0, "unexpected line break; expected `]`"),
+      Some (4, 14, "expected an expression"),
+      Some (1, 18, "expected an expression"),
+      Some (1, 15, "expected an expression"),
+      Some (2, 6, "unexpected line break; expected `then`"),
+    ]
+    (map parseVerdict [
+      "main =\n  let f c = [1, ..c]\n  f []\n",
+      "main =\n  let v =\n    foo [1, 2\n  v\n",
+      "main = match 1\n  1 =>\n    let v =\n      foo [1, ..c]\n    v\n  _ => 2\n",
+      "main = f (zip [0..<3] [])\n",
+      "main = zip [0..<3] []\n",
+      "main =\n  if x\n  elif y\n    1\n  else 2\n",
+    ])
+
 prescanTriggers : List (String, String)
 prescanTriggers = [
   ("lexerr_unterminated_string", "main = println \"abc\n"),
