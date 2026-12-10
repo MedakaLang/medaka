@@ -487,6 +487,10 @@ Unit` that calls `println` is rejected with `` performs <Stdout> where only <> i
 `<IO>`, or leave the signature off: inference fills the row in, and leaving `main`
 and script helpers unsigned is the easiest way.
 
+`medaka check file.mdk` prints the signature it inferred for each top-level name,
+row included: `shout : String -> <Stdout> Unit`. To sign a helper, leave the
+signature off, run `check`, and paste the line it prints.
+
 ```medaka
 shout : String -> <IO> Unit
 shout s = println (s ++ "!")
@@ -629,7 +633,10 @@ Err "expected 1 occurrence of `n`, found 2"
 
 `string.lines` splits on every `\n`, so a text that ends in a newline ends in an
 empty line. `io.readLines` does not produce that last empty line. The file
-`wc -l` counts as two lines is two lines with `readLines`:
+`wc -l` counts as two lines is two lines with `readLines`. Both remove a `\r`
+before the `\n`, so a file with CRLF line ends gives the same lines as one
+without; where the `\r` matters, as it does to `sed` and `grep`, write
+`split "\n" text`:
 
 ```medaka
 import io.{readLines}
@@ -645,6 +652,33 @@ main =
 ["a", "b", ""]
 Ok ["a", "b"]
 ```
+
+### Checksums
+
+`crypto.sha256_fast.sha256Fast` is the digest `sha256sum` prints, computed in the
+runtime. It takes `Bytes`, which `bytes.fromArray` makes from what `readFileBytes`
+returns, and `hex.encode` writes the digest out:
+
+```medaka
+import bytes as B
+import crypto.sha256_fast.{sha256Fast}
+import hex as H
+
+main =
+  resultOrPanic "write" (writeFile "two.txt" "a\nb\n")
+  match readFileBytes "two.txt"
+    Err e => println e
+    Ok ints => match B.fromArray ints
+      None => println "not bytes"
+      Some bytes => println (H.encode (sha256Fast bytes))
+```
+
+```medaka-expect
+911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2
+```
+
+`crypto.sha256.sha256` returns the same digest and is the one to use on secret
+material: `sha256Fast` makes no constant-time promise.
 
 ### Standard input and exit codes
 

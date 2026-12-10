@@ -1,0 +1,11 @@
+import bytes as B
+import crypto.sha256_fast.{sha256Fast}
+import hex as H
+
+main =
+  resultOrPanic "write" (writeFile "two.txt" "a\nb\n")
+  match readFileBytes "two.txt"
+    Err e => println e
+    Ok ints => match B.fromArray ints
+      None => println "not bytes"
+      Some bytes => println (H.encode (sha256Fast bytes))
