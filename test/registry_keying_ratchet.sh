@@ -1223,6 +1223,7 @@ extendedBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 fieldOwnerModulesRef W -- OrdMap keyed by field-owner registry key to declaring module ids; a copy of the graph-global deOwnerModules, which check 1 argues
 fieldOwnerReachRef W -- OrdMap Unit keyed by module id: the modules this module reaches through DUse
 fieldOwnersRef W -- OrdMap keyed by field name to owning registry keys; this module`s own scope, seeded per module (deOwnersBefore)
+fieldReadsHeld W -- list of field reads and record updates awaiting their receiver`s type; not keyed
 fileBoundCandidates W -- list of values awaiting the row their slot ends with; not keyed
 fileValueFlows - -- windowed list of value flows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef

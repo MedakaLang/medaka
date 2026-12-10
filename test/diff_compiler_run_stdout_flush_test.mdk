@@ -223,26 +223,24 @@ afterBuild : String -> String
 afterBuild script =
   "\"$1\" build \"$2\" -o \"$3\" > \"$3.log\" 2>&1 || { cat \"$3.log\"; exit 9; }\n\{script}"
 
--- What [script] printed and how it exited, over the program [source] written
--- as [name] in [dir].
+-- What [script] wrote to standard output and to standard error, over the
+-- program [source] written as [name] in [dir].  Every script ends in a
+-- command that succeeds, so one that does not exit 0 did not run as written
+-- (a failed build exits 9), and that is an error here.
 streamRun : String ->
   String ->
   String ->
   String ->
-  <Exec, FileWrite, IO> Result String (Int, String, String)
+  <Exec, FileWrite, IO> Result String (String, String)
 streamRun dir name source script =
   let (entry, bin, seen) = streamPaths dir name
+  let argv = ["-c", afterBuild script, "sh", medakaBin (), entry, bin, seen]
   match writeFile entry source
     Err e => Err "could not write \{entry}: \{e}"
-    Ok _ => boundedInTree 300 "sh" [
-      "-c",
-      afterBuild script,
-      "sh",
-      medakaBin (),
-      entry,
-      bin,
-      seen,
-    ]
+    Ok _ => match boundedInTree 300 "sh" argv
+      Ok (0, out, err) => Ok (out, err)
+      Ok (code, out, err) => Err "the script exited \{code}: \{out}\{err}"
+      Err e => Err e
 
 -- Two lines on each stream, alternating.
 alternatingSource : String
@@ -292,7 +290,7 @@ seenExpectation dir (name, action, underRun) =
   (
     name,
     expectEqual
-      (Ok (0, "", reported))
+      (Ok ("", reported))
       (streamRun dir name (seenSource seen action) script),
   )
 
@@ -311,10 +309,10 @@ goneScript : String
 goneScript =
   "{ \"$1\" run \"$2\"; echo \"run=$?\" >&2; } | true; { \"$3\"; echo \"bin=$?\" >&2; } | true"
 
-lostExpectation : Result String (Int, String, String) -> Expectation
+lostExpectation : Result String (String, String) -> Expectation
 lostExpectation (Err e) = fail e
-lostExpectation (Ok (code, out, err)) = expectAll [
-  expectEqual (0, "") (code, out),
+lostExpectation (Ok (out, err)) = expectAll [
+  expectEqual "" out,
   expectTextContainsAll
     [
       "[E-STDOUT-WRITE]: a write to standard output failed: ",
@@ -324,10 +322,10 @@ lostExpectation (Ok (code, out, err)) = expectAll [
     err,
 ]
 
-goneExpectation : Result String (Int, String, String) -> Expectation
+goneExpectation : Result String (String, String) -> Expectation
 goneExpectation (Err e) = fail e
-goneExpectation (Ok (code, out, err)) = expectAll [
-  expectEqual (0, "") (code, out),
+goneExpectation (Ok (out, err)) = expectAll [
+  expectEqual "" out,
   expectTextContainsAll ["run=0", "bin=0"] err,
   labelFail "reported" (expectFalse (contains "E-STDOUT-WRITE" err)),
 ]
@@ -338,7 +336,7 @@ streamExpectations dir =
       (
         "alternating",
         expectEqual
-          (Ok (0, "\{alternatingLines}run=0\n\{alternatingLines}bin=0\n", ""))
+          (Ok ("\{alternatingLines}run=0\n\{alternatingLines}bin=0\n", ""))
           (streamRun dir "alternating" alternatingSource alternatingScript),
       ),
       (
