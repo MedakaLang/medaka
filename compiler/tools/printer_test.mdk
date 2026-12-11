@@ -2,9 +2,12 @@
 -- from its value, so a character a reader of the source cannot see has to come
 -- out as its escape, and the escape has to read back as the same character.
 -- Every hidden character here is built from its code, so this file holds none.
+-- Then the layout of a declaration's `where`: whose comments are whose, and
+-- where the body goes.
 
 import frontend.lex_literal.{readCharacter}
-import test.{expectEach, expectEqual}
+import string.{join}
+import test.{Expectation, expectEach, expectEqual}
 import tools.fmt.{formatSource}
 import tools.printer.{escStringLit, escapeByteLit, escapeCharLit, hiddenAlone}
 
@@ -122,6 +125,92 @@ test "the formatter writes a hidden character of a literal as its escape" = expe
       "joiner in a string",
       expectEqual "x = \"\{couple}\"\n" (formatSource "x = \"\{couple}\"\n"),
     ),
+  ]
+
+-- A source that is already laid out as the formatter lays it out.
+unchanged : String -> List String -> (String, Expectation)
+unchanged name sourceLines =
+  let source = join "\n" sourceLines ++ "\n"
+  (name, expectEqual source (formatSource source))
+
+test "a comment of a `where` block stays in the block" = expectEach [
+  unchanged "under a match body" [
+    "f : Option Int -> Int",
+    "f x = match g x",
+    "  Some a => a",
+    "  None => 0  -- zero",
+    "  where",
+    "    -- doubles",
+    "    g y = map (z => z * 2) y",
+    "",
+    "    -- adds one",
+    "    h y = y + 1",
+  ],
+  unchanged "under a one-line body" [
+    "k : Int -> Int",
+    "k x = g x + h x",
+    "  where",
+    "    -- doubles",
+    "    g y = y * 2",
+    "",
+    "    -- adds one",
+    "    h y = y + 1",
+  ],
+  unchanged "under guards" [
+    "sign : Int -> Int",
+    "sign x",
+    "  | x < zero = 0 - 1",
+    "  | otherwise = 1",
+    "  where",
+    "    -- the origin",
+    "    zero = 0",
+  ],
+]
+
+test "a comment between a body and its `where` stays between them" = expectEach
+  [
+    unchanged "after a match body" [
+      "f : Option Int -> Int",
+      "f x = match g x",
+      "  Some a => a",
+      "  None => 0",
+      "  -- about the arms",
+      "  where",
+      "    g y = map (z => z * 2) y",
+    ],
+    unchanged "after a one-line body" [
+      "k : Int -> Int",
+      "k x = g x + h x",
+      "  -- about the sum",
+      "  where",
+      "    g y = y * 2",
+      "    h y = y + 1",
+    ],
+  ]
+
+test "a body that holds a block goes below the `=` when a `where` follows" = expectEach
+  [
+    unchanged "an if chain with a block in a branch" [
+      "runEnd : (Int -> Int -> Bool) -> Array Int -> Int -> Int -> Int",
+      "runEnd gt arr n lo =",
+      "  if lo + 1 >= n then",
+      "    n",
+      "  else if gt lo (lo + 1) then",
+      "    let hi = down (lo + 2)",
+      "    let _ = flipRange arr lo hi",
+      "    hi",
+      "  else",
+      "    up (lo + 2)",
+      "  where",
+      "    down i = if i < n && gt (i - 1) i then down (i + 1) else i",
+      "    up i = if i < n && not (gt (i - 1) i) then up (i + 1) else i",
+    ],
+    unchanged "a one-line body keeps the `=` line" [
+      "area : Int -> Int",
+      "area r = if r < 0 then 0 else scale (r * r)",
+      "  where",
+      "    scale v = v * 3",
+    ],
   ]
 
 -- A source whose one literal is the character, written raw.

@@ -3954,7 +3954,9 @@ guardArmsWhereOpt arms = defer
 -- guard arms, or a body's statements), scoping over all of it.
 ownLineWhereFor : Expr -> Token -> Parser Expr
 ownLineWhereFor body TWhere = defer
+  p <- getPos
   advance
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4471,7 +4473,9 @@ parseBodyExpr = ParserE (ctx pos =>
 -- `<expr> WHERE INDENT bindings DEDENT` → ELetGroup
 whereEol : Expr -> Parser Expr
 whereEol e = defer
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent
@@ -4480,7 +4484,9 @@ whereEol e = defer
 whereTail : Expr -> Parser Expr
 whereTail e = defer
   expectTok TIndent
+  p <- getPos
   expectTok TWhere
+  recordUnitStart 5 p
   expectTok TIndent
   binds <- parseWhereBindings
   expectTok TDedent

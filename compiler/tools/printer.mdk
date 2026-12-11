@@ -1667,8 +1667,9 @@ escEChars cs i
 sepBody : String -> Expr -> Doc
 sepBody sep body = sepBodyAt False sep body
 
--- `sameLine` pins the body to the separator's line: a `where` clause only
--- parses after a body that starts on the `=` line.
+-- `sameLine` keeps a body that fits on one line on the separator's line, with
+-- the `where` clause that follows it below. A body that holds a block cannot
+-- be one line, and goes below the separator like any other.
 sepBodyAt : Bool -> String -> Expr -> Doc
 sepBodyAt sameLine sep body
   | isGuardsBody body = printExprBody body
@@ -1698,7 +1699,12 @@ sepBodyAt sameLine sep body
     else if isDelimitedBody body || appHugsLast body then
       Hang sep (soloDoc body (_ => printExprBody body))
     else if sameLine then
-      Cat (text (sep ++ " ")) (flatDoc (soloDoc body (_ => printExprBody body)))
+      let solo = soloDoc body (_ => printExprBody body)
+      let flat = flatDoc solo
+      if docHasHardline flat then
+        Cat (text sep) (group (nest (Cat Line solo)))
+      else
+        Cat (text (sep ++ " ")) flat
     else
       Cat
         (text sep)
@@ -1970,8 +1976,9 @@ armPiece arm = match armSpan arm
 -- bare constructor pattern `None =>`, a `let` keyword, a method name) — the
 -- parser records the start position of every arm, statement, method and
 -- where-clause (`setUnitStarts`, tagged by kind: 0 arm, 1 statement, 2 impl
--- method, 3 where-clause), and the latest recorded start OF THAT KIND at or
--- before a unit's first located token is the unit's own.
+-- method, 3 where-clause, 4 record field, 5 the `where` keyword of a
+-- declaration), and the latest recorded start of that kind at or before a
+-- unit's first located token is the unit's own.
 -- Sorted by (kind, line, col) so each unit's lookup is a binary search; a
 -- scan per unit made a file with N units cost N^2, in `fmt` and in every
 -- `declToString` call lint makes after a parse.
@@ -2372,19 +2379,42 @@ printDefRhs body = match stripLocE body
   ELetGroup binds inner => printWhere binds inner
   _ => sepBody " =" body
 
--- `body` + an indented `where` block (decl-body position only).
+-- `body` + an indented `where` block (decl-body position only). The body's
+-- comments stop at the `where` line: a comment after it belongs to the block,
+-- and one between the body and `where` stays between them.
 printWhere : List LetBind -> Expr -> Doc
 printWhere binds inner =
-  let bodyD =
+  let whereLine = whereKeywordLine binds inner
+  let bodyD = withBound whereLine (_ =>
     if isGuardsBody inner then
       printGuardArms (guardArmsOf inner)
     else
-      sepBodyAt True " =" inner
+      sepBodyAt True " =" inner)
+  let above = if whereLine > 0 then popBefore whereLine else []
+  let aboveD = concatD (map (c => Cat Hardline (text (pcText c))) above)
   Cat
     bodyD
     (Nest
       2
-      (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds)))))
+      (Cat
+        aboveD
+        (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds))))))
+
+-- The line of the `where` keyword that opens [binds], or 0 when the parser
+-- recorded none after the body (a tree that was not parsed from this source).
+whereKeywordLine : List LetBind -> Expr -> Int
+whereKeywordLine ((LetBind _ (clause :: _) _ _) :: _) inner = match (
+  clauseSpan clause,
+  exprSpan inner,
+)
+  ((s, sc, _, _), (_, _, bodyEnd, _)) => match unitStartAt 3 s sc
+    (first, firstCol) => match unitStartAt 5 first firstCol
+      (line, col) =>
+        if first == 0 || line == first && col == firstCol || line < bodyEnd then
+          0
+        else
+          line
+whereKeywordLine _ _ = 0
 
 guardArmsOf : Expr -> List GuardArm
 guardArmsOf e = match stripLocE e
