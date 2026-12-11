@@ -480,11 +480,12 @@ rfc3339Offset _ _ _ = Some 0
 {- | The instant written in an RFC 3339 timestamp, as a UTC date and time, or
    `None`.
 
-   The text is `YYYY-MM-DD`, a separator that is `T`, `t` or one space,
+   The text is `YYYY-MM-DD`, a separator that is `T` or one space,
    `hh:mm:ss`, an optional fraction of a second (a `.` and one or more
-   digits), and the offset from UTC: `Z`, `z`, or a sign with `hh:mm`. The
-   offset is applied, so the result is the same instant in UTC and can fall
-   on another day, month or year than the text; `-00:00` is UTC. The fraction
+   digits), and the offset from UTC: `Z`, or a sign with `hh:mm`. The two
+   letters are read in either case. The offset is applied, so the result is
+   the same instant in UTC and can fall on another day, month or year than
+   the text; `-00:00` is UTC. The fraction
    is cut to the millisecond, never rounded up. This is the form that logs,
    `git log --date=iso-strict` and JSON from other tools write; where
    `parseIso` reads only what `formatIso` writes, this reads any year from

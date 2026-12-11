@@ -1,5 +1,5 @@
 # META
-source_lines=1011
+source_lines=1013
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -7,7 +7,9 @@ stages=DESUGAR,MARK
    The primitives are in scope without an import: `readFile`, `writeFile`,
    `appendFile`, `readFileBytes`, `writeFileBytes`, `fileExists`, `listDir`,
    `makeDir`, `removeFile`, `rename`, `removeDir`, `statFile`, and
-   `canonicalizePath`. This module adds a `FileStat` record over
+   `canonicalizePath`, and for links, permission bits and file times
+   `isSymlink`, `readLink`, `createSymlink`, `pathEntryExists`, `setFileMode`
+   and `setModifiedTime`. This module adds a `FileStat` record over
    `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
    `walkFilesSkipping`, `walkFilesLenient`, `glob`, `copyTree`, `removeTree`,
