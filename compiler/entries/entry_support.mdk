@@ -1114,6 +1114,7 @@ passConfigOfEnv () =
     dumpAfter = dumps,
     wholeProgram = False,
     noInline = [],
+    interpreted = False,
   }
 
 -- `passConfigOfEnv` for an entry that lowers the entire program being compiled,

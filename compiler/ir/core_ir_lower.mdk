@@ -17,7 +17,7 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
-import ir.core_opt_inline.{inlineSmallCalls}
+import ir.core_opt_inline.{InlineReach(..), inlineCallsFor}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
@@ -1098,6 +1098,7 @@ lowerProgramWithFactsConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcInterpreted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1128,6 +1129,7 @@ lowerTypedProgramConfigured config facts prog =
       pcFieldOrders = [],
       pcNoInline = [],
       pcWholeProgram = False,
+      pcInterpreted = False,
       pcLinked = noLinkedRows,
     }
     interpPasses
@@ -1470,6 +1472,7 @@ lowerProgramEmitPasses passes config linked facts pins prog =
       pcFieldOrders = declaredRecordFieldOrders prog,
       pcNoInline = noInlineFnNames prog ++ config.noInline,
       pcWholeProgram = config.wholeProgram,
+      pcInterpreted = config.interpreted,
       pcLinked = linked,
     }
     passes
@@ -1710,6 +1713,7 @@ data PassCtx = PassCtx {
   pcFieldOrders : List (String, List String),
   pcNoInline : List String,
   pcWholeProgram : Bool,
+  pcInterpreted : Bool,
   pcLinked : LinkedRows,
 }
 
@@ -1772,7 +1776,10 @@ emitPassesWith specialize =
       namedPass "inline-small-calls" (c p =>
         typedOnly
           c.pcLowering
-          (inlineSmallCalls c.pcNoInline c.pcFacts.pfBinders)
+          (inlineCallsFor
+            (if c.pcInterpreted then EverySmallCall else PayingCalls)
+            c.pcNoInline
+            c.pcFacts.pfBinders)
           p),
       namedPass "simplify" (c p =>
         typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),

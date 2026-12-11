@@ -98,7 +98,7 @@ compilePreparedVm input = do
   let owner = input.inputOwner
   let program =
     lowerPreparedVm
-      wholeProgramConfig
+      { wholeProgramConfig | interpreted = True }
       owner
       input.inputFacts
       input.inputCore
@@ -430,7 +430,7 @@ lowerUserOnly stdlibRoot pkg checked =
     lowerUserVm
       (linkedRowsOfPackage stdlibRoot pkg)
       libs
-      linkedConfig
+      userConfig
       owner
       (withSymbolOrigins origins executedFacts)
       pins
@@ -489,6 +489,13 @@ data LinkedUnits = LinkedUnits {
 -- inliner, so a site argument reaches the native twin directly.
 linkedConfig : PassConfig
 linkedConfig = { defaultPassConfig | noInline = indexTwinNames }
+
+-- `linkedConfig` for a lowering that holds no library body: every function its
+-- inliner reads is one the program runs as bytecode. The whole lowering reads
+-- the library's bodies too, and a call of one is a reference to the package's
+-- row, which the link checks; it keeps `linkedConfig`.
+userConfig : PassConfig
+userConfig = { linkedConfig | interpreted = True }
 
 -- Why a program `lowerUserVm` lowered against [pkg] cannot be linked so, by
 -- rule; None when it can. `synthesized`: a library unit holds a digit-named
@@ -628,7 +635,7 @@ compileSessionWith root digest pkg libs lib session known input = do
   let lowered =
     lowerProgramEmitLinked
       rows
-      linkedConfig
+      userConfig
       (withSymbolOrigins origins input.inputFacts)
       declarations
   let named = foreignNameSet lowered
