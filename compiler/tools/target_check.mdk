@@ -68,7 +68,7 @@ import support.util.{
   anyList,
   initList,
 }
-import string.{endsWith, trim}
+import string.{endsWith, startsWith, trim}
 import driver.loader.{stdinEntry}
 import list.{lookup, last}
 
@@ -89,14 +89,25 @@ runPolicyCode : DiagCode
 runPolicyCode = TRunPolicy
 
 -- What a run is held to beyond its profile: the policy it was started under,
--- and whether its engine is the VM, which starts the built-ins a policy
--- admits (`policyHeld`); the tree evaluator binds none of them.
-public export data RunTerms = RunTerms { policy : Option RunPolicy, vm : Bool }
+-- whether its engine is the VM, which starts the built-ins a policy
+-- admits (`policyHeld`); the tree evaluator binds none of them; and whose run
+-- it is.
+public export data RunTerms = RunTerms {
+  policy : Option RunPolicy,
+  vm : Bool,
+  asker : RunAsker,
+}
+
+-- Whose program a run evaluates: the one `medaka run` was given, or a probe
+-- `medaka test` generated around a file's tests.  A probe's `main` and test
+-- bindings are no code of the user's, and `medaka test` takes no policy, so
+-- its refusal names neither and advises what the test verb can do.
+public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
 export
 profileAlone : RunTerms
-profileAlone = RunTerms { policy = None, vm = True }
+profileAlone = RunTerms { policy = None, vm = True, asker = RunVerb }
 
 -- The refusals of the program whose entry file is `file`; `[]` admits it.
 -- `paths` maps each module to its file, where a refused extern is located.  A
@@ -518,7 +529,7 @@ refusedBuiltin terms profile file paths analysis name route =
           SevError
           targetNotProvidedCode
           (deliberateMessage terms profile file paths analysis name why route)
-          (userFrameLoc paths analysis route)
+          (deliberateLoc terms paths analysis route)
       else
         mkDiag
           SevError
@@ -543,6 +554,8 @@ deliberateMessage : RunTerms ->
   String ->
   List (String, String) ->
   String
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why route =
+  testRefusal name why (map snd route)
 deliberateMessage terms profile file paths analysis name why route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
@@ -559,6 +572,32 @@ deliberateMessage terms profile file paths analysis name why route =
         "run it on the default engine: leave `--engine eval` out",
       )
   "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{located}\nhelp: \{help}"
+
+-- The refusal of a built-in that a probe of `medaka test` reaches.  The route
+-- is told from the first step that is the file's own: a generated step is
+-- `main` or carries the probe's `__` prefix.
+testRefusal : String -> String -> List String -> String
+testRefusal name why chain =
+  let own = filter (step => step /= "main" && not (startsWith "__" step)) chain
+  let via = match own
+    _ :: _ :: _ => " via `\{joinWith " → " own}`"
+    _ => ""
+  let held =
+    if contains name policyHeld then
+      ", and `medaka test` takes no policy"
+    else
+      ""
+  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\nhelp: run the tests natively: leave `vm` out of `--engines`"
+
+-- Where a deliberate refusal points: the user's frame, and nowhere for a
+-- probe, whose frames are lines of generated source.
+deliberateLoc : RunTerms ->
+  List (String, String) ->
+  TargetInputs ->
+  List (String, String) ->
+  Option Loc
+deliberateLoc (RunTerms { asker = TestVerb }) _ _ _ = None
+deliberateLoc _ paths analysis route = userFrameLoc paths analysis route
 
 policyHelp : String -> String
 policyHelp file =

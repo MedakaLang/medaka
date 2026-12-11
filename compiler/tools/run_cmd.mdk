@@ -34,7 +34,7 @@ import list.{last, take}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
-  RunTerms(..), runRefusal, ppTargetDiag, foldTargetDiags
+  RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.run_policy.{readPolicy}
 import support.path.{hostText}
@@ -439,6 +439,9 @@ prepareInvocation invocation sourcesMatch argv =
         vm = match engine
           VmEngine => True
           EvalEngine => False,
+        asker = match invocation
+          UserRun => RunVerb
+          ProbeBuild { output } => TestVerb,
       }
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)

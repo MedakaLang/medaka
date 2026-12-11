@@ -1,5 +1,5 @@
 # META
-source_lines=795
+source_lines=834
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -72,7 +72,7 @@ import support.util.{
   anyList,
   initList,
 }
-import string.{endsWith, trim}
+import string.{endsWith, startsWith, trim}
 import driver.loader.{stdinEntry}
 import list.{lookup, last}
 
@@ -93,14 +93,25 @@ runPolicyCode : DiagCode
 runPolicyCode = TRunPolicy
 
 -- What a run is held to beyond its profile: the policy it was started under,
--- and whether its engine is the VM, which starts the built-ins a policy
--- admits (`policyHeld`); the tree evaluator binds none of them.
-public export data RunTerms = RunTerms { policy : Option RunPolicy, vm : Bool }
+-- whether its engine is the VM, which starts the built-ins a policy
+-- admits (`policyHeld`); the tree evaluator binds none of them; and whose run
+-- it is.
+public export data RunTerms = RunTerms {
+  policy : Option RunPolicy,
+  vm : Bool,
+  asker : RunAsker,
+}
+
+-- Whose program a run evaluates: the one `medaka run` was given, or a probe
+-- `medaka test` generated around a file's tests.  A probe's `main` and test
+-- bindings are no code of the user's, and `medaka test` takes no policy, so
+-- its refusal names neither and advises what the test verb can do.
+public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
 export
 profileAlone : RunTerms
-profileAlone = RunTerms { policy = None, vm = True }
+profileAlone = RunTerms { policy = None, vm = True, asker = RunVerb }
 
 -- The refusals of the program whose entry file is `file`; `[]` admits it.
 -- `paths` maps each module to its file, where a refused extern is located.  A
@@ -522,7 +533,7 @@ refusedBuiltin terms profile file paths analysis name route =
           SevError
           targetNotProvidedCode
           (deliberateMessage terms profile file paths analysis name why route)
-          (userFrameLoc paths analysis route)
+          (deliberateLoc terms paths analysis route)
       else
         mkDiag
           SevError
@@ -547,6 +558,8 @@ deliberateMessage : RunTerms ->
   String ->
   List (String, String) ->
   String
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ _ name why route =
+  testRefusal name why (map snd route)
 deliberateMessage terms profile file paths analysis name why route =
   let chain = map snd route
   let located = match lastUserStep paths analysis route
@@ -563,6 +576,32 @@ deliberateMessage terms profile file paths analysis name why route =
         "run it on the default engine: leave `--engine eval` out",
       )
   "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{located}\nhelp: \{help}"
+
+-- The refusal of a built-in that a probe of `medaka test` reaches.  The route
+-- is told from the first step that is the file's own: a generated step is
+-- `main` or carries the probe's `__` prefix.
+testRefusal : String -> String -> List String -> String
+testRefusal name why chain =
+  let own = filter (step => step /= "main" && not (startsWith "__" step)) chain
+  let via = match own
+    _ :: _ :: _ => " via `\{joinWith " → " own}`"
+    _ => ""
+  let held =
+    if contains name policyHeld then
+      ", and `medaka test` takes no policy"
+    else
+      ""
+  "a test reaches the built-in `\{name}`\{via}, and `medaka test` refuses it on the VM on purpose (\{why}\{held})\nhelp: run the tests natively: leave `vm` out of `--engines`"
+
+-- Where a deliberate refusal points: the user's frame, and nowhere for a
+-- probe, whose frames are lines of generated source.
+deliberateLoc : RunTerms ->
+  List (String, String) ->
+  TargetInputs ->
+  List (String, String) ->
+  Option Loc
+deliberateLoc (RunTerms { asker = TestVerb }) _ _ _ = None
+deliberateLoc _ paths analysis route = userFrameLoc paths analysis route
 
 policyHelp : String -> String
 policyHelp file =
@@ -818,7 +857,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "stdinEntry" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "last" false))))
 (DTypeSig true "targetCapabilityCode" (TyCon "DiagCode"))
@@ -829,9 +868,10 @@ firstOr _ (x :: _) = x
 (DFunDef false "targetNotProvidedCode" () (EVar "TTargetNotProvided"))
 (DTypeSig true "runPolicyCode" (TyCon "DiagCode"))
 (DFunDef false "runPolicyCode" () (EVar "TRunPolicy"))
-(DData Public "RunTerms" () ((variant "RunTerms" (ConNamed (field "policy" (TyApp (TyCon "Option") (TyCon "RunPolicy"))) (field "vm" (TyCon "Bool"))))) ())
+(DData Public "RunTerms" () ((variant "RunTerms" (ConNamed (field "policy" (TyApp (TyCon "Option") (TyCon "RunPolicy"))) (field "vm" (TyCon "Bool")) (field "asker" (TyCon "RunAsker"))))) ())
+(DData Public "RunAsker" () ((variant "RunVerb" (ConPos)) (variant "TestVerb" (ConPos))) ())
 (DTypeSig true "profileAlone" (TyCon "RunTerms"))
-(DFunDef false "profileAlone" () (ERecordCreate "RunTerms" ((fa "policy" (EVar "None")) (fa "vm" (EVar "True")))))
+(DFunDef false "profileAlone" () (ERecordCreate "RunTerms" ((fa "policy" (EVar "None")) (fa "vm" (EVar "True")) (fa "asker" (EVar "RunVerb")))))
 (DTypeSig true "targetRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "targetRefusal" () (EApp (EVar "runRefusal") (EVar "profileAlone")))
 (DTypeSig true "runRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))
@@ -888,12 +928,18 @@ firstOr _ (x :: _) = x
 (DFunDef false "startedOnVm" ((PVar "terms") (PCon "EvalBackend") (PVar "name")) (EBinOp "&&" (EFieldAccess (EVar "terms") "vm") (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "vmBound")) (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "terms") "policy")) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld"))))))
 (DFunDef false "startedOnVm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "refusedBuiltin" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Diag"))))))))))
-(DFunDef false "refusedBuiltin" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "route")) (EBlock (DoLet false false (PVar "column") (EApp (EVar "profileColumn") (EVar "profile"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "kind") (PVar "why"))) (EIf (EApp (EApp (EApp (EVar "deliberateRefusal") (EVar "column")) (EVar "kind")) (EVar "name")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "deliberateMessage") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis")) (EVar "name")) (EVar "why")) (EVar "route"))) (EApp (EApp (EApp (EVar "userFrameLoc") (EVar "paths")) (EVar "analysis")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))))) (ELit (LString ", and the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` does not provide it ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "gapCause") (EVar "kind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "gapAdvice") (EVar "profile")) (EVar "column")) (EVar "kind")) (EVar "name")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "namingBindingLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))))) (EApp (EApp (EVar "unprovidedOn") (EVar "column")) (EVar "name"))))))
+(DFunDef false "refusedBuiltin" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "route")) (EBlock (DoLet false false (PVar "column") (EApp (EVar "profileColumn") (EVar "profile"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "kind") (PVar "why"))) (EIf (EApp (EApp (EApp (EVar "deliberateRefusal") (EVar "column")) (EVar "kind")) (EVar "name")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "deliberateMessage") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis")) (EVar "name")) (EVar "why")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "deliberateLoc") (EVar "terms")) (EVar "paths")) (EVar "analysis")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))))) (ELit (LString ", and the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` does not provide it ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "gapCause") (EVar "kind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "gapAdvice") (EVar "profile")) (EVar "column")) (EVar "kind")) (EVar "name")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "namingBindingLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))))) (EApp (EApp (EVar "unprovidedOn") (EVar "column")) (EVar "name"))))))
 (DTypeSig false "deliberateRefusal" (TyFun (TyCon "Backend") (TyFun (TyCon "GapKind") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "deliberateRefusal" ((PCon "EvalBackend") (PCon "GapPermanent") (PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isUnprovidedOn") (EVar "LlvmBackend")) (EVar "name"))))
 (DFunDef false "deliberateRefusal" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "deliberateMessage" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))))
+(DFunDef false "deliberateMessage" ((PRec "RunTerms" ((rf "asker" (PCon "TestVerb"))) false) PWild PWild PWild PWild (PVar "name") (PVar "why") (PVar "route")) (EApp (EApp (EApp (EVar "testRefusal") (EVar "name")) (EVar "why")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))))
 (DFunDef false "deliberateMessage" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "why") (PVar "route")) (EBlock (DoLet false false (PVar "chain") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))) (DoLet false false (PVar "located") (EMatch (EApp (EApp (EApp (EVar "lastUserStep") (EVar "paths")) (EVar "analysis")) (EVar "route")) (arm (PCon "Some" PWild) () (ELit (LString ""))) (arm (PCon "None") () (ELit (LString "; no frame of your code is on the route, so this is located at the nearest frame"))))) (DoLet false false (PTuple (PVar "reason") (PVar "help")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld"))) (ETuple (EVar "why") (EApp (EApp (EVar "buildHelp") (EVar "profile")) (EVar "file"))) (EMatch (EFieldAccess (EVar "terms") "policy") (arm (PCon "None") () (ETuple (EVar "why") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "policyHelp") (EVar "file")))) (ELit (LString ", or "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "buildHelp") (EVar "profile")) (EVar "file")))) (ELit (LString ""))))) (arm (PCon "Some" PWild) () (ETuple (ELit (LString "the tree evaluator starts no subprocess")) (ELit (LString "run it on the default engine: leave `--engine eval` out"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and `medaka run` refuses it on purpose ("))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "located"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))))
+(DTypeSig false "testRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "testRefusal" ((PVar "name") (PVar "why") (PVar "chain")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PVar "step")) (EBinOp "&&" (EBinOp "/=" (EVar "step") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "__"))) (EVar "step")))))) (EVar "chain"))) (DoLet false false (PVar "via") (EMatch (EVar "own") (arm (PCons PWild (PCons PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "own")))) (ELit (LString "`")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "held") (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld")) (ELit (LString ", and `medaka test` takes no policy")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a test reaches the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "via"))) (ELit (LString ", and `medaka test` refuses it on the VM on purpose ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString ")\nhelp: run the tests natively: leave `vm` out of `--engines`"))))))
+(DTypeSig false "deliberateLoc" (TyFun (TyCon "RunTerms") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "deliberateLoc" ((PRec "RunTerms" ((rf "asker" (PCon "TestVerb"))) false) PWild PWild PWild) (EVar "None"))
+(DFunDef false "deliberateLoc" (PWild (PVar "paths") (PVar "analysis") (PVar "route")) (EApp (EApp (EApp (EVar "userFrameLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))
 (DTypeSig false "policyHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "policyHelp" ((PVar "file")) (EBlock (DoLet false false (PVar "entry") (EIf (EBinOp "==" (EVar "file") (EVar "stdinEntry")) (ELit (LString "-")) (EVar "file"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "run it under a policy that grants it, `medaka run --policy <file> ")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "`"))))))
 (DTypeSig false "buildHelp" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "String"))))
@@ -994,7 +1040,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
-(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "stdinEntry" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "last" false))))
 (DTypeSig true "targetCapabilityCode" (TyCon "DiagCode"))
@@ -1005,9 +1051,10 @@ firstOr _ (x :: _) = x
 (DFunDef false "targetNotProvidedCode" () (EVar "TTargetNotProvided"))
 (DTypeSig true "runPolicyCode" (TyCon "DiagCode"))
 (DFunDef false "runPolicyCode" () (EVar "TRunPolicy"))
-(DData Public "RunTerms" () ((variant "RunTerms" (ConNamed (field "policy" (TyApp (TyCon "Option") (TyCon "RunPolicy"))) (field "vm" (TyCon "Bool"))))) ())
+(DData Public "RunTerms" () ((variant "RunTerms" (ConNamed (field "policy" (TyApp (TyCon "Option") (TyCon "RunPolicy"))) (field "vm" (TyCon "Bool")) (field "asker" (TyCon "RunAsker"))))) ())
+(DData Public "RunAsker" () ((variant "RunVerb" (ConPos)) (variant "TestVerb" (ConPos))) ())
 (DTypeSig true "profileAlone" (TyCon "RunTerms"))
-(DFunDef false "profileAlone" () (ERecordCreate "RunTerms" ((fa "policy" (EVar "None")) (fa "vm" (EVar "True")))))
+(DFunDef false "profileAlone" () (ERecordCreate "RunTerms" ((fa "policy" (EVar "None")) (fa "vm" (EVar "True")) (fa "asker" (EVar "RunVerb")))))
 (DTypeSig true "targetRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag")))))))
 (DFunDef false "targetRefusal" () (EApp (EVar "runRefusal") (EVar "profileAlone")))
 (DTypeSig true "runRefusal" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))
@@ -1064,12 +1111,18 @@ firstOr _ (x :: _) = x
 (DFunDef false "startedOnVm" ((PVar "terms") (PCon "EvalBackend") (PVar "name")) (EBinOp "&&" (EFieldAccess (EVar "terms") "vm") (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "vmBound")) (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "terms") "policy")) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld"))))))
 (DFunDef false "startedOnVm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "refusedBuiltin" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Diag"))))))))))
-(DFunDef false "refusedBuiltin" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "route")) (EBlock (DoLet false false (PVar "column") (EApp (EVar "profileColumn") (EVar "profile"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "kind") (PVar "why"))) (EIf (EApp (EApp (EApp (EVar "deliberateRefusal") (EVar "column")) (EVar "kind")) (EVar "name")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "deliberateMessage") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis")) (EVar "name")) (EVar "why")) (EVar "route"))) (EApp (EApp (EApp (EVar "userFrameLoc") (EVar "paths")) (EVar "analysis")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))))) (ELit (LString ", and the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` does not provide it ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "gapCause") (EVar "kind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "gapAdvice") (EVar "profile")) (EVar "column")) (EVar "kind")) (EVar "name")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "namingBindingLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))))) (EApp (EApp (EVar "unprovidedOn") (EVar "column")) (EVar "name"))))))
+(DFunDef false "refusedBuiltin" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "route")) (EBlock (DoLet false false (PVar "column") (EApp (EVar "profileColumn") (EVar "profile"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "kind") (PVar "why"))) (EIf (EApp (EApp (EApp (EVar "deliberateRefusal") (EVar "column")) (EVar "kind")) (EVar "name")) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "deliberateMessage") (EVar "terms")) (EVar "profile")) (EVar "file")) (EVar "paths")) (EVar "analysis")) (EVar "name")) (EVar "why")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "deliberateLoc") (EVar "terms")) (EVar "paths")) (EVar "analysis")) (EVar "route"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNotProvidedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))))) (ELit (LString ", and the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` does not provide it ("))) (EApp (EVar "$core.display") (EApp (EVar "gapKindName") (EVar "kind")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "gapCause") (EVar "kind")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "gapAdvice") (EVar "profile")) (EVar "column")) (EVar "kind")) (EVar "name")))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "namingBindingLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))))) (EApp (EApp (EVar "unprovidedOn") (EVar "column")) (EVar "name"))))))
 (DTypeSig false "deliberateRefusal" (TyFun (TyCon "Backend") (TyFun (TyCon "GapKind") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "deliberateRefusal" ((PCon "EvalBackend") (PCon "GapPermanent") (PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isUnprovidedOn") (EVar "LlvmBackend")) (EVar "name"))))
 (DFunDef false "deliberateRefusal" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "deliberateMessage" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String"))))))))))
+(DFunDef false "deliberateMessage" ((PRec "RunTerms" ((rf "asker" (PCon "TestVerb"))) false) PWild PWild PWild PWild (PVar "name") (PVar "why") (PVar "route")) (EApp (EApp (EApp (EVar "testRefusal") (EVar "name")) (EVar "why")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))))
 (DFunDef false "deliberateMessage" ((PVar "terms") (PVar "profile") (PVar "file") (PVar "paths") (PVar "analysis") (PVar "name") (PVar "why") (PVar "route")) (EBlock (DoLet false false (PVar "chain") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))) (DoLet false false (PVar "located") (EMatch (EApp (EApp (EApp (EVar "lastUserStep") (EVar "paths")) (EVar "analysis")) (EVar "route")) (arm (PCon "Some" PWild) () (ELit (LString ""))) (arm (PCon "None") () (ELit (LString "; no frame of your code is on the route, so this is located at the nearest frame"))))) (DoLet false false (PTuple (PVar "reason") (PVar "help")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld"))) (ETuple (EVar "why") (EApp (EApp (EVar "buildHelp") (EVar "profile")) (EVar "file"))) (EMatch (EFieldAccess (EVar "terms") "policy") (arm (PCon "None") () (ETuple (EVar "why") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "policyHelp") (EVar "file")))) (ELit (LString ", or "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "buildHelp") (EVar "profile")) (EVar "file")))) (ELit (LString ""))))) (arm (PCon "Some" PWild) () (ETuple (ELit (LString "the tree evaluator starts no subprocess")) (ELit (LString "run it on the default engine: leave `--engine eval` out"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and `medaka run` refuses it on purpose ("))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "located"))) (ELit (LString "\nhelp: "))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))))
+(DTypeSig false "testRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "testRefusal" ((PVar "name") (PVar "why") (PVar "chain")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "step")) (EBinOp "&&" (EBinOp "/=" (EVar "step") (ELit (LString "main"))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "__"))) (EVar "step")))))) (EVar "chain"))) (DoLet false false (PVar "via") (EMatch (EVar "own") (arm (PCons PWild (PCons PWild PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "own")))) (ELit (LString "`")))) (arm PWild () (ELit (LString ""))))) (DoLet false false (PVar "held") (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "policyHeld")) (ELit (LString ", and `medaka test` takes no policy")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a test reaches the built-in `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "via"))) (ELit (LString ", and `medaka test` refuses it on the VM on purpose ("))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString ")\nhelp: run the tests natively: leave `vm` out of `--engines`"))))))
+(DTypeSig false "deliberateLoc" (TyFun (TyCon "RunTerms") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "deliberateLoc" ((PRec "RunTerms" ((rf "asker" (PCon "TestVerb"))) false) PWild PWild PWild) (EVar "None"))
+(DFunDef false "deliberateLoc" (PWild (PVar "paths") (PVar "analysis") (PVar "route")) (EApp (EApp (EApp (EVar "userFrameLoc") (EVar "paths")) (EVar "analysis")) (EVar "route")))
 (DTypeSig false "policyHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "policyHelp" ((PVar "file")) (EBlock (DoLet false false (PVar "entry") (EIf (EBinOp "==" (EVar "file") (EVar "stdinEntry")) (ELit (LString "-")) (EVar "file"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "run it under a policy that grants it, `medaka run --policy <file> ")) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString "`"))))))
 (DTypeSig false "buildHelp" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "String"))))
