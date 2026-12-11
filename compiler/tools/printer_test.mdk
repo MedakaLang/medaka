@@ -167,6 +167,31 @@ test "a comment of a `where` block stays in the block" = expectEach [
   ],
 ]
 
+test "a record update keeps its parentheses after a bare constructor" = expectEach
+  [
+    unchanged "the constructor is the argument before it" [
+      "g : R -> Int",
+      "g r = f Tip ({ r | a = 1 })",
+    ],
+    unchanged "the constructor is the head" [
+      "h : R -> Option R",
+      "h r = Some ({ r | a = 1 })",
+    ],
+    unchanged "a later argument, when the application breaks" [
+      "k : R -> Int",
+      "k r =",
+      "  someLongFunctionName",
+      "    (anArgumentThatIsAnApplication r r r r r r r)",
+      "    Tip",
+      "    ({ r | a = 1 })",
+      "    (anotherArgumentThatIsAnApplication r r r r r)",
+    ],
+    unchanged "a variable before it needs none" [
+      "m : R -> Int",
+      "m r = f x { r | a = 1 }",
+    ],
+  ]
+
 test "a comment between a body and its `where` stays between them" = expectEach
   [
     unchanged "after a match body" [

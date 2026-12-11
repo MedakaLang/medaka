@@ -2231,7 +2231,7 @@ printAppSpine e = match collectApp [] e
       let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
       let initDocs = map pieceOutDoc initOuts
       match last args
-        Some lastArg => match lastArgDocs head (isEmptyL (initOf args)) lastArg
+        Some lastArg => match lastArgDocs head (argBefore head args) lastArg
           (openD, closedD) =>
             let explode =
               group
@@ -2255,15 +2255,18 @@ printAppSpine e = match collectApp [] e
           2
           (Cat headD (concatD (map (o => Cat Line (pieceOutDoc o)) outs))))
 
+-- What the spine prints just ahead of its last argument.
+argBefore : Expr -> List Expr -> Expr
+argBefore head args = optionOr head (last (initOf args))
+
 -- The last argument of a hugging application, as (open, closed): the open
 -- form renders broken (`(x =>` with the body below, `[` with the elements
 -- below); the closed form is the ordinary one-line-when-it-fits doc.  Both
 -- share one body doc, so comments inside it are placed exactly once.
--- `isFirst` is True when this argument is also the FIRST (sole) argument of
--- the spine, the only position where a bare constructor head can fuse with a
--- following `{` (#2909).
-lastArgDocs : Expr -> Bool -> Expr -> (Doc, Doc)
-lastArgDocs head isFirst arg = match stripLocE arg
+-- `before` is what the spine prints just ahead of this argument: the argument
+-- before it, or the head when it is the sole argument (`appArgDoc`).
+lastArgDocs : Expr -> Expr -> Expr -> (Doc, Doc)
+lastArgDocs head before arg = match stripLocE arg
   ELam pats body =>
     let patsD = sepBy (text " ") (map printPatAtom pats)
     let bodyPart = sepBody " =>" body
@@ -2272,7 +2275,7 @@ lastArgDocs head isFirst arg = match stripLocE arg
     (openD, closedD)
 
   _ =>
-    let d = appArgDoc head isFirst arg
+    let d = appArgDoc head before arg
     (openDoc d, d)
 
 -- A separator+body doc with its width group removed, so the body always
@@ -2290,28 +2293,29 @@ openDoc (Cat (Text "(") (Cat (Group d) (Text ")"))) =
 openDoc (Cat (Text "(") (Cat d (Text ")"))) = Cat (text "(") (Cat d (text ")"))
 openDoc d = d
 
-argPieceAt : Expr -> Bool -> Expr -> Piece
-argPieceAt head isFirst arg = match exprSpan arg
-  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head isFirst arg)
+argPieceAt : Expr -> Expr -> Expr -> Piece
+argPieceAt head before arg = match exprSpan arg
+  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head before arg)
 
--- Piece a whole argument list, marking only the FIRST element — the one
--- position where a bare constructor head can fuse with a following `{`.
+-- Piece a whole argument list, each argument with what the spine prints just
+-- ahead of it: the head for the first, the argument before it for the rest.
 argPiecesIndexed : Expr -> List Expr -> List Piece
-argPiecesIndexed _head [] = []
-argPiecesIndexed head (a :: rest) =
-  argPieceAt head True a :: map (argPieceAt head False) rest
+argPiecesIndexed head args = go head args
+  where
+    go _ [] = []
+    go before (a :: rest) = argPieceAt head before a :: go a rest
 
 -- An application argument: atom-parenthesized by precedence, EXCEPT a tight
 -- negative literal (`f -1`) under a non-numeric head and a Ref deref (`f !r`),
 -- which the parser reads as arguments in their own right and which must print
--- bare to round-trip to the same node.  A record-update/create or variant-
--- update as the FIRST argument of a bare constructor head is force-
--- parenthesized regardless of its own precedence: `Con { … }` reparses as a
--- brace attached to `Con` itself (`upperBrace`, parser.mdk), not as `Con`
--- applied to a record-shaped argument (#2909).
-appArgDoc : Expr -> Bool -> Expr -> Doc
-appArgDoc head isFirst x =
-  if isFirst && ctorArgNeedsParens head x then
+-- bare to round-trip to the same node.  A record update that follows a bare
+-- constructor, the head or the argument `before` it, is force-parenthesized
+-- regardless of its own precedence: `Con { … }` reparses as a brace attached
+-- to `Con` itself (`upperBrace`, parser.mdk), not as a record-shaped argument
+-- after `Con` (#2909).
+appArgDoc : Expr -> Expr -> Expr -> Doc
+appArgDoc head before x =
+  if ctorArgNeedsParens before x then
     Cat (text "(") (Cat (printExpr precTop x) (text ")"))
   else if isTightNegLitArg x && not (headIsNumericHead (stripLocE head)) then
     printExprRaw None (stripLocE x)
@@ -2321,7 +2325,7 @@ appArgDoc head isFirst x =
     printExpr precPostfix x
 
 ctorArgNeedsParens : Expr -> Expr -> Bool
-ctorArgNeedsParens head arg = isBareCtorHead head && isBraceGlueArg arg
+ctorArgNeedsParens before arg = isBareCtorHead before && isBraceGlueArg arg
 
 isBareCtorHead : Expr -> Bool
 isBareCtorHead e = match stripLocE e
