@@ -181,7 +181,9 @@ withScratchDir : (String -> <e> Expectation) ->
   <FileRead, FileWrite | e> Expectation
 withScratchDir body = match makeTempDir "medaka-scratch-"
   Err e => Fail "could not make a scratch directory: \{e}" "a directory" "none"
-  Ok dir => expectAll [body dir, removed dir (removeTree dir)]
+  Ok dir =>
+    let result = body dir
+    expectAll [result, removed dir (removeTree dir)]
 
 removed : String -> Result String Unit -> Expectation
 removed _ (Ok _) = Pass "removed" "removed"
