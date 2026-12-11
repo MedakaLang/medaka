@@ -662,11 +662,12 @@ Most of what scripts need is not in the prelude. Where the common names live:
   `contains`, `replace`, `replaceAll`, `replaceOnce`, `toFixed`, `chars`, and the
   questions about a string's characters: `all`, `any`, `find`, `countWhere`,
   `takeWhile`, `dropWhile`, `span`.
-- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `last`, `reverse`, `zip`.
+- `list`: `sortOn`, `sort`, `tally`, `take`, `drop`, `reverse`, `zip`, and `last`,
+  which gives an `Option` because a list may be empty.
 - `path`: `basename`, `dirname`, `extname`.
 - `map`: `countBy`, `groupByKey`, `entries`.
 - The prelude, with no import: `map`, `filter`, `flatMap`, `any`, `fold`, `each`,
-  `length`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
+  `length`, `intToString`, `debug`, `resultOrPanic`. There is no `concatMap` (it is `flatMap`) and
   no `foldl` (it is `fold`); `concatMap` gives
   `` unbound variable `concatMap`; did you mean `flatMap`? (Haskell's `concatMap` is `flatMap` in Medaka) ``.
 

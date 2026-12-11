@@ -238,6 +238,9 @@ prop "a box is as large as its sides" (w : Int) (h : Int) =
 `medaka test shape_test.mdk` runs that file, and `medaka test` on the directory
 runs it and `shape.mdk` both. A module's doctests are part of the module:
 `medaka test shape.mdk` runs them, and running the test file alone does not.
+Given a directory, `medaka test` takes every `.mdk` file under it, subdirectories
+included: it runs each test file and the doctests of each module. A script in the
+directory is checked for doctests like any other file, and its `main` is not run.
 
 ## `repl`
 
