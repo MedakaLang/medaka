@@ -517,8 +517,16 @@ test "a failure inside a statement or an argument is reported where it lies" =
       Some (2, 16, "expected an expression"),
       Some (5, 0, "unexpected line break; expected `]`"),
       Some (4, 14, "expected an expression"),
-      Some (1, 18, "expected an expression"),
-      Some (1, 15, "expected an expression"),
+      Some (
+        1,
+        18,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
+      Some (
+        1,
+        15,
+        "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it",
+      ),
       Some (2, 6, "unexpected line break; expected `then`"),
     ]
     (map parseVerdict [

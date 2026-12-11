@@ -473,6 +473,8 @@ punField : String -> RecPatField
 punLabel : Expr -> Option String
 punLabels : List Expr -> Option (List String)
 rangeAfter : Expr -> Bool -> ParserE <> Expr
+rangeHi : ParserE <> Expr
+rangeHiFor : Token -> ParserE <> Expr
 recPatFieldOf : String -> Expr -> RecPatField
 recordFieldExpr : ParserE <> (List String, Expr)
 recordFieldExprRest : List String -> Token -> ParserE <> (List String, Expr)

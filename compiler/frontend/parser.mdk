@@ -954,7 +954,7 @@ indexOrSliceRest _ _ _ = failP "expected `..`, `..=` or `]` in the index"
 sliceHi : Expr -> Expr -> Bool -> Parser Expr
 sliceHi e lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   postfixTail (ESlice e lo hi incl)
 
@@ -1493,9 +1493,22 @@ listAfterComma first _ = defer
 rangeAfter : Expr -> Bool -> Parser Expr
 rangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRBracket
   deferPure (ERangeList lo hi incl)
+
+-- The upper bound of a range or a slice.  `..<` is how other languages spell
+-- the range `..` is here.
+rangeHi : Parser Expr
+rangeHi = defer
+  t <- peekP
+  rangeHiFor t
+
+rangeHiFor : Token -> Parser Expr
+rangeHiFor TLt =
+  failP
+    "`..` already stops before its upper bound: write `lo..hi`, or `lo..=hi` to include it"
+rangeHiFor _ = parseExpr
 
 -- array literal `[| e, … |]`
 parseArray : Parser Expr
@@ -1542,7 +1555,7 @@ arrayAfterComma first _ = defer
 arrayRangeAfter : Expr -> Bool -> Parser Expr
 arrayRangeAfter lo incl = defer
   advance
-  hi <- parseExpr
+  hi <- rangeHi
   expectTok TRArray
   deferPure (ERangeArray lo hi incl)
 
