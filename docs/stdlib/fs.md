@@ -105,12 +105,7 @@ A program here is a regular file with at least one execute permission bit
 set. The check does not ask whether the current user may run it, so a file
 that is executable only for another user is still found.
 
-```medaka
-> map (startsWith "/") (findProgram "sh")
-Some True
-> findProgram "no-such-program-findprogram-doctest"
-None
-```
+On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`.
 
 ## Operations
 

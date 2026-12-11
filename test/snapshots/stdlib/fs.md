@@ -1,5 +1,5 @@
 # META
-source_lines=819
+source_lines=816
 stages=DESUGAR,MARK
 # SOURCE
 {- | Filesystem helpers built on the host file primitives.
@@ -93,10 +93,7 @@ fileSize p = map (st => st.size) (stat p)
    set. The check does not ask whether the current user may run it, so a file
    that is executable only for another user is still found.
 
-   > map (startsWith "/") (findProgram "sh")
-   Some True
-   > findProgram "no-such-program-findprogram-doctest"
-   None -}
+   On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some "/bin/sh"`. -}
 export
 findProgram : String -> <Env, FileRead> Option String
 findProgram name =

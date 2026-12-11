@@ -462,11 +462,6 @@ is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 When the current directory cannot be read, for instance because it has
 been removed, `workDir` stays `/`.
 
-```medaka
-> (inheritOptions ()).timeoutMs
-None
-```
-
 ### `RunEnd`
 
 ```

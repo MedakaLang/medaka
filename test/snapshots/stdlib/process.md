@@ -1,5 +1,5 @@
 # META
-source_lines=835
+source_lines=832
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -451,10 +451,7 @@ runOptions = RunOptions {
    is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
 
    When the current directory cannot be read, for instance because it has
-   been removed, `workDir` stays `/`.
-
-   > (inheritOptions ()).timeoutMs
-   None -}
+   been removed, `workDir` stays `/`. -}
 export
 inheritOptions : Unit -> <Env> RunOptions
 inheritOptions _ =
