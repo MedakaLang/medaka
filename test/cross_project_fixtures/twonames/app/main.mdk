@@ -1,9 +1,10 @@
--- Reaches `shared/lib/shared.mdk` under the dep name `sh`; the `mid` dependency
--- reaches the SAME file under the dep name `core2`.  The shared module declares an
+-- Reaches `shared/lib/shared.mdk` as `../shared`; the `mid` dependency declares
+-- the same key as `../mid/../shared`, the SAME file under a second spelling of
+-- its path.  The shared module declares an
 -- `export impl Tagger Int`, so a double-load (two canonical ids) trips
 -- `conflicting impl`.  The F1b two-names fix realpath-canonicalizes both dep roots
 -- so both spellings collapse to one canonical module id and the file loads once.
-import sh.lib.shared.{bump}
+import shared.lib.shared.{bump}
 import mid.helper.{helperVal}
 
 main =

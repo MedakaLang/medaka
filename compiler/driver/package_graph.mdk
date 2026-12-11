@@ -31,6 +31,11 @@
 --     import segment.
 --   * A path line of a package that lies in a cache entry names a directory
 --     inside that entry.
+--   * A dependency is a package: its directory holds a `medaka.toml` that
+--     states a `[package] name`, and is not the stdlib's or inside it.
+--   * A dependency is declared under its package's own name: a line whose
+--     key is not the `[package] name` of the directory it names is the one
+--     fault of that line.
 --
 -- Reading the disk (`readFacts`) is kept apart from deciding (`decide`), so
 -- the decision is a function of what was read and not of the order it was read
@@ -979,7 +984,10 @@ public export data Shadowed = Shadowed {
 -- one carried) whose directory is outside it; `UnreadLine` a line the reader
 -- refuses outside `[dependencies]`; `ManifestUnread manifest line reason` a
 -- key of the manifest whose value its reader refuses (`driver.manifest_keys`),
--- at its line, or a manifest that exists and cannot be read, which has no line.
+-- at its line, or a manifest that exists and cannot be read, which has no line;
+-- `KeyNotName line name` a line whose key is not the `[package] name` of the
+-- package it names; `NamesNoPackage line unnamed` a line whose directory is not
+-- a package a dependency can be, `unnamed` saying why.
 public export data PackageError =
   | TwoRoots DepLine DepLine
   | ShadowingName DepLine Shadowed
@@ -991,6 +999,17 @@ public export data PackageError =
   | LeavesEntry DepLine String
   | UnreadLine Unread
   | ManifestUnread String (Option Int) String
+  | KeyNotName DepLine String
+  | NamesNoPackage DepLine Unnamed
+  deriving (Eq, Debug)
+
+-- Why a directory a dependency line names is no package: it holds no
+-- `medaka.toml`, its `medaka.toml` states no `[package] name` the reader reads,
+-- or it is the stdlib, whose modules are imported by their own names.
+public export data Unnamed =
+  | NoManifest
+  | NoName
+  | TheStdlib
   deriving (Eq, Debug)
 
 -- The (manifest, line) of each line [err] is at.
@@ -1007,6 +1026,8 @@ faultSites (LeavesEntry l _) = [siteOf l]
 faultSites (UnreadLine u) = [(u.urManifest, u.urLine)]
 faultSites (ManifestUnread manifest (Some n) _) = [(manifest, n)]
 faultSites (ManifestUnread _ None _) = []
+faultSites (KeyNotName l _) = [siteOf l]
+faultSites (NamesNoPackage l _) = [siteOf l]
 
 -- The manifests [err] is in, one for each line it is at; a fault of a key or of
 -- an unreadable manifest is in its manifest whether or not it has a line.
@@ -1042,6 +1063,10 @@ rootDependent (NoCacheDirectory _) = True
 rootDependent (LeavesEntry _ _) = True
 rootDependent (UnreadLine _) = False
 rootDependent (ManifestUnread _ _ _) = False
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (KeyNotName _ _) = True
+-- a dependency's line the root names too is replaced, and not judged
+rootDependent (NamesNoPackage _ _) = True
 
 siteOf : DepLine -> (String, Int)
 siteOf l = (l.dlManifest, l.dlLine)
@@ -1076,7 +1101,10 @@ data LineFact = LineFact {
 -- fault of a manifest that cannot be read; `fDirs` the directory each was
 -- read from, spelled as its manifest's faults spell it; `fHeld` the packages
 -- whose directory holds a manifest (read, whether or not it could be);
--- `fRootOnly` the faults of the keys the entry's manifest alone is judged for.
+-- `fRootOnly` the faults of the keys the entry's manifest alone is judged for;
+-- `fNames` the `[package] name` each package states, keyed alike; `fUnnamed`
+-- each package whose directory holds no manifest, or whose manifest was read
+-- and states no `[package] name`, keyed alike.
 data Facts = Facts {
   fRoots : List String,
   fStdlib : Option String,
@@ -1089,6 +1117,8 @@ data Facts = Facts {
   fDirs : OrdMap String,
   fHeld : OrdMap Unit,
   fRootOnly : List PackageError,
+  fNames : OrdMap String,
+  fUnnamed : OrdMap Unnamed,
 }
 
 readFacts : (String -> <IO> Option String) ->
@@ -1114,6 +1144,8 @@ readFacts findRoot entry roots =
     fDirs = read.rpDirs,
     fHeld = read.rpHeld,
     fRootOnly = read.rpRootOnly,
+    fNames = read.rpNames,
+    fUnnamed = read.rpUnnamed,
   }
 
 -- The stdlib is the last root of a load; every caller orders its roots so.  A
@@ -1126,8 +1158,9 @@ lastRoot roots = match reverseL roots
 -- What `readPackages` read, each map keyed by a package's identity: its
 -- dependency lines, the lines of its manifest the reader refuses outside
 -- `[dependencies]`, the faults of its manifest's keys, and the directory it
--- was read from, the packages whose directory holds a manifest, and the faults
--- of the keys only the root package's manifest is judged for.
+-- was read from, the packages whose directory holds a manifest, the faults
+-- of the keys only the root package's manifest is judged for, the name each
+-- package states, and why each package that states none has none.
 data ReadPackages = ReadPackages {
   rpLines : OrdMap (List LineFact),
   rpUnread : OrdMap (List Unread),
@@ -1135,6 +1168,8 @@ data ReadPackages = ReadPackages {
   rpDirs : OrdMap String,
   rpHeld : OrdMap Unit,
   rpRootOnly : List PackageError,
+  rpNames : OrdMap String,
+  rpUnnamed : OrdMap Unnamed,
 }
 
 -- Every package reachable through any line from the root package's directory
@@ -1156,6 +1191,8 @@ readPackages cachePkg rootDir rootCanon stdlib = go [(rootCanon, rootDir)] noneR
       rpDirs = omEmpty,
       rpHeld = omEmpty,
       rpRootOnly = [],
+      rpNames = omEmpty,
+      rpUnnamed = omEmpty,
     }
     go [] acc = acc
     go ((c, dir) :: rest) acc =
@@ -1173,16 +1210,28 @@ readPackages cachePkg rootDir rootCanon stdlib = go [(rootCanon, rootDir)] noneR
           rpDirs = omInsert c dir acc.rpDirs,
           rpHeld = if read.prHeld then omInsert c () acc.rpHeld else acc.rpHeld,
           rpRootOnly = acc.rpRootOnly ++ read.prRootOnly,
+          rpNames = match read.prName
+            Some n => omInsert c n acc.rpNames
+            None => acc.rpNames,
+          rpUnnamed = match read.prUnnamed
+            Some why => omInsert c why acc.rpUnnamed
+            None => acc.rpUnnamed,
         }
 
 -- What one manifest says: its dependency lines, the faults of the keys it
 -- states, those of them that only the root package's manifest is judged for,
--- and whether the directory holds a manifest at all.
+-- whether the directory holds a manifest at all, and the `[package] name` it
+-- states, when the reader takes it, and why it states none when it does not
+-- (`prUnnamed`: no manifest, or a manifest the reader read that has no
+-- `[package] name`; an unreadable manifest, or a `name` of another type, is a
+-- fault of its own and has no reason here).
 data PackageRead = PackageRead {
   prSaid : List Said,
   prKeyFaults : List PackageError,
   prRootOnly : List PackageError,
   prHeld : Bool,
+  prName : Option String,
+  prUnnamed : Option Unnamed,
 }
 
 -- What the lines of `<dir>/medaka.toml` say, git sources placed under the
@@ -1202,12 +1251,18 @@ readPackage isRoot dir =
         prKeyFaults = map faultOfKey judged,
         prRootOnly = map faultOfKey (filter (f => not (elem f shared)) judged),
         prHeld = True,
+        prName = resultOr None (packageNameOf ls),
+        prUnnamed = match packageNameOf ls
+          Ok None => Some NoName
+          _ => None,
       }
     Ok None => PackageRead {
       prSaid = [],
       prKeyFaults = [],
       prRootOnly = [],
       prHeld = False,
+      prName = None,
+      prUnnamed = Some NoManifest,
     }
     Err why => PackageRead {
       prSaid = [],
@@ -1216,6 +1271,8 @@ readPackage isRoot dir =
       ],
       prRootOnly = [],
       prHeld = True,
+      prName = None,
+      prUnnamed = None,
     }
 
 -- The canonical spellings of [dirs], as a set.
@@ -1567,7 +1624,13 @@ lineFaults facts choice clashing c lf =
   if replaced facts choice c lf then
     shadow
   else
-    shadow ++ sourceFaults facts clashing c lf
+    let own = sourceFaults facts clashing c lf
+    if any isNamingFault own then own else shadow ++ own
+
+isNamingFault : PackageError -> Bool
+isNamingFault (KeyNotName _ _) = True
+isNamingFault (NamesNoPackage _ _) = True
+isNamingFault _ = False
 
 sourceFaults : Facts -> OrdMap Unit -> String -> LineFact -> List PackageError
 sourceFaults facts clashing c lf =
@@ -1577,7 +1640,9 @@ sourceFaults facts clashing c lf =
     GitSource _ _ =>
       if not lf.lfPlaced then
         [NoCacheDirectory l]
-      else if present lf || omHasKey l.dlName clashing then
+      else if present lf then
+        namingFault facts clashing lf
+      else if omHasKey l.dlName clashing then
         []
       else if lf.lfOnDisk == AFile then
         [NotADirectory l]
@@ -1586,9 +1651,43 @@ sourceFaults facts clashing c lf =
     PathSource => match entryLeft facts c lf
       Some entry => [LeavesEntry l entry]
       None => match lf.lfOnDisk
-        ADirectory => []
+        ADirectory => namingFault facts clashing lf
         AFile => [NotADirectory l]
         Absent => [MissingDirectory l]
+
+-- The fault of the line [lf] whose directory is no package a dependency can be
+-- (the stdlib, a directory with no manifest, a manifest with no `[package]
+-- name`), or whose key is not the `[package] name` of the package it names.  A
+-- name two directories require is the two-roots fault's.  A manifest with
+-- refused lines is faulted for them alone, and a manifest the reader cannot
+-- read, or whose `name` is of another type, has a fault of its own.
+namingFault : Facts -> OrdMap Unit -> LineFact -> List PackageError
+namingFault facts clashing lf
+  | omHasKey lf.lfLine.dlName clashing = []
+  | isStdlibDir facts lf.lfCanon = [NamesNoPackage lf.lfLine TheStdlib]
+  | otherwise = match omLookup lf.lfCanon facts.fNames
+    Some name =>
+      if name /= lf.lfLine.dlName then [KeyNotName lf.lfLine name] else []
+    None => match omLookup lf.lfCanon facts.fUnnamed
+      Some NoName =>
+        if hasUnread facts lf.lfCanon then
+          []
+        else
+          [NamesNoPackage lf.lfLine NoName]
+      Some why => [NamesNoPackage lf.lfLine why]
+      None => []
+
+-- Whether the canonical directory [c] is the stdlib's or lies inside it.
+isStdlibDir : Facts -> String -> Bool
+isStdlibDir facts c = match facts.fStdlib
+  Some s =>
+    let root = optionOr s (omLookup s facts.fCanon)
+    c == root || startsWith "\{root}/" c
+  None => False
+
+-- Whether the manifest of the package [c] has a line the reader refuses.
+hasUnread : Facts -> String -> Bool
+hasUnread facts c = not (isEmpty (optionOr [] (omLookup c facts.fUnread)))
 
 -- The cache entry holding the package [c], when [lf], one of its path lines,
 -- names a directory outside that entry.  Judged by where the package lies, not

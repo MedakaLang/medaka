@@ -1,5 +1,5 @@
 # META
-source_lines=465
+source_lines=479
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -137,10 +137,12 @@ export
 startTag : Int -> String
 startTag i = "\{intToString i}.start"
 
--- A scratch probe imports the runtime catalog through this generated dependency
--- name.  It is deliberately separate from the probe's aliases: dependency
--- resolution happens before ordinary module search roots, so a target sibling
--- named `runtime.mdk` cannot supply the probe's printing or RNG externs.
+-- A scratch probe imports the stdlib's `runtime` and `io` through a generated
+-- package of this name, written beside the scratch manifest by
+-- `scratchProbeManifest`.  It is deliberately separate from the probe's
+-- aliases: dependency resolution happens before ordinary module search roots,
+-- so a target sibling named `runtime.mdk` cannot supply the probe's printing
+-- or RNG externs.
 export
 runtimeDependencyPrefix : String
 runtimeDependencyPrefix = "np_runtime_dep_"
@@ -149,6 +151,18 @@ export
 runtimeDependencyName : String -> String
 runtimeDependencyName nonce =
   runtimeDependencyPrefix ++ replaceAll "-" "_" nonce
+
+-- The generated package's two modules, as an import names them.  Their files
+-- (`rt.mdk`, `sys.mdk`) are written by `scratchProbeManifest`, whose names
+-- these must match.  They cannot be called `runtime` or `io`: the package's own
+-- root is searched before the stdlib, so such a module would import itself.
+export
+runtimeShimModule : String -> String
+runtimeShimModule nonce = runtimeDependencyName nonce ++ ".rt"
+
+export
+ioShimModule : String -> String
+ioShimModule nonce = runtimeDependencyName nonce ++ ".sys"
 
 -- A fresh per-invocation token, drawn at driver time.
 -- OS entropy keeps protocol tags independent of the program's deterministic
@@ -496,6 +510,10 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyPrefix" () (ELit (LString "np_runtime_dep_")))
 (DTypeSig true "runtimeDependencyName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
+(DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
+(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
@@ -616,6 +634,10 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "runtimeDependencyPrefix" () (ELit (LString "np_runtime_dep_")))
 (DTypeSig true "runtimeDependencyName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeDependencyName" ((PVar "nonce")) (EBinOp "++" (EVar "runtimeDependencyPrefix") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce"))))
+(DTypeSig true "runtimeShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "runtimeShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".rt"))))
+(DTypeSig true "ioShimModule" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "ioShimModule" ((PVar "nonce")) (EBinOp "++" (EApp (EVar "runtimeDependencyName") (EVar "nonce")) (ELit (LString ".sys"))))
 (DTypeSig true "mintNonce" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "mintNonce" (PWild) (EApp (EApp (EVar "nonceBytes") (EApp (EVar "osEntropyBytes") (ELit (LInt 16)))) (ELit (LInt 0))))
 (DTypeSig false "tokensRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))

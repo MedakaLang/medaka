@@ -29,11 +29,13 @@ import driver.package_graph.{
   ShadowKind(..),
   ShadowOwner(..),
   Shadowed(..),
+  Unnamed(..),
   Unread(..),
   contextOf,
   decide,
   declaredContext,
   entryDirOf,
+  faultSites,
   findManifestDir,
   gitCacheEntry,
   guessesName,
@@ -57,7 +59,7 @@ import list.{drop, take}
 import string as Str
 import support.manifest.{Opener(..), readManifestText}
 import support.manifest_test.{pickFrom}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omInsert, omKeys, omLookup}
 import support.path.{canonicalOrSelf, dirOf}
 import support.util.{joinWith, reverseL, splitNl, sortUniqS}
 import test_process.{expectSpawnOkLine, makeSymlink, medakaBin, withScratchDir}
@@ -865,6 +867,7 @@ libTree dir libFiles =
     dir
     ([
         ("app/medaka.toml", "[dependencies]\nlib = \"../libdep\"\n"),
+        ("libdep/medaka.toml", "[package]\nname = \"lib\"\n"),
         ("libdep/x.mdk", ""),
       ]
       ++ map ((path, text) => ("app/lib/\{path}", text)) libFiles)
@@ -959,6 +962,8 @@ factsFetched fetched reqs = Facts {
   fDirs = omEmpty,
   fHeld = omEmpty,
   fRootOnly = [],
+  fNames = omEmpty,
+  fUnnamed = omEmpty,
 }
 
 -- The lines of each of the packages [ps], from [reqs].
@@ -1016,6 +1021,9 @@ faultKey (BadForm l why) = "form \{l.dlManifest} \{l.dlName} \{debug why}"
 faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
 faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"
 faultKey (LeavesEntry l entry) = "leaves \{l.dlManifest} \{l.dlName} \{entry}"
+faultKey (KeyNotName l name) = "key \{l.dlManifest} \{l.dlName} \{name}"
+faultKey (NamesNoPackage l what) =
+  "unnamed \{l.dlManifest} \{l.dlName} \{debug what}"
 
 -- The faults of [facts] other than not-fetched ones, as `verdict` keys them.
 faultsBesidesFetch : Facts -> List String
@@ -1700,7 +1708,7 @@ test "a root and a path dependency are both read, the root first" = withScratchD
       dir
       [
         ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
-        ("dep/medaka.toml", ""),
+        ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
       ]
       (reading verdict => expectEach [
         (
@@ -1712,7 +1720,7 @@ test "a root and a path dependency are both read, the root first" = withScratchD
         ("valid", expectEqual [] (verdictErrors verdict)),
       ]))
 
-test "a dependency directory without a manifest is not read" = withScratchDir
+test "a dependency directory without a manifest is not read, and is refused at its line" = withScratchDir
   (dir =>
     judgedTree
       dir
@@ -1725,7 +1733,12 @@ test "a dependency directory without a manifest is not read" = withScratchDir
           "manifests",
           expectEqual ["\{dir}/app/medaka.toml"] reading.grManifests,
         ),
-        ("valid", expectEqual [] (verdictErrors verdict)),
+        (
+          "the line is the one fault",
+          expectEqual
+            [("\{dir}/app/medaka.toml", 2)]
+            (flatMap faultSites (verdictErrors verdict)),
+        ),
       ]))
 
 test "a dependency manifest that cannot be read is read, with its fault" = withScratchDir
@@ -1897,6 +1910,18 @@ test "a fault depends on the root when another root reading its manifest can say
       "an unreadable manifest: read alike by every reader"
       (ManifestUnread "/d/medaka.toml" None "is a directory")
       False,
+    row
+      "a key that is not its package's name: the root may name the line, replacing it"
+      (KeyNotName named "gamma")
+      True,
+    row
+      "a directory that is no package: the root may name the line, replacing it"
+      (NamesNoPackage named NoManifest)
+      True,
+    row
+      "the stdlib: the root may name the line, replacing it"
+      (NamesNoPackage named TheStdlib)
+      True,
   ]
 
 test "one dependency's manifest is judged otherwise under a root that names its line" =
@@ -1909,5 +1934,236 @@ test "one dependency's manifest is judged otherwise under a root that names its 
     (
       "a root that names it: the line is replaced and not judged",
       expectEqual ["ok"] (verdict (factsOf (reqs ++ [req "/r" "g" "/p3"]))),
+    ),
+  ]
+
+-- The tree of [reqs], each package of [stated] naming itself as its second says.
+namedTree : List Requirement -> List (String, String) -> Facts
+namedTree reqs stated =
+  let facts = factsOf reqs
+  { facts |
+    fNames = omFromPairs stated omEmpty,
+  }
+
+-- The faults of [facts], none when it is accepted.
+errorsOf : Facts -> List PackageError
+errorsOf facts = match verdictOf facts
+  Ok _ => []
+  Err errs => errs
+
+test "a key that is not the name of the package it names is one fault at its line" =
+  let reqs = [req "/r" "g" "/p1"]
+  expectEach [
+    (
+      "another name",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict (namedTree reqs [("/p1", "gamma")])),
+    ),
+    (
+      "the same name",
+      expectEqual ["ok"] (verdict (namedTree reqs [("/p1", "g")])),
+    ),
+    (
+      "a case apart",
+      expectEqual
+        ["key /r/medaka.toml g G"]
+        (verdict (namedTree reqs [("/p1", "G")])),
+    ),
+    ("no name stated", expectEqual ["ok"] (verdict (namedTree reqs []))),
+    (
+      "its site is the line",
+      expectEqual
+        [("/r/medaka.toml", 1)]
+        (flatMap faultSites (errorsOf (namedTree reqs [("/p1", "gamma")]))),
+    ),
+  ]
+
+-- The requirements of the two tables that judge a line only when it is
+-- followed, placed and alone: `a` is the root's dependency and `g` is its
+-- own line.
+followedReqs : List Requirement
+followedReqs = [req "/r" "a" "/p1", req "/p1" "g" "/p2"]
+
+-- The tree in which the names `g` two directories require are the two-roots
+-- fault's alone.
+twoRootsReqs : List Requirement
+twoRootsReqs = [
+  req "/r" "a" "/p1",
+  req "/r" "b" "/p2",
+  req "/p1" "g" "/p3",
+  req "/p2" "g" "/p1",
+]
+
+-- The root's line for `g`, which shadows a module of the stdlib.
+shadowedLine : LineFact
+shadowedLine = { lineFactOf False "/r" 1 (req "/r" "g" "/p1") |
+  lfShadows = Some (shadowedAs StdlibPackage),
+}
+
+test "a line the key rule would fault is judged only when it is followed, placed and alone" =
+  let reqs = followedReqs
+  let named = [("/p1", "a"), ("/p2", "other")]
+  let shadowed = shadowedLine
+  let withShadow = namedTree [req "/r" "g" "/p1"] [("/p1", "gamma")]
+  expectEach [
+    (
+      "followed in the package that declares it",
+      expectEqual
+        ["key /p1/medaka.toml g other"]
+        (verdict (namedTree reqs named)),
+    ),
+    (
+      "replaced by the root's line: not judged",
+      expectEqual
+        ["ok"]
+        (verdict
+          (namedTree (reqs ++ [req "/r" "g" "/p3"]) (named ++ [("/p3", "g")]))),
+    ),
+    (
+      "a directory that is absent: only that fault",
+      expectEqual
+        ["missing /p1/medaka.toml g"]
+        (verdict (namedTree [req "/r" "a" "/p1", req "/p1" "g" "/p4"] named)),
+    ),
+    (
+      "a name two directories are required under: only the two-roots fault",
+      expectEqual
+        ["two g /p1 /p3"]
+        (verdict
+          (namedTree twoRootsReqs [("/p1", "a"), ("/p2", "b"), ("/p3", "c")])),
+    ),
+    (
+      "the shadowing fault of the wrong key is not said beside it",
+      expectEqual
+        ["key /r/medaka.toml g gamma"]
+        (verdict { withShadow |
+          fPackages = omInsert "/r" [shadowed] withShadow.fPackages,
+        }),
+    ),
+  ]
+
+-- The tree of [reqs] in which each package of [why] is the kind of unnamed it
+-- says.
+unnamedTree : List Requirement -> List (String, Unnamed) -> Facts
+unnamedTree reqs why =
+  let facts = factsOf reqs
+  { facts |
+    fUnnamed = omFromPairs why omEmpty,
+  }
+
+test "a directory that is no package is one fault at its line, whichever way it is none" =
+  let reqs = [req "/r" "g" "/p1"]
+  expectEach [
+    (
+      "no manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict (unnamedTree reqs [("/p1", NoManifest)])),
+    ),
+    (
+      "a manifest that states no name",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoName"]
+        (verdict (unnamedTree reqs [("/p1", NoName)])),
+    ),
+    (
+      "the stdlib, by its own text and never as a missing manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g TheStdlib"]
+        (verdict
+          (unnamedTree [req "/r" "g" "/stdlib"] [("/stdlib", NoManifest)])),
+    ),
+    (
+      "a directory inside the stdlib is the stdlib's: the same text, not a missing manifest",
+      expectEqual
+        ["unnamed /r/medaka.toml g TheStdlib"]
+        (verdict
+          (unnamedTree
+            [req "/r" "g" "/stdlib/crypto"]
+            [("/stdlib/crypto", NoManifest)])),
+    ),
+    (
+      "a directory beside the stdlib's, whose name begins with it, is not",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict
+          (unnamedTree [req "/r" "g" "/stdlib2"] [("/stdlib2", NoManifest)])),
+    ),
+    (
+      "its site is the line",
+      expectEqual
+        [("/r/medaka.toml", 1)]
+        (flatMap faultSites (errorsOf (unnamedTree reqs [("/p1", NoManifest)]))),
+    ),
+    (
+      "a package that states a name, or whose manifest cannot say (no record): none",
+      expectEqual ["ok"] (verdict (unnamedTree reqs [])),
+    ),
+    (
+      "the root package needs no manifest and no name",
+      expectEqual
+        ["ok"]
+        (verdict { namedTree reqs [("/p1", "g")] |
+          fUnnamed = omInsert "/r" NoManifest omEmpty,
+        }),
+    ),
+  ]
+
+namesNoPackage : PackageError -> Bool
+namesNoPackage (NamesNoPackage _ _) = True
+namesNoPackage _ = False
+
+test "a line that names no package is judged only when it is followed, placed and alone" =
+  let reqs = followedReqs
+  let facts = unnamedTree reqs [("/p2", NoManifest)]
+  let shadowed = shadowedLine
+  let withShadow = unnamedTree [req "/r" "g" "/p1"] [("/p1", NoManifest)]
+  expectEach [
+    (
+      "followed in the package that declares it",
+      expectEqual ["unnamed /p1/medaka.toml g NoManifest"] (verdict facts),
+    ),
+    (
+      "replaced by the root's line: not judged",
+      expectEqual
+        ["ok"]
+        (verdict
+          { namedTree (reqs ++ [req "/r" "g" "/p3"]) [("/p1", "a"), ("/p3", "g")] |
+            fUnnamed = omInsert "/p2" NoManifest omEmpty,
+          }),
+    ),
+    (
+      "a directory that is absent: only that fault",
+      expectEqual
+        ["missing /p1/medaka.toml g"]
+        (verdict
+          (unnamedTree
+            [req "/r" "a" "/p1", req "/p1" "g" "/p4"]
+            [("/p4", NoManifest)])),
+    ),
+    (
+      "a name two directories are required under: only the two-roots fault",
+      expectEqual
+        ["two g /p1 /p3"]
+        (verdict (unnamedTree twoRootsReqs [("/p3", NoManifest)])),
+    ),
+    (
+      "the shadowing fault of the line is not said beside it",
+      expectEqual
+        ["unnamed /r/medaka.toml g NoManifest"]
+        (verdict { withShadow |
+          fPackages = omInsert "/r" [shadowed] withShadow.fPackages,
+        }),
+    ),
+    (
+      "a manifest with a line the reader refuses: that fault alone",
+      expectEqual
+        []
+        (filter
+          namesNoPackage
+          (errorsOf { unnamedTree [req "/r" "g" "/p1"] [("/p1", NoName)] |
+            fUnread = omInsert "/p1" [unread] omEmpty,
+          })),
     ),
   ]

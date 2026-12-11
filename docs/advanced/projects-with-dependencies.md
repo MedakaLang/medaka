@@ -138,9 +138,10 @@ money = "../money"
 
 Each line under `[dependencies]` is a name and a path. The path is the
 dependency's project directory, relative to this project's root. (A line can also name
-a git repository; that is [further down](#git-dependencies).) The name is
-yours to choose, and it becomes the first segment of every import from that
-project. (`medaka add`, described under git dependencies, writes a package's own name.)
+a git repository; that is [further down](#git-dependencies).) The name is the one
+the dependency's own `medaka.toml` gives its package, and it becomes the first segment
+of every import from that project. A line under another name is refused. (`medaka add`,
+described under git dependencies, writes the package's own name.)
 
 So the module `amount` of the dependency named `money` is imported as
 `money.amount`:
@@ -257,9 +258,40 @@ visibly reaching past the front door.
 
 ## Names and roots
 
-Two rules keep a dependency's name meaning one thing. Both are checked before the
+Three rules keep a dependency's name meaning one thing. All are checked before the
 program runs, on `check`, `run` and `build` alike, and the complete list of what a
 manifest may hold is in the [manifest schema](../spec/MANIFEST.md).
+
+**A dependency is declared under its package's own name.** The key under
+`[dependencies]` is the `[package] name` of the manifest in the directory it names, so a
+package has one name in every build. A project that writes
+
+```toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+g = "../gamma"
+```
+
+for a package that `../gamma/medaka.toml` names `gamma` is refused, at the manifest line,
+with the line to write:
+
+```
+./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`.
+```
+
+A dependency is a package, so its directory holds a `medaka.toml` that names it; a directory
+with none is refused at the line, and the message says what to create:
+
+```
+./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`.
+```
+
+The project that starts the build needs neither a manifest nor a name. A package whose name
+cannot be a key, such as `my-app`, is refused with the reason and no line to write: it is
+renamed in its own manifest.
 
 **A dependency's name must not be the name of something an import could already
 mean.** The key under `[dependencies]` is the first segment of every import from
@@ -279,11 +311,12 @@ list = "../mylist"
 and is refused, at the manifest line:
 
 ```
-app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../mylist"`).
+./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name.
 ```
 
-Under another key, `mylist = "../mylist"`, the same project runs, and
-`import mylist.extra` reads the library's `extra` module.
+A package named `list` cannot be a dependency of this project. Named `mylist` in its own
+manifest and declared as `mylist = "../mylist"`, it is, and `import mylist.extra` reads the
+library's `extra` module.
 
 **One name means one directory in a build.** If `alpha` and `beta` each depend on a
 `gamma`, and the two `gamma` lines point at different directories, an application
@@ -357,14 +390,13 @@ suggests and the line `add` would write are the same.
 Not every package name can be a key. A name such as `my-app` is not one import segment,
 `let` is a reserved word, `2d` starts with a digit, and `list` is a module of the
 stdlib, so a dependency under that key would be refused. For such a package the message
-leaves the key to you:
+says why and offers no line:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name.
 ```
 
-Declaring `myapp = "./inner"` and writing `import myapp.x` loads the program. The key
-is the name imports use, so the package's own name need not be it.
+The package is renamed in its own manifest, and then declared under that name.
 
 A declared package has one spelling of its imports. A different project, also named
 `app`, declares `gamma = "./vendor/gamma"` for a package that lives in its own
@@ -384,9 +416,7 @@ error: main.mdk:1:0: import `vendor.gamma.core` in main.mdk: ./vendor/gamma/core
 Writing `import gamma.core` instead loads the program. The same rule applies inside a
 dependency: a package nested in a dependency's directory is not that dependency's, and
 the fault is reported in the dependency's file, with the line to add to the dependency's
-manifest. A dependency directory that has no `medaka.toml` is a package too: the fault
-names it by its directory, and the remedy creates its manifest, `medaka.toml` holding
-`[dependencies]` and the line.
+manifest, which every dependency has.
 
 The package of a file is judged by where the file really is, as well as by how the
 import spells it. A symbolic link in your project that leads into another package's
@@ -533,10 +563,11 @@ billing = "git+file:///home/ada/billing#e57955dd754fd7194583ddd849a9e3c39a37247b
 The key is `billing` because that is the name in `billing`'s own `medaka.toml`.
 `medaka add` takes the name from the package it fetched and has no flag to choose
 another, so the name in your imports is the name the package gives itself. A package
-whose manifest has no name is refused, and the message shows the line to write by hand.
-So is a package whose name is not one import segment (`a.b`, `a-b`), holds a `'`, which
-a TOML key does not allow, or is a reserved word such as `let`; the message shows the
-name as the package wrote it, and you write the line under a name of your own choosing.
+whose manifest has no name is refused, and nothing is written. So is a package whose name
+is not one import segment (`a.b`, `a-b`), holds a `'`, which a TOML key does not allow,
+or is a reserved word such as `let`; the message shows the name as the package wrote it.
+A dependency is declared under its package's own name, so no line is offered: the package
+is added once a commit of it states a name a dependency can have.
 
 To move the dependency, add it again with another ref. `billing` gets a new function and
 a tag:

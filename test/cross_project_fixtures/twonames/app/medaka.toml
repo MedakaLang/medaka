@@ -4,5 +4,5 @@ version = "0.1.0"
 entry = "main.mdk"
 
 [dependencies]
-sh = "../shared"
+shared = "../shared"
 mid = "../mid"

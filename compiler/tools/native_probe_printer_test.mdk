@@ -100,7 +100,7 @@ test "native probes isolate their runtime catalog from a sibling runtime module"
 
 collisionManifest : String
 collisionManifest =
-  "[package]\nname = \"native_probe_manifest\"\n\n[dependencies]\nnp_runtime_dep_fixture = \".\"\n"
+  "[package]\nname = \"np_runtime_dep_fixture\"\n\n[dependencies]\nnp_runtime_dep_fixture = \".\"\n"
 
 test "native probe manifests refuse a runtime dependency collision" =
   withProjectFixtures

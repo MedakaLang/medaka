@@ -33,8 +33,8 @@ import tools.probe_backend.{
 import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
   mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, renameUserMain,
-  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix, sentinelLine,
-  startTag, tagsInOrder, valuePrintExprWith
+  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
+  runtimeShimModule, sentinelLine, startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{exprToLexableString, ppTy}
 import tools.prop_plan.{
@@ -918,7 +918,7 @@ plannedImports : String ->
   List String
 plannedImports nonce kind spellings modules graph =
   "import \{coreSource nonce kind} as \{coreAlias nonce}"
-    :: "import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}"
+    :: "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"
     :: map
       (importLine nonce spellings modules)
       (omKeys (graphImportOwners graph omEmpty))

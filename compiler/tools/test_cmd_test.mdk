@@ -2193,6 +2193,7 @@ test "an exempt target importing a dependency's dependency is refused with check
           "[package]\nname = \"a\"\n\n[dependencies]\nb = \"../b\"\n",
         ),
         ("a/x.mdk", exportsV 1),
+        ("b/medaka.toml", "[package]\nname = \"b\"\n"),
         ("b/x.mdk", exportsV 2),
         ("app/und_test.mdk", testBodyImporting "b.x as B"),
       ]

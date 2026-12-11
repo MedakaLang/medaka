@@ -82,6 +82,7 @@ import tools.probe_transcript.{
   runtimeAlias,
   runtimeDependencyName,
   runtimeDependencyPrefix,
+  runtimeShimModule,
   sentinelLine,
   tagsInOrder,
   valuePrintExprWith,
@@ -380,8 +381,7 @@ doctestSection : String ->
   Section
 doctestSection nonce examples synthResults = Section {
   secPrefix = noncedPrefix sentinelBase nonce,
-  secImports =
-    ["import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}"],
+  secImports = ["import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"],
   secDecls = synthLines nonce 0 examples synthResults,
   secEntry =
     mainLines nonce 0 examples synthResults

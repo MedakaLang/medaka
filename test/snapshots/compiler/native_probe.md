@@ -1,5 +1,5 @@
 # META
-source_lines=448
+source_lines=450
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -58,6 +58,8 @@ import tools.probe_transcript.{
   renameUserMain,
   runtimeAlias,
   runtimeDependencyName,
+  runtimeShimModule,
+  ioShimModule,
 }
 import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
 import tools.native_doctest.{
@@ -271,8 +273,8 @@ mergedSource nonce tsrc sections =
   joinNl
     (distinctLines
         ([
-            "import \{runtimeDependencyName nonce}.runtime as \{runtimeAlias nonce}",
-            "import \{runtimeDependencyName nonce}.io as \{ioAlias nonce}",
+            "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
+            "import \{ioShimModule nonce} as \{ioAlias nonce}",
           ]
           ++ flatMap sectionImports sections)
         omEmpty
@@ -459,7 +461,7 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioShimModule" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testResultsFromRun" false) (mem "testSection" false))))
@@ -494,7 +496,7 @@ propResult _ = None
 (DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "mergedEntryPath" ((PVar "tmpDir") (PVar "target")) (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target")))))
 (DTypeSig false "mergedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyCon "String")))))
-(DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".runtime as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".io as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
+(DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "ioShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EVar "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "sectionImports" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionImports" ((PVar "section")) (EFieldAccess (EVar "section") "secImports"))
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
@@ -560,7 +562,7 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbe" false))))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Section" true) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "renameUserMain" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "ioShimModule" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testResultsFromRun" false) (mem "testSection" false))))
@@ -595,7 +597,7 @@ propResult _ = None
 (DTypeSig false "mergedEntryPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "mergedEntryPath" ((PVar "tmpDir") (PVar "target")) (EApp (EApp (EVar "joinPath") (EVar "tmpDir")) (EBinOp "++" (ELit (LString "np_")) (EApp (EVar "baseOf") (EVar "target")))))
 (DTypeSig false "mergedSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Section")) (TyCon "String")))))
-(DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".runtime as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeDependencyName") (EVar "nonce")))) (ELit (LString ".io as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
+(DFunDef false "mergedSource" ((PVar "nonce") (PVar "tsrc") (PVar "sections")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "distinctLines") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "ioShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionImports")) (EVar "sections")))) (EVar "omEmpty")) (EListLit (ELit (LString "")) (EApp (EVar "renameUserMain") (EVar "tsrc")) (ELit (LString "")))) (EApp (EApp (EDictApp "flatMap") (EVar "sectionDecls")) (EVar "sections"))) (EApp (EApp (EApp (EVar "entryLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "main = match ")) (EApp (EVar "$core.display") (EApp (EVar "ioAlias") (EVar "nonce")))) (ELit (LString ".getEnvOr \""))) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "\" \"\""))))) (EApp (EApp (EApp (EVar "dispatchLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "sections"))) (EListLit (ELit (LString "  _ => ()")) (ELit (LString ""))))))
 (DTypeSig false "sectionImports" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionImports" ((PVar "section")) (EFieldAccess (EVar "section") "secImports"))
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))

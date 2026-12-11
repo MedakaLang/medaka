@@ -14,6 +14,7 @@ import test.{
   expectTextContainsAll,
   expectTrue,
   fail,
+  pass,
 }
 import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
 import fs.{mkdirAll}
@@ -38,6 +39,8 @@ import driver.loader.{
   LoadError(..),
   OtherRemedy(..),
   keyAccepted,
+  keyHolder,
+  lineNotesIn,
   noImportNotes,
   otherRemedy,
   mintScopeOf,
@@ -58,12 +61,25 @@ import driver.loader.{
   textEntry,
 }
 import frontend.resolve.{TrustClass(..), moduleClass}
-import driver.loader.{PackageNotes(..), packageErrorText}
+import driver.loader.{
+  KeyHolder(..),
+  LineNote(..),
+  NotKey(..),
+  OwnKey(..),
+  OwnName(..),
+  PackageNotes(..),
+  ownKey,
+  packageErrorText,
+}
 import driver.package_graph.{
   DepLine(..),
   DepSource(..),
   FormFault(..),
   PackageError(..),
+  ShadowKind(..),
+  ShadowOwner(..),
+  Shadowed(..),
+  Unnamed(..),
   Unread(..),
   ImportTarget(..),
   contextOf,
@@ -315,13 +331,29 @@ declSpelling dir d =
   else
     "\{dir}/\{d.mdTarget}"
 
-manifestOf : String -> List MintDecl -> String -> String
-manifestOf dir decls declarer =
+-- Whether a package's manifest names it: `NamedByKey`, by the one key that
+-- declares it; `NoNames`, not at all.
+data PackageNaming = NamedByKey | NoNames deriving (Eq)
+
+-- The manifest of [declarer]: its declarations, and under `NamedByKey` and one
+-- key declares it, that key as its own name.
+manifestOf : PackageNaming -> String -> List MintDecl -> String -> String
+manifestOf naming dir decls declarer =
   let lines =
     decls
       |> filter (d => d.mdDeclarer == declarer)
       |> map (d => "\{d.mdName} = \"\{declSpelling dir d}\"")
-  stringJoin "\n" ("[dependencies]" :: lines) ++ "\n"
+  let keys =
+    decls
+      |> filter (d => d.mdTarget == declarer)
+      |> map (d => d.mdName)
+      |> sortUniqS
+  let header = if naming == NamedByKey then nameHeader keys else ""
+  "\{header}\{stringJoin "\n" ("[dependencies]" :: lines)}\n"
+
+nameHeader : List String -> String
+nameHeader [key] = "[package]\nname = \"\{key}\"\n\n"
+nameHeader _ = ""
 
 -- The declarations the package [from] makes, every one of them.
 declsOf : List MintDecl -> String -> List MintDecl
@@ -353,18 +385,26 @@ onMintTree : List String ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
 onMintTree files decls check =
-  onTree files decls (sortUniqS (map (d => d.mdDeclarer) decls)) [] check
+  onTree
+    NoNames
+    files
+    decls
+    (sortUniqS (map (d => d.mdDeclarer) decls))
+    []
+    check
 
 -- The same with a manifest in each of [manifestDirs], which hold the
--- declarations of their package, and each of [links]: (from, to) is a link
--- `<from>/ln` to the directory `<to>`.
-onTree : List String ->
+-- declarations of their package (and, under `NamedByKey`, the name its one key
+-- gives it), and each of [links]: (from, to) is a link `<from>/ln` to the
+-- directory `<to>`.
+onTree : PackageNaming ->
+  List String ->
   List MintDecl ->
   List String ->
   List (String, String) ->
   (String -> <IO> Bool) ->
   <Exec, IO, FileRead, FileWrite> Bool
-onTree files decls manifestDirs links check =
+onTree naming files decls manifestDirs links check =
   let result = withScratchDir (dir =>
     let made =
       map (r => mkdirAll r) (mintRoots dir)
@@ -374,7 +414,8 @@ onTree files decls manifestDirs links check =
     let written =
       map (f => writeFile "\{dir}/\{f}" "") files
         ++ map
-          (p => writeFile "\{dir}/\{p}/medaka.toml" (manifestOf dir decls p))
+          (p =>
+            writeFile "\{dir}/\{p}/medaka.toml" (manifestOf naming dir decls p))
           manifestDirs
         ++ map (linkUnder dir) links
     if all isOk (made ++ written) then
@@ -736,16 +777,30 @@ extentHolds : (Option Bool -> Bool) ->
   List (Int, Int) ->
   <Exec, IO, FileRead, FileWrite> Bool
 extentHolds accepts tree declared mask linkPairs =
+  extentHoldsWith NoNames accepts tree declared mask linkPairs
+
+-- The same, and under `NamedByKey` every declared package holds a manifest that
+-- names it by its one key, so the fixed rows that declare a package name it.
+extentHoldsWith : PackageNaming ->
+  (Option Bool -> Bool) ->
+  List (Int, Int, Int) ->
+  List (Int, Int, Int) ->
+  Int ->
+  List (Int, Int) ->
+  <Exec, IO, FileRead, FileWrite> Bool
+extentHoldsWith naming accepts tree declared mask linkPairs =
   let written = sortUniqS (flatMap mintFiles tree)
   let decls = map mintDecl declared
   let links = extentLinks linkPairs
   let files = linkedFiles links written
+  let targets = if naming == NamedByKey then map (d => d.mdTarget) decls else []
   let manifests =
     sortUniqS
       ("proj"
         :: map (d => d.mdDeclarer) decls
+          ++ targets
           ++ byMask extentManifestDirs ((mask % 64 + 64) % 64))
-  onTree written decls manifests links (dir =>
+  onTree naming written decls manifests links (dir =>
     accepts (extentHoldsUnder files manifests decls links dir (mintRoots dir))
       && accepts
         (extentHoldsUnder
@@ -767,13 +822,25 @@ test "a module of an undeclared package nested in the project is that package's"
 -- `proj` declares `d = proj/vendor/d`; `vendor.d.x` passes its root.
 test "a dependency inside the project is reached by its name only" =
   expectTrue
-    (extentHolds (== Some True) [(32, 0, 4), (1, 0, 4)] [(0, 1, 2)] 0 [])
+    (extentHoldsWith
+      NamedByKey
+      (== Some True)
+      [(32, 0, 4), (1, 0, 4)]
+      [(0, 1, 2)]
+      0
+      [])
 
 -- `proj` declares `a = dA`, `dA/sub` holds a manifest, and `dA/sub/x.mdk` is
 -- spelled `sub.x` from `dA` and `a.sub.x` from the project.
 test "a package nested in a dependency is not the dependency's" =
   expectTrue
-    (extentHolds (== Some True) [(64, 0, 4), (8, 0, 4)] [(0, 0, 0)] 8 [])
+    (extentHoldsWith
+      NamedByKey
+      (== Some True)
+      [(64, 0, 4), (8, 0, 4)]
+      [(0, 0, 0)]
+      8
+      [])
 
 -- `proj/foo` holds a manifest, and `proj/ln` links to `proj/foo/a`, so
 -- `ln.x` from the project is `proj/foo/a/x.mdk`, a file of `proj/foo`.
@@ -782,7 +849,14 @@ test "a link from the project into a package nested in it is that package's" =
 
 -- `proj` declares `a = dA`, and `proj/ln` links to `dA/a`.
 test "a link from the project into a dependency's interior is the dependency's" =
-  expectTrue (extentHolds (== Some True) [(8, 2, 4)] [(0, 0, 0)] 0 [(0, 0)])
+  expectTrue
+    (extentHoldsWith
+      NamedByKey
+      (== Some True)
+      [(8, 2, 4)]
+      [(0, 0, 0)]
+      0
+      [(0, 0)])
 
 -- `proj/ln` links to `std/a`, a directory of the stdlib.
 test "a link from the project into the stdlib is the stdlib's" =
@@ -825,15 +899,17 @@ test "a directory above the importer is only steps up" =
 -- ── the step a fault of a file of another package names ─────────────────────
 
 -- The message of an import of `inner.y` from the package `app` that reaches a
--- file of the package `inner`, whose step is [remedy].
-otherPackageText : OtherRemedy -> String
-otherPackageText remedy =
+-- file of the package `inner`, whose step is [remedy] and whose name is no key
+-- for [rename] to say so.
+otherPackageText : OtherRemedy -> Option String -> String
+otherPackageText remedy rename =
   let notes = { noImportNotes |
     inImporter = Some "app",
     inOwner = Some "inner",
     inManifest = Some "./medaka.toml",
     inPath = Some "../c/pkg/j5/abc/inner",
     inRemedy = remedy,
+    inRename = rename,
   }
   let target = OtherPackage "/c/pkg/j5/abc/inner/y.mdk" "/c/pkg/j5/abc/inner"
   loadErrorMessage (LoadImport "j5.inner.y" "app/viaj5.mdk" target None notes)
@@ -841,21 +917,45 @@ otherPackageText remedy =
 test "a package inside a fetched copy that no manifest names is not offered as a path" =
   expectEqual
     "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `inner` from its own source."
-    (otherPackageText (FetchedBoundary None))
+    (otherPackageText (FetchedBoundary None) None)
 
-test "a package whose name is a key is added under that key, and any other under a key of the importer's choice" = expectEach
+test "a package whose name is a key is added under that key, and any other is renamed" = expectEach
   [
     (
       "a key",
       expectEqual
         "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml."
-        (otherPackageText AddLine),
+        (otherPackageText AddLine None),
     ),
     (
       "no key",
       expectEqual
-        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Declare it under a key of your choice: `<key> = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import <key>.y`."
-        (otherPackageText ChooseKey),
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name."
+        (otherPackageText
+          RenamePackage
+          (Some
+            "`inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name.")),
+    ),
+  ]
+
+-- A line the root manifest replaces says the same as no declaration: the
+-- package's own name as the key when a manifest takes it, else a rename.
+test "a replaced line offers the package's own name as the key, or a rename" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import inner.y`."
+        (otherPackageText (Overridden "k" "root" "../other") None),
+    ),
+    (
+      "a rename",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml."
+        (otherPackageText
+          (Overridden "k" "root" "../other")
+          (Some
+            "Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml.")),
     ),
   ]
 
@@ -903,7 +1003,7 @@ writeTree dir files =
 
 remedyKind : OtherRemedy -> String
 remedyKind AddLine = "add a line"
-remedyKind ChooseKey = "choose a key"
+remedyKind RenamePackage = "rename the package"
 remedyKind _ = "other"
 
 -- The step offered for the package at [boundary], named by its last segment,
@@ -928,14 +1028,14 @@ needs (Err e) _ = Fail e "a written tree" "none"
 needs (Ok a) k = k a
 
 -- An importer in the dependency `d`, whose nested package `foo` is named as a
--- top-level directory of the root package `app`, is offered a key of its
--- choice; the nested package `bar` is offered a line.
-test "a dependency's nested package named like a directory of the root package is offered a key of the importer's choice" = withScratchDir
+-- top-level directory of the root package `app`, is renamed; the nested package
+-- `bar` is offered a line.
+test "a dependency's nested package named like a directory of the root package is offered a rename" = withScratchDir
   (dir => needs (writeTree dir [
     ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
     ("app/foo/z.mdk", ""),
     ("app/main.mdk", ""),
-    ("d/medaka.toml", ""),
+    ("d/medaka.toml", "[package]\nname = \"d\"\n"),
     ("d/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
     ("d/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
   ]) (_ =>
@@ -943,7 +1043,7 @@ test "a dependency's nested package named like a directory of the root package i
     expectEach [
       (
         "named like a directory of the root package",
-        expectEqual "choose a key" (remedyFor dir d d "\{d}/foo"),
+        expectEqual "rename the package" (remedyFor dir d d "\{d}/foo"),
       ),
       (
         "named like nothing there",
@@ -953,7 +1053,7 @@ test "a dependency's nested package named like a directory of the root package i
 
 -- A key the importer's manifest declares already, for another directory, is
 -- no key for a nested package: the line would be declared twice.
-test "a nested package named like a key the importer declares is offered a key of the importer's choice" = withScratchDir
+test "a nested package named like a key the importer declares is offered a rename" = withScratchDir
   (dir => needs (writeTree dir [
     (
       "app/medaka.toml",
@@ -962,13 +1062,15 @@ test "a nested package named like a key the importer declares is offered a key o
     ("app/main.mdk", ""),
     ("app/sub/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
     ("app/sub/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
-    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+    ("other/medaka.toml", "[package]\nname = \"foo\"\n"),
   ]) (_ =>
     let app = "\{dir}/app"
     expectEach [
       (
         "named like a declared key",
-        expectEqual "choose a key" (remedyFor dir app app "\{app}/sub/foo"),
+        expectEqual
+          "rename the package"
+          (remedyFor dir app app "\{app}/sub/foo"),
       ),
       (
         "named like no declared key",
@@ -976,11 +1078,51 @@ test "a nested package named like a key the importer declares is offered a key o
       ),
     ]))
 
+-- The (manifest, line, name) of a dependency line whose key is not its
+-- package's name.
+keyFaultOf : PackageError -> List (String, Int, String)
+keyFaultOf (KeyNotName l name) = [(l.dlManifest, l.dlLine, name)]
+keyFaultOf _ = []
+
+-- The key of a dependency is the name its package states: `foo` for the
+-- package `other` is refused at its line, and the same line for the package
+-- `foo` is not.
+test "a dependency declared under another name than its package's is a fault at its line" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("app/medaka.toml", "[dependencies]\nfoo = \"../other\"\n"),
+    ("app/main.mdk", ""),
+    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+    ("same/medaka.toml", "[dependencies]\nfoo = \"../named\"\n"),
+    ("same/main.mdk", ""),
+    ("named/medaka.toml", "[package]\nname = \"foo\"\n"),
+  ]) (_ => expectEach [
+    (
+      "another name",
+      match packageGraphOf "\{dir}/app/main.mdk" ["\{dir}/app", "stdlib"]
+        Ok _ => fail "the tree was accepted"
+        Err errs =>
+          expectEqual
+            [("\{dir}/app/medaka.toml", 2, "other")]
+            (flatMap keyFaultOf errs),
+    ),
+    (
+      "its own name",
+      match packageGraphOf "\{dir}/same/main.mdk" ["\{dir}/same", "stdlib"]
+        Ok _ => pass
+        Err errs => expectEqual [] errs,
+    ),
+  ]))
+
 -- The text of a refused line of /m/medaka.toml at line 4.
 unreadText : String -> String -> String
 unreadText text why =
   packageErrorText
-    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    PackageNotes {
+      pnRootManifest = "/m/medaka.toml",
+      pnNames = [],
+      pnNotKeys = [],
+      pnLineNotes = [],
+    }
     (UnreadLine Unread {
       urManifest = "/m/medaka.toml",
       urLine = 4,
@@ -1011,7 +1153,12 @@ test "a refused line prints a control byte of its text and reason escaped, and a
 faultText : PackageError -> String
 faultText err =
   packageErrorText
-    PackageNotes { pnRootManifest = "/m/medaka.toml", pnNames = [] }
+    PackageNotes {
+      pnRootManifest = "/m/medaka.toml",
+      pnNames = [],
+      pnNotKeys = [],
+      pnLineNotes = [],
+    }
     err
 
 -- The line of dependency [name] at /m/medaka.toml:4 that [form] refuses.
@@ -1059,16 +1206,646 @@ test "a fault prints no control byte: the key a multi-line opener opens and a de
     (
       "a dependency name that is not one segment",
       expectEqual
-        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name."
+        "/m/medaka.toml:4: dependency name `d\\nFAKE` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest."
         (faultText (badLine "d\nFAKE" NotAName)),
     ),
     (
       "a name without a control byte prints as it is",
       expectEqual
-        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot."
+        "/m/medaka.toml:4: dependency name `d.e` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest."
         (faultText (badLine "d.e" DottedName)),
     ),
   ]
+
+-- The text of [err] when the faults of the load stand in [names] (the package
+-- behind each manifest), [notKeys] and [lineNotes].
+textUnder : List (String, String) ->
+  List (String, NotKey) ->
+  List (String, LineNote) ->
+  PackageError ->
+  String
+textUnder names notKeys lineNotes err =
+  packageErrorText
+    PackageNotes {
+      pnRootManifest = "/m/medaka.toml",
+      pnNames = names,
+      pnNotKeys = notKeys,
+      pnLineNotes = lineNotes,
+    }
+    err
+
+-- The line of dependency [name] at line [n] of [manifest], written [path] and
+-- resolved to [root].
+pathLineAt : String -> Int -> String -> String -> String -> DepLine
+pathLineAt manifest n name path root = DepLine {
+  dlManifest = manifest,
+  dlLine = n,
+  dlName = name,
+  dlPath = path,
+  dlSource = PathSource,
+  dlRoot = root,
+}
+
+-- The two lines of `g` that require two directories, `alpha`'s and `beta`'s.
+clashLines : (DepLine, DepLine)
+clashLines = (
+  pathLineAt "/p/a/medaka.toml" 5 "g" "../g1" "/p/a/../g1",
+  pathLineAt "/p/b/medaka.toml" 5 "g" "../g2" "/p/b/../g2",
+)
+
+clashNames : List (String, String)
+clashNames = [("/p/a/medaka.toml", "alpha"), ("/p/b/medaka.toml", "beta")]
+
+clashText : List (String, LineNote) -> String
+clashText lineNotes =
+  textUnder clashNames [] lineNotes (TwoRoots (fst clashLines) (snd clashLines))
+
+-- The start of the two-roots fault of `clashLines`, up to its remedy.
+clashLead : String
+clashLead =
+  "dependency `g` names two directories: `/p/a/../g1` (required by `alpha` at /p/a/medaka.toml:5) and `/p/b/../g2` (required by `beta` at /p/b/medaka.toml:5). One name means one directory per build"
+
+test "a name two directories are required under, which is no package's name, is the two lines' fault" = expectEach
+  [
+    (
+      "neither package is named `g`: each declaring line is rewritten",
+      expectEqual
+        "\{clashLead}, and the root manifest cannot choose: `g` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and rewrite /p/b/medaka.toml:5 as `delta = \"../g2\"`."
+        (clashText [
+          (
+            "/p/a/medaka.toml:5",
+            KeyOfNeither
+              (OwnName "gamma" OwnKeyFree)
+              (OwnName "delta" OwnKeyFree),
+          ),
+        ]),
+    ),
+    (
+      "a declaring manifest in a fetched copy asks for another commit of it",
+      expectEqual
+        "\{clashLead}, and the root manifest cannot choose: `g` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and /p/b/medaka.toml:5 is in a fetched copy of `beta`, which is not edited: use another commit of it that declares the package under its own name."
+        (clashText [
+          (
+            "/p/a/medaka.toml:5",
+            KeyOfNeither
+              (OwnName "gamma" OwnKeyFree)
+              (OwnName "delta" OwnKeyFree),
+          ),
+          ("/p/b/medaka.toml:5", InFetchedCopy),
+        ]),
+    ),
+    (
+      "the key is a package's name: the root's line is accepted, and is the remedy",
+      expectEqual
+        "\{clashLead}: declare `g` in the root manifest /m/medaka.toml to choose."
+        (clashText []),
+    ),
+  ]
+
+-- A line `util` at line 5 of the manifest of the fetched copy `json5`, naming
+-- the directory `util` inside it.
+copyLine : DepLine
+copyLine =
+  pathLineAt
+    "/c/pkg/json5/abc/medaka.toml"
+    5
+    "util"
+    "./util"
+    "/c/pkg/json5/abc/./util"
+
+-- [err] said of `copyLine`, whose manifest is a fetched copy of `json5`.
+copyText : List (String, NotKey) -> PackageError -> String
+copyText notKeys err =
+  textUnder
+    [("/c/pkg/json5/abc/medaka.toml", "json5")]
+    notKeys
+    [("/c/pkg/json5/abc/medaka.toml:5", InFetchedCopy)]
+    err
+
+copyAsks : String
+copyAsks =
+  "That manifest is in a fetched copy of `json5`, which is not edited: use another commit of it "
+
+-- The reason [why] a name is no key, noted for `copyLine`.
+copyNotKey : String -> List (String, NotKey)
+copyNotKey why = [
+  (
+    "/c/pkg/json5/abc/medaka.toml:5",
+    NotKey { nkWhy = why, nkHolder = None },
+  ),
+]
+
+test "a line of a fetched copy asks for another commit of the copy, never an edit of the cache" = expectEach
+  [
+    (
+      "a key that is not the package's name",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `util` is the package `utils` (/c/pkg/json5/abc/./util), and a dependency is declared under its package's own name. \{copyAsks}that holds `utils = \"./util\"`."
+        (copyText [] (KeyNotName copyLine "utils")),
+    ),
+    (
+      "a package name that is no key",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `util` is the package `my-lib` (/c/pkg/json5/abc/./util), and a dependency is declared under its package's own name, which `my-lib` cannot be: a dependency name is one import segment. \{copyAsks}in which the package at /c/pkg/json5/abc/./util has a name a dependency can have, declared under that name."
+        (copyText
+          (copyNotKey "a dependency name is one import segment")
+          (KeyNotName copyLine "my-lib")),
+    ),
+    (
+      "a directory with no manifest",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `util` (/c/pkg/json5/abc/./util) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. \{copyAsks}in which /c/pkg/json5/abc/./util is a package whose medaka.toml has `[package]` and `name = \"util\"`."
+        (copyText [] (NamesNoPackage copyLine NoManifest)),
+    ),
+    (
+      "a manifest with no name",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `util` (/c/pkg/json5/abc/./util) has a medaka.toml with no `[package] name` the reader reads, and a dependency is a package: a directory whose medaka.toml names it. \{copyAsks}in which /c/pkg/json5/abc/./util is a package whose medaka.toml has `[package]` and `name = \"util\"`."
+        (copyText [] (NamesNoPackage copyLine NoName)),
+    ),
+    (
+      "a key no package can have, in a directory with no manifest",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `util` (/c/pkg/json5/abc/./util) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. `util` cannot be its name: it is not a name this manifest accepts. \{copyAsks}in which /c/pkg/json5/abc/./util is a package whose medaka.toml has `[package]` and a `name` a dependency can have, declared under that name."
+        (copyText
+          (copyNotKey "it is not a name this manifest accepts")
+          (NamesNoPackage copyLine NoManifest)),
+    ),
+  ]
+
+-- A line `list` that names the directory `./x`, which is absent, and shadows
+-- the stdlib's module `list`.
+absentLine : DepLine
+absentLine = pathLineAt "/m/medaka.toml" 5 "list" "../x" "/m/../x"
+
+absentNote : List (String, LineNote)
+absentNote = [("/m/medaka.toml:5", DirectoryAbsent)]
+
+test "a name that shadows something, for a directory that does not exist, names no package to change" = expectEach
+  [
+    (
+      "a module of the stdlib, the directory present: the package is renamed",
+      expectEqual
+        "/m/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in /m/../x/medaka.toml and declare it under its new name."
+        (textUnder
+          []
+          []
+          []
+          (ShadowingName
+            absentLine
+            (Shadowed StdlibPackage ShadowModule "list"))),
+    ),
+    (
+      "a module of the stdlib, the directory absent: nothing to rename",
+      expectEqual
+        "/m/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here."
+        (textUnder
+          []
+          []
+          absentNote
+          (ShadowingName
+            absentLine
+            (Shadowed StdlibPackage ShadowModule "list"))),
+    ),
+    (
+      "a directory of the declaring package, the directory absent: only the directory is renamed",
+      expectEqual
+        "/m/medaka.toml:5: dependency `list` has the name of the directory `/m/list` of this package, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the directory `/m/list`."
+        (textUnder
+          []
+          []
+          absentNote
+          (ShadowingName
+            absentLine
+            (Shadowed DeclaringPackage ShadowDirectory "/m/list"))),
+    ),
+  ]
+
+-- `g` at line 5 of /m/medaka.toml names the package `gamma`.
+keyedLine : DepLine
+keyedLine = pathLineAt "/m/medaka.toml" 5 "g" "../gamma" "/m/../gamma"
+
+-- The fault of `keyedLine` when line 6, which names `../other` as `gamma`, is
+-- the line [held] says it is.
+heldText : (DepLine -> KeyHolder) -> String
+heldText held =
+  let other = pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "/m/../other"
+  textUnder
+    []
+    [
+      (
+        "/m/medaka.toml:5",
+        NotKey {
+          nkWhy = "`gamma` is a key this manifest declares already",
+          nkHolder = Some (held other),
+        },
+      ),
+    ]
+    []
+    (KeyNotName keyedLine "gamma")
+
+test "a key the manifest declares already is freed by the step that fits the line that holds it" = expectEach
+  [
+    (
+      "the line names the same directory: this line is the one to remove",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, and line 6 declares that directory as `gamma` already. Remove this line."
+        (heldText HeldSame),
+    ),
+    (
+      "the line is itself a key fault: its own step frees the key",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be yet: `gamma` is a key this manifest declares already (line 6), and that line is itself refused. Mend line 6 first, which frees `gamma`, then write `gamma = \"../gamma\"` here."
+        (heldText HeldFaulted),
+    ),
+    (
+      "the line names another package of that name: either is renamed",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be: `gamma` is a key this manifest declares already (line 6, for /m/../other). Rename the package in /m/../gamma/medaka.toml, or the one in /m/../other/medaka.toml, then declare it under its new name."
+        (heldText HeldOther),
+    ),
+  ]
+
+test "a package whose name is empty is called one with an empty name, and no key is offered" =
+  expectEqual
+    "/m/medaka.toml:5: dependency `g` is a package with an empty name (/m/../gamma), and a dependency is declared under its package's own name, which an empty name cannot be: a dependency name is one import segment. Rename the package in /m/../gamma/medaka.toml, then declare it under its new name."
+    (textUnder
+      []
+      [
+        (
+          "/m/medaka.toml:5",
+          NotKey {
+            nkWhy = "a dependency name is one import segment",
+            nkHolder = None,
+          },
+        ),
+      ]
+      []
+      (KeyNotName keyedLine ""))
+
+-- The start of the two lines' step in a two-roots fault of `clashLines` whose
+-- key is no package's name.
+neitherLead : String
+neitherLead =
+  "\{clashLead}, and the root manifest cannot choose: `g` is the `[package] name` of neither package, and a dependency is declared under its package's own name. The two lines are the fault: "
+
+stdlibListWhy : String
+stdlibListWhy =
+  "`list` is also the name of a module of the stdlib, so `import list.x` could mean either"
+
+emptyNameWhy : String
+emptyNameWhy = "a dependency name is one import segment"
+
+-- A two-roots fault whose line notes name the key of each line.
+neitherText : OwnName -> OwnName -> List (String, LineNote) -> String
+neitherText a b more =
+  clashText (("/p/a/medaka.toml:5", KeyOfNeither a b) :: more)
+
+test "a two-roots line is rewritten only as a name the manifest takes as a key" = expectEach
+  [
+    (
+      "a name that is a stdlib module: no line, the package is renamed first",
+      expectEqual
+        "\{neitherLead}/p/a/medaka.toml:5 has no line to write, as `list`, the name of the package at /p/a/../g1, cannot be a key (\{stdlibListWhy}); rename the package in /p/a/../g1/medaka.toml, then declare it under its new name, and rewrite /p/b/medaka.toml:5 as `delta = \"../g2\"`."
+        (neitherText
+          (OwnName "list" (OwnKeyRefused stdlibListWhy))
+          (OwnName "delta" OwnKeyFree)
+          []),
+    ),
+    (
+      "an empty name is called one",
+      expectEqual
+        "\{neitherLead}rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and /p/b/medaka.toml:5 has no line to write, as an empty name, the name of the package at /p/b/../g2, cannot be a key (\{emptyNameWhy}); rename the package in /p/b/../g2/medaka.toml, then declare it under its new name."
+        (neitherText
+          (OwnName "gamma" OwnKeyFree)
+          (OwnName "" (OwnKeyRefused emptyNameWhy))
+          []),
+    ),
+    (
+      "a name the manifest declares on another line: that line is mended first",
+      expectEqual
+        "\{neitherLead}mend line 6 of that manifest, which declares `gamma` already (for /p/a/../other), then rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and rewrite /p/b/medaka.toml:5 as `delta = \"../g2\"`."
+        (neitherText
+          (OwnName
+            "gamma"
+            (OwnKeyTaken
+              (pathLineAt
+                "/p/a/medaka.toml"
+                6
+                "gamma"
+                "../other"
+                "/p/a/../other")))
+          (OwnName "delta" OwnKeyFree)
+          []),
+    ),
+    (
+      "a name that is no key, in a fetched copy: another commit of the copy",
+      expectEqual
+        "\{neitherLead}/p/a/medaka.toml:5 is in a fetched copy of `alpha`, which is not edited: use another commit of it in which the package at /p/a/../g1 has a name a dependency can have, declared under that name (`list` cannot be a key: \{stdlibListWhy}), and rewrite /p/b/medaka.toml:5 as `delta = \"../g2\"`."
+        (neitherText (OwnName "list" (OwnKeyRefused stdlibListWhy)) (OwnName
+          "delta"
+          OwnKeyFree) [
+          ("/p/a/medaka.toml:5", InFetchedCopy),
+        ]),
+    ),
+  ]
+
+test "two packages of one name that are rewritten clash again, and the root manifest then declares the name" = expectEach
+  [
+    (
+      "both names are keys",
+      expectEqual
+        "\{neitherLead}rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and rewrite /p/b/medaka.toml:5 as `gamma = \"../g2\"`. Both packages are named `gamma`, so the two rewritten lines clash again under it: declare `gamma` in the root manifest /m/medaka.toml to choose."
+        (neitherText
+          (OwnName "gamma" OwnKeyFree)
+          (OwnName "gamma" OwnKeyFree)
+          []),
+    ),
+    (
+      "the root manifest declares the name already: it chooses, so nothing is said of the clash",
+      expectEqual
+        "\{neitherLead}rewrite /p/a/medaka.toml:5 as `gamma = \"../g1\"`, and rewrite /p/b/medaka.toml:5 as `gamma = \"../g2\"`."
+        (neitherText (OwnName "gamma" OwnKeyFree) (OwnName "gamma" OwnKeyFree) [
+          ("/p/a/medaka.toml:5", RootDeclares "gamma"),
+        ]),
+    ),
+    (
+      "the name is no key: the packages are renamed, so nothing is said of the clash",
+      expectEqual
+        "\{neitherLead}/p/a/medaka.toml:5 has no line to write, as `list`, the name of the package at /p/a/../g1, cannot be a key (\{stdlibListWhy}); rename the package in /p/a/../g1/medaka.toml, then declare it under its new name, and /p/b/medaka.toml:5 has no line to write, as `list`, the name of the package at /p/b/../g2, cannot be a key (\{stdlibListWhy}); rename the package in /p/b/../g2/medaka.toml, then declare it under its new name."
+        (neitherText
+          (OwnName "list" (OwnKeyRefused stdlibListWhy))
+          (OwnName "list" (OwnKeyRefused stdlibListWhy))
+          []),
+    ),
+  ]
+
+-- Line 5 of /m/medaka.toml, `g = "../gamma"`, whose package `gamma` needs the
+-- key line 6 holds, and line 6, `gamma = "../g"`, whose package `g` needs the
+-- key line 5 holds.
+ringText : KeyHolder -> String
+ringText held =
+  textUnder
+    []
+    [
+      (
+        "/m/medaka.toml:5",
+        NotKey {
+          nkWhy = "`gamma` is a key this manifest declares already",
+          nkHolder = Some held,
+        },
+      ),
+    ]
+    []
+    (KeyNotName keyedLine "gamma")
+
+test "key faults that hold each other's keys are rewritten at once, and a line that names no package is not renamed" = expectEach
+  [
+    (
+      "a swap: both lines at once",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be yet: `gamma` is a key this manifest declares already (line 6), and that line is itself refused: the refused lines hold each other's keys, so none is mended first. Rewrite the lines at once, each as its package's name: line 5 as `gamma = \"../gamma\"`; line 6 as `g = \"../g\"`."
+        (ringText
+          (HeldRing swapHolder [(keyedLine, "gamma"), (swapHolder, "g")])),
+    ),
+    (
+      "a ring of three lines: all three at once",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be yet: `gamma` is a key this manifest declares already (line 6), and that line is itself refused: the refused lines hold each other's keys, so none is mended first. Rewrite the lines at once, each as its package's name: line 5 as `gamma = \"../gamma\"`; line 6 as `delta = \"../g\"`; line 7 as `g = \"../d\"`."
+        (ringText
+          (HeldRing swapHolder [
+            (keyedLine, "gamma"),
+            (swapHolder, "delta"),
+            (pathLineAt "/m/medaka.toml" 7 "delta" "../d" "/m/../d", "g"),
+          ])),
+    ),
+    (
+      "a holder that names no package: its own fault is mended, or this package renamed",
+      expectEqual
+        "/m/medaka.toml:5: dependency `g` is the package `gamma` (/m/../gamma), and a dependency is declared under its package's own name, which `gamma` cannot be: `gamma` is a key this manifest declares already (line 6, for /m/../other). Line 6 names no package, so there is none to rename there: remove or mend that line (its own fault is printed with it), or rename the package in /m/../gamma/medaka.toml, then declare it under its new name."
+        (heldText HeldUnnamed),
+    ),
+  ]
+
+-- A line `list` of the manifest of the fetched copy `json5`, naming `./util`,
+-- as the copy's fault.
+shadowCopyLine : String -> DepLine
+shadowCopyLine name =
+  pathLineAt
+    "/c/pkg/json5/abc/medaka.toml"
+    5
+    name
+    "./util"
+    "/c/pkg/json5/abc/./util"
+
+shadowCopyText : List (String, LineNote) -> String -> Shadowed -> String
+shadowCopyText notes name what =
+  textUnder
+    [("/c/pkg/json5/abc/medaka.toml", "json5")]
+    []
+    (("/c/pkg/json5/abc/medaka.toml:5", InFetchedCopy) :: notes)
+    (ShadowingName (shadowCopyLine name) what)
+
+test "a name that shadows something, in a line of a fetched copy, asks for another commit of the copy" = expectEach
+  [
+    (
+      "a module of the stdlib: the package has another name",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. That manifest is in a fetched copy of `json5`, which is not edited: use another commit of it in which the package at /c/pkg/json5/abc/./util has another name, declared under that name."
+        (shadowCopyText [] "list" (Shadowed StdlibPackage ShadowModule "list")),
+    ),
+    (
+      "a module of the copy itself: the module or the package changes",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `core` has the name of the module `/c/pkg/json5/abc/core.mdk` of this package, so `import core.x` could mean either, and a package named `core` cannot be declared here. That manifest is in a fetched copy of `json5`, which is not edited: use another commit of it in which the module `/c/pkg/json5/abc/core.mdk` is renamed, or in which the package at /c/pkg/json5/abc/./util has another name, declared under that name."
+        (shadowCopyText
+          []
+          "core"
+          (Shadowed DeclaringPackage ShadowModule "/c/pkg/json5/abc/core.mdk")),
+    ),
+    (
+      "a module of the copy itself, the path no directory: only the module changes",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `core` has the name of the module `/c/pkg/json5/abc/core.mdk` of this package, so `import core.x` could mean either, and a package named `core` cannot be declared here. That manifest is in a fetched copy of `json5`, which is not edited: use another commit of it in which the module `/c/pkg/json5/abc/core.mdk` is renamed."
+        (shadowCopyText
+          [("/c/pkg/json5/abc/medaka.toml:5", DirectoryAbsent)]
+          "core"
+          (Shadowed DeclaringPackage ShadowModule "/c/pkg/json5/abc/core.mdk")),
+    ),
+    (
+      "a module of the root package is not in the copy: it is renamed there",
+      expectEqual
+        "/c/pkg/json5/abc/medaka.toml:5: dependency `app` has the name of the module `/r/app.mdk` of the root package `r`, so `import app.x` could mean either, and a package named `app` cannot be declared here. To declare it, rename the module `/r/app.mdk`. That manifest is in a fetched copy of `json5`, which is not edited: use another commit of it in which the package at /c/pkg/json5/abc/./util has another name, declared under that name."
+        (shadowCopyText
+          []
+          "app"
+          (Shadowed RootPackage ShadowModule "/r/app.mdk")),
+    ),
+  ]
+
+test "a line whose path is a file is no directory with a package, as one whose directory is absent" = expectEach
+  [
+    (
+      "a file",
+      expectEqual
+        [("/m/medaka.toml:5", DirectoryAbsent)]
+        (lineNotesIn None (NotADirectory absentLine)),
+    ),
+    (
+      "a name that shadows the stdlib, the path a file: nothing to rename",
+      expectEqual
+        "/m/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here."
+        (textUnder
+          []
+          []
+          (lineNotesIn None (NotADirectory absentLine))
+          (ShadowingName
+            absentLine
+            (Shadowed StdlibPackage ShadowModule "list"))),
+    ),
+    (
+      "the manifest of a shadowing line in the cache is a fetched copy",
+      expectEqual
+        [("/c/pkg/json5/abc/medaka.toml:5", InFetchedCopy)]
+        (lineNotesIn
+          (Some "/c/pkg")
+          (ShadowingName
+            (shadowCopyLine "list")
+            (Shadowed StdlibPackage ShadowModule "list"))),
+    ),
+  ]
+
+-- How the package name [name] reads as the key of the line `j` of
+-- `app/medaka.toml`, which holds `j = "../g1"` and `gamma = "../other"`.
+ownKeyKind : String -> String -> <IO> String
+ownKeyKind dir name =
+  let manifest = "\{dir}/app/medaka.toml"
+  let line = pathLineAt manifest 5 "j" "../g1" "\{dir}/app/../g1"
+  match ownKey (Some "stdlib") "" line name
+    OwnKeyFree => "a key"
+    OwnKeyTaken held => "taken at line \{intToString held.dlLine}"
+    OwnKeyRefused why => "refused: \{why}"
+
+test "the package name of a two-roots line is a key, a key the manifest holds, or none" = withScratchDir
+  (dir => needs (writeTree dir [
+    (
+      "app/medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\nj = \"../g1\"\ngamma = \"../other\"\nlist = \"../other\"\n",
+    ),
+    ("g1/medaka.toml", "[package]\nname = \"delta\"\n"),
+  ]) (_ => expectEach [
+    ("a free name", expectEqual "a key" (ownKeyKind dir "delta")),
+    (
+      "a name another line declares",
+      expectEqual "taken at line 6" (ownKeyKind dir "gamma"),
+    ),
+    (
+      "a stdlib module",
+      expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
+    ),
+    (
+      "a stdlib module another line declares: no key, whatever the manifest holds",
+      expectEqual "refused: \{stdlibListWhy}" (ownKeyKind dir "list"),
+    ),
+    (
+      "an empty name",
+      expectEqual "refused: \{emptyNameWhy}" (ownKeyKind dir ""),
+    ),
+  ]))
+
+-- A git line of a manifest outside the package cache.
+outsideGitLine : DepLine
+outsideGitLine = { pathLineAt "/m/medaka.toml" 5 "j" "https://x/y#abc" "/c/pkg/y/abc" |
+  dlSource = GitSource "https://x/y" "abc",
+}
+
+test "a line is in a fetched copy by where its manifest lies, not by what the line names" = expectEach
+  [
+    (
+      "a path line of a manifest in the cache",
+      expectEqual
+        [("/c/pkg/json5/abc/medaka.toml:5", InFetchedCopy)]
+        (lineNotesIn (Some "/c/pkg") (KeyNotName copyLine "utils")),
+    ),
+    (
+      "a git line of a manifest outside the cache",
+      expectEqual
+        []
+        (lineNotesIn (Some "/c/pkg") (KeyNotName outsideGitLine "y")),
+    ),
+    (
+      "a path line of a manifest outside the cache",
+      expectEqual
+        []
+        (lineNotesIn (Some "/c/pkg") (NamesNoPackage absentLine NoManifest)),
+    ),
+    (
+      "no package cache: nothing is a fetched copy",
+      expectEqual [] (lineNotesIn None (KeyNotName copyLine "utils")),
+    ),
+  ]
+
+test "the line that holds a key is the fault's own directory, a key fault, or another package" = withScratchDir
+  (dir => needs (writeTree dir [
+    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+  ]) (_ =>
+    let named = pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "\{dir}/other"
+    expectEach [
+      (
+        "the same directory",
+        expectEqual (HeldSame sameHolder) (keyHolder [] keyedLine sameHolder),
+      ),
+      (
+        "a line that is itself a key fault",
+        expectEqual
+          (HeldFaulted otherHolder)
+          (keyHolder [KeyNotName otherHolder "other"] keyedLine otherHolder),
+      ),
+      (
+        "a line that is a key fault holding the key this one's package is, and so a ring",
+        expectEqual
+          (HeldRing swapHolder [(keyedLine, "gamma"), (swapHolder, "g")])
+          (keyHolder
+            [KeyNotName keyedLine "gamma", KeyNotName swapHolder "g"]
+            keyedLine
+            swapHolder),
+      ),
+      (
+        "another package, the line no fault",
+        expectEqual (HeldOther named) (keyHolder [] keyedLine named),
+      ),
+      (
+        "another package, a key fault at another line",
+        expectEqual
+          (HeldOther named)
+          (keyHolder
+            [
+              KeyNotName
+                (pathLineAt "/m/medaka.toml" 9 "gamma" "../x" "/m/../x")
+                "x",
+            ]
+            keyedLine
+            named),
+      ),
+      (
+        "a directory that does not exist names no package",
+        expectEqual
+          (HeldUnnamed otherHolder)
+          (keyHolder [] keyedLine otherHolder),
+      ),
+    ]))
+
+-- The line that holds the key `gamma` beside `keyedLine`, whose package is `g`.
+swapHolder : DepLine
+swapHolder = pathLineAt "/m/medaka.toml" 6 "gamma" "../g" "/m/../g"
+
+-- The lines of `gamma` that hold the key beside `keyedLine`: the same directory,
+-- and another package.
+sameHolder : DepLine
+sameHolder = pathLineAt "/m/medaka.toml" 6 "gamma" "../gamma" "/m/../gamma"
+
+otherHolder : DepLine
+otherHolder = pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "/m/../other"
 
 -- ── the graph's judgement beside a load ──────────────────────────────────────
 
@@ -1087,9 +1864,12 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
 main = 1
 """,
       ),
-      ("alpha/medaka.toml", "[dependencies]\ngamma = \"../gamma1\"\n"),
-      ("gamma1/medaka.toml", ""),
-      ("gamma2/medaka.toml", ""),
+      (
+        "alpha/medaka.toml",
+        "[dependencies]\ngamma = \"../gamma1\"\n\n[package]\nname = \"alpha\"\n",
+      ),
+      ("gamma1/medaka.toml", "[package]\nname = \"gamma\"\n"),
+      ("gamma2/medaka.toml", "[package]\nname = \"gamma\"\n"),
     ]
     let written =
       forEach

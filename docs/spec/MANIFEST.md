@@ -3,9 +3,9 @@
 **Status:** CURRENT. Derived from the readers listed under "Readers" below; when a
 reader changes, re-derive the page from it. The design this schema moves toward
 is `docs/design/PACKAGES-DESIGN.md`. Git sources, `medaka fetch` and `medaka add` are
-implemented; a required manifest in every dependency and the dependency key equal to
-the package's own name are not (see "Not enforced"). Where this page and that note
-differ, this page says what the compiler does today.
+implemented, and so are a manifest in every dependency and the dependency key equal to
+the package's own name (see "The key is the package's name"). Where this page and that
+note differ, this page says what the compiler does today.
 
 **Scope:** every section and key of `medaka.toml` that a reader in `compiler/`
 consumes, the spelling each reader accepts, and what each reader does with a key
@@ -67,7 +67,7 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 
 | Section | Key | Value | Read by | Effect |
 |---|---|---|---|---|
-| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/manifest_keys.mdk:116`; `readPackageName`, `compiler/driver/package_graph.mdk:257` | Names the package in a load error. It is not an identity: a dependency's key is chosen by the project that declares it |
+| `[package]` | `name` | string | `packageNameOf`, `compiler/driver/manifest_keys.mdk:116`; `readPackageName`, `compiler/driver/package_graph.mdk:257` | Names the package in a load error, and is the key every dependency on it is declared under: a dependency line whose key is another name is a manifest fault (see "The key is the package's name"). A dependency must state one; the root package need not |
 | `[package]` | `version` | string | none | Not consulted: the reader returns the line and no module asks for it |
 | `[package]` | `entry` | string | none | Not consulted by any verb |
 | `[workspace]` | `members` | array of strings | none | Not consulted |
@@ -260,8 +260,9 @@ Each line is `name = "value"`, and the value is either a path or a git source (s
 "Git sources" below). A path is the dependency's project directory, relative to the
 directory of the manifest that holds the line (an absolute path is kept as written);
 `..` is left for the operating system to resolve. The key is the first segment of
-every import from that package: `parsec = "../parsec"` makes `parsec.lib.parser` the
-module `lib/parser.mdk` of that directory.
+every import from that package, and it is the package's own `[package] name`:
+`parsec = "../parsec"` makes `parsec.lib.parser` the module `lib/parser.mdk` of a directory
+whose manifest names the package `parsec`.
 
 A package is the directory of a manifest. The entry's package is the directory of
 the nearest manifest above the entry file; its dependencies are the lines of its
@@ -372,14 +373,14 @@ A name that is not one import segment (`json-5 = "../json5"`, line 5):
 
 <!-- fixture: forms/not-a-name -->
 ```
-./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+./medaka.toml:5: dependency name `json-5` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
 ```
 
 A name with a `'` (`json5' = "../json5"`, line 4) reads the same with its own name:
 
 <!-- fixture: reader/prime-key -->
 ```
-./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. Rename the key to such a name.
+./medaka.toml:4: dependency name `json5'` is not one import segment: a dependency name is the first segment of every import from the package, a letter or `_`, then letters, digits and `_`; not `_` alone. The key is the package's own `[package] name`, and a package whose name is not one import segment cannot be declared: rename it in its own manifest.
 ```
 
 A key that is no TOML key (`stdc++ = ""` under `[foreign-libraries]`, line 5) is a
@@ -582,7 +583,7 @@ pinline/app/medaka.toml:5: the value of dependency `json5` is not a double-quote
 A dotted name (probe `pdotted`):
 
 ```
-pdotted/app/medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. Rename the key to a name without a dot.
+./medaka.toml:5: dependency name `a.b` has a dot in it, and a dependency name is one import segment: it is the first segment of every import from the package. The key is the package's own `[package] name`, and a package whose name has a dot cannot be declared: rename it in its own manifest.
 ```
 
 A path that is a file (probe `pfiledir`):
@@ -824,13 +825,15 @@ medaka add: could not fetch object <commit> of file:///nonexistent/elsewhere/jso
 ```
 
 **The key.** The key written is the package's own `[package] name`, read from the
-manifest of the commit that was fetched. There is no flag to choose another. A package
-with no `medaka.toml`, or with none naming it, is refused and nothing is written; the
-message shows the line to write by hand:
+manifest of the commit that was fetched. There is no flag to choose another, and a key
+other than the package's name is a fault of the graph (see "The key is the package's
+name"). A package with no `medaka.toml`, or with none naming it, is refused and nothing
+is written, and no line is offered: a dependency is declared under its package's own
+name, so the package cannot be added until a commit of it states one:
 
 ```
-medaka add: the package at file://<dir>/unnamed cannot be named: it has no medaka.toml. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/unnamed#85b238208a06a6823a3e89fae035350420ed76b9"
-medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = "<name>"`, in double quotes. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/noname#e81c0809bace4923306ad7d10020bcf00a27ce3e"
+medaka add: the package at file://<dir>/unnamed cannot be named: it has no medaka.toml. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose medaka.toml states a `[package] name`.
+medaka add: the package at file://<dir>/noname cannot be named: its medaka.toml has no `[package] name` line the reader reads; a `name` line must be `name = "<name>"`, in double quotes. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose medaka.toml states a `[package] name`.
 ```
 
 A name that is not one import segment (a dependency name is a letter or `_`, then
@@ -851,17 +854,16 @@ string), names no package: the refusal is the unnamed package's, above, and it n
 line the reader refused:
 
 ```
-medaka add: the package at file://<dir>/n1 cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = "<name>"`, in double quotes. Nothing was written; add the line by hand under `[dependencies]`, naming the package as its code is imported: <name> = "git+file://<dir>/n1#<commit>"
+medaka add: the package at file://<dir>/n1 cannot be named: its medaka.toml has no `[package] name` line the reader reads (line 2, `name = 'json5'`, is not read); a `name` line must be `name = "<name>"`, in double quotes. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose medaka.toml states a `[package] name`.
 ```
 
 A reserved word of the language is refused as well, and nothing is written, because no
 `import <name>.x` can spell it (`let`, `match`, `mut` and the other keywords; `test`,
 `data` and `type` are legal in an import path and are not refused). The message shows
-the name and the line to write by hand under a name of one's own choosing, as the
-unnamed package's does:
+the name, and offers no line, as the unnamed package's does:
 
 ```
-medaka add: the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written; add the line by hand under `[dependencies]`, with a name of your own choosing: <name> = "git+file://<dir>/pkg8#179539dd66a880503c0176c10c45dcb6677977eb"
+medaka add: the package's name `let` is a reserved word of the language, so `import let.x` cannot be written. Nothing was written: a dependency is declared under its package's own name, so this package cannot be added; use a commit of it whose `[package] name` is another name.
 ```
 
 **The line.** `add` writes `<key> = "git+<url>#<commit>"` under `[dependencies]` and
@@ -953,7 +955,7 @@ bytes it had, with the fault printed as `check` prints it and exit code 1, in tw
   makes them, and the project was clean without it.
 
 ```
-<dir>/app/medaka.toml:7: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "git+file://<dir>/listpkg#88ad8264bce7ae9f4d30798308970681b010c5ba"`).
+<dir>/app/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, use a commit of the package whose `[package] name` is another name, and declare it under that name.
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -984,8 +986,8 @@ project that had no fault; the manifest is byte for byte as it was, the fault is
 printed once, and `q` is in the cache):
 
 ```
-<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "./x"`).
-<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/628642c1d84be24b1e357186956d6120fe4f0241/./x` (resolved).
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/./x` (resolved).
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -1115,7 +1117,11 @@ dependency `gamma` names two directories: `app/../alpha/../gamma1` (required by 
 
 (probe `p5351`, with `app` declaring `alpha` and `beta`, each declaring `gamma` at a
 different directory. The result does not depend on the order of the imports or of
-the lines.) Two lines for one name in one manifest are the same fault, and say so
+the lines.) When the name is the `[package] name` of neither package, the root cannot
+choose it either, because a dependency is declared under its package's own name: the
+message says the two declaring lines are the fault, each to be rewritten under its
+package's own name (a line in a fetched copy by another commit of the copy). Two lines
+for one name in one manifest are the same fault, and say so
 instead (`test/cross_project_fixtures/graph/pduplicate`, `app` declaring `gamma` on lines 7 and 8):
 
 ```
@@ -1164,30 +1170,33 @@ entry's manifest), whose modules are known by unprefixed ids as the stdlib's are
 The manifest is rejected, whichever file is the entry, at the manifest line:
 
 ```
-app/medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../fakecrypto"`).
+./medaka.toml:6: dependency `crypto` has the name of a directory `crypto` of the stdlib, so `import crypto.x` could mean either, and a package named `crypto` cannot be declared here. To declare it, rename the package in ./../fakecrypto/medaka.toml and declare it under its new name.
 ```
 
 (probe `p5341a`.) The stdlib module spelling, for `list = "../mylist"` (probe `pbare`):
 
 ```
-app/medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../mylist"`).
+./medaka.toml:6: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. To declare it, rename the package in ./../mylist/medaka.toml and declare it under its new name.
 ```
 
 The declaring package's own directory, for `lib = "../libdep"` beside a `lib/`
 directory of the package (probe `p5341b`):
 
 ```
-app/medaka.toml:6: dependency `lib` has the name of the directory `app/lib` of this package, so `import lib.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../libdep"`).
+./medaka.toml:6: dependency `lib` has the name of the directory `./lib` of this package, so `import lib.x` could mean either, and a package named `lib` cannot be declared here. To declare it, rename the directory `./lib`, or rename the package in ./../libdep/medaka.toml and declare it under its new name.
 ```
 
 A top-level directory of the declaring package that is itself a package root (I5) is
 not that package's directory, so it does not shadow the key. Two directories qualify:
 one that the package's own line declares, so `sub = "./sub"` is accepted although `sub`
-is a directory of the package (the layout of a workspace; probe `pworkbare`, which
-prints `sub-x`), and one that holds a `medaka.toml` of its own, so `lib = "../libdep"`
-is accepted beside a `lib/` that is another package (probe `pworklib`, which prints
-`libdep/x (the dependency)`: `import lib.x` reads the dependency, as the key says). A
-plain directory is still refused, as in the `p5341b` message above. A top-level `.mdk`
+is a directory of the package (the layout of a workspace; the row `extent: a dependency
+in a directory of its declaring package is accepted` of `test/cross_project_deps_test.mdk`,
+which prints `sub-x`), and one that holds a `medaka.toml` of its own, so
+`lib = "../libdep"` is accepted beside a `lib/` that is another package (probe `pworklib`,
+which prints `libdep/x (the dependency)`: `import lib.x` reads the dependency, as the key
+says). A directory a dependency line declares holds a manifest, as every dependency does,
+so it is a package root. A plain directory is still refused, as in the `p5341b` message
+above. A top-level `.mdk`
 file is a module of the package, not a package root, and still shadows the key.
 
 Only the declaring package's own lines and the manifests on disk decide which
@@ -1203,7 +1212,7 @@ same way, at the dependency's line, and the message names the root package (`tes
 where `alpha` declares `util` and `app` has a `util/` directory):
 
 ```
-app/../alpha/medaka.toml:5: dependency `util` has the name of the directory `app/util` of the root package `app`, so `import util.x` could mean either. Rename the key: the key is the name imports use (`mylib = "../utilpkg"`).
+./../alpha/medaka.toml:5: dependency `util` has the name of the directory `./util` of the root package `app`, so `import util.x` could mean either, and a package named `util` cannot be declared here. To declare it, rename the directory `./util`, or rename the package in ./../alpha/../utilpkg/medaka.toml and declare it under its new name.
 ```
 
 The check reads the package root and not the entry's directory, so the verdict is
@@ -1315,10 +1324,12 @@ error: main.mdk:1:0: import `app.apponly` in main.mdk: ./app/apponly.mdk belongs
 ```
 
 The path is written from the importer's manifest, as I1's is, and the key is the
-package's own `[package] name` (its directory's name when it has none). The line is
-offered only when that name is a key I3 accepts: one import segment that is the name of
-no module or directory of the importer's package or of the stdlib. `medaka add` writes
-the same key, so the line the remedy suggests is the line `add` would write. The fault
+package's own `[package] name` (its directory's name when its manifest names none). The
+line is offered only when that name is a key I3 accepts: one import segment that is the
+name of no module or directory of the importer's package or of the stdlib, and no key the
+importer's manifest declares already. `medaka add` writes the same key, so the line the
+remedy suggests is the line `add` would write. A dependency is declared under its package's
+own name, so no remedy offers a key other than it (see "The key is the package's name"). The fault
 is the same from every importer: from a dependency's file
 (probe `pdepnest`: `d` declares nothing, and `d/api.mdk` imports `inner.y` where
 `d/inner/` is a package; the text is printed in `d`'s file, and the line to add is for
@@ -1337,20 +1348,20 @@ error: main.mdk:1:0: import `d.inner.y` in main.mdk: ./../d/inner/y.mdk belongs 
 
 When the package's name is no key (`my-app` is not one import segment, `let` is a
 reserved word, `2d` starts with a digit, and `list`, `map` and `core` are modules of the
-stdlib), the remedy leaves the key to the importer: the line with the name as its key
-would be refused by I3, and by `add`. The extent row `extent: a package whose name is no
+stdlib), no line is offered: the line with the name as its key would be refused by I3 and
+by the key rule, and no other key is the package's name. The remedy says why and renames
+the package in its own manifest. The extent row `extent: a package whose name is no
 dependency key ...` runs each name; `my-app`, beside the entry:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to package `my-app` (./inner), not to `app`. `my-app` cannot be the key of that line: a dependency name is one import segment. Rename the package `my-app` in ./inner/medaka.toml, then declare it under its new name.
 ```
 
-Declaring `myapp = "./inner"` and writing `import myapp.x` loads the program. A nested
-package that has the importer's own name is a different package, and says so, with the
-same remedy:
+A nested package that has the importer's own name is a different package, and says so; its
+name is a key the importer's manifest accepts, and the line is offered:
 
 ```
-error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to a different package that is also named `app` (./inner), not to the one that imports it. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import <key>.x`.
+error: main.mdk:1:0: import `inner.x` in main.mdk: ./inner/x.mdk belongs to a different package that is also named `app` (./inner), not to the one that imports it. Add `app = "./inner"` under `[dependencies]` in ./medaka.toml, then write `import app.x`.
 ```
 
 The importer's own package, reached through a dependency on its parent (`outer/app/`
@@ -1361,27 +1372,33 @@ remedy is the import that reaches it from there:
 error: v2.mdk:1:0: import `outer.app.helper` in v2.mdk: ./../app/helper.mdk belongs to this package, `app` (./../app), which a dependency on its parent reaches. Write `import helper`.
 ```
 
-A dependency directory without a `medaka.toml` is a package, named by its directory, and
-the fault names it so; its manifest does not exist yet, and the remedy creates it. With
+A dependency is a package, so its directory holds a manifest, and the fault of an
+importer in a vendored dependency is the one of any manifest: the line is added there. With
 `app` declaring `d = "./vendor/d"`, `d/api.mdk` importing `inner.y`, and `vendor/d/inner/`
-a package (the extent row `extent: an importer in a dependency without a manifest ...`,
-run in `app/`):
+a package (the extent row `extent: an importer in a dependency whose manifest declares
+nothing gets the line added there`, run in `app/`):
 
 ```
-error: ./vendor/d/api.mdk:1:0: import `inner.y` in ././vendor/d/api.mdk: ././vendor/d/inner/y.mdk belongs to package `inner` (././vendor/d/inner), not to `d` (././vendor/d). Create ././vendor/d/medaka.toml with `inner = "./inner"` under `[dependencies]`.
+error: ./vendor/d/api.mdk:1:0: import `inner.y` in ././vendor/d/api.mdk: ././vendor/d/inner/y.mdk belongs to package `inner` (././vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ././vendor/d/medaka.toml.
 ```
 
-A `vendor/d/medaka.toml` holding `[dependencies]` and that line is enough: the manifest
-needs no `[package]` section, and the program loads.
+Adding that line to `vendor/d/medaka.toml` is enough, and the program loads and prints
+`INNER-y`.
 
 The remedy says "`d` declares it as `g`" only when the line in force for `g` is the
-importer's own. When the entry manifest replaces it (I2), the remedy says so and leaves
-the key to the importer: with `d` declaring `g = "./inner"` and `app` declaring
-`g = "../g2"` (the extent row `extent: a root override ...`, run in `app/`):
+importer's own. When the entry manifest replaces it (I2), the remedy says so, and says why
+the package's name is no key there: `d` declares `g` already. With `d` declaring
+`g = "./inner"` and `app` declaring `g = "../g2"` (the extent row `extent: a root override
+...`, run in `app/`):
 
 ```
-error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `g` (./../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. Declare it under a key of your choice: `<key> = "./inner"` under `[dependencies]` in ./../d/medaka.toml, then write `import <key>.y`.
+error: ../d/api.mdk:1:0: import `inner.y` in ./../d/api.mdk: ./../d/inner/y.mdk belongs to package `g` (./../d/inner), not to `d`. `d` declares it as `g`, but `app` overrides `g` to `../g2`. `g` cannot be the key of that line: `g` is a key this manifest declares already. Rename the package `g` in ./../d/inner/medaka.toml, then declare it under its new name.
 ```
+
+The text names one way out. Where the key is taken by another line of the importer's own
+manifest (not replaced by the root's), the text says the same, to rename this package;
+renaming the package that other line declares is the other way out, and the text does not
+say it.
 
 A package in the package cache is a fetched, immutable copy, and no remedy names a path
 into the cache or a file in it as the one to edit. A package inside the fetched copy of
@@ -1389,8 +1406,12 @@ a dependency `j5`, imported through `j5` (`import j5.inner.y`), is said to be "i
 the fetched copy of `j5` and ... reached through `j5`", and the decision is left to the
 reader: depend on it from its own source, or use what `j5` offers. A fault in a fetched
 package's own file says that the package "is a fetched, immutable copy, so its manifest
-is not edited here", and names the line a commit of it would hold (``use a commit of it
-whose `[dependencies]` hold `inner = "./inner"` ``).
+is not edited here", and names the line a commit of it would hold when the package's name
+is a key (``use a commit of it whose `[dependencies]` hold `inner = "./inner"` ``); when it
+is no key, the text says why, that the package is renamed in its own manifest, and that a
+commit of the fetched copy declares it under its new name. The row `extent: the line an
+importer inside a fetched copy is offered is one a commit of it holds` writes the line
+into the copy and runs the program.
 
 Probe `pnestdeps` is the same fault, for `import sub.m` where `app/sub/` is a package
 that declares a dependency of its own. Probe `pnested` is the reverse direction:
@@ -1410,11 +1431,11 @@ error: main.mdk:1:0: import `std.list` in main.mdk: ./std/list.mdk belongs to th
 A nested package that nothing imports across is untouched. A file that is the entry of
 its own package loads that package's modules as that package's: probe `pnestentry`,
 `medaka run x.mdk` in `app/sub/` where `app/sub/` holds a manifest and `app/` does too,
-prints `SUB-helper`, the `helper` of `app/sub/`, and not `APP-helper`. The same holds
-for an entry inside a dependency directory that has no manifest (probe `pentryindep`:
-`app` declares `sub = "./sub"`, and `x.mdk` in `app/sub/` imports `helper` and `y`):
-`check`, `run` and `build` print `SUB-helper SUB-helper`, the directory's own `helper`,
-and `medaka test` of a `y_test.mdk` there passes.
+prints `SUB-helper`, the `helper` of `app/sub/`, and not `APP-helper`. `medaka test` of a
+`y_test.mdk` in such a directory runs against that package's own modules (the row `extent: a
+test file inside a package nested in the project runs against that package's own modules`).
+A dependency directory holds a manifest, so it is such a directory whether or not a load
+declares it.
 
 Every manifest fault of a load is reported, not the first; a fault at an import is
 reported where the import is written.
@@ -1475,7 +1496,7 @@ PROJ-helper
 
 **E3. A real path in no package keeps its spelling.** For the entry, a package root is a
 directory that holds a `medaka.toml`, or the stdlib directory: the graph is not decided
-before the entry is, so a dependency directory that has no manifest is not one. A real path
+before the entry is. A real path
 that lies under no package root, one that cannot be resolved (a dangling link, a link
 loop) and one whose two package roots are one directory keep the spelling. Probe `e5`:
 `app/m.mdk` links to `loose/m.mdk`, outside any package, and is read in `app`:
@@ -1717,8 +1738,9 @@ What the language server shows, whether or not the open file imports anything:
   fix any of whose locations does not fit is left out of the diagnostic.
 - The editor places every manifest fault at its line on the manifest's URI, 0-based and
   at column 0: a fault on line 5 is at `4:0`. That holds for a refused line, a key fault,
-  a `[target]` fault, a missing dependency and a fault in a dependency's manifest, which
-  is published on that manifest; a fault of two sites (two roots) is published once at
+  a `[target]` fault, a missing dependency, a dependency under another key than its
+  package's name or with no manifest or no name, and a fault in a dependency's manifest,
+  which is published on that manifest; a fault of two sites (two roots) is published once at
   each of its manifests' lines; a fault with no line, a manifest that cannot be read, is
   at `0:0`. The message carries the manifest line as `check` prints it, and the copy on
   the open document stays at `0:0`.
@@ -1742,30 +1764,136 @@ clearing a closed document's own diagnostics at the close (they are cleared the 
 clearing a fault the root's graph decides for a project whose documents are all closed (the project cannot restate, so its statement stays until one of its documents is analysed again),
 and clearing a manifest deleted while the server was down (the first analysis of a document the server has not analysed before remembers no previous project, so it takes none back; a document closed and reopened keeps its project).
 
-### Not enforced
+### The key is the package's name
 
-- **The key need not equal the dependency's own `[package] name`** (design P3,
-  first sentence). Today the key is the project's to choose: a dependency
-  declared as `g = "../gamma"` imports as `g.core` (probe `prename`, which prints
-  `gamma-1`), and one directory may be declared under two names in two manifests
-  and stays one package (`test/cross_project_fixtures/twonames`, where `app` and
-  `mid` declare one directory as `sh` and `core2`). The native test probes depend on this: they declare the
-  stdlib under a generated name (`scratchProbeManifest`,
-  `compiler/driver/build_cmd.mdk:441`). `medaka add` writes the package's own name,
-  so the lines it writes satisfy the rule either way it is decided; a line written
-  by hand with another key is still accepted.
-- **A dependency directory need not hold a `medaka.toml`** (design P1). A
-  directory without one is accepted and its modules import normally (probe
-  `pnomanifest`); it contributes no dependencies of its own. A manifest that has no
-  `[package]` section is accepted too, and the package is then named by its
-  directory in messages. A dependency directory that holds no manifest bounds a
-  package (I5) only in a load whose graph follows it: with `sub = "./sub"` declared,
-  `sub/` is a package root and an import cannot cross it; in a load that does not declare
-  it, `sub/` is a plain directory of the package above it. The extent of a file then
-  depends on the load, and requiring a manifest in every dependency (P1) would close
-  this. That requirement is open together with the key rule above.
-- **`[package] version` is not read** when a dependency is resolved. A dependency is
-  a path or one commit; there are no version ranges, no solver and no lockfile.
+A dependency is a package, and a package has one name in every build: the `[package] name`
+of the manifest in the directory the line names. Two rules follow (design PK3 and P1), and
+a dependency line that breaks either is a manifest fault, `R-PACKAGE-MANIFEST`, at its line:
+the key is the package's name, and the directory holds a manifest that states it. There is
+no syntax to import a package under another name.
+
+Every door that reads the graph prints the fault and exits 1: `check`, `check --json` (one
+document filed under the manifest, `"range":null`), `run`, `build`, `test`, `lint`, `doc`
+and `repl`, which stops on it. `medaka fetch` fetches the entries a git line names, then
+prints it. The language server publishes it on the manifest's URI at the line and a copy on
+the open document, and MCP `medaka_check` and `medaka_lint` answer it as an error result.
+Each block below is what `medaka check main.mdk` prints in the project's directory, `app`;
+the page writes `<cache>` for the package cache and `<stdlib>` for the stdlib's directory.
+
+**The key.** `g = "../gamma"`, where the manifest of `../gamma` names the package `gamma`, is
+refused, and the fault names the line to write:
+
+<!-- fixture: keys/alias -->
+```
+./medaka.toml:5: dependency `g` is the package `gamma` (./../gamma), and a dependency is declared under its package's own name. Write `gamma = "../gamma"`, then import it as `gamma.<module>`.
+```
+
+With that line and `import gamma.core` the project loads. A key that differs from the name
+only by case (`Gamma` for `gamma`) is the same fault, and so is a key in a dependency's
+manifest, at that manifest's line.
+
+A name that cannot be a key is never offered as one. It is not one import segment, or is a
+reserved word, or is the name of a module of the stdlib or of a directory the key would
+shadow (I3). The fault says why, offers no line, and asks for the package to be renamed in
+its own manifest:
+
+<!-- fixture: keys/not-a-key -->
+```
+./medaka.toml:5: dependency `my_app` is the package `my-app` (./../gamma), and a dependency is declared under its package's own name, which `my-app` cannot be: a dependency name is one import segment. Rename the package in ./../gamma/medaka.toml, then declare it under its new name.
+```
+
+<!-- fixture: keys/reserved-word -->
+```
+./medaka.toml:5: dependency `lett` is the package `let` (./../gamma), and a dependency is declared under its package's own name, which `let` cannot be: `let` is a reserved word of the language, so `import let.x` cannot be written. Rename the package in ./../gamma/medaka.toml, then declare it under its new name.
+```
+
+Once the package is named `my_app` in its manifest and declared under that name, the project
+loads.
+
+**Where the fault is judged.** A line is judged when the graph follows it: its directory
+exists and its manifest is read, the entry manifest's line for that key does not replace it
+(I2), and its name is not required at two directories (I2's fault, which stands alone). A
+line with a fault of its own keeps that fault alone: a directory that does not exist, a
+manifest that cannot be read, a `name` that is not a string. A key that is not the name
+has no second fault: no shadowing fault is printed beside it. Every fault of a load is
+printed, in the order of their lines.
+
+**One directory under two keys** is two faults, one at each line. With `app` declaring the
+package `shared` as `sh`, and `mid`, which `app` declares, declaring it as `core2`:
+
+<!-- fixture: keys/twonames -->
+```
+./medaka.toml:5: dependency `sh` is the package `shared` (./../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`.
+./../mid/medaka.toml:5: dependency `core2` is the package `shared` (./../mid/../shared), and a dependency is declared under its package's own name. Write `shared = "../shared"`, then import it as `shared.<module>`.
+```
+
+The fixture `test/cross_project_fixtures/twonames` is the program that loads: `app` and `mid`
+both declare the directory as `shared`, `mid` spelling its path `../mid/../shared`. The two
+spellings are one directory and one package (I2), the module loads once, and `run` prints
+`bump 1 = 2` and `helperVal = 101`.
+
+**A git line** is judged against the manifest of its cache entry. `medaka fetch` fetches an
+entry whatever its key is, then prints the fault it reads there and exits 1; the entry stays
+in the cache, and `check` after it prints the same fault. A fetched copy is not edited, so a
+name that cannot be a key asks for another commit of it:
+
+<!-- fixture: keys/git -->
+```
+./medaka.toml:5: dependency `j` is the package `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name. Write `json5 = "git+https://example.invalid/someone/json5#3f2a9c1e5b7d00112233445566778899aabbccdd"`, then import it as `json5.<module>`.
+```
+
+<!-- fixture: keys/git-not-a-key -->
+```
+./medaka.toml:5: dependency `j` is the package `my-lib` (<cache>/pkg/my-lib/3f2a9c1e5b7d00112233445566778899aabbccdd), and a dependency is declared under its package's own name, which `my-lib` cannot be: a dependency name is one import segment. Use a commit of it whose `[package] name` is a name a dependency can have, then declare it under that name.
+```
+
+**A dependency is a package.** The directory a line names holds a `medaka.toml`, and the
+manifest holds `[package]` with a `name` the reader reads. Neither is required of the entry's
+own package, which may have no manifest, or one that names nothing. Without a manifest, and
+with a manifest that names nothing:
+
+<!-- fixture: keys/no-manifest -->
+```
+./medaka.toml:5: dependency `gamma` (./../gamma) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Create ./../gamma/medaka.toml with `[package]` and `name = "gamma"`.
+```
+
+<!-- fixture: keys/no-name -->
+```
+./medaka.toml:5: dependency `gamma` (./../gamma) has a medaka.toml with no `[package] name` the reader reads, and a dependency is a package: a directory whose medaka.toml names it. Add `name = "gamma"` under `[package]` in ./../gamma/medaka.toml.
+```
+
+For a git line the text asks for another commit instead of an edit:
+
+<!-- fixture: keys/git-no-manifest -->
+```
+./medaka.toml:5: dependency `json5` (<cache>/pkg/json5/3f2a9c1e5b7d00112233445566778899aabbccdd) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. Use a commit of it whose medaka.toml has `[package]` and `name = "json5"`.
+```
+
+A manifest the reader cannot read, or whose `name` is not a string, keeps its own fault alone.
+A manifest with a line the reader refuses is faulted for that line, and a name it does not
+state is not said until the line is mended.
+
+A line that names the stdlib's own directory is refused in its own words, whatever its key:
+the stdlib's modules are imported by their own names.
+
+<!-- fixture: keys/stdlib -->
+```
+./medaka.toml:5: dependency `s` names the stdlib (<stdlib>), which is not a dependency: its modules are imported by their own names, such as `import list`. Remove the line.
+```
+
+The extent of a file no longer depends on the load. A directory that holds a manifest is a
+package root (I5), and every dependency directory holds one, so a dependency directory
+bounds a package whether or not the load declares it.
+
+**In the editor,** the fault is the entry's graph's (PK81), so it is stated per project. With
+`app` declaring `alpha`, and `g` as another package than the one `alpha` declares as `g`, the
+entry's line replaces `alpha`'s: `app`'s graph has no fault there, and `alpha`'s own does.
+Opening a file of `alpha` states the fault on `alpha/medaka.toml`, and the analysis of `app`
+that follows does not clear it. It stays, as every fault the entry's graph decides does, until
+a document of `alpha` is analysed again after all of them are closed (see "Not covered").
+
+**`[package] version` is not read** when a dependency is resolved. A dependency is a path or
+one commit; there are no version ranges, no solver and no lockfile.
 
 ## `[foreign-libraries]`
 

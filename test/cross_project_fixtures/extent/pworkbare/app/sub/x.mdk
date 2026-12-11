@@ -1,3 +1,0 @@
-export
-val : String
-val = "sub-x"
