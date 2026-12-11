@@ -483,6 +483,7 @@ public export data RunResult text = RunResult {
 -- What the loop knows between two looks at the child. `pending` is the input
 -- still to be written, with the offset reached. `stopAt` is the moment the
 -- limit passed; the child is asked to stop then and killed `graceSec` later.
+-- `idle` counts the looks in a row that left nothing to watch but the exit.
 data Watch = Watch {
   outChunks : List Bytes,
   errChunks : List Bytes,
@@ -492,6 +493,7 @@ data Watch = Watch {
   pending : Option (Bytes, Int),
   stopAt : Option Float,
   killed : Bool,
+  idle : Int,
 }
 
 -- The time between asking a child to stop and killing it.
@@ -635,22 +637,37 @@ interests (fin, fout, ferr) w =
     ++ (if w.errOpen then [(ferr, 1)] else [])
     ++ (if isSome w.pending then [(fin, 2)] else [])
 
--- Waits until a watched descriptor is ready or the next look is due. With
--- nothing to watch the wait is a short sleep, since only the child's exit
--- is left to notice.
-nap : (Int, Int, Int) -> Option Float -> Float -> Watch -> <Clock> Unit
+-- Waits until a watched descriptor is ready or the next look is due, and
+-- answers the watch for the next look. With nothing to watch, only the
+-- child's exit is left to notice, and the wait is `idleMs`.
+nap : (Int, Int, Int) -> Option Float -> Float -> Watch -> <Clock> Watch
 nap fds limit now w =
   let due = match untilClock limit now w
     Some ms => max 1 (min sliceMs ms)
     None => sliceMs
   match interests fds w
-    [] => sleepMs (min due 5)
+    [] =>
+      sleepMs (idleMs w.idle due)
+      { w | idle = w.idle + 1 }
     wanted =>
       let fdArray = arrayFromList (map fst wanted)
       let wantArray = arrayFromList (map snd wanted)
       match ioPoll fdArray wantArray due
-        Ok _ => ()
-        Err _ => sleepMs 1
+        Ok _ => { w | idle = 0 }
+        Err _ =>
+          sleepMs 1
+          { w | idle = 0 }
+
+-- The sleep before look number `idle` of a run of looks with nothing to
+-- watch, when the next look is due in `due` milliseconds. A child's pipes
+-- close a moment before its exit can be collected, so the first looks follow
+-- at once; a child that closed its streams and runs on is looked at ever
+-- more rarely.
+idleMs : Int -> Int -> Int
+idleMs idle due
+  | idle < 40 = 0
+  | idle < 60 = 1
+  | otherwise = min due 5
 
 -- One look at the child: what it wrote, what is left to send it, whether it
 -- has exited.
@@ -673,10 +690,7 @@ supervise child fds limit w0 = go w0
         let now = monotonicSec ()
         match finished now w1
           Some status => Ok (status, w1)
-          None =>
-            let w2 = enforce child limit now w1
-            nap fds limit now w2
-            go w2
+          None => go (nap fds limit now (enforce child limit now w1))
 
 -- Waits for a killed child's exit, so that its handle can be released.
 awaitExit : Process p -> Int -> <Exec p, Clock> Unit
@@ -716,6 +730,7 @@ watchOf input = Watch {
   pending = map (bytes => (bytes, 0)) input,
   stopAt = None,
   killed = False,
+  idle = 0,
 }
 
 -- The run of a child that has started, up to but not including its release.
