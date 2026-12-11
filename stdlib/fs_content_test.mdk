@@ -64,6 +64,37 @@ test "sameContent of files of different sizes with a common prefix is Ok False" 
     expectEqual (Ok False) (sameContentOf dir (A.take 150000 bigBytes) bigBytes),
   ])
 
+-- Writes `text` to `path` unless it already holds it, so that a second run in
+-- another process never truncates a file the first is reading.
+holding : (path : String) ->
+  String ->
+  <FileRead path, FileWrite path> Result String Unit
+holding path text =
+  if readFile path == Ok text then Ok () else writeFile path text
+
+-- Every other test here computes its paths, and a computed path holds the whole
+-- `FileRead` domain. Two literal paths give `sameContent` one grant for each
+-- file, and reading the second inside the first one's reader must be within
+-- both.
+test "sameContent reads both files when each path is a grant of its own" =
+  let made = do
+    () <- holding "/tmp/medaka_fs_content_grant_a.txt" "the same\n"
+    () <- holding "/tmp/medaka_fs_content_grant_b.txt" "the same\n"
+    holding "/tmp/medaka_fs_content_grant_c.txt" "another\n"
+  expectAll [
+    expectEqual (Ok ()) made,
+    expectEqual
+      (Ok True)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_b.txt"),
+    expectEqual
+      (Ok False)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_c.txt"),
+  ]
+
 test "sameContent of two empty files is Ok True" =
   withScratchDir (dir => expectEqual (Ok True) (sameContentOf dir [||] [||]))
 

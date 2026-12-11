@@ -1,5 +1,5 @@
 # META
-source_lines=144
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `fs.sameContent`, which reads both files through `stdlib/file.mdk`.
@@ -67,6 +67,37 @@ test "sameContent of files of different sizes with a common prefix is Ok False" 
       (sameContentOf dir bigBytes (A.take 150000 bigBytes)),
     expectEqual (Ok False) (sameContentOf dir (A.take 150000 bigBytes) bigBytes),
   ])
+
+-- Writes `text` to `path` unless it already holds it, so that a second run in
+-- another process never truncates a file the first is reading.
+holding : (path : String) ->
+  String ->
+  <FileRead path, FileWrite path> Result String Unit
+holding path text =
+  if readFile path == Ok text then Ok () else writeFile path text
+
+-- Every other test here computes its paths, and a computed path holds the whole
+-- `FileRead` domain. Two literal paths give `sameContent` one grant for each
+-- file, and reading the second inside the first one's reader must be within
+-- both.
+test "sameContent reads both files when each path is a grant of its own" =
+  let made = do
+    () <- holding "/tmp/medaka_fs_content_grant_a.txt" "the same\n"
+    () <- holding "/tmp/medaka_fs_content_grant_b.txt" "the same\n"
+    holding "/tmp/medaka_fs_content_grant_c.txt" "another\n"
+  expectAll [
+    expectEqual (Ok ()) made,
+    expectEqual
+      (Ok True)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_b.txt"),
+    expectEqual
+      (Ok False)
+      (sameContent
+        "/tmp/medaka_fs_content_grant_a.txt"
+        "/tmp/medaka_fs_content_grant_c.txt"),
+  ]
 
 test "sameContent of two empty files is Ok True" =
   withScratchDir (dir => expectEqual (Ok True) (sameContentOf dir [||] [||]))
@@ -168,6 +199,9 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DTest false "sameContent finds a difference in the last byte" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EApp (EApp (EVar "changedAt") (ELit (LInt 199999))) (EVar "bigBytes")))))))
 (DTest false "sameContent finds a difference in a small file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 99)))) (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 100))))))))
 (DTest false "sameContent of files of different sizes with a common prefix is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes"))) (EVar "bigBytes"))))))))
+(DTypeSig false "holding" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "holding" ((PVar "path") (PVar "text")) (EIf (EBinOp "==" (EApp (EVar "readFile") (EVar "path")) (EApp (EVar "Ok") (EVar "text"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))
+(DTest false "sameContent reads both files when each path is a grant of its own" (EBlock (DoLet false false (PVar "made") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "the same\n")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_b.txt"))) (ELit (LString "the same\n")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_c.txt"))) (ELit (LString "another\n")))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "made")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "/tmp/medaka_fs_content_grant_b.txt")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "sameContent") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "/tmp/medaka_fs_content_grant_c.txt")))))))))
 (DTest false "sameContent of two empty files is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit))))))
 (DTest false "sameContent of an empty file and a file of one byte is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 0)))) (EArrayLit))))))))
 (DTest false "sameContent of a file against itself is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "path"))))))))))
@@ -200,6 +234,9 @@ prop "sameContent agrees with == on the bytes" (xs : List Int) (ys : List Int) (
 (DTest false "sameContent finds a difference in the last byte" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EApp (EApp (EVar "changedAt") (ELit (LInt 199999))) (EVar "bigBytes")))))))
 (DTest false "sameContent finds a difference in a small file" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 99)))) (EArrayLit (ELit (LInt 97)) (ELit (LInt 98)) (ELit (LInt 100))))))))
 (DTest false "sameContent of files of different sizes with a common prefix is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EVar "bigBytes")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EApp (EApp (EVar "A.take") (ELit (LInt 150000))) (EVar "bigBytes"))) (EVar "bigBytes"))))))))
+(DTypeSig false "holding" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileRead" (name "path")) (atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
+(DFunDef false "holding" ((PVar "path") (PVar "text")) (EIf (EBinOp "==" (EApp (EVar "readFile") (EVar "path")) (EApp (EVar "Ok") (EVar "text"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text"))))
+(DTest false "sameContent reads both files when each path is a grant of its own" (EBlock (DoLet false false (PVar "made") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "the same\n")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_b.txt"))) (ELit (LString "the same\n")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "holding") (ELit (LString "/tmp/medaka_fs_content_grant_c.txt"))) (ELit (LString "another\n")))))))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit LUnit))) (EVar "made")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "/tmp/medaka_fs_content_grant_b.txt")))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EVar "sameContent") (ELit (LString "/tmp/medaka_fs_content_grant_a.txt"))) (ELit (LString "/tmp/medaka_fs_content_grant_c.txt")))))))))
 (DTest false "sameContent of two empty files is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit))))))
 (DTest false "sameContent of an empty file and a file of one byte is Ok False" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit)) (EArrayLit (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "False"))) (EApp (EApp (EApp (EVar "sameContentOf") (EVar "dir")) (EArrayLit (ELit (LInt 0)))) (EArrayLit))))))))
 (DTest false "sameContent of a file against itself is Ok True" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a.bin")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFileBytes") (EVar "path")) (EVar "bigBytes")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "setup failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EApp (EVar "sameContent") (EVar "path")) (EVar "path"))))))))))

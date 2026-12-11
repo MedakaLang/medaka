@@ -221,7 +221,7 @@ suites = [
   ("file_mode", (3, EvalAndNative)),
   ("file_test", (16, NativeCapability)),
   ("fs", (30, NativeCapability)),
-  ("fs_content_test", (14, NativeCapability)),
+  ("fs_content_test", (15, NativeCapability)),
   ("fs_links_test", (14, NativeCapability)),
   ("fs_test", (115, NativeCapability)),
   ("fs_times_test", (28, NativeCapability)),
@@ -631,7 +631,7 @@ test "stdlib/file_test.mdk executed >= 16 assertions" =
 
 test "stdlib/fs.mdk executed >= 30 assertions" = floorExpectation "fs"
 
-test "stdlib/fs_content_test.mdk executed >= 14 assertions" =
+test "stdlib/fs_content_test.mdk executed >= 15 assertions" =
   floorExpectation "fs_content_test"
 
 test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
