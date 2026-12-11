@@ -250,8 +250,7 @@ emitDecisionWith : (FramedNode -> Result EmitFault Unit) ->
   CTree ->
   Result EmitFault Unit
 emitDecisionWith emitValue emitBody state output node arms tree =
-  let subject = freshSlot output
-  instruction output 2 [subject]
+  let subject = subjectSlot output
   let (guards, bodies) = indexChildren output node
   let env =
     MatchEmit
@@ -270,6 +269,21 @@ emitDecisionWith emitValue emitBody state output node arms tree =
     let _ = label env env.invalid
     let _ = instruction output 27 [0]
     Ok (label env env.done)
+
+-- The slot the decision reads its scrutinee from.  The caller has just emitted
+-- the scrutinee's value.  A local is already in a frame slot, and no
+-- instruction of the decision or of a guard writes a slot that holds a local,
+-- so its load is taken back and that slot is the subject; any other value is
+-- stored in a slot of its own.
+subjectSlot : FunctionEmit -> Int
+subjectSlot output = match !output.code
+  (Emit 1 [Immediate local]) :: before =>
+    output.code := before
+    local
+  _ =>
+    let subject = freshSlot output
+    instruction output 2 [subject]
+    subject
 
 -- Ordered Core arms share the decision emitter's bindings and body labels.
 export
