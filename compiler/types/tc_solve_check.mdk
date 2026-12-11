@@ -154,6 +154,7 @@ import types.tc_diag.{
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
   pushNoImplError,
+  pushNoImplErrorAs,
   pushTypeErrorHelpFixAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
@@ -1375,7 +1376,7 @@ consumeExactReturnOutcome mctx univ request resolution =
     Insoluble wanted MissingInstance =>
       pushNoImplError
         mctx
-        wanted.predicate.predicateInterface.irName
+        wanted.predicate.predicateInterface
         request.mrrLoc
         wanted.predicate.predicateArguments
     Insoluble _ (AmbiguousInstances _) =>
@@ -1517,7 +1518,7 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- two cannot differ: a user redeclaration of a prelude interface name is rejected
     -- outright (`Duplicate interface: Num`).
 
-    pushNoImplError mctx iface.irName loc args
+    pushNoImplError mctx iface loc args
   else if iface.irName == "Num"
     && not (builtinClassPresent mctx.mcGraph BNum) then
     -- No-prelude Num skip.  A grounded
@@ -1668,7 +1669,7 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
     -- degrades to pushNoImplError verbatim for any non-literal (every call obligation) —
     -- so this restores the impl channel's literal-mismatch diagnostic quality byte-for-byte.
 
-    reportNumOrNoImpl mctx iface.irName args loc
+    reportNumOrNoImpl mctx iface args loc
 
 -- #1867 + PERF (#1974): the ONE call-obligation verdict, answered from ONE pair of
 -- bucket lookups.  It fuses two questions over THE SAME buckets, the truncation test
@@ -1810,7 +1811,7 @@ reportUndeterminedNoImpl : ModuleCtx ->
   Option Loc ->
   Unit
 reportUndeterminedNoImpl mctx iface [a] loc =
-  pushNoImplError mctx (qualifiedIfaceLabel iface) loc [a]
+  pushNoImplErrorAs mctx iface (qualifiedIfaceLabel iface) loc [a]
 reportUndeterminedNoImpl mctx iface args loc =
   pushTypeErrorOnceAt
     mctx
@@ -2317,7 +2318,7 @@ checkUngivenReq sx univ walk iface args loc scope
   -- reduces through `requires` too, so a deferred sub-goal reaches the enclosing scheme
   -- by the route the top-level one takes and is adjudicated where it grounds.
   | goalDefersOpenWorld sx.sxModule scope iface args = ()
-  | otherwise = pushNoImplError sx.sxModule iface.irName loc args
+  | otherwise = pushNoImplError sx.sxModule iface loc args
 
 -- A mono no `Num` impl can ever match: an application whose spine head is still an
 -- unbound tyvar (a literal forced into `m a` monad position).  An arrow is not one: it is
@@ -2333,9 +2334,9 @@ numUnimplementableHead m = match normalize m
 -- WHEN it traces to a bare numeric LITERAL (`numlitReframeLoc`: recorded at this
 -- loc, and NOT an arithmetic operand).  An operator-sourced `Num` failure
 -- (`x + 1`, `1 + x`) keeps `No impl of Num for T` — the `+` is the real culprit.
-reportNumOrNoImpl : ModuleCtx -> String -> List Mono -> Option Loc -> Unit
+reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl mctx iface args loc
-  | iface == "Num" && numlitReframeLoc mctx loc =
+  | iface.irName == "Num" && numlitReframeLoc mctx loc =
     numlitMismatchPush mctx args loc
   | otherwise = pushNoImplError mctx iface loc args
 
@@ -3227,7 +3228,7 @@ unroutedResidual sx iface args
       (requiresUnroutedMsg iface args)
     []
   | residualRefutableNow sx.sxModule iface args =
-    pushNoImplError sx.sxModule iface.irName sx.sxSite args
+    pushNoImplError sx.sxModule iface sx.sxSite args
     []
   | otherwise = [(iface, args)]
 

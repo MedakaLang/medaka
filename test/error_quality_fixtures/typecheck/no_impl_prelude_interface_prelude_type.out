@@ -1,0 +1,7 @@
+cmd: medaka check
+exit: 1
+---
+error: test/error_quality_fixtures/typecheck/no_impl_prelude_interface_prelude_type.mdk:1:22: no impl of Num for Option Int
+  |
+1 | main = println (debug (Some 1 + Some 2))
+  |                       ^

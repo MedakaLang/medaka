@@ -18,11 +18,12 @@ import types.tc_state.{wPush}
 import frontend.ast.{
   Ident(..),
   identOriginFold,
+  identOriginOf,
   Loc(..),
   orElseLoc,
   TabKey(..),
 }
-import types.repr.{Mono(..), normalize, ppMono}
+import types.repr.{IfaceRef(..), Mono(..), normalize, ppMono}
 import types.tc_types.{
   GraphCtx(..),
   ModuleCtx(..),
@@ -33,7 +34,6 @@ import support.ordmap.{omHasKey, omInsert, omLookup, OrdMap}
 import support.util.{anyList, filterList}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
-  derivableIface,
   findTupleCand,
   helpText,
   locKey,
@@ -361,27 +361,38 @@ boundaryOwnsOpen mctx rigidIds i =
 -- scan — same bare-name question, same answer) returns no value, so it cannot
 -- select the wrong module's row; the worst a collision can do is offer
 -- applicable advice for the right reason under the wrong module's declaration.
-noImplHint : ModuleCtx -> String -> List Mono -> Option String
-noImplHint mctx iface [arg] = do
+noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
+noImplHint mctx iface label [arg] = do
   n <- headTyconNameMono arg
-  if derivableIface iface && headIsStdlibOwned mctx.mcGraph arg then
+  if ifaceIsStdlibOwned mctx.mcGraph iface
+    && headIsStdlibOwned mctx.mcGraph arg then
     None
   else
-    noImplHintFor mctx iface n
-noImplHint _mctx _ _ = None
+    noImplHintFor mctx label n
+noImplHint _mctx _ _ _ = None
 
--- A type declared in a stdlib-owned module cannot take `deriving`, and an
--- `impl` of a core interface for it would be an orphan (docs/spec/language-design.md
--- "No Orphan Instances"), so neither remedy of `noImplAdvice` is available to the
--- caller.  A type with no module identity (builtin, unresolved) is not stdlib-owned.
+-- The stdlib's interface at the stdlib's type has no remedy a program can
+-- write: the type cannot take `deriving`, and an `impl` would be an orphan
+-- (docs/spec/language-design.md "No Orphan Instances", `impl_orphan.mdk`).
+-- Either side owned by the program leaves a remedy of `noImplAdvice` open.
+-- The context does not say which module is being checked, so a stdlib module
+-- gets no hint for this pair either.
+-- The prelude is the stdlib's whatever the driver knows of the other modules.
+-- A type or interface with no resolved identity is taken as the program's.
+stdlibOwnsModule : GraphCtx -> String -> Bool
+stdlibOwnsModule gctx mid =
+  mid == "" || mid == "core" || omHasKey mid gctx.config.value.tcStdlibOwned
+
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 headIsStdlibOwned gctx arg = match headTyconMono arg
   Some (HkDecl (TkIdent (Ident _ io _))) =>
-    identOriginFold
-      False
-      (mid => omHasKey mid gctx.config.value.tcStdlibOwned)
-      io
+    identOriginFold True (stdlibOwnsModule gctx) io
   _ => False
+
+ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
+ifaceIsStdlibOwned gctx iface = match identOriginOf iface.irOrigin
+  Some io => identOriginFold True (stdlibOwnsModule gctx) io
+  None => False
 
 noImplHintFor : ModuleCtx -> String -> String -> Option String
 noImplHintFor mctx iface n
@@ -397,12 +408,13 @@ noImplHintFor mctx iface n
 -- Append the hint (when applicable) to the plain `noImplFoundMsg`, mirroring
 -- the did-you-mean append convention (base message ++ "; " ++ hint).
 noImplFoundMsgHinted : ModuleCtx ->
+  IfaceRef ->
   String ->
   List Mono ->
   (String, Option String)
-noImplFoundMsgHinted mctx iface args =
-  let base = noImplFoundMsg iface args
-  match noImplHint mctx iface args
+noImplFoundMsgHinted mctx iface label args =
+  let base = noImplFoundMsg label args
+  match noImplHint mctx iface label args
     Some hint => ("\{base}; \{hint}", Some hint)
     None => (base, None)
 
@@ -410,8 +422,18 @@ noImplFoundMsgHinted mctx iface args =
 -- hint (via `pushTypeErrorHelpFixAt`) when one applies; otherwise behaves
 -- exactly like the previous plain `pushTypeErrorOnceAt "T-NO-IMPL" …` call.
 export
-pushNoImplError : ModuleCtx -> String -> Option Loc -> List Mono -> Unit
-pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
+pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
+pushNoImplError mctx iface = pushNoImplErrorAs mctx iface iface.irName
+
+-- `pushNoImplError` with the interface written as `label` in the message.
+export
+pushNoImplErrorAs : ModuleCtx ->
+  IfaceRef ->
+  String ->
+  Option Loc ->
+  List Mono ->
+  Unit
+pushNoImplErrorAs mctx iface label loc args = match firstTupleCallHint mctx args
   -- P0-16: the un-implementable type IS a tuple-call residual (e.g. `println
   -- (add(1, 2))` → `No impl of Display for ((Int, Int) -> (Int, Int))`) — append
   -- the "call with spaces, not parentheses" hint + machine fix.
@@ -420,11 +442,11 @@ pushNoImplError mctx iface loc args = match firstTupleCallHint mctx args
       mctx
       TNoImpl
       loc
-      "\{noImplFoundMsg iface args}; \{help}"
+      "\{noImplFoundMsg label args}; \{help}"
       help
       fix
   None =>
-    let (msg, mhint) = noImplFoundMsgHinted mctx iface args
+    let (msg, mhint) = noImplFoundMsgHinted mctx iface label args
     match mhint
       Some hint => pushTypeErrorHelpFixAt mctx TNoImpl loc msg hint None
       None => pushTypeErrorOnceAt mctx TNoImpl loc msg

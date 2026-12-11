@@ -3444,6 +3444,42 @@ main = add "a" NoDisp
           ("entry", desugar (parseLocated entry)),
         ])))
 
+-- A prelude that declares an interface and a type, a library module that
+-- declares a type, and an entry: the no-impl messages of the entry, for the
+-- pairs of owners a missing impl can have.
+ownerPrelude : String
+ownerPrelude = """
+interface Addable a where
+  add : a -> a -> a
+"""
+
+noImplMessages : DriveInputs -> String -> List String
+noImplMessages inputs entry =
+  map
+    ((_, _, _, msg) => msg)
+    (ioJoinErrors
+      (checkModulesDiagsChain
+        inputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] (desugar (parseLocated ownerPrelude))) [
+          ("lib", desugar (parseLocated "public export data LibT = LibT\n")),
+          ("entry", desugar (parseLocated entry)),
+        ])))
+
+libEntry : String
+libEntry = "import lib.{LibT(..)}\n\nmain = add LibT LibT\n"
+
+test "a missing impl of the prelude's interface for a stdlib module's type offers nothing to write" =
+  expectEqual
+    ["no impl of Addable for LibT"]
+    (noImplMessages (driveInputsFor None False ["lib"]) libEntry)
+
+test "a missing impl for a type of a module the stdlib does not own offers the impl" =
+  expectEqual
+    ["no impl of Addable for LibT; write `impl Addable LibT`"]
+    (noImplMessages (driveInputsFor None False []) libEntry)
+
 nodeJoinClause : String
 nodeJoinClause =
   "; `IO` on `wasmgc/node` is <Clock, Env, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
