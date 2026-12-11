@@ -133,7 +133,7 @@ rowOutput row db = match seedDb db row.seed
    `scratchDir ()` makes a new directory per call, and rows are also separated
    by file name; each removes only its own database file. Concurrency across
    gate runs is covered, since each directory is a `mktemp -d`. -}
-rowPrefix : OracleRow -> <Exec> Result String String
+rowPrefix : OracleRow -> <FileWrite> Result String String
 rowPrefix row = match scratchDir ()
   Err e => Err "\{row.name}: \{e}"
   Ok dir => Ok "\{dir}/\{row.name}"
