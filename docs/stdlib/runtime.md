@@ -320,6 +320,27 @@ executablePath : Unit -> <Env> String
 The absolute path of the running executable. Bytes that are not valid
 UTF-8 read as U+FFFD, one per ill-formed sequence.
 
+### `currentDir`
+
+```
+currentDir : Unit -> <Env> Result String String
+```
+
+The absolute path of the process's current directory, or `Err` with the
+system's message when it cannot be read, for instance because the
+directory has been removed. Bytes that are not valid UTF-8 read as U+FFFD,
+one per ill-formed sequence.
+
+### `environment`
+
+```
+environment : Unit -> <Env> List (String, String)
+```
+
+Every environment variable as (name, value), in the order the system
+lists them. An entry with no `=` is left out, and a value may contain `=`.
+Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+
 ### `runCommand`
 
 ```

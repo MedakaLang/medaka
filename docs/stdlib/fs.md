@@ -8,8 +8,8 @@ The primitives are in scope without an import: `readFile`, `writeFile`,
 `canonicalizePath`. This module adds a `FileStat` record over
 `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
 `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`, and
-`fileSize`, with a few helpers for tests that walk a directory of
+`walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
+`fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
 fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
 `fixtureDirs`.
 
@@ -80,6 +80,37 @@ fileSize p
 ```
 
 The size of a file in bytes.
+
+## Programs
+
+### `findProgram`
+
+```
+findProgram : String -> <Env, FileRead> Option String
+findProgram name
+```
+
+The path of a program, found as a shell finds it, or `None` when there is
+no such program.
+
+A name that contains a `/` is not searched for: it is returned as given when
+it names a program, and is `None` otherwise. Any other name is looked up in
+the directories of the `PATH` variable, in order, and the answer is the
+first directory's entry of that name that is a program. An empty `PATH`
+entry means the current directory, and a relative one is taken from it, so
+an answer found that way is still an absolute path. With `PATH` unset, or
+for the empty name, the answer is `None`.
+
+A program here is a regular file with at least one execute permission bit
+set. The check does not ask whether the current user may run it, so a file
+that is executable only for another user is still found.
+
+```medaka
+> map (startsWith "/") (findProgram "sh")
+Some True
+> findProgram "no-such-program-findprogram-doctest"
+None
+```
 
 ## Operations
 

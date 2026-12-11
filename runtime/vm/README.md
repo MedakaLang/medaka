@@ -534,8 +534,8 @@ The loader retains validated UTF-8 filenames and 32-bit start/end coordinates
 in GC-owned program storage. Runtime trap formatting accepts that location
 explicitly, without changing the native program's file table or process state.
 
-Environment and clock adapters provide `getEnv`, `executablePath`, `wallTimeSec`,
-`monotonicSec`, and `sleepMs`. They use the native host operations after validating
+Environment and clock adapters provide `getEnv`, `executablePath`, `currentDir`,
+`environment`, `wallTimeSec`, `monotonicSec`, and `sleepMs`. They use the native host operations after validating
 the String, Unit, or Int argument. Environment values preserve the distinction
 between unset and empty and use the runtime's lossy UTF-8 decoding. Clock results
 are already boxed Float words; sleep durations retain their tagged Int ABI.

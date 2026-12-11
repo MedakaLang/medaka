@@ -312,6 +312,8 @@ runtimeDecls = [
   fn "i64" "mdk_run_command" ["i64", "i64"],
   fn "i64" "mdk_run_command_batch" ["i64", "i64", "i64"],
   fn "i64" "mdk_executable_path" ["i64"],
+  fn "i64" "mdk_current_dir" ["i64"],
+  fn "i64" "mdk_environment" ["i64"],
   fn "i64" "mdk_build_fingerprint" ["i64"],
   fn "i64" "mdk_build_commit" ["i64"],
   fn "i64" "mdk_build_date" ["i64"],

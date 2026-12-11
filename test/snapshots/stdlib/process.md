@@ -1,5 +1,5 @@
 # META
-source_lines=800
+source_lines=820
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -429,6 +429,9 @@ public export data RunOptions = RunOptions {
 {- | The options `run` starts from: no arguments, the working directory `/`,
    an empty environment, no input and no time limit.
 
+   `inheritOptions ()` starts from the caller's own directory and environment
+   instead.
+
    > runOptions.timeoutMs
    None
    > runOptions.arguments
@@ -442,6 +445,23 @@ runOptions = RunOptions {
   input = None,
   timeoutMs = None,
 }
+
+{- | `runOptions` with the working directory set to this program's current
+   directory and the environment set to this program's environment, which
+   is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
+
+   When the current directory cannot be read, for instance because it has
+   been removed, `workDir` stays `/`.
+
+   > (inheritOptions ()).timeoutMs
+   None -}
+export
+inheritOptions : Unit -> <Env> RunOptions
+inheritOptions _ =
+  let here = match currentDir ()
+    Ok dir => dir
+    Err _ => runOptions.workDir
+  { runOptions | workDir = here, environment = environment () }
 
 {- | How a run ended, with the status the child ended with: `Ended` for a child
    that finished before the time limit, `TimedOut` for one that was still
@@ -911,6 +931,8 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
 (DTypeSig true "runOptions" (TyCon "RunOptions"))
 (DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")))))
+(DTypeSig true "inheritOptions" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "RunOptions"))))
+(DFunDef false "inheritOptions" (PWild) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EVar "dir")) (arm (PCon "Err" PWild) () (EFieldAccess (EVar "runOptions") "workDir")))) (DoExpr (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here")) (fa "environment" (EApp (EVar "environment") (ELit LUnit))))))))
 (DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus")))) ())
 (DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -1088,6 +1110,8 @@ test "stream errors preserve operation and busy state" = expectTrue (match (
 (DImpl true "Debug" ((TyCon "RunOptions")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunOptions" ((rf "arguments" (PVar "$der$a0")) (rf "workDir" (PVar "$der$a1")) (rf "environment" (PVar "$der$a2")) (rf "input" (PVar "$der$a3")) (rf "timeoutMs" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunOptions {")) (ELit (LString " arguments = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", workDir = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", environment = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", input = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", timeoutMs = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
 (DTypeSig true "runOptions" (TyCon "RunOptions"))
 (DFunDef false "runOptions" () (ERecordCreate "RunOptions" ((fa "arguments" (EListLit)) (fa "workDir" (ELit (LString "/"))) (fa "environment" (EListLit)) (fa "input" (EVar "None")) (fa "timeoutMs" (EVar "None")))))
+(DTypeSig true "inheritOptions" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "RunOptions"))))
+(DFunDef false "inheritOptions" (PWild) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "dir")) () (EVar "dir")) (arm (PCon "Err" PWild) () (EFieldAccess (EVar "runOptions") "workDir")))) (DoExpr (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "here")) (fa "environment" (EApp (EVar "environment") (ELit LUnit))))))))
 (DData Public "RunEnd" () ((variant "Ended" (ConPos (TyCon "ExitStatus"))) (variant "TimedOut" (ConPos (TyCon "ExitStatus")))) ())
 (DImpl true "Eq" ((TyCon "RunEnd")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Ended" (PVar "$der$a0")) (PCon "Ended" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TimedOut" (PVar "$der$a0")) (PCon "TimedOut" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "RunEnd")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Ended" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Ended ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TimedOut" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TimedOut ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))

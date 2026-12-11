@@ -61,6 +61,8 @@ nativeCallSpecs =
       nativeSpec "args" [PassWord] ReturnWord,
       nativeSpec "getEnv" [PassWord] ReturnWord,
       nativeSpec "executablePath" [PassWord] ReturnWord,
+      nativeSpec "currentDir" [PassWord] ReturnWord,
+      nativeSpec "environment" [PassWord] ReturnWord,
       nativeSpec "wallTimeSec" [PassWord] ReturnWord,
       nativeSpec "monotonicSec" [PassWord] ReturnWord,
       nativeSpec "sleepMs" [PassWord] ReturnUnit,

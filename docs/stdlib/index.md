@@ -450,6 +450,7 @@ Filesystem helpers built on the host file primitives.
 - [`isDir`](fs.md#isdir): `(path : String) -> <FileRead path> Result String Bool`
 - [`isFile`](fs.md#isfile): `(path : String) -> <FileRead path> Result String Bool`
 - [`fileSize`](fs.md#filesize): `(path : String) -> <FileRead path> Result String Int`
+- [`findProgram`](fs.md#findprogram): `String -> <Env, FileRead> Option String`
 - [`copyFile`](fs.md#copyfile): `(src : String) -> (dst : String) -> <FileRead src, FileWrite dst> Result String Unit`
 - [`editFile`](fs.md#editfile): `(path : String) -> (String -> Result String String) -> <FileRead path, FileWrite path> Result String Unit`
 - [`copyTree`](fs.md#copytree): `String -> String -> <FileRead, FileWrite> Result String Unit`
@@ -1024,6 +1025,7 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 - [`streamFd`](process.md#streamfd): `Process p -> Int -> <Exec p> Result ProcessError Int`
 - [`RunOptions`](process.md#runoptions): `data RunOptions`
 - [`runOptions`](process.md#runoptions-1): `RunOptions`
+- [`inheritOptions`](process.md#inheritoptions): `Unit -> <Env> RunOptions`
 - [`RunEnd`](process.md#runend): `data RunEnd`
 - [`RunResult`](process.md#runresult): `data RunResult text`
 - [`runBytes`](process.md#runbytes): `(program : String) -> RunOptions -> <Exec program, Clock> Result ProcessError (RunResult Bytes)`
@@ -1129,6 +1131,8 @@ The host primitives.
 - [`args`](runtime.md#args): `Unit -> List String`
 - [`getEnv`](runtime.md#getenv): `(name : String) -> <Env name> Option String`
 - [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
+- [`currentDir`](runtime.md#currentdir): `Unit -> <Env> Result String String`
+- [`environment`](runtime.md#environment): `Unit -> <Env> List (String, String)`
 - [`runCommand`](runtime.md#runcommand): `(program : String) -> List String -> <Exec program> Result String (Int, String, String)`
 - [`runCommandBatch`](runtime.md#runcommandbatch): `(program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))`
 - [`exit`](runtime.md#exit): `Int -> Unit`

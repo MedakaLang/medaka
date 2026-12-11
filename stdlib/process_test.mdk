@@ -20,6 +20,7 @@ import process.{
   streamFd,
   run,
   runBytes,
+  inheritOptions,
   runOptions,
 }
 import string.{contains, repeat, toInt, trim}
@@ -379,3 +380,40 @@ test "run releases the child's descriptors on every path" =
   shRuns 20 "exit 0" None
   missingRuns 20
   expectAll [expectTrue (before > 2), expectEqual before (nextFd ())]
+
+-- # inheritOptions
+
+envValue : String -> List (String, String) -> Option String
+envValue _ [] = None
+envValue name ((n, v) :: rest) =
+  if n == name then Some v else envValue name rest
+
+test "inheritOptions starts the child in the directory the program is in" =
+  match currentDir ()
+    Err e => fail "currentDir failed: \{e}"
+    Ok dir => expectAll [
+      expectEqual dir (inheritOptions ()).workDir,
+      expectEqual
+        (Ok (ended 0 "\{dir}\n" ""))
+        (run "/bin/sh" { inheritOptions () | arguments = ["-c", "pwd -P"] }),
+    ]
+
+test "inheritOptions gives the child the program's variables and one more" =
+  let opts = { inheritOptions () |
+    arguments = ["-c", "printenv MDK_INHERIT_TEST"],
+    environment = ("MDK_INHERIT_TEST", "v=w") :: (inheritOptions ()).environment,
+  }
+  expectEqual (Ok (ended 0 "v=w\n" "")) (run "/bin/sh" opts)
+
+test "inheritOptions keeps the other fields of runOptions" = expectAll [
+  expectEqual runOptions.arguments (inheritOptions ()).arguments,
+  expectEqual runOptions.input (inheritOptions ()).input,
+  expectEqual runOptions.timeoutMs (inheritOptions ()).timeoutMs,
+  expectEqual (environment ()) (inheritOptions ()).environment,
+]
+
+test "environment lists PATH with the value getEnv gives" =
+  expectEqual (getEnv "PATH") (envValue "PATH" (environment ()))
+
+test "environment has no entry with an empty name" =
+  expectTrue (all (entry => fst entry /= "") (environment ()))

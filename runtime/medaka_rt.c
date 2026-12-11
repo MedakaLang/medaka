@@ -4986,6 +4986,40 @@ long long mdk_executable_path(long long unit_ignored) {
   return mdk_str_cstr(buf);
 }
 
+/* currentDir : Unit -> Result String String — the absolute path of the process's
+ * current directory.  getcwd(3) fails with ENOENT when the directory has been
+ * removed and with EACCES when a parent is not searchable; the Err carries the
+ * system's message in the shape the file externs use. */
+long long mdk_current_dir(long long unit_ignored) {
+  (void)unit_ignored;
+  char buf[PATH_MAX];
+  if (getcwd(buf, sizeof buf) == 0) return mdk_err_errno(errno);
+  return mdk_ok(mdk_str_cstr(buf));
+}
+
+/* environment : Unit -> List (String, String) — every variable of the process
+ * environment as (name, value), in the order environ lists them.  An entry with
+ * no '=' is skipped; the name ends at the first '=', so a value may contain
+ * more.  Built back-to-front so the list keeps environ's order. */
+extern char **environ;
+long long mdk_environment(long long unit_ignored) {
+  (void)unit_ignored;
+  long long count = 0;
+  if (environ) while (environ[count]) count++;
+  long long acc = mdk_nil();
+  for (long long i = count - 1; i >= 0; i--) {
+    const char *entry = environ[i];
+    const char *eq = strchr(entry, '=');
+    if (eq == 0) continue;
+    long long *tup = (long long *)mdk_alloc(3 * 8);
+    tup[0] = MDK_TUPLE_TAG;
+    tup[1] = mdk_str_lossy(entry, (long long)(eq - entry));
+    tup[2] = mdk_str_lossy(eq + 1, (long long)strlen(eq + 1));
+    acc = mdk_cons((long long)tup, acc);
+  }
+  return acc;
+}
+
 /* BUILD PROVENANCE: three stamps this file READS and never itself defines.
  *
  * buildFingerprint : Unit -> String is the compiler-source fingerprint THIS

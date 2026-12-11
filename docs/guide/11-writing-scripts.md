@@ -323,7 +323,8 @@ what each stream held. When the limit passes it asks the child's whole process g
 to stop, kills the group 200 ms later if it has not, and answers `TimedOut` with what
 the child had written until then.
 
-The program is an absolute path, run with no shell and no search of `PATH`. The child
+The program is an absolute path, run with no shell and no search of `PATH` (`findProgram`,
+below, does the search). The child
 gets exactly the working directory (`/` unless `workDir` says otherwise) and the
 environment (empty unless `environment` says otherwise) its options name. The
 output is text: bytes that are not UTF-8 arrive as U+FFFD, and `process.runBytes`
@@ -375,6 +376,56 @@ exit 0
 slow
 stopped at the time limit
 ```
+
+`runOptions` starts the child in `/` with an empty environment, where a shell starts it
+in the directory it is in with its own variables. `inheritOptions ()` is `runOptions`
+with the current directory and the whole environment of the script, and
+`fs.findProgram` looks a name up in `PATH` as a shell does and answers the program's
+absolute path:
+
+```medaka
+import fs.{findProgram}
+import process.{RunResult(..), inheritOptions, run}
+import string.{lines, trim}
+
+main = match (findProgram "sh", currentDir ())
+  (Some sh, Ok here) =>
+    let options = { inheritOptions () |
+      arguments = ["-c", "echo $GREETING; pwd -P"],
+      environment = ("GREETING", "hello") :: (inheritOptions ()).environment,
+    }
+    match run sh options
+      Ok result => match lines (trim result.out)
+        [greeting, dir] =>
+          println greeting
+          println "same directory: \{dir == here}"
+        _ => println "unexpected output"
+      Err _ => println "did not start"
+  _ => println "no sh on PATH"
+```
+
+Reading the directory and the environment is `Env`, and looking in `PATH` is `FileRead`.
+The program is known only when the script runs, so the policy cannot name it and grants
+`Exec` for every program:
+
+```toml
+[agent.capabilities]
+Stdout = true
+Clock = true
+Env = true
+FileRead = true
+Exec = true
+```
+
+```
+$ medaka run --policy run_here.toml run_here.mdk
+hello
+same directory: True
+```
+
+`currentDir ()` is an `Err` when the directory has been removed, and then
+`inheritOptions ()` leaves `workDir` at `/`. `environment ()` lists the variables in the
+order the system gives them.
 
 The same module starts a child and returns a handle at once (`start`, with `tryRead`,
 `pollExit` and `signal`), for a script that talks to the child while it runs. The

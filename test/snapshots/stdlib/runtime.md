@@ -1,5 +1,5 @@
 # META
-source_lines=1326
+source_lines=1337
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -238,6 +238,17 @@ extern getEnv : (name : String) -> <Env name> Option String
 -- | The absolute path of the running executable. Bytes that are not valid
 -- UTF-8 read as U+FFFD, one per ill-formed sequence.
 extern executablePath : Unit -> <Env> String
+
+-- | The absolute path of the process's current directory, or `Err` with the
+-- system's message when it cannot be read, for instance because the
+-- directory has been removed. Bytes that are not valid UTF-8 read as U+FFFD,
+-- one per ill-formed sequence.
+extern currentDir : Unit -> <Env> Result String String
+
+-- | Every environment variable as (name, value), in the order the system
+-- lists them. An entry with no `=` is left out, and a value may contain `=`.
+-- Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
+extern environment : Unit -> <Env> List (String, String)
 
 -- Compiler-source fingerprint this binary was built from, stamped in at link
 -- time by test/build_native_medaka.sh through a generated provenance object.
@@ -1371,6 +1382,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
@@ -1630,6 +1643,8 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DExtern false "getEnv" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))

@@ -2700,6 +2700,18 @@ emitFileExtern e env "executablePath" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_executable_path" (i64Ops [u]))
     (r, LTStr)
   _ => panic "llvm: executablePath takes one (Unit) argument"
+emitFileExtern e env "currentDir" args = match emitArgs e env args
+  [u] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_current_dir" (i64Ops [u]))
+    (r, LTCon)
+  _ => panic "llvm: currentDir takes one (Unit) argument"
+emitFileExtern e env "environment" args = match emitArgs e env args
+  [u] =>
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_environment" (i64Ops [u]))
+    (r, LTCon)
+  _ => panic "llvm: environment takes one (Unit) argument"
 emitFileExtern e env "buildFingerprint" args = match emitArgs e env args
   [u] =>
     let r = freshReg e

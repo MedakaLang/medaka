@@ -439,11 +439,32 @@ runOptions : RunOptions
 The options `run` starts from: no arguments, the working directory `/`,
 an empty environment, no input and no time limit.
 
+`inheritOptions ()` starts from the caller's own directory and environment
+instead.
+
 ```medaka
 > runOptions.timeoutMs
 None
 > runOptions.arguments
 []
+```
+
+### `inheritOptions`
+
+```
+inheritOptions : Unit -> <Env> RunOptions
+```
+
+`runOptions` with the working directory set to this program's current
+directory and the environment set to this program's environment, which
+is how a shell starts a command: `{ inheritOptions () | arguments = ["-l"] }`.
+
+When the current directory cannot be read, for instance because it has
+been removed, `workDir` stays `/`.
+
+```medaka
+> (inheritOptions ()).timeoutMs
+None
 ```
 
 ### `RunEnd`

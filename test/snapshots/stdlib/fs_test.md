@@ -1,5 +1,5 @@
 # META
-source_lines=1140
+source_lines=1173
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the file primitives `stdlib/fs.mdk` builds on.
@@ -8,12 +8,12 @@ import array as A
 import bytes as B
 import file as F
 import fs.{
-  copyFile, copyTree, editFile, errCode, fixtureFilesIn, glob, isDir, isFile,
-  mkdirAll, mkdirAllDurably, namePath, stat, walkDir, walkFiles,
+  copyFile, copyTree, editFile, errCode, findProgram, fixtureFilesIn, glob,
+  isDir, isFile, mkdirAll, mkdirAllDurably, namePath, stat, walkDir, walkFiles,
   walkFilesSkipping
 }
 import list.{sort}
-import string.{contains, drop, endsWith}
+import string.{contains, drop, endsWith, startsWith}
 import path.{dirname, joinPath, matchGlob}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
@@ -1142,14 +1142,47 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
       (codeOf (copyFile (joinPath dir "a") (nulPath dir "w"))),
     nulUntouched dir,
   ])
+
+-- # findProgram
+
+test "findProgram finds sh as an absolute path to a regular file" =
+  match findProgram "sh"
+    None => fail "sh is not on PATH"
+    Some found => expectAll [
+      expectTrue (startsWith "/" found),
+      expectTrue (endsWith "/sh" found),
+      expectEqual (Ok True) (isFile found),
+    ]
+
+test "findProgram answers None for a name no PATH directory holds" = expectAll [
+  expectEqual None (findProgram "no-such-program-fs-test"),
+  expectEqual None (findProgram ""),
+]
+
+test "findProgram returns a name with a slash as given when it names a program" = expectAll
+  [
+    expectEqual (Some "/bin/sh") (findProgram "/bin/sh"),
+    expectEqual None (findProgram "/bin/no-such-program-fs-test"),
+    expectEqual None (findProgram "/bin"),
+  ]
+
+test "findProgram needs an execute permission bit" = withScratchDir (dir =>
+  let runnable = joinPath dir "runnable"
+  let plain = joinPath dir "plain"
+  match (writeFileMode runnable 493 "#!/bin/sh\n", writeFileMode plain 420 "x")
+    (Ok _, Ok _) =>
+      expectEqual
+        (Some runnable, None)
+        (findProgram runnable, findProgram plain)
+    _ => fail "could not write the fixtures")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
@@ -1347,14 +1380,18 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "findProgram finds sh as an absolute path to a regular file" (EMatch (EApp (EVar "findProgram") (ELit (LString "sh"))) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "sh is not on PATH")))) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "found"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "endsWith") (ELit (LString "/sh"))) (EVar "found"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isFile") (EVar "found"))))))))
+(DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
+(DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseAlias ("file") "F"))
-(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
+(DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "copyTree" false) (mem "editFile" false) (mem "errCode" false) (mem "findProgram" false) (mem "fixtureFilesIn" false) (mem "glob" false) (mem "isDir" false) (mem "isFile" false) (mem "mkdirAll" false) (mem "mkdirAllDurably" false) (mem "namePath" false) (mem "stat" false) (mem "walkDir" false) (mem "walkFiles" false) (mem "walkFilesSkipping" false))))
 (DUse false (UseGroup ("list") ((mem "sort" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "drop" false) (mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false) (mem "joinPath" false) (mem "matchGlob" false))))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectEach" false) (mem "expectEqual" false) (mem "expectErrContains" false) (mem "expectFalse" false) (mem "expectOkThen" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DUse false (UseGroup ("io") ((mem "ownerOnlyMode" false) (mem "readLines" false) (mem "runVerb" false))))
@@ -1552,3 +1589,7 @@ test "copyFile refuses a path holding a NUL, as source or as destination" = nulF
 (DTest false "openReader refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openReader") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "openWriter refuses a path holding a NUL" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "InvalidInput"))) (EApp (EVar "openKind") (EApp (EVar "F.openWriter") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
 (DTest false "copyFile refuses a path holding a NUL, as source or as destination" (EApp (EVar "nulFixture") (ELam ((PVar "dir")) (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "EINVAL"))) (EApp (EVar "codeOf") (EApp (EApp (EVar "copyFile") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "a")))) (EApp (EApp (EVar "nulPath") (EVar "dir")) (ELit (LString "w")))))) (EApp (EVar "nulUntouched") (EVar "dir")))))))
+(DTest false "findProgram finds sh as an absolute path to a regular file" (EMatch (EApp (EVar "findProgram") (ELit (LString "sh"))) (arm (PCon "None") () (EApp (EVar "fail") (ELit (LString "sh is not on PATH")))) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "found"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "endsWith") (ELit (LString "/sh"))) (EVar "found"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EVar "True"))) (EApp (EVar "isFile") (EVar "found"))))))))
+(DTest false "findProgram answers None for a name no PATH directory holds" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "")))))))
+(DTest false "findProgram returns a name with a slash as given when it names a program" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "/bin/sh")))) (EApp (EVar "findProgram") (ELit (LString "/bin/sh")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin/no-such-program-fs-test")))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "findProgram") (ELit (LString "/bin")))))))
+(DTest false "findProgram needs an execute permission bit" (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "runnable") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "runnable")))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "plain")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "writeFileMode") (EVar "runnable")) (ELit (LInt 493))) (ELit (LString "#!/bin/sh\n"))) (EApp (EApp (EApp (EVar "writeFileMode") (EVar "plain")) (ELit (LInt 420))) (ELit (LString "x")))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EVar "runnable")) (EVar "None"))) (ETuple (EApp (EVar "findProgram") (EVar "runnable")) (EApp (EVar "findProgram") (EVar "plain"))))) (arm PWild () (EApp (EVar "fail") (ELit (LString "could not write the fixtures"))))))))))

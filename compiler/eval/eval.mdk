@@ -5493,6 +5493,13 @@ pGetEnv _ = panic "getEnv: not a String"
 pExecutablePath : Value e -> <Env | e> Value e
 pExecutablePath _ = VString (executablePath ())
 
+pCurrentDir : Value e -> <Env | e> Value e
+pCurrentDir _ = resultToValue (mapResultOk VString (currentDir ()))
+
+pEnvironment : Value e -> <Env | e> Value e
+pEnvironment _ =
+  VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
+
 pBuildFingerprint : Value e -> Value e
 pBuildFingerprint _ = VString (buildFingerprint ())
 
@@ -5664,6 +5671,8 @@ ioHostExterns _ = [
   ("args", prim1M pArgs),
   ("getEnv", prim1 pGetEnv),
   ("executablePath", prim1M pExecutablePath),
+  ("currentDir", prim1M pCurrentDir),
+  ("environment", prim1M pEnvironment),
   -- Stdin
   ("readLine", prim1M pReadLine),
   ("readLineOpt", prim1M pReadLineOpt),

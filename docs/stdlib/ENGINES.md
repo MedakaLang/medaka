@@ -73,6 +73,8 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `args` | refused | real | refused | real | real | real |
 | `getEnv` | refused | real | refused | real | real | real |
 | `executablePath` | refused | real | refused | real | real | real |
+| `currentDir` | refused | real | refused | real | refused | real |
+| `environment` | refused | real | refused | real | refused | real |
 | `buildFingerprint` | refused | real | refused | real | refused | real |
 | `buildCommit` | refused | real | refused | real | refused | real |
 | `buildDate` | refused | real | refused | real | refused | real |

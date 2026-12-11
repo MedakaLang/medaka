@@ -636,6 +636,12 @@ processWasmUnavailable : Disposition WasmFamily
 processWasmUnavailable =
   NotProvided GapPermanent "process ownership is unavailable on wasm"
 
+hostProcessStateWasmUnavailable : Disposition WasmFamily
+hostProcessStateWasmUnavailable =
+  NotProvided
+    GapPermanent
+    "a browser host has no current directory and no process environment to read"
+
 stdioWasmUnavailable : Disposition WasmFamily
 stdioWasmUnavailable =
   NotProvided GapPermanent "the stdio byte channel is unavailable on wasm"
@@ -850,6 +856,16 @@ catalogRows = [
     "executablePath"
     (CSymbol LlvmFile "mdk_executable_path")
     (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "currentDir"
+    (CSymbol LlvmFile "mdk_current_dir")
+    hostProcessStateWasmUnavailable
+    Interpreted,
+  ExternRow
+    "environment"
+    (CSymbol LlvmFile "mdk_environment")
+    hostProcessStateWasmUnavailable
     Interpreted,
   ExternRow
     "buildFingerprint"

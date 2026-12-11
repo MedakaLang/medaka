@@ -420,6 +420,14 @@ static int call_createPrivateEntryRaw(const mdk_vm_word *args, mdk_vm_word *resu
   return 1;
 }
 
+extern long long mdk_current_dir(long long);
+static int call_currentDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_current_dir(args[0]);
+  return 1;
+}
+
 extern long long mdk_debug_char_lit(long long);
 static int call_debugCharLit(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -460,6 +468,14 @@ static int call_enableRunStdoutFlush(const mdk_vm_word *args, mdk_vm_word *resul
   if (!mdk_vm_native_word(args[0], "Unit")) return 0;
   mdk_enable_run_stdout_flush(args[0]);
   *result = 1;
+  return 1;
+}
+
+extern long long mdk_environment(long long);
+static int call_environment(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_environment(args[0]);
   return 1;
 }
 
@@ -1618,11 +1634,13 @@ static const mdk_vm_extern externs[] = {
   {"cos", 1, call_cos, 0},
   {"cosh", 1, call_cosh, 0},
   {"createPrivateEntryRaw", 3, call_createPrivateEntryRaw, 0},
+  {"currentDir", 1, call_currentDir, 0},
   {"debugCharLit", 1, call_debugCharLit, 0},
   {"debugStringLit", 1, call_debugStringLit, 0},
   {"ePutStr", 1, call_ePutStr, 0},
   {"ePutStrLn", 1, call_ePutStrLn, 0},
   {"enableRunStdoutFlush", 1, call_enableRunStdoutFlush, 0},
+  {"environment", 1, call_environment, 0},
   {"executablePath", 1, call_executablePath, 0},
   {"exit", 1, call_exit, 0},
   {"exp", 1, call_exp, 0},

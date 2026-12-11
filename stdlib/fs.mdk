@@ -6,8 +6,8 @@
    `canonicalizePath`. This module adds a `FileStat` record over
    `statFile`'s tuple and the composed operations `copyFile`, `editFile`,
    `replaceDurably`, `mkdirAll`, `mkdirAllDurably`, `walkDir`, `walkFiles`,
-   `walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`, and
-   `fileSize`, with a few helpers for tests that walk a directory of
+   `walkFilesSkipping`, `glob`, `copyTree`, `isDir`, `isFile`,
+   `fileSize`, and `findProgram`, with a few helpers for tests that walk a directory of
    fixtures: `fixtureFiles` (recursive), `fixtureFilesIn` (one level), and
    `fixtureDirs`.
 
@@ -30,7 +30,7 @@ import file_mode.{writeFilePrivate}
 import list.{last, sort, sortOn}
 import path.{basename, dirname, joinPath, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf,
+  contains, drop, endsWith, indexOf, isDigit, isUpperAscii, lastIndexOf, split,
   startsWith, stripPrefix, stripSuffix, take, toChars
 }
 
@@ -71,6 +71,70 @@ isFile p = map (st => st.isFile) (stat p)
 export
 fileSize : (path : String) -> <FileRead path> Result String Int
 fileSize p = map (st => st.size) (stat p)
+
+-- # Programs
+
+{- | The path of a program, found as a shell finds it, or `None` when there is
+   no such program.
+
+   A name that contains a `/` is not searched for: it is returned as given when
+   it names a program, and is `None` otherwise. Any other name is looked up in
+   the directories of the `PATH` variable, in order, and the answer is the
+   first directory's entry of that name that is a program. An empty `PATH`
+   entry means the current directory, and a relative one is taken from it, so
+   an answer found that way is still an absolute path. With `PATH` unset, or
+   for the empty name, the answer is `None`.
+
+   A program here is a regular file with at least one execute permission bit
+   set. The check does not ask whether the current user may run it, so a file
+   that is executable only for another user is still found.
+
+   > map (startsWith "/") (findProgram "sh")
+   Some True
+   > findProgram "no-such-program-findprogram-doctest"
+   None -}
+export
+findProgram : String -> <Env, FileRead> Option String
+findProgram name =
+  if name == "" then
+    None
+  else if contains "/" name then
+    if isProgramFile name then Some name else None
+  else do
+    searchPath <- getEnv "PATH"
+    firstProgram name (split ":" searchPath)
+
+-- A file that is a regular file and has an execute bit set for someone.
+isProgramFile : (path : String) -> <FileRead path> Bool
+isProgramFile path = match statFile path
+  Ok (_, _, True, _) => match fileMode path
+    Ok mode => bitAnd mode 73 /= 0
+    Err _ => False
+  _ => False
+
+firstProgram : String -> List String -> <Env, FileRead> Option String
+firstProgram _ [] = None
+firstProgram name (dir :: rest) = match programIn dir name
+  Some found => Some found
+  None => firstProgram name rest
+
+-- The program `name` in a `PATH` entry, as an absolute path.
+programIn : String -> String -> <Env, FileRead> Option String
+programIn dir name = do
+  base <- absoluteDir dir
+  let candidate = joinPath base name
+  if isProgramFile candidate then Some candidate else None
+
+-- A `PATH` entry made absolute: empty and `.` mean the current directory, which
+-- is also where a relative entry starts. None when that cannot be read.
+absoluteDir : String -> <Env> Option String
+absoluteDir dir =
+  if startsWith "/" dir then
+    Some dir
+  else match currentDir ()
+    Err _ => None
+    Ok here =>
+      Some (if dir == "" || dir == "." then here else joinPath here dir)
 
 -- # Operations
 
