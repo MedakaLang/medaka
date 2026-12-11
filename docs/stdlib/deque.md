@@ -5,8 +5,9 @@ A persistent FIFO and double-ended queue.
 `Deque a` holds its elements in order from front to back. Pushing and
 popping at either end take amortized `O(1)` time, `peekFront` and
 `peekBack` take `O(1)`, and `size` is `O(1)`. The `Foldable` instance
-folds front to back, so `toList`, `sum` and `elem` work on a deque, and
-`isEmpty` and `empty` come from `Foldable` and `Monoid`.
+folds front to back, except `foldRight`, which combines from the back, so
+`toList`, `sum` and `elem` work on a deque, and `isEmpty` and `empty` come
+from `Foldable` and `Monoid`.
 
 A deque is a value: every operation returns a new deque and leaves its
 argument alone. The amortized bound holds when each version is used once,
@@ -144,8 +145,8 @@ The number of elements, in `O(1)`.
 impl Foldable Deque
 ```
 
-`fold`, `foldRight` and `toList` visit the elements from front to back.
-`length` is `size`.
+`fold` and `toList` visit the elements from front to back, and
+`foldRight` combines from the back to the front. `length` is `size`.
 
 ```medaka
 > fold (acc x => acc * 10 + x) 0 (fromList [1, 2, 3])

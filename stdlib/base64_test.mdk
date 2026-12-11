@@ -1,4 +1,5 @@
--- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`.
+-- Tests for the unpadded URL-safe pair in `stdlib/base64.mdk`, and for every
+-- encoder on an input longer than `medaka run`'s call-depth limit.
 --
 -- The padded `encodeUrlSafe` and `decodeUrlSafe` are the reference: the
 -- unpadded encoder is the padded one with its `=` removed, and the unpadded
@@ -9,10 +10,12 @@
 import base64.{
   decodeUrlSafe,
   decodeUrlSafeUnpadded,
+  encode,
+  encodeString,
   encodeUrlSafe,
   encodeUrlSafeUnpadded,
 }
-import bytes.{Bytes, fromU8Array, toArray}
+import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, toArray}
 import math.{floorMod}
 import string as S
 import test.{expectAll, expectEqual}
@@ -117,6 +120,27 @@ test "the padded decoder's messages are unchanged" = expectAll [
   expectEqual
     (Err "base64.decode: invalid character or padding")
     (asArrays (decodeUrlSafe "Z@==")),
+]
+
+-- # One hundred thousand bytes
+
+-- Every encoder returns on an input four times as long as the 25,000 frames
+-- `medaka run` allows a call chain. By RFC 4648, three `A` bytes encode as
+-- `QUFB` and the one byte left over as `QQ==`.
+big : Int
+big = 100000
+
+manyA : Bytes
+manyA = fromArrayAssumeByteDomain (arrayMakeWith big (_ => 65))
+
+manyAPadded : String
+manyAPadded = S.repeat 33333 "QUFB" ++ "QQ=="
+
+test "each encoder returns on 100000 bytes" = expectAll [
+  expectEqual manyAPadded (encode manyA),
+  expectEqual manyAPadded (encodeUrlSafe manyA),
+  expectEqual (S.repeat 33333 "QUFB" ++ "QQ") (encodeUrlSafeUnpadded manyA),
+  expectEqual manyAPadded (encodeString (S.repeat big "A")),
 ]
 
 -- # Properties

@@ -7,7 +7,8 @@ deletion cost `O(log n)`, and `size` is `O(1)`. Every operation returns a
 new set and leaves the original unchanged; the two share whatever
 structure they have in common.
 
-`toList` and the `Foldable` methods visit elements in ascending order.
+`toList` and the `Foldable` methods visit elements in ascending order,
+except `foldRight`, which combines from the largest down.
 The `Set { x, ... }` literal builds a set; the empty set is `empty`. For
 elements that are `Hashable` but not `Ord`, or when order does not
 matter, see `hash_set`.
@@ -360,6 +361,7 @@ impl Foldable Set
 
 The `Foldable` methods visit elements in ascending order, so `toList`,
 `length`, `elem`, `sum`, `maximum`, `any`, and `all` work on a set.
+`foldRight` combines from the largest down.
 
 ```medaka
 > toList (fromList [3, 1, 2, 1])

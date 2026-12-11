@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 {- | A list with at least one element.
@@ -127,7 +127,8 @@ export impl Mappable NonEmpty where
   map f (NonEmpty x xs) = NonEmpty (f x) (map f xs)
 
 {- | The `Foldable` methods visit the elements in order, first element
-   first. `toList` gives back the plain list.
+   first, except `foldRight`, which combines from the last element back.
+   `toList` gives back the plain list.
 
    > toList (NonEmpty 1 [2, 3])
    [1, 2, 3] -}

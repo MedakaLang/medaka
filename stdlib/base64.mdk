@@ -80,28 +80,50 @@ b64Val c urlSafe =
 
 -- # Encoding
 
--- Characters are consed on and reversed once at the end: appending each
--- quad to the accumulator instead would be linear in the characters already
--- emitted, making the whole encode quadratic in the input's length.
-encodeGo : Bytes -> Int -> Int -> Bool -> List Char -> List Char
-encodeGo bs i0 n urlSafe acc0 = go i0 acc0
-  where
-    go i acc
-      | i >= n = reverse acc
-      | otherwise =
-        let remain = n - i
-        let b0 = byteAt i bs
-        let b1 = if remain > 1 then byteAt (i + 1) bs else 0
-        let b2 = if remain > 2 then byteAt (i + 2) bs else 0
-        let c0 = shiftRight b0 2
-        let c1 = bitOr (shiftLeft (bitAnd b0 3) 4) (shiftRight b1 4)
-        let c2 = bitOr (shiftLeft (bitAnd b1 15) 2) (shiftRight b2 6)
-        let c3 = bitAnd b2 63
-        let ch0 = b64Char c0 urlSafe
-        let ch1 = b64Char c1 urlSafe
-        let ch2 = if remain > 1 then b64Char c2 urlSafe else '='
-        let ch3 = if remain > 2 then b64Char c3 urlSafe else '='
-        go (i + 3) (ch3 :: ch2 :: ch1 :: ch0 :: acc)
+-- The byte at `i` of an `n`-byte input, or `0` past its end: a short last
+-- group encodes its missing bytes as zero bits.
+byteOrZero : Int -> Int -> Bytes -> Int
+byteOrZero i n bs = if i < n then byteAt i bs else 0
+
+-- Output character `j` of an `n`-byte input: slot `j % 4` of the group that
+-- starts at byte `3 * (j / 4)`. `arrayMakeWith` calls it once per character,
+-- so an encode builds no list and its recursion depth does not grow with the
+-- input, which keeps it inside `medaka run`'s call-depth limit.
+encodedChar : Bytes -> Int -> Bool -> Int -> Char
+encodedChar bs n urlSafe j =
+  let i = 3 * (j / 4)
+  let remain = n - i
+  match j % 4
+    0 => b64Char (shiftRight (byteOrZero i n bs) 2) urlSafe
+    1 =>
+      b64Char
+        (bitOr
+          (shiftLeft (bitAnd (byteOrZero i n bs) 3) 4)
+          (shiftRight (byteOrZero (i + 1) n bs) 4))
+        urlSafe
+    2 =>
+      if remain > 1 then
+        b64Char
+          (bitOr
+            (shiftLeft (bitAnd (byteOrZero (i + 1) n bs) 15) 2)
+            (shiftRight (byteOrZero (i + 2) n bs) 6))
+          urlSafe
+      else
+        '='
+    _ =>
+      if remain > 2 then
+        b64Char (bitAnd (byteOrZero (i + 2) n bs) 63) urlSafe
+      else
+        '='
+
+-- The first `count` characters of the padded encoding.
+encodePrefix : Bytes -> Bool -> Int -> String
+encodePrefix bs urlSafe count =
+  stringFromChars (arrayMakeWith count (encodedChar bs (B.length bs) urlSafe))
+
+-- The padded encoding is four characters per started group of three bytes.
+paddedLength : Bytes -> Int
+paddedLength bs = 4 * ((B.length bs + 2) / 3)
 
 {- | The bytes as standard base64, padded with `=`.
 
@@ -111,8 +133,7 @@ encodeGo bs i0 n urlSafe acc0 = go i0 acc0
    "Zm8=" -}
 export
 encode : Bytes -> String
-encode bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) False []))
+encode bs = encodePrefix bs False (paddedLength bs)
 
 -- RFC 4648 test vectors.
 -- > encode (encodeUtf8 "")
@@ -132,8 +153,7 @@ encode bs =
    "_--_" -}
 export
 encodeUrlSafe : Bytes -> String
-encodeUrlSafe bs =
-  stringFromChars (arrayFromList (encodeGo bs 0 (B.length bs) True []))
+encodeUrlSafe bs = encodePrefix bs True (paddedLength bs)
 
 {- | The bytes as URL and filename safe base64, with no `=` padding.
 
@@ -148,7 +168,7 @@ export
 encodeUrlSafeUnpadded : Bytes -> String
 encodeUrlSafeUnpadded bs =
   let n = B.length bs
-  S.take (4 * ((n + 2) / 3) - (3 - n % 3) % 3) (encodeUrlSafe bs)
+  encodePrefix bs True (paddedLength bs - (3 - n % 3) % 3)
 
 {- | The UTF-8 bytes of a string as standard base64.
 

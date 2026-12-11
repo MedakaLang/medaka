@@ -189,7 +189,8 @@ suites = [
   -- row nothing would run them.
   ("base32", (28, EvalAndNative)),
   ("base64", (27, EvalAndNative)),
-  ("base64_test", (12, EvalAndNative)),
+  ("base32_test", (1, EvalAndNative)),
+  ("base64_test", (13, EvalAndNative)),
   ("bytebuilder", (82, EvalAndNative)),
   ("byteparser", (51, EvalAndNative)),
   ("byteparser_test", (19, EvalAndNative)),
@@ -554,7 +555,10 @@ test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
 
 test "stdlib/base64.mdk executed >= 27 assertions" = floorExpectation "base64"
 
-test "stdlib/base64_test.mdk executed >= 12 assertions" =
+test "stdlib/base32_test.mdk executed >= 1 assertions" =
+  floorExpectation "base32_test"
+
+test "stdlib/base64_test.mdk executed >= 13 assertions" =
   floorExpectation "base64_test"
 
 test "stdlib/bytebuilder.mdk executed >= 82 assertions" =

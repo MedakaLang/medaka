@@ -378,10 +378,10 @@ into a sequence; `string.toSeq` yields its characters.
 
 ### Zipping and combining
 
-- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk:494`)
-- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk:507`)
-- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk:521`)
-- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk:533`)
+- ✅ `zip : List a -> List b -> List (a, b)` — pair up elements; result length is the shorter input (`list.mdk`)
+- ✅ `zip3 : List a -> List b -> List c -> List (a, b, c)` — triple-up version of `zip` (`list.mdk`)
+- ✅ `zipWith : (a -> b -> <e> c) -> List a -> List b -> <e> List c` — generalised `zip`; result length is the shorter input (`list.mdk`)
+- ✅ `unzip : List (a, b) -> (List a, List b)` — split a list of pairs into two parallel lists (`list.mdk`)
 
 ### Effectful traversal
 
@@ -489,27 +489,27 @@ Char classification & case folding — **ASCII-only** (own issue #417; verified
 against `runtime/medaka_rt.c`, no Unicode tables anywhere in the kernel):
 
 - ✅ `charIsAlpha : Char -> Bool` — `'a'..'z'`/`'A'..'Z'` only; `False` on any
-  non-ASCII codepoint (`mdk_char_is_alpha`, `runtime/medaka_rt.c:926-929`)
+  non-ASCII codepoint (`mdk_char_is_alpha` in `runtime/medaka_rt.c`)
 - ✅ `charIsSpace : Char -> Bool` — ASCII space + `\t\n\v\f\r` only
-  (`mdk_char_is_space`, `runtime/medaka_rt.c:930-933`)
-- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`,
-  `runtime/medaka_rt.c:934-937`)
-- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`,
-  `runtime/medaka_rt.c:938-941`)
+  (`mdk_char_is_space` in `runtime/medaka_rt.c`)
+- ✅ `charIsUpper : Char -> Bool` — `'A'..'Z'` only (`mdk_char_is_upper`
+  in `runtime/medaka_rt.c`)
+- ✅ `charIsLower : Char -> Bool` — `'a'..'z'` only (`mdk_char_is_lower`
+  in `runtime/medaka_rt.c`)
 - ✅ `charIsPunct : Char -> Bool` — the 23 ASCII characters in a Unicode punctuation category, not `$ + < = > ^ | ~` or the backtick
-  (`mdk_char_is_punct`, `runtime/medaka_rt.c:945-954`); `False` on non-ASCII
+  (`mdk_char_is_punct` in `runtime/medaka_rt.c`); `False` on non-ASCII
 - ✅ `charToUpper : Char -> Char` — identity outside `'a'..'z'`; a non-ASCII
-  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`,
-  `runtime/medaka_rt.c:955-959`)
+  codepoint is unchanged, not case-mapped (`mdk_char_to_upper`
+  in `runtime/medaka_rt.c`)
 - ✅ `charToLower : Char -> Char` — identity outside `'A'..'Z'`, same caveat
-  (`mdk_char_to_lower`, `runtime/medaka_rt.c:960-964`)
+  (`mdk_char_to_lower` in `runtime/medaka_rt.c`)
 - ✅ `stringToUpper : String -> String` — byte-wise ASCII uppercasing; any byte
   `>= 0x80` (every UTF-8 lead/continuation byte of a non-ASCII codepoint)
   passes through unchanged, so `stringToUpper "Straße"` is `"STRAßE"`, not
-  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper`, `runtime/medaka_rt.c:967-977`)
+  `"STRASSE"` (`string.toUpper` gives `"STRASSE"`); no 1→N expansion happens (`mdk_string_to_upper` in `runtime/medaka_rt.c`)
 - ✅ `stringToLower : String -> String` — byte-wise ASCII lowercasing, same
-  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`,
-  `runtime/medaka_rt.c:978-988`)
+  pass-through-on-non-ASCII behavior (`mdk_string_to_lower`
+  in `runtime/medaka_rt.c`)
 
 Already present and reused: `charToStr` (= `fromChar`), `showStringLit`,
 `showCharLit`, `randomChar`.
@@ -763,7 +763,8 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   below), `singleton`, `fromList` (last write wins on duplicate keys)
 - **Query:** `size` (O(1)), `isEmpty`, `get`, `has`, `getOr`;
   `isEmpty`/`length`/`elem`/`toList`/`sum`/`maximum`/`any`/`all` also come from
-  `Foldable (Map k)` (folds over values, ascending key order)
+  `Foldable (Map k)` (folds over values in ascending key order; `foldRight`
+  combines from the largest key down)
 - **Insertion:** `set`, `insertWith` (`f new old`), `adjust`
 - **Deletion:** `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
@@ -773,8 +774,9 @@ will work once `set.mdk` adds the matching impl. See PLAN.md Phase 108.
   map holding a key wins), `unionWith`, `difference`, `intersectionWith`
 - **Invariant checker:** `wellFormed` (exported; backs the property tests)
 - **Instances:** ✅ `Mappable (Map k)` (over values), `Foldable (Map k)` (over
-  values, ascending key order), `Eq`/`Debug` (via the canonical ascending assoc
-  list), `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
+  values in ascending key order; `foldRight` from the largest key down),
+  `Eq`/`Debug` (via the canonical ascending assoc list),
+  `Semigroup (Map k v) requires Ord k` (`++` = left-biased `union`)
 - **⛔ `Monoid (Map k v)` — intentionally not provided.** `Monoid.empty` is
   nullary, so it dispatches on its *result* type; a return-position dispatch
   can't supply the `Ord k` the instance requires (the Phase 83/84 flat-dict
@@ -797,7 +799,8 @@ ascending inserts).
 - **Construction:** `empty` (= `Monoid.empty`/`Tip`), `singleton`, `fromList`
   (drops duplicates)
 - **Query:** `size` (O(1)), `has`; `isEmpty`/`length`/`elem`/`toList`/`sum`/
-  `maximum`/`any`/`all` via `Foldable Set` (folds over elements, ascending)
+  `maximum`/`any`/`all` via `Foldable Set` (folds over elements in ascending
+  order; `foldRight` combines from the largest down)
 - **Insertion / deletion:** `insert`, `delete`, `deleteMin`, `deleteMax`
 - **Min/max:** `minView`, `maxView`, `getMin`, `getMax`
 - **Set algebra:** `union`, `intersection`, `difference`, `isSubsetOf`
