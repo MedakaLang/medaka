@@ -102,11 +102,20 @@ until the launch has an outcome, so its child borrows the parent's address space
 on a stack of its own until execve (clone3 with CLONE_VM | CLONE_VFORK added, on
 x86-64). A child with a copy pays for the copy of the page tables at clone3 and
 their release at execve, a cost that grows with the parent's heap and was most of
-the time of starting a short command. A submitted launch keeps the copying child:
-its owner holds the pidfd as soon as the child exists and can stop a launch whose
-execve has not returned, which a parent suspended until execve could not. The
-borrowed child obeys the same rule as the copied one and writes only its own
-stack; signal dispositions, descriptors and the working directory are not shared.
+the time of starting a short command. A submitted launch makes the same child on
+the submission worker, which is the thread suspended until execve; the owner runs
+on. It can still stop a launch whose execve has not returned: the kernel stores
+the child's pidfd in the launch before the child's first instruction, and
+`abortStart` on a launch its worker has not published sends the kill through it.
+The pidfd's number alone is not evidence of a child, because the kernel writes
+it before the clone can no longer fail, and a failed clone3 leaves a number that
+the next descriptor the process opens may take. The launch therefore also asks
+for the child's id (`CLONE_PARENT_SETTID`), which the kernel writes last, after
+the child and its descriptor exist. The owner signals only when the id is there,
+so it signals the child or nothing. The borrowed child obeys
+the same rule as the copied one and writes only its own stack; signal
+dispositions, descriptors and the working directory are not shared. The copying
+child remains where no stack can be mapped and off x86-64.
 
 Missing or denied clone3, pidfd wait/signal or atomic descriptor facilities
 returns Unsupported, unwinding local resources. This is an explicit Linux

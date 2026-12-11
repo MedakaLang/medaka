@@ -21,6 +21,9 @@
 #include <linux/close_range.h>
 #include <linux/sched.h>
 #include <sys/mman.h>
+#ifdef MDK_PROCESS_TESTING
+#include <sys/prctl.h>
+#endif
 #include <sys/syscall.h>
 #include <limits.h>
 #endif
@@ -208,6 +211,8 @@ typedef struct {
   MdkSpawnSpec spec;
   _Atomic int *stop;
   int pidfd, error_fd, streams[3], created, cancelled;
+  /* Written by the kernel, and only for a clone that made a child: see `stop_unpublished`. */
+  pid_t child_tid;
   pid_t pgid;
   MdkProcessError failure;
 #ifdef MDK_PROCESS_TESTING
@@ -231,7 +236,7 @@ static sem_t submission_jobs;
 static int submission_available, submission_init_error;
 #ifdef MDK_PROCESS_TESTING
 static _Atomic int test_submit_gate = -1, test_submit_ready = -1, test_submit_stage;
-static _Atomic int test_child_gate = -1, test_child_ready = -1;
+static _Atomic int test_child_gate = -1, test_child_ready = -1, test_borrowed_hold;
 #endif
 
 static void native_init(NativeLaunch *p) {
@@ -270,7 +275,12 @@ static int child_main(void *arg) {
 #ifdef MDK_PROCESS_TESTING
   if (c->gate >= 0) {
     char byte = 1;
+    /* A held child has a copy of its gate's writing end, so a test that ends
+       without opening the gate never closes it. The child dies with the
+       thread that made it for as long as it is held. */
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
     if (write(c->ready, &byte, 1) != 1 || read(c->gate, &byte, 1) != 1) _exit(126);
+    prctl(PR_SET_PDEATHSIG, 0);
   }
 #endif
   for (int sig = 1; sig < NSIG; ++sig) {
@@ -328,10 +338,10 @@ enum { CHILD_STACK_BYTES = 65536 };
    and returns once it has called execve or exited (CLONE_VM | CLONE_VFORK).
    A child with a copy of the address space costs the copy of the page tables
    at clone3 and their release at execve, which grows with the parent's heap.
-   The calling thread does not run again until then, so this is for a caller
-   that waits for the outcome of the launch anyway: a submitted launch keeps
-   the copying child, whose descriptor the owner holds at once and can signal
-   while execve is still under way.
+   The calling thread does not run again until then. A waiting start's caller
+   waits for the outcome of the launch anyway. A submitted launch is made on
+   the submission worker while its owner runs on, and the owner can end a
+   child whose execve is slow through `stop_unpublished`.
    -2 when no stack could be mapped: the caller then makes the copying child. */
 static long borrowed_clone3(struct clone_args *args, ChildSetup *setup) {
   void *stack = mmap(NULL, CHILD_STACK_BYTES, PROT_READ | PROT_WRITE,
@@ -380,7 +390,8 @@ static void *construct_native(void *arg) {
   }
   if (make_pipe(ep) || nonblock(ep[0])) goto fail;
   struct clone_args args = {0};
-  args.flags = CLONE_PIDFD; args.pidfd = (uintptr_t)&p->pidfd; args.exit_signal = SIGCHLD;
+  args.flags = CLONE_PIDFD | CLONE_PARENT_SETTID; args.exit_signal = SIGCHLD;
+  args.pidfd = (uintptr_t)&p->pidfd; args.parent_tid = (uintptr_t)&p->child_tid;
   if (p->stop && atomic_load_explicit(p->stop, memory_order_acquire)) {
     p->cancelled = 1; goto cleanup;
   }
@@ -392,12 +403,14 @@ static void *construct_native(void *arg) {
   if (p->stop) submission_hold(2);
 #endif
   ChildSetup setup = {.spec = s, .child = {child[0], child[1], child[2]}, .error_fd = ep[1], .mask = old_mask};
-  /* A submitted launch can be stopped while its child is not yet past execve. */
-  int copied = p->stop != NULL;
+  int copied = 0;
 #ifdef MDK_PROCESS_TESTING
-  /* A test that holds the child before its execve needs this thread running. */
+  /* A test that holds the child before its execve needs this thread running,
+     unless it asks for the borrowed child of a submitted launch, which only
+     the submission worker waits on. */
   setup.gate = p->child_gate; setup.ready = p->child_ready;
-  if (p->child_gate >= 0) copied = 1;
+  if (p->child_gate >= 0 &&
+      !(p->stop && atomic_load_explicit(&test_borrowed_hold, memory_order_acquire))) copied = 1;
 #endif
   long pid = -2;
 #if defined(__x86_64__)
@@ -409,6 +422,8 @@ static void *construct_native(void *arg) {
     if (!pid) child_main(&setup);
   }
   int saved = errno;
+  /* The kernel may have written a number for a descriptor it then took back. */
+  if (pid < 0) __atomic_store_n(&p->pidfd, -1, __ATOMIC_RELEASE);
   pthread_sigmask(SIG_SETMASK, &old_mask, NULL);
   errno = saved;
   if (pid < 0) { int e = errno; *error = (MdkProcessError){e == ENOSYS || e == EPERM ? 10 : 2, e, "clone3"}; goto cleanup; }
@@ -713,11 +728,27 @@ static MdkLaunchStep process_check_start(MdkProcess *p, MdkProcessError *error) 
   *error = (MdkProcessError){0, 0, "invalid launch state"};
   return MDK_LAUNCH_ERROR;
 }
+/* Kills the child of a launch that its worker has not published. The worker
+   does not run while a borrowed child is on its way to execve, so the owner
+   reads what the kernel wrote into the launch. The kernel writes the
+   descriptor's number before it knows the child will exist, and a clone3
+   that then fails leaves a number that names nothing, or whatever this
+   process opens next. It writes the child's id last, once the child and its
+   descriptor exist and before the child's first instruction. So the id is
+   the evidence, and the descriptor is read only after it. With no id there
+   is no child to signal: the worker sees `stop` before it makes one, or a
+   later call finds the id. A child already past execve is one the abort
+   kills next anyway. */
+static void stop_unpublished(Submission *q) {
+  if (__atomic_load_n(&q->launch.child_tid, __ATOMIC_ACQUIRE) <= 0) return;
+  syscall(SYS_pidfd_send_signal, __atomic_load_n(&q->launch.pidfd, __ATOMIC_ACQUIRE), SIGKILL, NULL, 0);
+}
 static MdkLaunchStep process_abort_start(MdkProcess *p, MdkProcessError *error) {
   if (p->state == SUBMITTED) {
+    Submission *q = &submissions[p->submission_slot - 1];
     p->stop_requested = 1;
-    atomic_store_explicit(&submissions[p->submission_slot - 1].stop, 1, memory_order_release);
-    if (!adopt_submission(p)) return MDK_LAUNCH_PENDING;
+    atomic_store_explicit(&q->stop, 1, memory_order_release);
+    if (!adopt_submission(p)) { stop_unpublished(q); return MDK_LAUNCH_PENDING; }
   }
   if (p->launch_step == MDK_LAUNCH_OWNED) { *error = (MdkProcessError){0, 0, "launch ownership already transferred"}; return MDK_LAUNCH_ERROR; }
   if (p->state == LAUNCHING || p->state == FAILING) { p->state = ABORTING; close_once(&p->error_fd); close_streams(p); }
@@ -1166,6 +1197,14 @@ void mdk_process_test_child_hold(int gate, int ready) {
 #ifdef __linux__
   atomic_store_explicit(&test_child_ready, ready, memory_order_release);
   atomic_store_explicit(&test_child_gate, gate, memory_order_release);
+#endif
+}
+/* Whether a submitted launch whose child a test holds keeps the borrowed child. */
+void mdk_process_test_borrowed_hold(int on) {
+#ifdef __linux__
+  atomic_store_explicit(&test_borrowed_hold, on, memory_order_release);
+#else
+  (void)on;
 #endif
 }
 int mdk_process_test_permits(void) {
