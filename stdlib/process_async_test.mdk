@@ -1,4 +1,7 @@
-import async.{Async, runAsync, sleep, expiredNow, spawn, liftIO, yield}
+import async.{
+  Async, runAsync, sleep, expiredNow, spawn, liftIO, yield, concurrent
+}
+import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
@@ -70,6 +73,27 @@ test "launch transfers an owner and observes direct child exit" =
         _ => False
     _ => False
   expectTrue result
+
+-- Starts `/bin/true` and waits for it: whether it ran and exited with 0.
+startAndWait : Deadline <Clock, Exec "/bin/true" | e> ->
+  Async <Clock, Exec "/bin/true" | e> Bool
+startAndWait deadline = deferThen (startUntil
+  "/bin/true"
+  options
+  deadline
+  (newCancelToken ())) (outcome => match outcome
+  Ok (Started p) => deferThen (waitUntil
+    p
+    deadline
+    (newCancelToken ())) (exited => liftIO (_ => match (exited, dispose p)
+    (Ok (ChildExited (Exited 0)), Ok _) => True
+    _ => False))
+  _ => deferPure False)
+
+test "more tasks than the launch queue holds all start their program" =
+  let deadline = runAsync (after (millis 20000))
+  let ran = runAsync (concurrent (replicate 24 (startAndWait deadline)))
+  expectEqual 24 (count identity ran)
 
 test "a wait watches the child's exit while it runs, and nothing of a collected child" =
   let deadline = runAsync (after (millis 5000))

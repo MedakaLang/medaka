@@ -221,6 +221,10 @@ token is cancelled first, the launch is aborted, and the result says
 whether that finished. An `Err` is a launch that failed on its own, as
 `process.start` reports it.
 
+Any number of tasks may be starting a program at one time. The runtime
+queues a few launches at once, and a call that finds the queue full
+parks until there is room.
+
 ### `StopResult`
 
 ```
