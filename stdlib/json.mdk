@@ -878,7 +878,31 @@ parseScalar arr j c
   | c == 'n' = parseLit arr j "null" JNull
   | c == '-' = parseNumber arr j
   | isDigit c = parseNumber arr j
-  | otherwise = Err (stringConcat ["unexpected character '", charToStr c, "'"])
+  | otherwise = Err (unexpectedChar j c)
+
+-- The message for a character at `j` that starts no value. A character with
+-- no glyph is named by its code point, so the message shows what was read.
+unexpectedChar : Int -> Char -> String
+unexpectedChar j c
+  | charCode c == byteOrderMark && j == 0 =
+    "the text starts with a byte order mark (U+FEFF), which JSON does not allow"
+  | charCode c < 32
+    || charCode c == 127
+    || charCode c == byteOrderMark =
+    stringConcat ["unexpected character U+", codePointHex (charCode c)]
+  | otherwise = stringConcat ["unexpected character '", charToStr c, "'"]
+
+byteOrderMark : Int
+byteOrderMark = 65279
+
+-- A code point below 0x10000 as four uppercase hex digits.
+codePointHex : Int -> String
+codePointHex code =
+  stringConcat
+    (map (place => upperHexDigit (code / place % 16)) [4096, 256, 16, 1])
+
+upperHexDigit : Int -> String
+upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
 
 -- # Parsing
 

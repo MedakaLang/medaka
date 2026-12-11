@@ -1,5 +1,5 @@
 # META
-source_lines=908
+source_lines=926
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the path, pretty-printing and line readers in `stdlib/json.mdk`,
@@ -206,6 +206,24 @@ test "parseLines returns a bad line as an Err and goes on" =
   expectEqual
     [Err "line 1: unexpected character 'x'", Ok (JInt 2)]
     (parseLines "x\n2\n")
+
+test "parse names a character with no glyph by its code point" =
+  expectEqual
+    [
+      Err
+        "the text starts with a byte order mark (U+FEFF), which JSON does not allow",
+      Err "unexpected character U+FEFF",
+      Err "unexpected character U+0001",
+      Err "unexpected character U+007F",
+      Err "unexpected character 'x'",
+    ]
+    [
+      parse "﻿{}",
+      parse "[﻿]",
+      parse "\u{01}",
+      parse "[1, ]",
+      parse "x",
+    ]
 
 test "parseLines of nothing is empty" = expectAll [
   expectEqual [] (parseLines ""),
@@ -943,6 +961,7 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
 (DTest false "parseLines reads CRLF lines" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 2)))))))) (EApp (EVar "parseLines") (ELit (LString "{\"a\":1}\r\n\r\n[2]\r\n")))))
 (DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
+(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
 (DTest false "parseLines of nothing is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "\n \n\n")))))))
 (DTest false "parseLines keeps a last line without a newline" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "1\n2")))))
 (DTest false "stringifyLines ends each value with a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "stringifyLines") (EListLit))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1\n\"a\"\n"))) (EApp (EVar "stringifyLines") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JString") (ELit (LString "a")))))))))
@@ -1143,6 +1162,7 @@ test "equality compares an array and an object 2048 deep with 16 objects before 
 (DTest false "parseLines numbers lines over the input, blank lines included" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))) (EApp (EVar "Err") (ELit (LString "line 5: unexpected end of input"))))) (EApp (EVar "parseLines") (ELit (LString "1\n\n  \n2\n[3,")))))
 (DTest false "parseLines reads CRLF lines" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "a")) (EApp (EVar "JInt") (ELit (LInt 1))))))) (EApp (EVar "Ok") (EApp (EVar "jArray") (EListLit (EApp (EVar "JInt") (ELit (LInt 2)))))))) (EApp (EVar "parseLines") (ELit (LString "{\"a\":1}\r\n\r\n[2]\r\n")))))
 (DTest false "parseLines returns a bad line as an Err and goes on" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "line 1: unexpected character 'x'"))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "x\n2\n")))))
+(DTest false "parse names a character with no glyph by its code point" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+FEFF"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+0001"))) (EApp (EVar "Err") (ELit (LString "unexpected character U+007F"))) (EApp (EVar "Err") (ELit (LString "unexpected character 'x'"))))) (EListLit (EApp (EVar "parse") (ELit (LString "﻿{}"))) (EApp (EVar "parse") (ELit (LString "[﻿]"))) (EApp (EVar "parse") (ELit (LString "\u{01}"))) (EApp (EVar "parse") (ELit (LString "[1, ]"))) (EApp (EVar "parse") (ELit (LString "x"))))))
 (DTest false "parseLines of nothing is empty" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "")))) (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "parseLines") (ELit (LString "\n \n\n")))))))
 (DTest false "parseLines keeps a last line without a newline" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 1)))) (EApp (EVar "Ok") (EApp (EVar "JInt") (ELit (LInt 2)))))) (EApp (EVar "parseLines") (ELit (LString "1\n2")))))
 (DTest false "stringifyLines ends each value with a newline" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString ""))) (EApp (EVar "stringifyLines") (EListLit))) (EApp (EApp (EVar "expectEqual") (ELit (LString "1\n\"a\"\n"))) (EApp (EVar "stringifyLines") (EListLit (EApp (EVar "JInt") (ELit (LInt 1))) (EApp (EVar "JString") (ELit (LString "a")))))))))

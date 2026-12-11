@@ -1,5 +1,5 @@
 # META
-source_lines=1564
+source_lines=1588
 stages=DESUGAR,MARK
 # SOURCE
 {- | A JSON value type with a parser and a serializer.
@@ -882,7 +882,31 @@ parseScalar arr j c
   | c == 'n' = parseLit arr j "null" JNull
   | c == '-' = parseNumber arr j
   | isDigit c = parseNumber arr j
-  | otherwise = Err (stringConcat ["unexpected character '", charToStr c, "'"])
+  | otherwise = Err (unexpectedChar j c)
+
+-- The message for a character at `j` that starts no value. A character with
+-- no glyph is named by its code point, so the message shows what was read.
+unexpectedChar : Int -> Char -> String
+unexpectedChar j c
+  | charCode c == byteOrderMark && j == 0 =
+    "the text starts with a byte order mark (U+FEFF), which JSON does not allow"
+  | charCode c < 32
+    || charCode c == 127
+    || charCode c == byteOrderMark =
+    stringConcat ["unexpected character U+", codePointHex (charCode c)]
+  | otherwise = stringConcat ["unexpected character '", charToStr c, "'"]
+
+byteOrderMark : Int
+byteOrderMark = 65279
+
+-- A code point below 0x10000 as four uppercase hex digits.
+codePointHex : Int -> String
+codePointHex code =
+  stringConcat
+    (map (place => upperHexDigit (code / place % 16)) [4096, 256, 16, 1])
+
+upperHexDigit : Int -> String
+upperHexDigit d = stringSlice d (d + 1) "0123456789ABCDEF"
 
 -- # Parsing
 
@@ -1793,7 +1817,15 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "objectAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "Open")) (TyFun (TyCon "Int") (TyCon "ReadStep"))))))))
 (DFunDef false "objectAfter" ((PVar "arr") (PVar "i") (PVar "d") (PVar "ms") (PVar "rest") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ","))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberAt") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d")) (EVar "ms")) (EVar "rest")) (EVar "k")) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "valueEnds") (EVar "arr")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms"))))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "rest")) (EVar "k")) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseScalar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseScalar" ((PVar "arr") (PVar "j") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "s") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JString") (EVar "s")) (EVar "k"))))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "true"))) (EApp (EVar "JBool") (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "false"))) (EApp (EVar "JBool") (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "null"))) (EVar "JNull")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EApp (EVar "isDigit") (EVar "c")) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EVar "otherwise") (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character '")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "parseScalar" ((PVar "arr") (PVar "j") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "s") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JString") (EVar "s")) (EVar "k"))))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "true"))) (EApp (EVar "JBool") (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "false"))) (EApp (EVar "JBool") (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "null"))) (EVar "JNull")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EApp (EVar "isDigit") (EVar "c")) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EVar "otherwise") (EApp (EVar "Err") (EApp (EApp (EVar "unexpectedChar") (EVar "j")) (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DTypeSig false "unexpectedChar" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyCon "String"))))
+(DFunDef false "unexpectedChar" ((PVar "j") (PVar "c")) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (EVar "byteOrderMark")) (EBinOp "==" (EVar "j") (ELit (LInt 0)))) (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (EVar "byteOrderMark"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character U+")) (EApp (EVar "codePointHex") (EApp (EVar "charCode") (EVar "c"))))) (EIf (EVar "otherwise") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character '")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "byteOrderMark" (TyCon "Int"))
+(DFunDef false "byteOrderMark" () (ELit (LInt 65279)))
+(DTypeSig false "codePointHex" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointHex" ((PVar "code")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "place")) (EApp (EVar "upperHexDigit") (EBinOp "%" (EBinOp "/" (EVar "code") (EVar "place")) (ELit (LInt 16)))))) (EListLit (ELit (LInt 4096)) (ELit (LInt 256)) (ELit (LInt 16)) (ELit (LInt 1))))))
+(DTypeSig false "upperHexDigit" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "upperHexDigit" ((PVar "d")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789ABCDEF"))))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
 (DFunDef false "parse" ((PVar "s")) (EApp (EVar "parseTop") (EApp (EVar "stringToChars") (EVar "s"))))
 (DTypeSig false "parseTop" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
@@ -2170,7 +2202,15 @@ prop "get finds an inserted key" (k : Int) (v : Int) =
 (DTypeSig false "objectAfter" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "Open")) (TyFun (TyCon "Int") (TyCon "ReadStep"))))))))
 (DFunDef false "objectAfter" ((PVar "arr") (PVar "i") (PVar "d") (PVar "ms") (PVar "rest") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "unterminated object")))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ","))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberAt") (EVar "arr")) (EApp (EApp (EVar "skipWs") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EVar "d")) (EVar "ms")) (EVar "rest")) (EVar "k")) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "}"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "valueEnds") (EVar "arr")) (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EApp (EVar "reverseWide") (EVar "ms"))))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EVar "d") (ELit (LInt 1)))) (EVar "rest")) (EVar "k")) (EIf (EVar "otherwise") (EApp (EVar "WideDone") (EApp (EVar "Err") (ELit (LString "expected ',' or '}' in object")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "parseScalar" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Json") (TyCon "Int")))))))
-(DFunDef false "parseScalar" ((PVar "arr") (PVar "j") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "s") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JString") (EVar "s")) (EVar "k"))))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "true"))) (EApp (EVar "JBool") (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "false"))) (EApp (EVar "JBool") (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "null"))) (EVar "JNull")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EApp (EVar "isDigit") (EVar "c")) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EVar "otherwise") (EApp (EVar "Err") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character '")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DFunDef false "parseScalar" ((PVar "arr") (PVar "j") (PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseStr") (EVar "arr")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "s") (PVar "k")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "JString") (EVar "s")) (EVar "k"))))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "t"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "true"))) (EApp (EVar "JBool") (EVar "True"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "f"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "false"))) (EApp (EVar "JBool") (EVar "False"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "n"))) (EApp (EApp (EApp (EApp (EVar "parseLit") (EVar "arr")) (EVar "j")) (ELit (LString "null"))) (EVar "JNull")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EApp (EVar "isDigit") (EVar "c")) (EApp (EApp (EVar "parseNumber") (EVar "arr")) (EVar "j")) (EIf (EVar "otherwise") (EApp (EVar "Err") (EApp (EApp (EVar "unexpectedChar") (EVar "j")) (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DTypeSig false "unexpectedChar" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyCon "String"))))
+(DFunDef false "unexpectedChar" ((PVar "j") (PVar "c")) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (EVar "byteOrderMark")) (EBinOp "==" (EVar "j") (ELit (LInt 0)))) (ELit (LString "the text starts with a byte order mark (U+FEFF), which JSON does not allow")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 32))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EBinOp "==" (EApp (EVar "charCode") (EVar "c")) (EVar "byteOrderMark"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character U+")) (EApp (EVar "codePointHex") (EApp (EVar "charCode") (EVar "c"))))) (EIf (EVar "otherwise") (EApp (EVar "stringConcat") (EListLit (ELit (LString "unexpected character '")) (EApp (EVar "charToStr") (EVar "c")) (ELit (LString "'")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "byteOrderMark" (TyCon "Int"))
+(DFunDef false "byteOrderMark" () (ELit (LInt 65279)))
+(DTypeSig false "codePointHex" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codePointHex" ((PVar "code")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "place")) (EApp (EVar "upperHexDigit") (EBinOp "%" (EBinOp "/" (EVar "code") (EVar "place")) (ELit (LInt 16)))))) (EListLit (ELit (LInt 4096)) (ELit (LInt 256)) (ELit (LInt 16)) (ELit (LInt 1))))))
+(DTypeSig false "upperHexDigit" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "upperHexDigit" ((PVar "d")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789ABCDEF"))))
 (DTypeSig true "parse" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))
 (DFunDef false "parse" ((PVar "s")) (EApp (EVar "parseTop") (EApp (EVar "stringToChars") (EVar "s"))))
 (DTypeSig false "parseTop" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json"))))

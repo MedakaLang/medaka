@@ -5635,6 +5635,73 @@ IDENT "otherwise"
 EQUAL
 UPPER "Err"
 LPAREN
+IDENT "unexpectedChar"
+IDENT "j"
+IDENT "c"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "unexpectedChar"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "unexpectedChar"
+IDENT "j"
+IDENT "c"
+INDENT
+PIPE
+IDENT "charCode"
+IDENT "c"
+EQ_EQ
+IDENT "byteOrderMark"
+AND
+IDENT "j"
+EQ_EQ
+INT 0
+EQUAL
+INDENT
+STRING "the text starts with a byte order mark (U+FEFF), which JSON does not allow"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "charCode"
+IDENT "c"
+LT
+INT 32
+OR
+IDENT "charCode"
+IDENT "c"
+EQ_EQ
+INT 127
+OR
+IDENT "charCode"
+IDENT "c"
+EQ_EQ
+IDENT "byteOrderMark"
+EQUAL
+INDENT
+IDENT "stringConcat"
+LBRACKET
+STRING "unexpected character U+"
+COMMA
+IDENT "codePointHex"
+LPAREN
+IDENT "charCode"
+IDENT "c"
+RPAREN
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
 IDENT "stringConcat"
 LBRACKET
 STRING "unexpected character '"
@@ -5644,9 +5711,72 @@ IDENT "c"
 COMMA
 STRING "'"
 RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "byteOrderMark"
+COLON
+UPPER "Int"
+NEWLINE
+IDENT "byteOrderMark"
+EQUAL
+INT 65279
+NEWLINE
+IDENT "codePointHex"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "codePointHex"
+IDENT "code"
+EQUAL
+INDENT
+IDENT "stringConcat"
+LPAREN
+IDENT "map"
+LPAREN
+IDENT "place"
+FAT_ARROW
+IDENT "upperHexDigit"
+LPAREN
+IDENT "code"
+SLASH
+IDENT "place"
+MOD
+INT 16
+RPAREN
+RPAREN
+LBRACKET
+INT 4096
+COMMA
+INT 256
+COMMA
+INT 16
+COMMA
+INT 1
+RBRACKET
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+IDENT "upperHexDigit"
+COLON
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "upperHexDigit"
+IDENT "d"
+EQUAL
+IDENT "stringSlice"
+IDENT "d"
+LPAREN
+IDENT "d"
+PLUS
+INT 1
+RPAREN
+STRING "0123456789ABCDEF"
 NEWLINE
 EXPORT
 NEWLINE

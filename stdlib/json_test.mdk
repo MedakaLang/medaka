@@ -203,6 +203,24 @@ test "parseLines returns a bad line as an Err and goes on" =
     [Err "line 1: unexpected character 'x'", Ok (JInt 2)]
     (parseLines "x\n2\n")
 
+test "parse names a character with no glyph by its code point" =
+  expectEqual
+    [
+      Err
+        "the text starts with a byte order mark (U+FEFF), which JSON does not allow",
+      Err "unexpected character U+FEFF",
+      Err "unexpected character U+0001",
+      Err "unexpected character U+007F",
+      Err "unexpected character 'x'",
+    ]
+    [
+      parse "﻿{}",
+      parse "[﻿]",
+      parse "\u{01}",
+      parse "[1, ]",
+      parse "x",
+    ]
+
 test "parseLines of nothing is empty" = expectAll [
   expectEqual [] (parseLines ""),
   expectEqual [] (parseLines "\n \n\n"),
