@@ -1,5 +1,5 @@
 # META
-source_lines=6321
+source_lines=6329
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1573,6 +1573,12 @@ suggestNameFuzzy env scope n
     match bestOfNames q (scopeNames scope)
       Some best => Some best
       None => bestOfPool q (sugValuePool env)
+
+-- `_` in an expression is the missing right operand of a section and nothing
+-- else: `(2 * _)` is a section, `(_ * 2)` is `_` applied as a name.
+placeholderNote : String
+placeholderNote =
+  "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`"
 
 -- Another language's keyword, met as an unbound name because Medaka parses it
 -- as an ordinary application (`while c` is `while` applied to `c`), mapped to
@@ -3380,6 +3386,8 @@ withheldCtorRemedy DeclData t d = "write `import \{d}.{\{t}(..)}`"
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
 export
 ppResError : ResError -> String
+ppResError (UnboundVariable "_" _ _) =
+  "unbound variable `_`: \{placeholderNote}"
 ppResError (UnboundVariable n _ s) = match s
   Some sug =>
     "unbound variable `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug
@@ -6639,6 +6647,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EApp (EVar "sugQueryOf") (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "bestOfNames") (EVar "q")) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "q")) (EApp (EVar "sugValuePool") (EVar "env"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "placeholderNote" (TyCon "String"))
+(DFunDef false "placeholderNote" () (ELit (LString "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`")))
 (DTypeSig false "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function")))))
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -7133,6 +7143,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "withheldCtorRemedy" ((PCon "DeclAlias") (PVar "t") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` is a `type` alias declared in `"))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString "` and has no constructors"))))
 (DFunDef false "withheldCtorRemedy" ((PCon "DeclData") (PVar "t") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `import ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)}`"))))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
+(DFunDef false "ppResError" ((PCon "UnboundVariable" (PLit (LString "_")) PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `_`: ")) (EApp (EVar "$core.display") (EVar "placeholderNote"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; add "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms")))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind what you need"))))
@@ -8152,6 +8163,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))
 (DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "q") (EApp (EVar "sugQueryOf") (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "bestOfNames") (EVar "q")) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "q")) (EApp (EVar "sugValuePool") (EVar "env"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "placeholderNote" (TyCon "String"))
+(DFunDef false "placeholderNote" () (ELit (LString "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`")))
 (DTypeSig false "foreignKeywordNotes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignKeywordNotes" () (EListLit (ETuple (ELit (LString "while")) (ELit (LString "Medaka has no `while`; write a recursive function")))))
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -8646,6 +8659,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "withheldCtorRemedy" ((PCon "DeclAlias") (PVar "t") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "` is a `type` alias declared in `"))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString "` and has no constructors"))))
 (DFunDef false "withheldCtorRemedy" ((PCon "DeclData") (PVar "t") (PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "write `import ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ".{"))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString "(..)}`"))))
 (DTypeSig true "ppResError" (TyFun (TyCon "ResError") (TyCon "String")))
+(DFunDef false "ppResError" ((PCon "UnboundVariable" (PLit (LString "_")) PWild PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `_`: ")) (EApp (EVar "$core.display") (EVar "placeholderNote"))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariable" (PVar "n") PWild (PVar "s"))) (EMatch (EVar "s") (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; did you mean `"))) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`?"))) (EApp (EApp (EVar "haskellNote") (EVar "n")) (EVar "sug")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "foreignKeywordNotes")) (arm (PCon "Some" (PVar "note")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableExported" (PVar "n") (PVar "ms") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; add "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "importChoices") (EVar "n")) (EVar "ms")))) (ELit (LString ""))))
 (DFunDef false "ppResError" ((PCon "UnboundVariableIsModule" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unbound variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`: `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is an imported module, not a value; write `import "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ".{name}` to bind what you need"))))

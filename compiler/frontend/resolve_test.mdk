@@ -360,6 +360,25 @@ test "only names absent from the previous group reopen a clause run" =
     _ =>
       fail "expected three singleton groups, a signature and a data declaration"
 
+test "an unbound `_` says where the placeholder may stand" = expectEach [
+  (
+    "left operand",
+    expectEqual
+      [
+        "unbound variable `_`: `_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`",
+      ]
+      (splitGroupMessages "f g xs = g (_ == 2) xs\n"),
+  ),
+  (
+    "right operand",
+    expectEqual [] (splitGroupMessages "f g xs = g (2 == _) xs\n"),
+  ),
+  (
+    "operator first",
+    expectEqual [] (splitGroupMessages "f g xs = g (== 2) xs\n"),
+  ),
+]
+
 splitGroupMessages : String -> List String
 splitGroupMessages src =
   map ppResError (resolveProgram [] [] (desugar (parse src)))

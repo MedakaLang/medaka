@@ -1570,6 +1570,12 @@ suggestNameFuzzy env scope n
       Some best => Some best
       None => bestOfPool q (sugValuePool env)
 
+-- `_` in an expression is the missing right operand of a section and nothing
+-- else: `(2 * _)` is a section, `(_ * 2)` is `_` applied as a name.
+placeholderNote : String
+placeholderNote =
+  "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`"
+
 -- Another language's keyword, met as an unbound name because Medaka parses it
 -- as an ordinary application (`while c` is `while` applied to `c`), mapped to
 -- the note naming what Medaka writes instead.  It replaces the edit-distance
@@ -3376,6 +3382,8 @@ withheldCtorRemedy DeclData t d = "write `import \{d}.{\{t}(..)}`"
 -- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
 export
 ppResError : ResError -> String
+ppResError (UnboundVariable "_" _ _) =
+  "unbound variable `_`: \{placeholderNote}"
 ppResError (UnboundVariable n _ s) = match s
   Some sug =>
     "unbound variable `\{n}`; did you mean `\{sug}`?" ++ haskellNote n sug

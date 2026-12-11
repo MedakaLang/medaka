@@ -260,6 +260,7 @@ padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
 pathNameOrigins : Map String ModuleExports -> List UsePath -> List (UsePath, List (String, String, List String))
 patsBindings : List Pat -> List String
+placeholderNote : String
 ppResError : ResError -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
