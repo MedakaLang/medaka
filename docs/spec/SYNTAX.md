@@ -525,6 +525,29 @@ classify x
     limit = 100
 ```
 
+When the body is one `match`, `do` or `defer` opened on the `=` line, the
+`where` sits at the indentation of the arms or the statements, ends them, and
+scopes over the whole body. This is the form `medaka fmt` writes:
+
+```medaka
+total xs = match xs
+  [] => base
+  x :: rest => x + total rest
+  where
+    base = 0
+
+half : Int -> Option Int
+half n = if n > 1 then Some (n / 2) else None
+
+quarter : Int -> Option Int
+quarter n = do
+  h <- half n
+  q <- half h
+  Some (q + bias)
+  where
+    bias = 0
+```
+
 A `where` block's bindings may refer to each other in any order, recursively
 or not. They are typed in dependency order, as top-level definitions are: a
 binding its siblings only use is generalized first, so two siblings may use it

@@ -1126,6 +1126,50 @@ test "a where at the column of a match's arms ends the arms and scopes over the 
       (parseStatus "f n = match n\n  where\n    g y = 1\n"),
   ]
 
+-- `fmt` writes a `where` under a body that is one `do` at the statements' column.
+test "a where at the column of a do block's statements ends them and scopes over the block" =
+  let under = """f x = do
+  y <- g x
+  Ok (h y)
+  where
+    h z = z + 1
+"""
+  let hung =
+    """f x =
+  do
+    y <- g x
+    Ok (h y)
+  where
+    h z = z + 1
+"""
+  let deferred =
+    """f x = defer
+  y <- g x
+  deferPure (h y)
+  where
+    h z = z + 1
+"""
+  let inner =
+    """f x = match x
+  0 => do
+    y <- g x
+    Ok (h y)
+    where
+      h z = z + 1
+  _ => Err "no"
+"""
+  expectAll [
+    expectEqual "ok" (parseStatus under),
+    expectEqual "ok" (parseStatus deferred),
+    expectEqual "ok" (parseStatus inner),
+    expectEqual under (formatSource hung),
+    expectEqual under (formatSource under),
+    expectEqual deferred (formatSource deferred),
+    expectEqual
+      "error: a `do` block must end in an expression, not a binding; add the expression whose value the block should have"
+      (parseStatus "f x = do\n  y <- g x\n  where\n    h z = 1\n"),
+  ]
+
 test "a brace-opened record with no base is answered with the constructor form" = expectAll
   [
     expectEqual

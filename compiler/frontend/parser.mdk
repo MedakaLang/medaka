@@ -4641,8 +4641,22 @@ parseDoBlock herald _deferred = defer
   expectTok TIndent
   p0 <- getPos
   r <- doStmtsFrom p0
+  t <- peekP
+  doBlockClose herald (fst r) (snd r) t
+
+-- After a statement, a `where` at the statements' column ends them: no
+-- statement starts with it, and it scopes over the whole block
+-- (`ownLineWhereFor`).  This is the shape `fmt` gives a `where` under a body
+-- that is one `do` or `defer`.
+doBlockClose : Token -> Int -> List DoStmt -> Token -> Parser Expr
+doBlockClose herald lastStart (stmts@(_ :: _)) TWhere = defer
+  block <- doBlockResult herald lastStart stmts
+  e <- ownLineWhereFor block TWhere
   expectTok TDedent
-  doBlockResult herald (fst r) (snd r)
+  deferPure e
+doBlockClose herald lastStart stmts _ = defer
+  expectTok TDedent
+  doBlockResult herald lastStart stmts
 
 -- The statements of a `do`/`defer` block, paired with the token index where the
 -- LAST source statement starts (`p0` for an empty block).

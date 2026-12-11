@@ -111,6 +111,7 @@ derivedNameP : ParserE <> DeriveRef
 derivingClause : ParserE <> (List DeriveRef)
 derivingFor : Token -> ParserE <> (List DeriveRef)
 desugarDottedField : Expr -> (List String, Expr) -> FieldAssign
+doBlockClose : Token -> Int -> List DoStmt -> Token -> ParserE <> Expr
 doBlockResult : Token -> Int -> List DoStmt -> ParserE <> Expr
 doEndsInBindingMsg : Token -> ParseDiagnosticKind
 doStmtsCons : ParserE <> (Int, List DoStmt)
