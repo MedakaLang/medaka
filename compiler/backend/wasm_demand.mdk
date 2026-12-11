@@ -2491,7 +2491,8 @@ helperNamedUses _ "ioIsSymlinkLines" = resultStrUses
 helperNamedUses _ "ioSetFileModeLines" = resultStrUses
 helperNamedUses _ "ioMakeTempDirLines" = resultStrUses
 helperNamedUses _ "ioReadLinkLines" = resultStrUses
-helperNamedUses _ "ioCreateSymlinkLines" = resultStrUses
+helperNamedUses _ "ioCreateSymlinkLines" =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 3)]
 helperNamedUses _ "ioSetModifiedTimeLines" = resultStrUses
 helperNamedUses _ "ioGetEnvLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 1)]

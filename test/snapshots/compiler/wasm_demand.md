@@ -1,5 +1,5 @@
 # META
-source_lines=3136
+source_lines=3137
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -2495,7 +2495,8 @@ helperNamedUses _ "ioIsSymlinkLines" = resultStrUses
 helperNamedUses _ "ioSetFileModeLines" = resultStrUses
 helperNamedUses _ "ioMakeTempDirLines" = resultStrUses
 helperNamedUses _ "ioReadLinkLines" = resultStrUses
-helperNamedUses _ "ioCreateSymlinkLines" = resultStrUses
+helperNamedUses _ "ioCreateSymlinkLines" =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 3)]
 helperNamedUses _ "ioSetModifiedTimeLines" = resultStrUses
 helperNamedUses _ "ioGetEnvLines" =
   [(WasmType "C_Some", 1), (WasmType "str", 1)]
@@ -3760,7 +3761,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioSetFileModeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeTempDirLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLinkLines"))) (EVar "resultStrUses"))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreateSymlinkLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreateSymlinkLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioSetModifiedTimeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioGetEnvLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLineLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1)))))
@@ -4736,7 +4737,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioSetFileModeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioMakeTempDirLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLinkLines"))) (EVar "resultStrUses"))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreateSymlinkLines"))) (EVar "resultStrUses"))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "ioCreateSymlinkLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Err"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Ok"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioSetModifiedTimeLines"))) (EVar "resultStrUses"))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioGetEnvLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 1)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioReadLineLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Some"))) (ELit (LInt 1)))))
