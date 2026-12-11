@@ -195,6 +195,94 @@ a limit and keeps at most that many tasks going at a time, with the same results
 in the same order. [Chapter 3](concurrency-3-processes.md#many-children-a-few-at-a-time)
 uses it to run a list of commands.
 
+## Tasks that wait for other tasks
+
+`concurrentAtMost` counts a task from the moment it starts until it finishes. A
+task that spends its time waiting for other tasks would hold one of the places
+the whole time, so a list of jobs in which some need others either runs one job
+at a time or never finishes. A `Semaphore` limits only the work itself. Every job
+is a task that first waits for the tasks it needs and only then takes a permit:
+
+```medaka
+import async.{
+  Async, Semaphore, Task, await, concurrent, liftIO, newSemaphore, spawnTask,
+  withPermit, yield
+}
+import map as M
+
+data Job = Job String (List String)
+
+say : String -> Async <Stdout | e> Unit
+say s = liftIO (_ => putStrLn s)
+
+work : String -> Async <Stdout | e> Unit
+work name = defer
+  say "start \{name}"
+  yield
+  yield
+  say "end \{name}"
+
+runJob : Semaphore -> M.Map String (Task Unit) -> Job -> Async <Stdout | e> Unit
+runJob sem tasks (Job name needs) = defer
+  concurrent (map await (filterMap (k => M.get k tasks) needs))
+  withPermit sem (work name)
+
+startAll : Semaphore ->
+  M.Map String (Task Unit) ->
+  List Job ->
+  Async <Stdout | e> (M.Map String (Task Unit))
+startAll _ tasks [] = deferPure tasks
+startAll sem tasks (job :: rest) = defer
+  let (Job name _) = job
+  task <- spawnTask (runJob sem tasks job)
+  startAll sem (M.set name task tasks) rest
+
+jobs : List Job
+jobs = [
+  Job "fetch" [],
+  Job "docs" [],
+  Job "assets" [],
+  Job "parse" ["fetch"],
+  Job "lint" ["fetch"],
+  Job "report" ["parse", "lint", "docs", "assets"],
+]
+
+main : Async <Stdout> Unit
+main = defer
+  sem <- newSemaphore 2
+  tasks <- startAll sem (M.fromList []) jobs
+  concurrent (map await (M.values tasks))
+  say "all jobs done"
+```
+
+```medaka-expect
+start fetch
+start docs
+end fetch
+end docs
+start assets
+end assets
+start parse
+start lint
+end parse
+end lint
+start report
+end report
+all jobs done
+```
+
+`newSemaphore 2` makes two permits when the program runs, and `withPermit` waits
+until one is free, runs its task and gives the permit back. Three jobs have
+nothing to wait for, so all three could start at once; `assets` waits for a permit
+while `fetch` and `docs` hold the two, and gets the first one given back. A task
+that waits for a permit is served in the order the tasks began to wait. `report`
+does not take its permit until `parse`, `lint`, `docs` and `assets` have finished,
+so while it waits it uses none.
+
+Take the permit around the work and not around the awaits. A job that held a
+permit while it awaited a job needing a permit of the same semaphore could wait
+forever.
+
 ## When tasks change over
 
 A task gives up the thread in exactly two situations: when it parks, in a

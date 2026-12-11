@@ -179,9 +179,9 @@ suites = [
   -- assertions count there.
   ("array", (66, EvalAndNative)),
   ("array_test", (10, EvalAndNative)),
-  ("async", (13, Eval)),
-  ("async_stack_test", (2, NativeSpeed)),
-  ("async_test", (22, NativeCapability)),
+  ("async", (16, Eval)),
+  ("async_stack_test", (4, NativeSpeed)),
+  ("async_test", (41, NativeCapability)),
   ("process_async_test", (12, NativeCapability)),
   ("process", (1, NativeCapability)),
   ("process_test", (3, NativeCapability)),
@@ -550,12 +550,12 @@ test "stdlib/array.mdk executed >= 66 assertions" = floorExpectation "array"
 test "stdlib/array_test.mdk executed >= 10 assertions" =
   floorExpectation "array_test"
 
-test "stdlib/async.mdk executed >= 13 assertions" = floorExpectation "async"
+test "stdlib/async.mdk executed >= 16 assertions" = floorExpectation "async"
 
-test "stdlib/async_stack_test.mdk executed >= 2 assertions" =
+test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
   floorExpectation "async_stack_test"
 
-test "stdlib/async_test.mdk executed >= 22 assertions" =
+test "stdlib/async_test.mdk executed >= 41 assertions" =
   floorExpectation "async_test"
 
 test "stdlib/process_async_test.mdk executed >= 12 assertions" =

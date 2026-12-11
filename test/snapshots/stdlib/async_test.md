@@ -1,22 +1,31 @@
 # META
-source_lines=198
+source_lines=449
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
   Async(..),
+  Semaphore,
+  Task,
+  await,
   concurrent,
   concurrentAtMost,
   deadlineAfter,
   expiredNow,
   liftIO,
+  newSemaphore,
   runAsync,
   sleep,
+  spawnTask,
   waitFlag,
+  withPermit,
   yield,
 }
-import list.{reverse, take}
+import list.{findIndex, reverse, sort, take}
+import map as M
 import time.{millis}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{
+  expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
+}
 
 test "expiredNow checks the carried timer without yielding" =
   let wait = runAsync (deadlineAfter (millis 5))
@@ -200,12 +209,255 @@ prop "concurrentAtMost keeps input order for tasks of uneven length under any li
   let limit = abs k % 13 - 2
   let tasks = map (x => deferThen (yieldTimes (abs x % 4)) (_ => Done x)) xs
   runAsync (concurrentAtMost limit tasks) == xs
+
+-- Permits: `withPermit` on a `Semaphore` made by `newSemaphore`.
+
+-- Runs `k` tracked tasks that all take a permit of one semaphore of `n`
+-- permits, and answers the values, the largest number of tasks inside at once
+-- and the events in order.
+semRun : Int -> Int -> (List Int, Int, List Event)
+semRun n k =
+  let inside = Ref 0
+  let peak = Ref 0
+  let events = Ref []
+  let prog : Async <> (List Int) = deferThen (newSemaphore n) (sem =>
+    concurrent
+      (map (j => withPermit sem (tracked inside peak events j)) [0..=k - 1]))
+  let values = runAsync prog
+  (values, !peak, reverse !events)
+
+test "with one permit at most one task is inside at once" =
+  expectEqual 1 (peakOf (semRun 1 6))
+
+test "with three permits and eight tasks, three are inside at once and no more" =
+  expectEqual 3 (peakOf (semRun 3 8))
+
+test "with more permits than tasks every task is inside together" =
+  expectEqual 4 (peakOf (semRun 10 4))
+
+test "withPermit answers the value of its task, in input order under concurrent" =
+  expectEqual [0, 1, 2, 3, 4, 5] (valuesOf (semRun 2 6))
+
+-- Which tasks reached `withPermit` and which got inside, each in order.
+data Visits = Visits (List Int) (List Int)
+
+-- A task that waits `delay` turns, then takes the permit of `sem` for `hold`
+-- turns, noting in `arrived` that it is about to wait and in `entered` that it
+-- got in.
+arriving : Semaphore ->
+  Ref (List Int) ->
+  Ref (List Int) ->
+  Int ->
+  Int ->
+  Int ->
+  Async e Unit
+arriving sem arrived entered delay hold k = deferThen (yieldTimes
+  delay) (_ => deferThen (liftIO (u => arrived := k :: !arrived)) (_ =>
+  withPermit
+    sem
+    (deferThen (liftIO (u => entered := k :: !entered)) (_ =>
+      yieldTimes hold))))
+
+-- Runs tasks given as (id, turns before waiting, turns holding the permit)
+-- against one permit and answers the order they arrived and the order they
+-- entered.
+visitsOf : List (Int, Int, Int) -> Visits
+visitsOf specs =
+  let arrived = Ref []
+  let entered = Ref []
+  let prog : Async <> (List Unit) = deferThen (newSemaphore 1) (sem =>
+    concurrent (map (s => arrivingSpec sem arrived entered s) specs))
+  let _ = runAsync prog
+  Visits (reverse !arrived) (reverse !entered)
+
+arrivingSpec : Semaphore ->
+  Ref (List Int) ->
+  Ref (List Int) ->
+  (Int, Int, Int) ->
+  Async e Unit
+arrivingSpec sem arrived entered (k, delay, hold) =
+  arriving sem arrived entered delay hold k
+
+enteredOrder : List (Int, Int, Int) -> List Int
+enteredOrder specs = match visitsOf specs
+  Visits _ entered => entered
+
+test "tasks that wait for one permit enter in the order they began to wait" =
+  let (Visits arrived entered) =
+    visitsOf [(0, 2, 20), (1, 0, 20), (2, 3, 20), (3, 1, 20), (4, 4, 20)]
+  expectAll [
+    expectEqual 5 (length arrived),
+    expectNotEqual [0, 1, 2, 3, 4] arrived,
+    expectEqual arrived entered,
+  ]
+
+test "a task arriving when a permit is given back does not enter before the task already waiting" =
+  let orders =
+    map (late => enteredOrder [(0, 0, 5), (1, 1, 3), (2, late, 3)]) [2..=30]
+  expectEqual (map (_ => [0, 1, 2]) orders) orders
+
+test "a permit count of 0 or less behaves as one permit" = expectAll [
+  expectEqual 1 (peakOf (semRun 0 5)),
+  expectEqual 1 (peakOf (semRun (-3) 5)),
+  expectEqual [0, 1, 2, 3, 4] (valuesOf (semRun 0 5)),
+]
+
+-- Even ids take the first semaphore, odd ids the second.
+pickSemaphore : Semaphore -> Semaphore -> Int -> Semaphore
+pickSemaphore a b j = if isEven j then a else b
+
+test "two semaphores do not share permits" =
+  let inside = Ref 0
+  let peak = Ref 0
+  let events = Ref []
+  let work =
+    sems j =>
+      withPermit
+        (pickSemaphore (fst sems) (snd sems) j)
+        (tracked inside peak events j)
+  let prog : Async <> (List Int) = deferThen (newSemaphore
+    1) (a => deferThen (newSemaphore 1) (b =>
+    concurrent (map (work (a, b)) [0..=5])))
+  let values = runAsync prog
+  expectAll [expectEqual [0..=5] values, expectEqual 2 !peak]
+
+test "one Async value that makes a semaphore behaves the same each time it runs" =
+  let inside = Ref 0
+  let peak = Ref 0
+  let events = Ref []
+  let prog = deferThen (newSemaphore 2) (sem =>
+    concurrent
+      (map (j => withPermit sem (tracked inside peak events j)) [0..=5]))
+  let first = (runAsync prog, !peak, reverse !events)
+  peak := 0
+  events := []
+  let second = (runAsync prog, !peak, reverse !events)
+  expectEqual first second
+
+-- Jobs that wait for each other, written as a script would: every job is a
+-- task that first awaits the tasks it needs and only then takes a permit.
+-- The jobs come with their needs earlier in the list.
+data Tracker = Tracker (Ref Int) (Ref Int) (Ref (List Event))
+
+awaitNeeds : M.Map Int (Task Int) -> List Int -> Async e Unit
+awaitNeeds _ [] = Done ()
+awaitNeeds tasks (n :: rest) = match M.get n tasks
+  Some t => deferThen (await t) (_ => awaitNeeds tasks rest)
+  None => panic "a job needs a job that was not started"
+
+runJob : Semaphore ->
+  Tracker ->
+  M.Map Int (Task Int) ->
+  Int ->
+  List Int ->
+  Async e Int
+runJob sem (Tracker inside peak events) tasks job needs = deferThen (awaitNeeds
+  tasks
+  needs) (_ =>
+  withPermit sem (tracked inside peak events job))
+
+startJobs : Semaphore ->
+  Tracker ->
+  List (Int, List Int) ->
+  Async e (M.Map Int (Task Int))
+startJobs sem tracker jobs0 = go (M.fromList []) jobs0
+  where
+    go tasks [] = Done tasks
+    go tasks ((job, needs) :: rest) = deferThen (spawnTask
+      (runJob sem tracker tasks job needs)) (t =>
+      go (M.set job t tasks) rest)
+
+-- Starts every job, then answers each job's value in the order of the list.
+runJobs : Tracker -> List (Int, List Int) -> Semaphore -> Async e (List Int)
+runJobs tracker jobs sem = deferThen (startJobs sem tracker jobs) (tasks =>
+  concurrent (map (j => awaitJob tasks (fst j)) jobs))
+
+jobRun : Int -> List (Int, List Int) -> (List Int, Int, List Event)
+jobRun permits jobs =
+  let tracker = Tracker (Ref 0) (Ref 0) (Ref [])
+  let prog : Async <> (List Int) =
+    deferThen (newSemaphore permits) (runJobs tracker jobs)
+  let values = runAsync prog
+  (values, trackerPeak tracker, reverse (trackerEvents tracker))
+
+awaitJob : M.Map Int (Task Int) -> Int -> Async e Int
+awaitJob tasks job = match M.get job tasks
+  Some t => await t
+  None => panic "a job was not started"
+
+trackerPeak : Tracker -> Int
+trackerPeak (Tracker _ peak _) = !peak
+
+trackerEvents : Tracker -> List Event
+trackerEvents (Tracker _ _ events) = !events
+
+-- Whether `Event End need` came before `Event Begin job`.
+finishedBeforeStart : List Event -> Int -> Int -> Bool
+finishedBeforeStart events need job = match (
+  findIndex (== Event End need) events,
+  findIndex (== Event Begin job) events,
+)
+  (Some done, Some began) => done < began
+  _ => False
+
+-- The (need, job) pairs where `job` began before `need` had finished.
+unmetNeeds : List (Int, List Int) -> List Event -> List (Int, Int)
+unmetNeeds jobs events =
+  flatMap
+    (j =>
+      map
+        (n => (n, fst j))
+        (filter (n => not (finishedBeforeStart events n (fst j))) (snd j)))
+    jobs
+
+diamond : List (Int, List Int)
+diamond = [(1, []), (2, [1]), (3, [1]), (4, [2, 3])]
+
+chain : List (Int, List Int)
+chain = (0, []) :: map (k => (k, [k - 1])) [1..=50]
+
+test "a diamond of jobs that wait for each other finishes with two permits" =
+  expectEqual [1, 2, 3, 4] (valuesOf (jobRun 2 diamond))
+
+test "a diamond of jobs runs every job once" =
+  expectEqual [1, 2, 3, 4] (sort (startedIn (eventsOf (jobRun 2 diamond))))
+
+test "a diamond of jobs never has more than its two permits inside, and uses both" =
+  expectEqual 2 (peakOf (jobRun 2 diamond))
+
+test "a diamond of jobs runs no job before the jobs it needs have finished" =
+  expectEqual [] (unmetNeeds diamond (eventsOf (jobRun 2 diamond)))
+
+test "a chain of 50 jobs that wait for each other finishes with two permits" =
+  expectEqual [0..=50] (valuesOf (jobRun 2 chain))
+
+test "a chain of 50 jobs runs every job once" =
+  expectEqual [0..=50] (sort (startedIn (eventsOf (jobRun 2 chain))))
+
+test "a chain of 50 jobs never has more than two inside" =
+  expectAtMost 2 (peakOf (jobRun 2 chain))
+
+test "a chain of 50 jobs runs no job before the job it needs has finished" =
+  expectEqual [] (unmetNeeds chain (eventsOf (jobRun 2 chain)))
+
+test "500 tasks that each yield inside one of 8 permits answer their values in input order" =
+  let prog : Async <> (List Int) = deferThen (newSemaphore 8) (sem =>
+    concurrent
+      (map (k => withPermit sem (deferThen yield (_ => Done k))) [0..=499]))
+  expectEqual [0..=499] (runAsync prog)
+
+prop "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" (xs : List Int) (k : Int) =
+  let n = abs k % 13 - 2
+  let prog = deferThen (newSemaphore n) (sem =>
+    concurrent (map (x => withPermit sem (Done x)) xs))
+  runAsync prog == xs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "runAsync" false) (mem "sleep" false) (mem "waitFlag" false) (mem "yield" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "runAsync" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("time") ((mem "millis" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "runAsync") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "runAsync") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
 (DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
@@ -261,12 +513,71 @@ prop "concurrentAtMost keeps input order for tasks of uneven length under any li
 (DTest false "a pooled run agrees with concurrent" (EBlock (DoLet false false (PVar "tasks") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "deferThen") (EApp (EVar "yieldTimes") (EBinOp "%" (EVar "k") (ELit (LInt 3))))) (ELam (PWild) (EApp (EVar "Done") (EBinOp "*" (EVar "k") (ELit (LInt 2)))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 9)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "runAsync") (EApp (EVar "concurrent") (EVar "tasks")))) (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (ELit (LInt 4))) (EVar "tasks")))))))
 (DProp false "concurrentAtMost of finished tasks answers the values of the list for any limit" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "limit") (EBinOp "-" (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (EVar "limit")) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EVar "Done") (EVar "x")))) (EVar "xs")))) (EVar "xs")))))
 (DProp false "concurrentAtMost keeps input order for tasks of uneven length under any limit" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "limit") (EBinOp "-" (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "tasks") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "deferThen") (EApp (EVar "yieldTimes") (EBinOp "%" (EApp (EVar "abs") (EVar "x")) (ELit (LInt 4))))) (ELam (PWild) (EApp (EVar "Done") (EVar "x")))))) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (EVar "limit")) (EVar "tasks"))) (EVar "xs")))))
+(DTypeSig false "semRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "List") (TyCon "Event"))))))
+(DFunDef false "semRun" ((PVar "n") (PVar "k")) (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "k") (ELit (LInt 1))) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (ETuple (EVar "values") (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events")))))))
+(DTest false "with one permit at most one task is inside at once" (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 1))) (ELit (LInt 6))))))
+(DTest false "with three permits and eight tasks, three are inside at once and no more" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 3))) (ELit (LInt 8))))))
+(DTest false "with more permits than tasks every task is inside together" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 10))) (ELit (LInt 4))))))
+(DTest false "withPermit answers the value of its task, in input order under concurrent" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 2))) (ELit (LInt 6))))))
+(DData Private "Visits" () ((variant "Visits" (ConPos (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DTypeSig false "arriving" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))
+(DFunDef false "arriving" ((PVar "sem") (PVar "arrived") (PVar "entered") (PVar "delay") (PVar "hold") (PVar "k")) (EApp (EApp (EVar "deferThen") (EApp (EVar "yieldTimes") (EVar "delay"))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "setRef") (EVar "arrived")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "arrived"))))))) (ELam (PWild) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "setRef") (EVar "entered")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "entered"))))))) (ELam (PWild) (EApp (EVar "yieldTimes") (EVar "hold"))))))))))
+(DTypeSig false "visitsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Visits")))
+(DFunDef false "visitsOf" ((PVar "specs")) (EBlock (DoLet false false (PVar "arrived") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "entered") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EApp (EApp (EVar "arrivingSpec") (EVar "sem")) (EVar "arrived")) (EVar "entered")) (EVar "s")))) (EVar "specs"))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "Visits") (EApp (EVar "reverse") (EUnOp "!" (EVar "arrived")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "entered")))))))
+(DTypeSig false "arrivingSpec" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))
+(DFunDef false "arrivingSpec" ((PVar "sem") (PVar "arrived") (PVar "entered") (PTuple (PVar "k") (PVar "delay") (PVar "hold"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "arriving") (EVar "sem")) (EVar "arrived")) (EVar "entered")) (EVar "delay")) (EVar "hold")) (EVar "k")))
+(DTypeSig false "enteredOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "enteredOrder" ((PVar "specs")) (EMatch (EApp (EVar "visitsOf") (EVar "specs")) (arm (PCon "Visits" PWild (PVar "entered")) () (EVar "entered"))))
+(DTest false "tasks that wait for one permit enter in the order they began to wait" (EBlock (DoLet false false (PCon "Visits" (PVar "arrived") (PVar "entered")) (EApp (EVar "visitsOf") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 1)) (ELit (LInt 0)) (ELit (LInt 20))) (ETuple (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 20))) (ETuple (ELit (LInt 4)) (ELit (LInt 4)) (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EVar "length") (EVar "arrived"))) (EApp (EApp (EVar "expectNotEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EVar "arrived")) (EApp (EApp (EVar "expectEqual") (EVar "arrived")) (EVar "entered")))))))
+(DTest false "a task arriving when a permit is given back does not enter before the task already waiting" (EBlock (DoLet false false (PVar "orders") (EApp (EApp (EVar "map") (ELam ((PVar "late")) (EApp (EVar "enteredOrder") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 5))) (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 3))) (ETuple (ELit (LInt 2)) (EVar "late") (ELit (LInt 3))))))) (ERangeList (ELit (LInt 2)) (ELit (LInt 30)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (ELam (PWild) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "orders"))) (EVar "orders")))))
+(DTest false "a permit count of 0 or less behaves as one permit" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 0))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (EUnOp "-" (ELit (LInt 3)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 0))) (ELit (LInt 5))))))))
+(DTypeSig false "pickSemaphore" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Semaphore") (TyFun (TyCon "Int") (TyCon "Semaphore")))))
+(DFunDef false "pickSemaphore" ((PVar "a") (PVar "b") (PVar "j")) (EIf (EApp (EVar "isEven") (EVar "j")) (EVar "a") (EVar "b")))
+(DTest false "two semaphores do not share permits" (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (ELam ((PVar "sems") (PVar "j")) (EApp (EApp (EVar "withPermit") (EApp (EApp (EApp (EVar "pickSemaphore") (EApp (EVar "fst") (EVar "sems"))) (EApp (EVar "snd") (EVar "sems"))) (EVar "j"))) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "a")) (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "b")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (EApp (EVar "work") (ETuple (EVar "a") (EVar "b")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true)) (EVar "values")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "peak"))))))))
+(DTest false "one Async value that makes a semaphore behaves the same each time it runs" (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 2)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true)))))) (DoLet false false (PVar "first") (ETuple (EApp (EVar "runAsync") (EVar "prog")) (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "peak")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "events")) (EListLit))) (DoLet false false (PVar "second") (ETuple (EApp (EVar "runAsync") (EVar "prog")) (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "first")) (EVar "second")))))
+(DData Private "Tracker" () ((variant "Tracker" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Event")))))) ())
+(DTypeSig false "awaitNeeds" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
+(DFunDef false "awaitNeeds" (PWild (PList)) (EApp (EVar "Done") (ELit LUnit)))
+(DFunDef false "awaitNeeds" ((PVar "tasks") (PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "tasks")) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EVar "deferThen") (EApp (EVar "await") (EVar "t"))) (ELam (PWild) (EApp (EApp (EVar "awaitNeeds") (EVar "tasks")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a job needs a job that was not started"))))))
+(DTypeSig false "runJob" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Tracker") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))))))
+(DFunDef false "runJob" ((PVar "sem") (PCon "Tracker" (PVar "inside") (PVar "peak") (PVar "events")) (PVar "tasks") (PVar "job") (PVar "needs")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "awaitNeeds") (EVar "tasks")) (EVar "needs"))) (ELam (PWild) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "job"))))))
+(DTypeSig false "startJobs" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Tracker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))))))))
+(DFunDef false "startJobs" ((PVar "sem") (PVar "tracker") (PVar "jobs0")) (ELetGroup ((lgb "go" (clause ((PVar "tasks") (PList)) (EApp (EVar "Done") (EVar "tasks"))) (clause ((PVar "tasks") (PCons (PTuple (PVar "job") (PVar "needs")) (PVar "rest"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "runJob") (EVar "sem")) (EVar "tracker")) (EVar "tasks")) (EVar "job")) (EVar "needs")))) (ELam ((PVar "t")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EVar "job")) (EVar "t")) (EVar "tasks"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EApp (EVar "M.fromList") (EListLit))) (EVar "jobs0"))))
+(DTypeSig false "runJobs" (TyFun (TyCon "Tracker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "runJobs" ((PVar "tracker") (PVar "jobs") (PVar "sem")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "startJobs") (EVar "sem")) (EVar "tracker")) (EVar "jobs"))) (ELam ((PVar "tasks")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EApp (EApp (EVar "awaitJob") (EVar "tasks")) (EApp (EVar "fst") (EVar "j"))))) (EVar "jobs"))))))
+(DTypeSig false "jobRun" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "List") (TyCon "Event"))))))
+(DFunDef false "jobRun" ((PVar "permits") (PVar "jobs")) (EBlock (DoLet false false (PVar "tracker") (EApp (EApp (EApp (EVar "Tracker") (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (EVar "permits"))) (EApp (EApp (EVar "runJobs") (EVar "tracker")) (EVar "jobs"))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (ETuple (EVar "values") (EApp (EVar "trackerPeak") (EVar "tracker")) (EApp (EVar "reverse") (EApp (EVar "trackerEvents") (EVar "tracker")))))))
+(DTypeSig false "awaitJob" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
+(DFunDef false "awaitJob" ((PVar "tasks") (PVar "job")) (EMatch (EApp (EApp (EVar "M.get") (EVar "job")) (EVar "tasks")) (arm (PCon "Some" (PVar "t")) () (EApp (EVar "await") (EVar "t"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a job was not started"))))))
+(DTypeSig false "trackerPeak" (TyFun (TyCon "Tracker") (TyCon "Int")))
+(DFunDef false "trackerPeak" ((PCon "Tracker" PWild (PVar "peak") PWild)) (EUnOp "!" (EVar "peak")))
+(DTypeSig false "trackerEvents" (TyFun (TyCon "Tracker") (TyApp (TyCon "List") (TyCon "Event"))))
+(DFunDef false "trackerEvents" ((PCon "Tracker" PWild PWild (PVar "events"))) (EUnOp "!" (EVar "events")))
+(DTypeSig false "finishedBeforeStart" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "finishedBeforeStart" ((PVar "events") (PVar "need") (PVar "job")) (EMatch (ETuple (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EApp (EVar "Event") (EVar "End")) (EVar "need"))))) (EVar "events")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EApp (EVar "Event") (EVar "Begin")) (EVar "job"))))) (EVar "events"))) (arm (PTuple (PCon "Some" (PVar "done")) (PCon "Some" (PVar "began"))) () (EBinOp "<" (EVar "done") (EVar "began"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "unmetNeeds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "unmetNeeds" ((PVar "jobs") (PVar "events")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "j")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "fst") (EVar "j"))))) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "finishedBeforeStart") (EVar "events")) (EVar "n")) (EApp (EVar "fst") (EVar "j")))))) (EApp (EVar "snd") (EVar "j")))))) (EVar "jobs")))
+(DTypeSig false "diamond" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "diamond" () (EListLit (ETuple (ELit (LInt 1)) (EListLit)) (ETuple (ELit (LInt 2)) (EListLit (ELit (LInt 1)))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LInt 1)))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))))
+(DTypeSig false "chain" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "chain" () (EBinOp "::" (ETuple (ELit (LInt 0)) (EListLit)) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EListLit (EBinOp "-" (EVar "k") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true))))
+(DTest false "a diamond of jobs that wait for each other finishes with two permits" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))
+(DTest false "a diamond of jobs runs every job once" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "sort") (EApp (EVar "startedIn") (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))))
+(DTest false "a diamond of jobs never has more than its two permits inside, and uses both" (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EApp (EVar "peakOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))
+(DTest false "a diamond of jobs runs no job before the jobs it needs have finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "diamond")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond"))))))
+(DTest false "a chain of 50 jobs that wait for each other finishes with two permits" (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 50)) true)) (EApp (EVar "valuesOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))
+(DTest false "a chain of 50 jobs runs every job once" (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EApp (EVar "startedIn") (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))))
+(DTest false "a chain of 50 jobs never has more than two inside" (EApp (EApp (EVar "expectAtMost") (ELit (LInt 2))) (EApp (EVar "peakOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))
+(DTest false "a chain of 50 jobs runs no job before the job it needs has finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "chain")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain"))))))
+(DTest false "500 tasks that each yield inside one of 8 permits answer their values in input order" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 8)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "Done") (EVar "k"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true)) (EApp (EVar "runAsync") (EVar "prog"))))))
+(DProp false "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "-" (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (EVar "x"))))) (EVar "xs")))))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EVar "prog")) (EVar "xs")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "runAsync" false) (mem "sleep" false) (mem "waitFlag" false) (mem "yield" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "runAsync" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("time") ((mem "millis" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
 (DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "runAsync") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "runAsync") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
 (DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
@@ -322,3 +633,61 @@ prop "concurrentAtMost keeps input order for tasks of uneven length under any li
 (DTest false "a pooled run agrees with concurrent" (EBlock (DoLet false false (PVar "tasks") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yieldTimes") (EBinOp "%" (EVar "k") (ELit (LInt 3))))) (ELam (PWild) (EApp (EVar "Done") (EBinOp "*" (EVar "k") (ELit (LInt 2)))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 9)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "runAsync") (EApp (EVar "concurrent") (EVar "tasks")))) (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (ELit (LInt 4))) (EVar "tasks")))))))
 (DProp false "concurrentAtMost of finished tasks answers the values of the list for any limit" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "limit") (EBinOp "-" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (EVar "limit")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EVar "Done") (EVar "x")))) (EVar "xs")))) (EVar "xs")))))
 (DProp false "concurrentAtMost keeps input order for tasks of uneven length under any limit" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "limit") (EBinOp "-" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "tasks") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yieldTimes") (EBinOp "%" (EApp (EMethodRef "abs") (EVar "x")) (ELit (LInt 4))))) (ELam (PWild) (EApp (EVar "Done") (EVar "x")))))) (EVar "xs"))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EApp (EApp (EVar "concurrentAtMost") (EVar "limit")) (EVar "tasks"))) (EVar "xs")))))
+(DTypeSig false "semRun" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "List") (TyCon "Event"))))))
+(DFunDef false "semRun" ((PVar "n") (PVar "k")) (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "k") (ELit (LInt 1))) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (ETuple (EVar "values") (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events")))))))
+(DTest false "with one permit at most one task is inside at once" (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 1))) (ELit (LInt 6))))))
+(DTest false "with three permits and eight tasks, three are inside at once and no more" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 3))) (ELit (LInt 8))))))
+(DTest false "with more permits than tasks every task is inside together" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 10))) (ELit (LInt 4))))))
+(DTest false "withPermit answers the value of its task, in input order under concurrent" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 2))) (ELit (LInt 6))))))
+(DData Private "Visits" () ((variant "Visits" (ConPos (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DTypeSig false "arriving" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))
+(DFunDef false "arriving" ((PVar "sem") (PVar "arrived") (PVar "entered") (PVar "delay") (PVar "hold") (PVar "k")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yieldTimes") (EVar "delay"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "setRef") (EVar "arrived")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "arrived"))))))) (ELam (PWild) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EApp (EVar "setRef") (EVar "entered")) (EBinOp "::" (EVar "k") (EUnOp "!" (EVar "entered"))))))) (ELam (PWild) (EApp (EVar "yieldTimes") (EVar "hold"))))))))))
+(DTypeSig false "visitsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyCon "Visits")))
+(DFunDef false "visitsOf" ((PVar "specs")) (EBlock (DoLet false false (PVar "arrived") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "entered") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EApp (EApp (EVar "arrivingSpec") (EVar "sem")) (EVar "arrived")) (EVar "entered")) (EVar "s")))) (EVar "specs"))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "Visits") (EApp (EVar "reverse") (EUnOp "!" (EVar "arrived")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "entered")))))))
+(DTypeSig false "arrivingSpec" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))
+(DFunDef false "arrivingSpec" ((PVar "sem") (PVar "arrived") (PVar "entered") (PTuple (PVar "k") (PVar "delay") (PVar "hold"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "arriving") (EVar "sem")) (EVar "arrived")) (EVar "entered")) (EVar "delay")) (EVar "hold")) (EVar "k")))
+(DTypeSig false "enteredOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "enteredOrder" ((PVar "specs")) (EMatch (EApp (EVar "visitsOf") (EVar "specs")) (arm (PCon "Visits" PWild (PVar "entered")) () (EVar "entered"))))
+(DTest false "tasks that wait for one permit enter in the order they began to wait" (EBlock (DoLet false false (PCon "Visits" (PVar "arrived") (PVar "entered")) (EApp (EVar "visitsOf") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 2)) (ELit (LInt 20))) (ETuple (ELit (LInt 1)) (ELit (LInt 0)) (ELit (LInt 20))) (ETuple (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 20))) (ETuple (ELit (LInt 3)) (ELit (LInt 1)) (ELit (LInt 20))) (ETuple (ELit (LInt 4)) (ELit (LInt 4)) (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 5))) (EApp (EMethodRef "length") (EVar "arrived"))) (EApp (EApp (EVar "expectNotEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EVar "arrived")) (EApp (EApp (EVar "expectEqual") (EVar "arrived")) (EVar "entered")))))))
+(DTest false "a task arriving when a permit is given back does not enter before the task already waiting" (EBlock (DoLet false false (PVar "orders") (EApp (EApp (EMethodRef "map") (ELam ((PVar "late")) (EApp (EVar "enteredOrder") (EListLit (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 5))) (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 3))) (ETuple (ELit (LInt 2)) (EVar "late") (ELit (LInt 3))))))) (ERangeList (ELit (LInt 2)) (ELit (LInt 30)) true))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2))))) (EVar "orders"))) (EVar "orders")))))
+(DTest false "a permit count of 0 or less behaves as one permit" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 0))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (EUnOp "-" (ELit (LInt 3)))) (ELit (LInt 5))))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 0))) (ELit (LInt 5))))))))
+(DTypeSig false "pickSemaphore" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Semaphore") (TyFun (TyCon "Int") (TyCon "Semaphore")))))
+(DFunDef false "pickSemaphore" ((PVar "a") (PVar "b") (PVar "j")) (EIf (EApp (EVar "isEven") (EVar "j")) (EVar "a") (EVar "b")))
+(DTest false "two semaphores do not share permits" (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (ELam ((PVar "sems") (PVar "j")) (EApp (EApp (EVar "withPermit") (EApp (EApp (EApp (EVar "pickSemaphore") (EApp (EVar "fst") (EVar "sems"))) (EApp (EVar "snd") (EVar "sems"))) (EVar "j"))) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "a")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "b")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (EApp (EVar "work") (ETuple (EVar "a") (EVar "b")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true)) (EVar "values")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EUnOp "!" (EVar "peak"))))))))
+(DTest false "one Async value that makes a semaphore behaves the same each time it runs" (EBlock (DoLet false false (PVar "inside") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "peak") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "events") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 2)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "j"))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 5)) true)))))) (DoLet false false (PVar "first") (ETuple (EApp (EVar "runAsync") (EVar "prog")) (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events"))))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "peak")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "setRef") (EVar "events")) (EListLit))) (DoLet false false (PVar "second") (ETuple (EApp (EVar "runAsync") (EVar "prog")) (EUnOp "!" (EVar "peak")) (EApp (EVar "reverse") (EUnOp "!" (EVar "events"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "first")) (EVar "second")))))
+(DData Private "Tracker" () ((variant "Tracker" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Event")))))) ())
+(DTypeSig false "awaitNeeds" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
+(DFunDef false "awaitNeeds" (PWild (PList)) (EApp (EVar "Done") (ELit LUnit)))
+(DFunDef false "awaitNeeds" ((PVar "tasks") (PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "n")) (EVar "tasks")) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "await") (EVar "t"))) (ELam (PWild) (EApp (EApp (EVar "awaitNeeds") (EVar "tasks")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a job needs a job that was not started"))))))
+(DTypeSig false "runJob" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Tracker") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))))))
+(DFunDef false "runJob" ((PVar "sem") (PCon "Tracker" (PVar "inside") (PVar "peak") (PVar "events")) (PVar "tasks") (PVar "job") (PVar "needs")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "awaitNeeds") (EVar "tasks")) (EVar "needs"))) (ELam (PWild) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EApp (EApp (EVar "tracked") (EVar "inside")) (EVar "peak")) (EVar "events")) (EVar "job"))))))
+(DTypeSig false "startJobs" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Tracker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))))))))
+(DFunDef false "startJobs" ((PVar "sem") (PVar "tracker") (PVar "jobs0")) (ELetGroup ((lgb "go" (clause ((PVar "tasks") (PList)) (EApp (EVar "Done") (EVar "tasks"))) (clause ((PVar "tasks") (PCons (PTuple (PVar "job") (PVar "needs")) (PVar "rest"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawnTask") (EApp (EApp (EApp (EApp (EApp (EVar "runJob") (EVar "sem")) (EVar "tracker")) (EVar "tasks")) (EVar "job")) (EVar "needs")))) (ELam ((PVar "t")) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "M.set") (EVar "job")) (EVar "t")) (EVar "tasks"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EApp (EVar "M.fromList") (EListLit))) (EVar "jobs0"))))
+(DTypeSig false "runJobs" (TyFun (TyCon "Tracker") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DFunDef false "runJobs" ((PVar "tracker") (PVar "jobs") (PVar "sem")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "startJobs") (EVar "sem")) (EVar "tracker")) (EVar "jobs"))) (ELam ((PVar "tasks")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EApp (EApp (EVar "awaitJob") (EVar "tasks")) (EApp (EVar "fst") (EVar "j"))))) (EVar "jobs"))))))
+(DTypeSig false "jobRun" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "List") (TyCon "Event"))))))
+(DFunDef false "jobRun" ((PVar "permits") (PVar "jobs")) (EBlock (DoLet false false (PVar "tracker") (EApp (EApp (EApp (EVar "Tracker") (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (EVar "permits"))) (EApp (EApp (EVar "runJobs") (EVar "tracker")) (EVar "jobs"))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoLet false false (PVar "values") (EApp (EVar "runAsync") (EVar "prog"))) (DoExpr (ETuple (EVar "values") (EApp (EVar "trackerPeak") (EVar "tracker")) (EApp (EVar "reverse") (EApp (EVar "trackerEvents") (EVar "tracker")))))))
+(DTypeSig false "awaitJob" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyApp (TyCon "Task") (TyCon "Int"))) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
+(DFunDef false "awaitJob" ((PVar "tasks") (PVar "job")) (EMatch (EApp (EApp (EVar "M.get") (EVar "job")) (EVar "tasks")) (arm (PCon "Some" (PVar "t")) () (EApp (EVar "await") (EVar "t"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "a job was not started"))))))
+(DTypeSig false "trackerPeak" (TyFun (TyCon "Tracker") (TyCon "Int")))
+(DFunDef false "trackerPeak" ((PCon "Tracker" PWild (PVar "peak") PWild)) (EUnOp "!" (EVar "peak")))
+(DTypeSig false "trackerEvents" (TyFun (TyCon "Tracker") (TyApp (TyCon "List") (TyCon "Event"))))
+(DFunDef false "trackerEvents" ((PCon "Tracker" PWild PWild (PVar "events"))) (EUnOp "!" (EVar "events")))
+(DTypeSig false "finishedBeforeStart" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
+(DFunDef false "finishedBeforeStart" ((PVar "events") (PVar "need") (PVar "job")) (EMatch (ETuple (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EApp (EVar "Event") (EVar "End")) (EVar "need"))))) (EVar "events")) (EApp (EApp (EVar "findIndex") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EApp (EVar "Event") (EVar "Begin")) (EVar "job"))))) (EVar "events"))) (arm (PTuple (PCon "Some" (PVar "done")) (PCon "Some" (PVar "began"))) () (EBinOp "<" (EVar "done") (EVar "began"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "unmetNeeds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "unmetNeeds" ((PVar "jobs") (PVar "events")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "j")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "fst") (EVar "j"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "finishedBeforeStart") (EVar "events")) (EVar "n")) (EApp (EVar "fst") (EVar "j")))))) (EApp (EVar "snd") (EVar "j")))))) (EVar "jobs")))
+(DTypeSig false "diamond" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "diamond" () (EListLit (ETuple (ELit (LInt 1)) (EListLit)) (ETuple (ELit (LInt 2)) (EListLit (ELit (LInt 1)))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LInt 1)))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LInt 2)) (ELit (LInt 3))))))
+(DTypeSig false "chain" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
+(DFunDef false "chain" () (EBinOp "::" (ETuple (ELit (LInt 0)) (EListLit)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EListLit (EBinOp "-" (EVar "k") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 50)) true))))
+(DTest false "a diamond of jobs that wait for each other finishes with two permits" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))
+(DTest false "a diamond of jobs runs every job once" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)))) (EApp (EVar "sort") (EApp (EVar "startedIn") (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))))
+(DTest false "a diamond of jobs never has more than its two permits inside, and uses both" (EApp (EApp (EVar "expectEqual") (ELit (LInt 2))) (EApp (EVar "peakOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond")))))
+(DTest false "a diamond of jobs runs no job before the jobs it needs have finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "diamond")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "diamond"))))))
+(DTest false "a chain of 50 jobs that wait for each other finishes with two permits" (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 50)) true)) (EApp (EVar "valuesOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))
+(DTest false "a chain of 50 jobs runs every job once" (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 50)) true)) (EApp (EVar "sort") (EApp (EVar "startedIn") (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))))
+(DTest false "a chain of 50 jobs never has more than two inside" (EApp (EApp (EVar "expectAtMost") (ELit (LInt 2))) (EApp (EVar "peakOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain")))))
+(DTest false "a chain of 50 jobs runs no job before the job it needs has finished" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "unmetNeeds") (EVar "chain")) (EApp (EVar "eventsOf") (EApp (EApp (EVar "jobRun") (ELit (LInt 2))) (EVar "chain"))))))
+(DTest false "500 tasks that each yield inside one of 8 permits answer their values in input order" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 8)))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "Done") (EVar "k"))))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ERangeList (ELit (LInt 0)) (ELit (LInt 499)) true)) (EApp (EVar "runAsync") (EVar "prog"))))))
+(DProp false "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "-" (EBinOp "%" (EApp (EMethodRef "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (EVar "x"))))) (EVar "xs")))))) (DoExpr (EBinOp "==" (EApp (EVar "runAsync") (EVar "prog")) (EVar "xs")))))

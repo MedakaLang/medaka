@@ -10,7 +10,9 @@
    for a duration, `spawn` and `spawnTask` start a child task, `await` waits
    for a spawned task's value, and `concurrent` runs a list of tasks and
    collects their results in input order. `concurrentAtMost` does the same
-   with a limit on how many of the tasks run at once.
+   with a limit on how many of the tasks run at once. A `Semaphore` made
+   with `newSemaphore` limits the same way for tasks that wait for each
+   other: each takes a permit with `withPermit` only around its own work.
 
    `runAsync` returns once the program and every task it spawned have
    finished, and performs the program's own row `e` and nothing wider. A
@@ -42,6 +44,7 @@
 -- to one `runAsync` call; the runtime owns no descriptors and no C-side state.
 
 import array.{fromList}
+import deque as D
 import list.{partition, replicate, reverse}
 import time.{Duration, millis, toMillis}
 
@@ -269,7 +272,10 @@ awaitAll acc (t :: rest) = deferThen (await t) (a => awaitAll (a :: acc) rest)
    finishing. A `limit` below 1 is taken as 1, so the tasks run one after
    another, and a `limit` at or above the length of the list runs them all
    together, as `concurrent` does. The empty list gives `[]` without
-   starting anything. -}
+   starting anything.
+
+   A task here holds its place from its start until it finishes, so tasks
+   that wait for one another need a `Semaphore` instead. -}
 export
 concurrentAtMost : Int -> List (Async e a) -> Async e (List a)
 concurrentAtMost _ [] = Done []
@@ -322,6 +328,83 @@ storeAndContinue : Ref (List (Async e a, Ref (Option a))) ->
 storeAndContinue queue cell a =
   cell := Some a
   workerLoop queue
+
+{- | A count of permits that tasks take with `withPermit`.
+
+   Build one with `newSemaphore`. The type is abstract: a semaphore is only
+   made, shared among tasks, and passed to `withPermit`. -}
+export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque (Ref Bool)))
+
+{- | A semaphore with `n` permits, made when the program runs.
+
+   An `n` below 1 is taken as 1. One `Async` value run twice makes a new
+   semaphore each time, so two runs do not share permits.
+
+   > runAsync (deferThen (newSemaphore 2) (sem => withPermit sem (Done "in")))
+   "in" -}
+export
+newSemaphore : Int -> Async e Semaphore
+newSemaphore n = Suspend (u => Done (freshSemaphore (max 1 n)))
+
+freshSemaphore : Int -> Semaphore
+freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList []))
+
+{- | Runs `task` once a permit of `sem` is free, and answers its value.
+
+   The task waits until it holds a permit, so at most as many tasks as the
+   semaphore has permits are inside `withPermit` at once. The permit goes
+   back when `task` finishes. Tasks that wait are served in the order they
+   began to wait, and a permit given back while tasks wait goes to the first
+   of them, so a task arriving at that moment does not overtake it.
+
+   A task that is waiting for another task cannot hold a permit while it
+   waits: take the permit only around the work, after the awaits. Using
+   `withPermit` on a semaphore of one permit inside a `withPermit` on the
+   same semaphore never finishes.
+
+   > runAsync (deferThen (newSemaphore 2) (sem => concurrent (map (k => withPermit sem (Done (k * k))) [1, 2, 3, 4])))
+   [1, 4, 9, 16]
+
+   Counting the tasks inside in a `Ref` shows the limit holding; five tasks
+   share two permits and never more than two are inside at once:
+
+   > let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in runAsync (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
+   2 -}
+export
+withPermit : Semaphore -> Async e a -> Async e a
+withPermit sem task = deferThen (acquirePermit
+  sem) (_ => deferThen task (a => Suspend (u => releasePermit sem a)))
+
+acquirePermit : Semaphore -> Async e Unit
+acquirePermit sem = Suspend (u => takePermit sem)
+
+-- With a permit free the task takes it and goes on.  Otherwise it queues a
+-- flag of its own and parks on it; `releasePermit` sets the flag of the first
+-- queued task and does not bump the count, so the permit passes to that task
+-- and a newcomer finds the count still at zero.
+takePermit : Semaphore -> Async e Unit
+takePermit (Semaphore free waiting) =
+  if !free > 0 then
+    free := !free - 1
+    Done ()
+  else
+    let flag = Ref False
+    waiting := D.pushBack flag !waiting
+    awaitFlag flag
+
+awaitFlag : Ref Bool -> Async e Unit
+awaitFlag flag =
+  Await [WaitFlag flag] (u => if !flag then Done () else awaitFlag flag)
+
+releasePermit : Semaphore -> a -> Async e a
+releasePermit (Semaphore free waiting) a = match D.popFront !waiting
+  None =>
+    free := !free + 1
+    Done a
+  Some (flag, rest) =>
+    waiting := rest
+    flag := True
+    Done a
 
 {- | Runs a task and every task it spawns, and returns its value. It
    performs exactly the row `e`.
