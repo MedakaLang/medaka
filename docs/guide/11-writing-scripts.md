@@ -605,6 +605,12 @@ hello
 Err "ENOENT: No such file or directory"
 ```
 
+`readFile` returns text, so a file that is not valid UTF-8 is an `Err`:
+`EILSEQ: <path>: not valid UTF-8 (use readFileBytes for raw bytes)`. Python's
+`open(p).read()` raises `UnicodeDecodeError` on the same file. A script that reads
+files it did not write, such as every file of a repository, matches on that `Err` and
+skips the file, or reads it with `readFileBytes`.
+
 `let _ = writeFile …` also compiles, and throws the `Err` away without a word. The
 house style keeps `let _ =` inside `do` blocks; in a plain block, unwrap or match.
 
@@ -900,6 +906,55 @@ allowed
 $ echo '{"tool_input": {"command": "rm -rf build"}}' | medaka run rt_stdin.mdk; echo "exit $?"
 refused: this hook lets no tool run `rm -rf`
 exit 2
+```
+
+A script that answers as its input arrives reads one line at a time with
+`readLineOpt ()`, which is `None` at the end of the input:
+
+```medaka
+number : Int -> <Stdin, Stdout> Unit
+number n = match readLineOpt ()
+  None => println "\{n} lines"
+  Some line =>
+    println "\{n + 1}: \{line}"
+    number (n + 1)
+
+main = number 0
+```
+
+```medaka-expect
+0 lines
+```
+
+```
+$ printf 'a\nb\n' | medaka run rt_lines.mdk
+1: a
+2: b
+2 lines
+```
+
+`exit` does not return, so it stands where a value of any type is due. A script can
+keep one way out for bad input and call it from anywhere:
+
+```medaka
+import io.{eprintln}
+import string.{toInt}
+
+die : String -> <Stderr> a
+die why =
+  eprintln why
+  exit 2
+
+port : String -> <Stderr> Int
+port text = match toInt text
+  Some n => n
+  None => die "not a port: \{text}"
+
+main = println (port "8080")
+```
+
+```medaka-expect
+8080
 ```
 
 A `String` is always valid UTF-8, so `readAll` puts U+FFFD in place of each input
